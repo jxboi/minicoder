@@ -14,6 +14,7 @@ flow-nodes = { path = "crates/flow-nodes" }
 flow-store = { path = "crates/flow-store" }
 flow-engine = { path = "crates/flow-engine" }
 flow-ai = { path = "crates/flow-ai" }
+flow-copilot = { path = "crates/flow-copilot" }
 async-trait = "0.1"
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

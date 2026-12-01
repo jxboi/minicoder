@@ -14,7 +14,12 @@ import {
   Play,
   Redo2,
   Settings,
+  Sparkles,
   Square,
+  Wand2,
+  CircleAlert,
+  Lightbulb,
+  FlaskConical,
   SquareDashedMousePointer,
   Sun,
   Trash2,
@@ -28,6 +33,8 @@ import { deleteSelection, duplicateSelection, selectAll } from "../canvas/comman
 import { nodeIcon } from "../lib/icons";
 import { CATEGORY_LABELS } from "../lib/types";
 import { useAi } from "../store/ai";
+import { generateTestInputs } from "../preview/InputForm";
+import { loadExplanation, loadSuggestions, useCopilot, useIssues } from "../store/copilot";
 import { useApp } from "../store/app";
 import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
@@ -68,6 +75,12 @@ export function CommandPalette() {
   const currentId = useWorkflows((s) => s.currentId);
   const mode = useApp((s) => s.mode);
   const running = useRun((s) => isActive(s.status));
+  const issueCount = useIssues((s) => s.list.length);
+  const hasNodes = useGraph((s) => s.nodes.length > 0);
+  const selectedOne = useGraph((s) => {
+    const sel = s.nodes.filter((n) => n.selected);
+    return sel.length === 1 ? sel[0].id : null;
+  });
 
   useEffect(() => {
     if (open) setSearch("");
@@ -116,6 +129,71 @@ export function CommandPalette() {
               ) : (
                 <Item value="Run workflow" keywords={["execute", "start"]} icon={icon(Play)} shortcut="⌘↵" onSelect={run(() => void useRun.getState().start())}>
                   Run workflow
+                </Item>
+              )}
+            </Command.Group>
+
+            <Command.Group heading="AI copilot">
+              <Item
+                value="Describe a workflow"
+                keywords={["ai", "generate", "create", "prompt", "copilot", "new"]}
+                icon={icon(Sparkles)}
+                shortcut={hasNodes ? undefined : "⌘J"}
+                onSelect={run(() => {
+                  useApp.getState().setMode("editor");
+                  useCopilot.getState().openComposer("describe");
+                })}
+              >
+                Describe a workflow…
+              </Item>
+              {hasNodes && (
+                <Item
+                  value="Edit with AI"
+                  keywords={["ai", "change", "prompt", "copilot", "modify"]}
+                  icon={icon(Wand2)}
+                  shortcut="⌘J"
+                  onSelect={run(() => {
+                    useApp.getState().setMode("editor");
+                    useCopilot.getState().openComposer("edit");
+                  })}
+                >
+                  Edit this workflow with AI…
+                </Item>
+              )}
+              {issueCount > 0 && (
+                <Item
+                  value="Fix validation errors"
+                  keywords={["ai", "issues", "repair", "copilot"]}
+                  icon={icon(CircleAlert)}
+                  onSelect={run(() => {
+                    useApp.getState().setMode("editor");
+                    void useCopilot.getState().fix();
+                  })}
+                >
+                  Fix {issueCount === 1 ? "1 validation error" : `${issueCount} validation errors`} with AI
+                </Item>
+              )}
+              {editor && selectedOne && (
+                <>
+                  <Item value="Suggest next node" keywords={["ai", "copilot", "recommend"]} icon={icon(Lightbulb)} onSelect={run(() => void loadSuggestions(selectedOne, true))}>
+                    Suggest next node
+                  </Item>
+                  <Item value="Explain this node" keywords={["ai", "copilot", "what does"]} icon={icon(Sparkles)} onSelect={run(() => void loadExplanation(selectedOne))}>
+                    Explain this node
+                  </Item>
+                </>
+              )}
+              {hasNodes && (
+                <Item
+                  value="Generate test inputs"
+                  keywords={["ai", "copilot", "preview", "form", "sample"]}
+                  icon={icon(FlaskConical)}
+                  onSelect={run(() => {
+                    useApp.getState().setMode("preview");
+                    void generateTestInputs();
+                  })}
+                >
+                  Generate test inputs
                 </Item>
               )}
             </Command.Group>

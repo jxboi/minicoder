@@ -921,6 +921,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "flow-copilot"
+version = "0.1.0"
+dependencies = [
+ "flow-ai",
+ "flow-core",
+ "flow-nodes",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "ts-rs",
+]
+
+[[package]]
 name = "flow-core"
 version = "0.1.0"
 dependencies = [
@@ -2174,6 +2188,7 @@ name = "minicoder"
 version = "0.1.0"
 dependencies = [
  "flow-ai",
+ "flow-copilot",
  "flow-core",
  "flow-engine",
  "flow-nodes",

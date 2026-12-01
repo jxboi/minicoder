@@ -1,6 +1,12 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AiSettings,
+  Draft,
+  InputSet,
+  Issue,
+  Progress,
+  Proposal,
+  Suggestion,
   JsonValue,
   NodeDescriptor,
   ProviderKind,
@@ -43,7 +49,22 @@ export interface Api {
   aiProviders(): Promise<ProviderStatus[]>;
   setAiKey(provider: ProviderKind, key: string): Promise<ProviderStatus[]>;
   clearAiKey(provider: ProviderKind): Promise<ProviderStatus[]>;
+  // Copilot. Failures reject with a `CopilotError` (see `copilotError`).
+  /** What would stop the workflow from running, nodes named by label. */
+  copilotValidate(workflow: Workflow): Promise<Issue[]>;
+  copilotDescribe(prompt: string, onProgress: (p: Progress) => void): Promise<Draft>;
+  copilotEdit(workflow: Workflow, prompt: string, onProgress: (p: Progress) => void): Promise<Proposal>;
+  copilotFix(workflow: Workflow, onProgress: (p: Progress) => void): Promise<Proposal>;
+  copilotSuggest(workflow: Workflow, nodeId: string): Promise<Suggestion[]>;
+  copilotExplain(workflow: Workflow, nodeId: string): Promise<string>;
+  copilotTestInputs(workflow: Workflow): Promise<InputSet[]>;
 }
+
+const channel = <T,>(fn: (v: T) => void) => {
+  const c = new Channel<T>();
+  c.onmessage = fn;
+  return c;
+};
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   defaultProvider: "openrouter",
@@ -83,6 +104,14 @@ const tauriApi: Api = {
   aiProviders: () => invoke("ai_providers"),
   setAiKey: (provider, key) => invoke("ai_set_key", { provider, key }),
   clearAiKey: (provider) => invoke("ai_clear_key", { provider }),
+  copilotValidate: (workflow) => invoke("copilot_validate", { workflow }),
+  copilotDescribe: (prompt, onProgress) => invoke("copilot_describe", { prompt, onProgress: channel(onProgress) }),
+  copilotEdit: (workflow, prompt, onProgress) =>
+    invoke("copilot_edit", { workflow, prompt, onProgress: channel(onProgress) }),
+  copilotFix: (workflow, onProgress) => invoke("copilot_fix", { workflow, onProgress: channel(onProgress) }),
+  copilotSuggest: (workflow, nodeId) => invoke("copilot_suggest", { workflow, nodeId }),
+  copilotExplain: (workflow, nodeId) => invoke("copilot_explain", { workflow, nodeId }),
+  copilotTestInputs: (workflow) => invoke("copilot_test_inputs", { workflow }),
 };
 
 /** Browser dev build: settings in localStorage. Keys are never stored, only
@@ -225,6 +254,30 @@ function browserApi(): Api {
     },
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
+    ...browserCopilot(),
+  };
+}
+
+/** Browser dev build: canned copilot replies (no keys, no network). */
+function browserCopilot(): Pick<
+  Api,
+  | "copilotValidate"
+  | "copilotDescribe"
+  | "copilotEdit"
+  | "copilotFix"
+  | "copilotSuggest"
+  | "copilotExplain"
+  | "copilotTestInputs"
+> {
+  const sim = () => import("./simulate-copilot");
+  return {
+    copilotValidate: async (wf) => (await sim()).validate(wf),
+    copilotDescribe: async (prompt, onProgress) => (await sim()).describe(prompt, onProgress),
+    copilotEdit: async (wf, prompt, onProgress) => (await sim()).edit(wf, prompt, onProgress),
+    copilotFix: async (wf, onProgress) => (await sim()).fix(wf, onProgress),
+    copilotSuggest: async (wf, nodeId) => (await sim()).suggest(wf, nodeId),
+    copilotExplain: async (wf, nodeId) => (await sim()).explain(wf, nodeId),
+    copilotTestInputs: async (wf) => (await sim()).testInputs(wf),
   };
 }
 

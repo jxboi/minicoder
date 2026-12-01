@@ -1,0 +1,235 @@
+//! What the model is told: the node catalog as compact text, the rules of
+//! the graph, and the JSON Schemas its replies must match.
+//!
+//! The schemas suit strict structured output (OpenAI/OpenRouter `strict`,
+//! Anthropic `output_config`): every property required, no free-form
+//! objects. A node's config travels as JSON text for that reason.
+
+use flow_core::{NodeDescriptor, Workflow};
+use serde_json::{Value, json};
+
+use crate::check::Catalog;
+
+fn short(v: &Value) -> String {
+    let s = v.to_string();
+    if s.chars().count() > 70 {
+        format!("{}…", s.chars().take(70).collect::<String>())
+    } else {
+        s
+    }
+}
+
+fn field_line(key: &str, f: &Value) -> String {
+    let mut ty = f["type"].as_str().unwrap_or("any").to_string();
+    if let Some(options) = f["enum"].as_array() {
+        let list: Vec<&str> = options.iter().filter_map(Value::as_str).collect();
+        ty = format!("one of {}", list.join(" | "));
+    } else if ty == "array" {
+        let items = &f["items"];
+        ty = match items["properties"].as_object() {
+            Some(props) => {
+                let parts: Vec<String> = props
+                    .iter()
+                    .map(|(k, p)| match p["enum"].as_array() {
+                        Some(o) => format!(
+                            "{k}: {}",
+                            o.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join("|")
+                        ),
+                        None => format!("{k}: {}", p["type"].as_str().unwrap_or("any")),
+                    })
+                    .collect();
+                format!("list of {{{}}}", parts.join(", "))
+            }
+            None => format!("list of {}", items["type"].as_str().unwrap_or("any")),
+        };
+    } else if let (Some(min), Some(max)) = (f["minimum"].as_f64(), f["maximum"].as_f64()) {
+        ty = format!("{ty} {min}–{max}");
+    }
+    let mut line = format!("    - {key} ({ty})");
+    if let Some(d) = f.get("default") {
+        line.push_str(&format!(" default {}", short(d)));
+    }
+    if let Some(desc) = f["description"].as_str() {
+        line.push_str(&format!(": {desc}"));
+    }
+    line
+}
+
+fn ports(ps: &[flow_core::PortSpec]) -> String {
+    if ps.is_empty() {
+        return "none".into();
+    }
+    ps.iter()
+        .map(|p| {
+            let ty = serde_json::to_value(p.ty).unwrap_or_default();
+            let many = if p.multiple { ", many edges" } else { "" };
+            format!("`{}` ({}{many})", p.id, ty.as_str().unwrap_or("any"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// One block per node type: kind, what it does, ports, settings.
+pub(crate) fn catalog_text(catalog: &Catalog) -> String {
+    let mut out = String::new();
+    for d in &catalog.list {
+        out.push_str(&describe_kind(d));
+    }
+    out
+}
+
+fn describe_kind(d: &NodeDescriptor) -> String {
+    let mut out = format!(
+        "- {} — {}: {}\n    inputs: {} · outputs: {}\n",
+        d.kind,
+        d.label,
+        d.description,
+        ports(&d.inputs),
+        ports(&d.outputs)
+    );
+    let props = &d.config_schema["properties"];
+    let order = d.config_schema["x-order"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for key in order.iter().filter_map(Value::as_str) {
+        out.push_str(&field_line(key, &props[key]));
+        out.push('\n');
+    }
+    out
+}
+
+const RULES: &str = "\
+How workflows work:
+- A workflow is a directed acyclic graph. Data flows along edges from a node's output port to another node's input port.
+- Port types: any, text, number, boolean, object, list. An input accepts its own type, `any` accepts everything, everything can go into a `text` input, and an `any` output fits every input. Otherwise add a node that converts (Transform, Parse JSON, Code).
+- An input port takes one edge unless it says \"many edges\".
+- Start with a trigger (usually trigger.manual, whose `fields` become the run's input form) and end with an output node (usually output.display) so results show on the Preview page.
+- Template fields (prompt, url, condition, template, value, body…) use minijinja: `{{ input }}` is the value arriving on the node's input; `{{ nodes.<id>.output.<port> }}` reads an earlier node's output; inside a loop branch, `{{ item }}` and `{{ index }}`. After a manual trigger, form fields are `{{ input.<field> }}`.
+- logic.loop runs everything wired to its `item` port once per list item, then emits all results on `done`.
+- HTTP requests retry with their `retries` setting. logic.if routes its input to `true` or `false`.
+- Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
+- Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
+
+pub(crate) fn system(catalog: &Catalog, task: &str) -> String {
+    format!(
+        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\nNode types (kind — label: description, then settings):\n{}",
+        catalog_text(catalog)
+    )
+}
+
+/// The current workflow as the model sees it: ids, kinds, labels, configs
+/// and edges (positions left out).
+pub(crate) fn workflow_text(wf: &Workflow) -> String {
+    let nodes: Vec<Value> = wf
+        .nodes
+        .iter()
+        .map(|n| json!({ "id": n.id, "kind": n.kind, "label": n.label, "config": n.config }))
+        .collect();
+    let edges: Vec<Value> = wf
+        .edges
+        .iter()
+        .map(|e| {
+            json!({ "id": e.id, "source": e.source, "sourcePort": e.source_port, "target": e.target, "targetPort": e.target_port })
+        })
+        .collect();
+    serde_json::to_string_pretty(&json!({ "name": wf.name, "nodes": nodes, "edges": edges }))
+        .unwrap_or_default()
+}
+
+fn object(props: Value) -> Value {
+    let required: Vec<String> = props
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default();
+    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+fn kinds(catalog: &Catalog) -> Value {
+    json!({ "type": "string", "enum": catalog.list.iter().map(|d| d.kind.clone()).collect::<Vec<_>>() })
+}
+
+fn config_field() -> Value {
+    json!({
+        "type": "string",
+        "description": "The node's settings as a JSON object, e.g. {\"url\": \"https://…\", \"retries\": 3}"
+    })
+}
+
+fn edge_object() -> Value {
+    object(json!({
+        "source": { "type": "string" },
+        "sourcePort": { "type": "string" },
+        "target": { "type": "string" },
+        "targetPort": { "type": "string" },
+    }))
+}
+
+/// Reply schema for "describe a workflow".
+pub(crate) fn draft_schema(catalog: &Catalog) -> Value {
+    object(json!({
+        "name": { "type": "string", "description": "A short workflow name" },
+        "nodes": { "type": "array", "items": object(json!({
+            "id": { "type": "string" },
+            "kind": kinds(catalog),
+            "label": { "type": ["string", "null"], "description": "A short name for the card, or null" },
+            "config": config_field(),
+        })) },
+        "edges": { "type": "array", "items": edge_object() },
+    }))
+}
+
+/// Reply schema for edits and fixes: a list of operations.
+pub(crate) fn ops_schema(catalog: &Catalog) -> Value {
+    let nullable = |v: Value| -> Value {
+        let mut v = v;
+        let ty = v["type"].as_str().unwrap_or("string").to_string();
+        v["type"] = json!([ty, "null"]);
+        if let Some(options) = v.get_mut("enum").and_then(Value::as_array_mut) {
+            options.push(Value::Null);
+        }
+        v
+    };
+    object(json!({
+        "summary": { "type": "string", "description": "One sentence on what the change does" },
+        "operations": { "type": "array", "items": object(json!({
+            "op": { "type": "string", "enum": ["addNode", "updateNode", "removeNode", "addEdge", "removeEdge"] },
+            "id": { "type": ["string", "null"], "description": "Node id (addNode, updateNode, removeNode) or edge id (removeEdge)" },
+            "kind": nullable(kinds(catalog)),
+            "label": { "type": ["string", "null"] },
+            "config": { "type": ["string", "null"], "description": "JSON object: all settings for addNode, only the changed ones for updateNode" },
+            "source": { "type": ["string", "null"] },
+            "sourcePort": { "type": ["string", "null"] },
+            "target": { "type": ["string", "null"] },
+            "targetPort": { "type": ["string", "null"] },
+        })) },
+    }))
+}
+
+pub(crate) fn suggest_schema(catalog: &Catalog) -> Value {
+    object(json!({
+        "suggestions": { "type": "array", "items": object(json!({
+            "kind": kinds(catalog),
+            "label": { "type": ["string", "null"] },
+            "config": config_field(),
+            "sourcePort": { "type": "string", "description": "Output port of the selected node" },
+            "targetPort": { "type": "string", "description": "Input port of the new node" },
+            "reason": { "type": "string", "description": "Why, in under 10 words" },
+        })) },
+    }))
+}
+
+pub(crate) fn inputs_schema() -> Value {
+    object(json!({
+        "sets": { "type": "array", "items": object(json!({
+            "label": { "type": "string", "description": "2–4 words on what this case tests" },
+            "values": { "type": "array", "items": object(json!({
+                "name": { "type": "string" },
+                "value": { "type": "string" },
+            })) },
+        })) },
+    }))
+}

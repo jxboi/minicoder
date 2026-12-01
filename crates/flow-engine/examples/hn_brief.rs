@@ -33,6 +33,7 @@ fn node(id: &str, kind: &str, label: &str, (x, y): (f64, f64), config: Value) ->
         label: Some(label.into()),
         position: Position { x, y },
         config,
+        pinned: None,
     }
 }
 

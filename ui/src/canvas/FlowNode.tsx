@@ -1,11 +1,12 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import clsx from "clsx";
-import { KeyRound, Pin } from "lucide-react";
+import { CircleAlert, KeyRound, Pin } from "lucide-react";
 import { nodeIcon } from "../lib/icons";
 import type { JsonValue, NodeDescriptor, PortSpec } from "../lib/types";
 import { useMissingKey } from "../store/ai";
 import { useCatalog } from "../store/catalog";
+import { useCopilot, useIssues } from "../store/copilot";
 import type { FlowNode, NodeConfig } from "../store/graph";
 import { useRun, type NodeRun } from "../store/run";
 import { BODY_PAD, HEADER_H, NODE_WIDTH, ROW_H } from "./layout";
@@ -119,6 +120,9 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   const d = useCatalog((s) => s.byKind[data.kind]);
   const run = useRun((s) => s.nodes[id]);
   const missingKey = useMissingKey(data.kind, data.config);
+  const appear = useCopilot((s) => s.appear[id]);
+  const hovered = useCopilot((s) => s.hover === id);
+  const issues = useIssues((s) => s.byNode[id]);
   if (!d) {
     return (
       <div className="flow-node rounded-lg border border-dashed border-line-strong px-3 py-2 text-muted" style={{ width: NODE_WIDTH }}>
@@ -132,10 +136,10 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
 
   return (
     <div
-      className={clsx("flow-node", selected && "is-selected")}
+      className={clsx("flow-node", selected && "is-selected", appear !== undefined && "is-appearing", hovered && "is-diff-hover")}
       data-category={d.category}
       data-run={run?.status}
-      style={{ width: NODE_WIDTH }}
+      style={appear !== undefined ? { width: NODE_WIDTH, animationDelay: `${appear}ms` } : { width: NODE_WIDTH }}
     >
       <div className="flex items-center gap-2.5 px-3" style={{ height: HEADER_H }}>
         <span className="flow-node-icon grid size-6 shrink-0 place-items-center rounded-md">
@@ -145,6 +149,11 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
         {missingKey && !run && (
           <span className="node-key-missing" title="No API key for this node's provider: add one in Settings">
             <KeyRound size={12} />
+          </span>
+        )}
+        {issues && !run && (
+          <span className="node-issue" title={issues.join("\n")}>
+            <CircleAlert size={12} />
           </span>
         )}
         {data.pinned && (

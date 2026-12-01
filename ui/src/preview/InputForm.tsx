@@ -2,6 +2,9 @@ import { useMemo, useRef, useLayoutEffect } from "react";
 import { Play, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
 import { useGraph } from "../store/graph";
+import { CopilotErrorView, SparkButton } from "../components/Copilot";
+import { loadTestInputs, useAssist } from "../store/copilot";
+import type { InputSet } from "../lib/types";
 import {
   fieldError,
   fieldsOf,
@@ -13,6 +16,24 @@ import {
 } from "../store/preview";
 import { isActive, useRun } from "../store/run";
 import { useWorkflows } from "../store/workflows";
+
+/** Fills the form with one generated input set. */
+export function applyInputSet(set: InputSet, index: number) {
+  const fields = fieldsOf(triggerOf(useGraph.getState().nodes));
+  const p = usePreview.getState();
+  for (const f of fields) {
+    const v = set.values[f.name];
+    if (v === undefined || v === null) continue;
+    p.setValue(f.name, typeof v === "boolean" ? v : String(v));
+  }
+  useAssist.setState({ applied: index });
+}
+
+/** Asks the copilot for test inputs and fills the form with the first set. */
+export async function generateTestInputs() {
+  const sets = await loadTestInputs();
+  if (sets?.[0]) applyInputSet(sets[0], 0);
+}
 
 const humanize = (name: string) => {
   const spaced = name.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
@@ -29,6 +50,8 @@ export function InputForm() {
   const running = useRun((s) => isActive(s.status));
   const nodeCount = useGraph((s) => s.nodes.length);
   const errors = fields.map((f) => fieldError(f, fieldValue(f, typed)));
+  const generated = useAssist((s) => s.inputs);
+  const applied = useAssist((s) => s.applied);
   const invalid = errors.some(Boolean);
 
   return (
@@ -41,6 +64,13 @@ export function InputForm() {
     >
       <div className="flex items-center">
         <h3 className="section-title !mb-0 flex-1">Inputs</h3>
+        {fields.length > 0 && (
+          <span className="mr-2">
+            <SparkButton onClick={() => void generateTestInputs()} busy={generated?.state === "loading"} title="Have the copilot write test inputs">
+              Generate
+            </SparkButton>
+          </span>
+        )}
         {typed && Object.keys(typed).length > 0 && (
           <button
             type="button"
@@ -52,6 +82,24 @@ export function InputForm() {
           </button>
         )}
       </div>
+      {generated?.state === "error" && <CopilotErrorView error={generated.error} compact />}
+      {generated?.state === "done" && fields.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {generated.value.map((set, i) => (
+            <button
+              type="button"
+              key={i}
+              className="chip pop-in"
+              aria-pressed={applied === i}
+              style={applied === i ? { borderColor: "var(--accent)", color: "var(--text)", background: "color-mix(in srgb, var(--accent) 8%, transparent)" } : undefined}
+              onClick={() => applyInputSet(set, i)}
+              title="Fill the form with this case"
+            >
+              {set.label}
+            </button>
+          ))}
+        </div>
+      )}
       {!trigger ? (
         <p className="text-[12px] text-muted">
           This workflow has no Manual trigger, so runs start without input.

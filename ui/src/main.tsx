@@ -14,8 +14,11 @@ if (import.meta.env.DEV) {
     import("./store/ai"),
     import("./store/preview"),
     import("./store/app"),
-  ]).then(([graph, workflows, editor, commands, run, ai, preview, app]) =>
-    Object.assign(window, { mc: { ...graph, ...workflows, ...editor, ...commands, ...run, ...ai, ...preview, ...app } }),
+    import("./store/copilot"),
+  ]).then(([graph, workflows, editor, commands, run, ai, preview, app, copilot]) =>
+    Object.assign(window, {
+      mc: { ...graph, ...workflows, ...editor, ...commands, ...run, ...ai, ...preview, ...app, ...copilot },
+    }),
   );
 }
 

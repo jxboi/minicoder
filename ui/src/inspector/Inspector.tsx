@@ -7,6 +7,7 @@ import { CATEGORY_LABELS, PORT_TYPE_LABELS, type PortSpec } from "../lib/types";
 import { MODEL_KINDS, nodeModel, useAi, useMissingKey } from "../store/ai";
 import { useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
+import { NodeAssist } from "./NodeAssist";
 import { CopyButton, RunPanel } from "./RunPanel";
 import { SchemaForm, type FieldSchema } from "./SchemaForm";
 
@@ -77,6 +78,8 @@ function NodeInspector({ id }: { id: string }) {
 
       <RunPanel id={id} />
 
+      <NodeAssist id={id} />
+
       <section className="border-b border-line p-3">
         <h4 className="section-title">Settings</h4>
         <SchemaForm
@@ -142,6 +145,7 @@ const SHORTCUTS: [string, string][] = [
   ["Run / Stop", "⌘↵"],
   ["Add node", "/"],
   ["Command menu", "⌘K"],
+  ["Ask AI", "⌘J"],
   ["Undo / Redo", "⌘Z  ⇧⌘Z"],
   ["Duplicate", "⌘D"],
   ["Copy / Paste", "⌘C  ⌘V"],

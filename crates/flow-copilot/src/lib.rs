@@ -1,0 +1,696 @@
+//! The AI copilot: build a workflow from a description, edit one by prompt,
+//! suggest the next node, explain a node, fix validation errors and write
+//! test inputs.
+//!
+//! Model replies are structured output (see [`prompt`]) and are checked
+//! against the node catalog and each node's config schema, the same
+//! descriptors the editor renders from. Small mistakes are repaired in
+//! place; anything else goes back to the model once, with the problems
+//! listed, before the request fails.
+
+mod check;
+mod ops;
+mod prompt;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use flow_ai::{Ai, AiError, ChatRequest, Message, Output, ProviderKind, StopReason};
+use flow_core::{Edge, Node, NodeDescriptor, Workflow};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use ts_rs::TS;
+
+use crate::check::{Catalog, check_config, check_workflow};
+
+/// A problem that stops a workflow from running.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Issue {
+    /// The node it's about, when there is one.
+    pub node: Option<String>,
+    /// Names nodes by label, for people.
+    pub message: String,
+}
+
+/// A new workflow from a description. Positions are left at zero: the
+/// editor lays the graph out.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Draft {
+    pub name: String,
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    /// Repairs made to the model's reply.
+    pub notes: Vec<String>,
+    /// Model calls made (2 when the first reply needed another try).
+    pub attempts: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ChangeKind {
+    Added,
+    Removed,
+    Changed,
+}
+
+/// One line of a proposal's summary list.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChangeItem {
+    pub change: ChangeKind,
+    pub node: Option<String>,
+    pub edge: Option<String>,
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+/// A node as it will be after the change, and which fields changed
+/// (config keys, plus `label` / `kind`).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NodeChange {
+    pub node: Node,
+    pub fields: Vec<String>,
+}
+
+/// A reviewable change to a workflow. New nodes have zero positions.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Proposal {
+    pub summary: String,
+    pub added_nodes: Vec<Node>,
+    /// Node ids.
+    pub removed_nodes: Vec<String>,
+    pub updated_nodes: Vec<NodeChange>,
+    pub added_edges: Vec<Edge>,
+    /// Edge ids, including the edges of removed nodes.
+    pub removed_edges: Vec<String>,
+    pub items: Vec<ChangeItem>,
+    pub notes: Vec<String>,
+    pub attempts: u32,
+}
+
+/// A likely next node after the selected one, ready to add.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Suggestion {
+    pub kind: String,
+    pub label: Option<String>,
+    /// Complete (defaults filled in).
+    pub config: Value,
+    /// An output port of the selected node.
+    pub source_port: String,
+    /// An input port of the new node.
+    pub target_port: String,
+    pub reason: String,
+}
+
+/// Values for the Preview page's input form, by field name (text, or a
+/// boolean for switches).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InputSet {
+    pub label: String,
+    pub values: Map<String, Value>,
+}
+
+/// Streamed while a describe, edit or fix request works.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "stage", rename_all = "camelCase")]
+#[ts(export)]
+pub enum Progress {
+    /// Waiting on the model; `chars` of the reply so far.
+    Drafting {
+        attempt: u32,
+        chars: u32,
+    },
+    Validating,
+    /// The first reply had problems; asking again with them listed.
+    Repairing {
+        issues: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum CopilotError {
+    /// The provider needs an API key and has none.
+    #[error("{message}")]
+    MissingKey {
+        provider: ProviderKind,
+        message: String,
+    },
+    /// The model or the network failed.
+    #[error("{message}")]
+    Ai { message: String },
+    /// The model's reply still had problems after a second try.
+    #[error("{message}")]
+    Invalid {
+        message: String,
+        issues: Vec<String>,
+    },
+    /// The request can't be done (e.g. no node with that id).
+    #[error("{message}")]
+    BadRequest { message: String },
+}
+
+impl From<AiError> for CopilotError {
+    fn from(e: AiError) -> Self {
+        match e {
+            AiError::MissingKey(provider) => Self::MissingKey {
+                provider,
+                message: e.to_string(),
+            },
+            other => Self::Ai {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+fn bad(message: impl Into<String>) -> CopilotError {
+    CopilotError::BadRequest {
+        message: message.into(),
+    }
+}
+
+/// Called with each progress update.
+pub type OnProgress<'a> = &'a (dyn Fn(Progress) + Send + Sync);
+
+pub struct Copilot {
+    ai: Arc<Ai>,
+    catalog: Catalog,
+}
+
+impl Copilot {
+    /// A copilot over the built-in node catalog.
+    pub fn new(ai: Arc<Ai>) -> Self {
+        Self::with_catalog(ai, flow_nodes::catalog())
+    }
+
+    pub fn with_catalog(ai: Arc<Ai>, catalog: Vec<NodeDescriptor>) -> Self {
+        Self {
+            ai,
+            catalog: Catalog::new(catalog),
+        }
+    }
+
+    /// Everything that would stop `wf` from running: structure, ports and
+    /// config. Messages name nodes by label.
+    pub fn validate(&self, wf: &Workflow) -> Vec<Issue> {
+        let mut copy = wf.clone();
+        let report = check_workflow(&mut copy, &self.catalog, false, None);
+        report
+            .issues
+            .into_iter()
+            .map(|m| Issue {
+                node: wf
+                    .nodes
+                    .iter()
+                    .find(|n| m.contains(&format!("`{}`", n.id)))
+                    .map(|n| n.id.clone()),
+                message: self.humanize(wf, &m),
+            })
+            .collect()
+    }
+
+    fn name_of(&self, wf: &Workflow, id: &str) -> String {
+        wf.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| match &n.label {
+                Some(l) if !l.trim().is_empty() => l.clone(),
+                _ => self
+                    .catalog
+                    .get(&n.kind)
+                    .map(|d| d.label.clone())
+                    .unwrap_or_else(|| n.kind.clone()),
+            })
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    fn humanize(&self, wf: &Workflow, message: &str) -> String {
+        let mut out = message.to_string();
+        for n in &wf.nodes {
+            out = out.replace(
+                &format!("node `{}`", n.id),
+                &format!("“{}”", self.name_of(wf, &n.id)),
+            );
+            out = out.replace(
+                &format!("`{}`", n.id),
+                &format!("“{}”", self.name_of(wf, &n.id)),
+            );
+        }
+        out
+    }
+
+    /// Sends one request, returning the reply text.
+    async fn call(
+        &self,
+        system: &str,
+        messages: Vec<Message>,
+        output: Output,
+        max_tokens: u32,
+        on_chars: &(dyn Fn(u32) + Send + Sync),
+    ) -> Result<Message, CopilotError> {
+        let (provider, model) = self.ai.resolve(None, "")?;
+        let mut req = ChatRequest::new(model, messages);
+        req.system = Some(system.to_string());
+        req.output = output;
+        req.max_tokens = max_tokens;
+        let chars = std::sync::atomic::AtomicU32::new(0);
+        let res = provider
+            .chat(&req, &|d| {
+                if let flow_ai::Delta::Text(t) = d {
+                    let n = chars.fetch_add(
+                        t.chars().count() as u32,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                    on_chars(n + t.chars().count() as u32);
+                }
+            })
+            .await?;
+        match res.stop {
+            StopReason::MaxTokens => Err(CopilotError::Ai {
+                message: "The model's reply was cut off. Try a smaller request.".into(),
+            }),
+            StopReason::Refusal => Err(CopilotError::Ai {
+                message: "The model declined this request.".into(),
+            }),
+            _ => Ok(res.message),
+        }
+    }
+
+    /// Asks for structured output and checks it, giving the model one more
+    /// try (with the problems listed) if the first reply doesn't pass.
+    async fn ask<T>(
+        &self,
+        system: String,
+        user: String,
+        schema: Value,
+        progress: OnProgress<'_>,
+        check: impl Fn(&str) -> Result<T, Vec<String>>,
+    ) -> Result<(T, u32), CopilotError> {
+        let mut messages = vec![Message::user(user)];
+        for attempt in 1..=2u32 {
+            progress(Progress::Drafting { attempt, chars: 0 });
+            let reply = self
+                .call(
+                    &system,
+                    messages.clone(),
+                    Output::Json(schema.clone()),
+                    16_000,
+                    &|chars| progress(Progress::Drafting { attempt, chars }),
+                )
+                .await?;
+            progress(Progress::Validating);
+            match check(&reply.text()) {
+                Ok(value) => return Ok((value, attempt)),
+                Err(issues) if attempt == 1 => {
+                    progress(Progress::Repairing {
+                        issues: issues.clone(),
+                    });
+                    let list = issues
+                        .iter()
+                        .map(|i| format!("- {i}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    messages.push(reply);
+                    messages.push(Message::user(format!(
+                        "Your reply has these problems:\n{list}\n\nFix them and reply with the complete corrected JSON."
+                    )));
+                }
+                Err(issues) => {
+                    return Err(CopilotError::Invalid {
+                        message: format!(
+                            "The model's reply still had {} after a second try.",
+                            plural(issues.len(), "problem")
+                        ),
+                        issues,
+                    });
+                }
+            }
+        }
+        unreachable!("the loop returns on its second pass")
+    }
+
+    /// A new workflow from a plain-language description.
+    pub async fn describe(
+        &self,
+        description: &str,
+        progress: OnProgress<'_>,
+    ) -> Result<Draft, CopilotError> {
+        let description = description.trim();
+        if description.is_empty() {
+            return Err(bad("Describe the workflow you want."));
+        }
+        let system = prompt::system(
+            &self.catalog,
+            "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can.",
+        );
+        let ((name, wf, report), attempts) = self
+            .ask(
+                system,
+                description.to_string(),
+                prompt::draft_schema(&self.catalog),
+                progress,
+                |text| ops::build_draft(text, &self.catalog),
+            )
+            .await?;
+        Ok(Draft {
+            name,
+            nodes: wf.nodes,
+            edges: wf.edges,
+            notes: report.notes,
+            attempts,
+        })
+    }
+
+    async fn propose(
+        &self,
+        wf: &Workflow,
+        task: &str,
+        request: String,
+        only_new: bool,
+        progress: OnProgress<'_>,
+    ) -> Result<Proposal, CopilotError> {
+        let system = prompt::system(&self.catalog, task);
+        let user = format!(
+            "Current workflow:\n```json\n{}\n```\n\n{request}",
+            prompt::workflow_text(wf)
+        );
+        let (applied, attempts) = self
+            .ask(
+                system,
+                user,
+                prompt::ops_schema(&self.catalog),
+                progress,
+                |text| ops::apply_ops(wf, text, &self.catalog, only_new),
+            )
+            .await?;
+        Ok(ops::diff(
+            wf,
+            &applied.workflow,
+            &self.catalog,
+            applied.summary,
+            applied.report.notes,
+            attempts,
+        ))
+    }
+
+    /// Changes to `wf` that do what `instruction` asks, for review.
+    pub async fn edit(
+        &self,
+        wf: &Workflow,
+        instruction: &str,
+        progress: OnProgress<'_>,
+    ) -> Result<Proposal, CopilotError> {
+        let instruction = instruction.trim();
+        if instruction.is_empty() {
+            return Err(bad("Say what to change."));
+        }
+        self.propose(
+            wf,
+            "Change the user's workflow as they ask, with as few operations as possible. Keep existing node ids; give new nodes new ids. Operations apply in order.",
+            format!("Change request: {instruction}"),
+            true,
+            progress,
+        )
+        .await
+    }
+
+    /// Changes that fix `wf`'s validation errors, for review.
+    pub async fn fix(
+        &self,
+        wf: &Workflow,
+        progress: OnProgress<'_>,
+    ) -> Result<Proposal, CopilotError> {
+        let mut copy = wf.clone();
+        let issues = check_workflow(&mut copy, &self.catalog, false, None).issues;
+        if issues.is_empty() {
+            return Err(bad(
+                "Nothing to fix: this workflow has no validation errors.",
+            ));
+        }
+        let list = issues
+            .iter()
+            .map(|i| format!("- {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.propose(
+            wf,
+            "Fix the validation errors in the user's workflow with as few operations as possible, keeping what it does.",
+            format!("Validation errors:\n{list}"),
+            false,
+            progress,
+        )
+        .await
+    }
+
+    fn node<'a>(
+        &self,
+        wf: &'a Workflow,
+        id: &str,
+    ) -> Result<(&'a Node, &NodeDescriptor), CopilotError> {
+        let node = wf
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .ok_or_else(|| bad(format!("There is no node `{id}` in this workflow.")))?;
+        let d = self
+            .catalog
+            .get(&node.kind)
+            .ok_or_else(|| bad(format!("Unknown node type `{}`.", node.kind)))?;
+        Ok((node, d))
+    }
+
+    /// Up to three nodes that would likely come after `node_id`.
+    pub async fn suggest(
+        &self,
+        wf: &Workflow,
+        node_id: &str,
+    ) -> Result<Vec<Suggestion>, CopilotError> {
+        let (node, d) = self.node(wf, node_id)?;
+        if d.outputs.is_empty() {
+            return Err(bad(format!(
+                "“{}” has no outputs to connect to.",
+                self.name_of(wf, node_id)
+            )));
+        }
+        let system = prompt::system(
+            &self.catalog,
+            "Suggest the three most likely next nodes after the selected node, each with settings that fit this workflow. Prefer different kinds.",
+        );
+        let user = format!(
+            "Current workflow:\n```json\n{}\n```\n\nSelected node: `{}`. Suggest what comes after it.",
+            prompt::workflow_text(wf),
+            node.id
+        );
+        let progress = |_: Progress| {};
+        let (list, _) = self
+            .ask(
+                system,
+                user,
+                prompt::suggest_schema(&self.catalog),
+                &progress,
+                |text| {
+                    let value = ops::json_reply(text).map_err(|e| vec![e])?;
+                    let items = value["suggestions"].as_array().cloned().unwrap_or_default();
+                    let list: Vec<Suggestion> = items
+                        .into_iter()
+                        .filter_map(|s| self.suggestion(d, s))
+                        .take(3)
+                        .collect();
+                    if list.is_empty() {
+                        Err(vec![
+                            "none of the suggestions used a known node kind with compatible ports"
+                                .into(),
+                        ])
+                    } else {
+                        Ok(list)
+                    }
+                },
+            )
+            .await?;
+        Ok(list)
+    }
+
+    /// A suggestion with ports that fit and a complete config, or `None`.
+    fn suggestion(&self, from: &NodeDescriptor, s: Value) -> Option<Suggestion> {
+        let kind = s["kind"].as_str()?.to_string();
+        let d = self.catalog.get(&kind)?;
+        let source = from
+            .output(s["sourcePort"].as_str().unwrap_or_default())
+            .or_else(|| from.outputs.first())?;
+        let target = d
+            .input(s["targetPort"].as_str().unwrap_or_default())
+            .filter(|p| p.ty.accepts(source.ty))
+            .or_else(|| d.inputs.iter().find(|p| p.ty.accepts(source.ty)))?;
+        let mut config = match &s["config"] {
+            Value::String(t) => serde_json::from_str(t).unwrap_or(Value::Object(Map::new())),
+            v @ Value::Object(_) => v.clone(),
+            _ => Value::Object(Map::new()),
+        };
+        let report = check_config(d, &mut config, "suggestion", true);
+        if !report.issues.is_empty() {
+            config = d.default_config();
+        }
+        Some(Suggestion {
+            kind,
+            label: s["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from),
+            config,
+            source_port: source.id.clone(),
+            target_port: target.id.clone(),
+            reason: s["reason"].as_str().unwrap_or_default().trim().to_string(),
+        })
+    }
+
+    /// What a node does in this workflow, in a few sentences of Markdown.
+    pub async fn explain(&self, wf: &Workflow, node_id: &str) -> Result<String, CopilotError> {
+        let (node, _) = self.node(wf, node_id)?;
+        let system = prompt::system(
+            &self.catalog,
+            "Explain what one node does in the user's workflow: what it receives, what it does with its settings, and what it passes on. Be concrete and brief: at most 4 short sentences or bullets, Markdown, no heading. Mention a likely problem only if there is one.",
+        );
+        let user = format!(
+            "Current workflow:\n```json\n{}\n```\n\nExplain node `{}`.",
+            prompt::workflow_text(wf),
+            node.id
+        );
+        let reply = self
+            .call(
+                &system,
+                vec![Message::user(user)],
+                Output::Text,
+                800,
+                &|_| {},
+            )
+            .await?;
+        Ok(self.humanize(wf, reply.text().trim()))
+    }
+
+    /// Three sets of realistic values for the Manual trigger's form.
+    pub async fn test_inputs(&self, wf: &Workflow) -> Result<Vec<InputSet>, CopilotError> {
+        let trigger = wf
+            .nodes
+            .iter()
+            .find(|n| n.kind == "trigger.manual")
+            .ok_or_else(|| bad("This workflow has no Manual trigger, so it takes no input."))?;
+        let fields: Vec<(String, String)> = trigger.config["fields"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|f| {
+                        let name = f["name"].as_str()?.trim();
+                        (!name.is_empty()).then(|| {
+                            (
+                                name.to_string(),
+                                f["type"].as_str().unwrap_or("text").to_string(),
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if fields.is_empty() {
+            return Err(bad("The Manual trigger has no input fields."));
+        }
+        let names: HashSet<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
+        let list = fields
+            .iter()
+            .map(|(n, t)| format!("- {n} ({t})"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let system = prompt::system(
+            &self.catalog,
+            "Write test inputs for the workflow's input form: three sets that exercise it well — a typical case, an edge case, and a tricky or adversarial one. Values are text; numbers as digits, booleans as true or false.",
+        );
+        let user = format!(
+            "Current workflow:\n```json\n{}\n```\n\nInput fields:\n{list}",
+            prompt::workflow_text(wf)
+        );
+        let progress = |_: Progress| {};
+        let (sets, _) = self
+            .ask(system, user, prompt::inputs_schema(), &progress, |text| {
+                let value = ops::json_reply(text).map_err(|e| vec![e])?;
+                let mut out = Vec::new();
+                let mut issues = Vec::new();
+                for set in value["sets"].as_array().into_iter().flatten() {
+                    let mut values = Map::new();
+                    for v in set["values"].as_array().into_iter().flatten() {
+                        let name = v["name"].as_str().unwrap_or_default();
+                        let raw = match &v["value"] {
+                            Value::String(s) => s.clone(),
+                            Value::Null => String::new(),
+                            other => other.to_string(),
+                        };
+                        let Some((_, ty)) = fields.iter().find(|(n, _)| n == name) else {
+                            issues.push(format!("there is no input field `{name}`"));
+                            continue;
+                        };
+                        let value = match ty.as_str() {
+                            "boolean" => match raw.trim() {
+                                "true" => Value::Bool(true),
+                                "false" => Value::Bool(false),
+                                _ => {
+                                    issues.push(format!("`{name}` must be true or false"));
+                                    continue;
+                                }
+                            },
+                            "number" if raw.trim().parse::<f64>().is_err() => {
+                                issues.push(format!("`{name}` must be a number, not \"{raw}\""));
+                                continue;
+                            }
+                            _ => Value::String(raw),
+                        };
+                        values.insert(name.to_string(), value);
+                    }
+                    if values.len() == names.len() {
+                        out.push(InputSet {
+                            label: set["label"]
+                                .as_str()
+                                .unwrap_or("Test case")
+                                .trim()
+                                .to_string(),
+                            values,
+                        });
+                    }
+                }
+                match (out.is_empty(), issues.is_empty()) {
+                    (false, _) => Ok(out),
+                    (true, false) => Err(issues),
+                    (true, true) => Err(vec![
+                        "every set must give a value for each input field".into(),
+                    ]),
+                }
+            })
+            .await?;
+        Ok(sets)
+    }
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+#[cfg(test)]
+mod tests;
