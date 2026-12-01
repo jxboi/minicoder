@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use flow_ai::{Ai, AiSettings, Keychain, ProviderKind, ProviderStatus};
+use flow_copilot::{Copilot, CopilotError, Draft, InputSet, Issue, Progress, Proposal, Suggestion};
 use flow_core::{NodeDescriptor, Workflow};
 use flow_engine::{Engine, Recorder, RunEvent, RunOptions, RunRecord, RunSummary};
 use flow_nodes::Registry;
@@ -234,6 +235,89 @@ fn cancel_run(runs: State<Runs>, run_id: String) -> CmdResult<bool> {
     })
 }
 
+/// The AI copilot. It reads keys through the shared [`Ai`], so they stay
+/// in Rust like everywhere else.
+struct CopilotState(Copilot);
+
+type CopilotResult<T> = Result<T, CopilotError>;
+
+/// Problems that would stop a workflow from running (structure, ports,
+/// config), with nodes named by label.
+#[tauri::command]
+fn copilot_validate(copilot: State<CopilotState>, workflow: Workflow) -> Vec<Issue> {
+    copilot.0.validate(&workflow)
+}
+
+fn progress_sink(channel: Channel<Progress>) -> impl Fn(Progress) + Send + Sync {
+    move |p| {
+        let _ = channel.send(p);
+    }
+}
+
+/// A new workflow from a description; progress streams over `on_progress`.
+#[tauri::command]
+async fn copilot_describe(
+    copilot: State<'_, CopilotState>,
+    prompt: String,
+    on_progress: Channel<Progress>,
+) -> CopilotResult<Draft> {
+    copilot
+        .0
+        .describe(&prompt, &progress_sink(on_progress))
+        .await
+}
+
+/// Proposed changes to `workflow` for `prompt`, for the user to review.
+#[tauri::command]
+async fn copilot_edit(
+    copilot: State<'_, CopilotState>,
+    workflow: Workflow,
+    prompt: String,
+    on_progress: Channel<Progress>,
+) -> CopilotResult<Proposal> {
+    copilot
+        .0
+        .edit(&workflow, &prompt, &progress_sink(on_progress))
+        .await
+}
+
+/// Proposed changes that fix `workflow`'s validation errors.
+#[tauri::command]
+async fn copilot_fix(
+    copilot: State<'_, CopilotState>,
+    workflow: Workflow,
+    on_progress: Channel<Progress>,
+) -> CopilotResult<Proposal> {
+    copilot.0.fix(&workflow, &progress_sink(on_progress)).await
+}
+
+#[tauri::command]
+async fn copilot_suggest(
+    copilot: State<'_, CopilotState>,
+    workflow: Workflow,
+    node_id: String,
+) -> CopilotResult<Vec<Suggestion>> {
+    copilot.0.suggest(&workflow, &node_id).await
+}
+
+#[tauri::command]
+async fn copilot_explain(
+    copilot: State<'_, CopilotState>,
+    workflow: Workflow,
+    node_id: String,
+) -> CopilotResult<String> {
+    copilot.0.explain(&workflow, &node_id).await
+}
+
+/// Values for the Preview page's input form.
+#[tauri::command]
+async fn copilot_test_inputs(
+    copilot: State<'_, CopilotState>,
+    workflow: Workflow,
+) -> CopilotResult<Vec<InputSet>> {
+    copilot.0.test_inputs(&workflow).await
+}
+
 /// Registers the IPC commands. The caller supplies the store (on disk in
 /// the app, in memory in tests).
 fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
@@ -255,6 +339,13 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         ai_providers,
         ai_set_key,
         ai_clear_key,
+        copilot_validate,
+        copilot_describe,
+        copilot_edit,
+        copilot_fix,
+        copilot_suggest,
+        copilot_explain,
+        copilot_test_inputs,
     ])
 }
 
@@ -268,6 +359,7 @@ pub fn run() {
             let keys = Arc::new(Keychain::new(app.config().identifier.clone()));
             let ai = AiState::load(Some(dir), keys);
             app.manage(Runs::new(ai.ai.clone()));
+            app.manage(CopilotState(Copilot::new(ai.ai.clone())));
             app.manage(ai);
             Ok(())
         })
@@ -409,5 +501,67 @@ mod tests {
         let saved = call(&webview, "ai_settings", json!({})).unwrap();
         assert_eq!(saved["defaultProvider"], "ollama");
         assert_eq!(saved["ollamaUrl"], "http://10.0.0.2:11434");
+    }
+    /// Copilot commands over IPC: typed errors (a missing key is its own
+    /// kind, so the UI can offer to add one) and scripted model replies.
+    #[test]
+    fn copilot_commands_over_ipc() {
+        let build = |ai: Arc<Ai>| {
+            let app = with_commands(mock_builder())
+                .manage(CopilotState(Copilot::new(ai)))
+                .build(mock_context(noop_assets()))
+                .unwrap();
+            tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+                .build()
+                .unwrap()
+        };
+        let workflow = json!({
+            "id": "wf", "name": "W",
+            "nodes": [
+                { "id": "a", "kind": "trigger.manual", "position": { "x": 0.0, "y": 0.0 }, "config": {} },
+                { "id": "b", "kind": "output.display", "label": "Show", "position": { "x": 0.0, "y": 0.0 }, "config": { "format": "loud" } }
+            ],
+            "edges": [{ "id": "e", "source": "a", "sourcePort": "out", "target": "b", "targetPort": "in" }]
+        });
+
+        let offline = build(Arc::new(Ai::offline()));
+        let issues = call(
+            &offline,
+            "copilot_validate",
+            json!({ "workflow": workflow }),
+        )
+        .unwrap();
+        assert_eq!(issues[0]["node"], "b");
+        assert!(
+            issues[0]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("“Show”: setting `format`")
+        );
+        let err = call(
+            &offline,
+            "copilot_explain",
+            json!({ "workflow": workflow, "nodeId": "b" }),
+        )
+        .unwrap_err();
+        assert_eq!(err["kind"], "missingKey");
+        assert_eq!(err["provider"], "openrouter");
+
+        let scripted = flow_ai::testing::Scripted::new().text("Shows the input.");
+        let online = build(Arc::new(Ai::with_provider(Arc::new(scripted))));
+        let text = call(
+            &online,
+            "copilot_explain",
+            json!({ "workflow": workflow, "nodeId": "b" }),
+        )
+        .unwrap();
+        assert_eq!(text, "Shows the input.");
+        let err = call(
+            &online,
+            "copilot_suggest",
+            json!({ "workflow": workflow, "nodeId": "b" }),
+        )
+        .unwrap_err();
+        assert_eq!(err["kind"], "badRequest");
     }
 }

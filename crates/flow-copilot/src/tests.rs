@@ -1,0 +1,565 @@
+use std::sync::{Arc, Mutex};
+
+use flow_ai::testing::Scripted;
+use flow_ai::{AiError, Output, Role};
+use flow_core::Position;
+use serde_json::{Value, json};
+
+use super::*;
+
+fn copilot(replies: Scripted) -> (Copilot, Arc<Scripted>) {
+    let scripted = Arc::new(replies);
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    (Copilot::new(ai), scripted)
+}
+
+fn reply(v: Value) -> String {
+    v.to_string()
+}
+
+fn quiet() -> impl Fn(Progress) + Send + Sync {
+    |_| {}
+}
+
+fn node(id: &str, kind: &str, config: Value) -> Node {
+    let d = flow_nodes::catalog()
+        .into_iter()
+        .find(|d| d.kind == kind)
+        .unwrap();
+    let mut full = d.default_config();
+    if let (Some(full), Some(cfg)) = (full.as_object_mut(), config.as_object()) {
+        full.extend(cfg.clone());
+    }
+    Node {
+        id: id.into(),
+        kind: kind.into(),
+        label: None,
+        position: Position { x: 1.0, y: 2.0 },
+        config: full,
+        pinned: None,
+    }
+}
+
+fn edge(id: &str, s: &str, sp: &str, t: &str, tp: &str) -> Edge {
+    Edge {
+        id: id.into(),
+        source: s.into(),
+        source_port: sp.into(),
+        target: t.into(),
+        target_port: tp.into(),
+    }
+}
+
+/// Manual → HTTP → Display.
+fn fetch_flow() -> Workflow {
+    Workflow {
+        id: "wf".into(),
+        name: "Fetch".into(),
+        nodes: vec![
+            node("start", "trigger.manual", json!({})),
+            node(
+                "fetch",
+                "data.http",
+                json!({ "url": "https://api.example.com/items" }),
+            ),
+            node("show", "output.display", json!({})),
+        ],
+        edges: vec![
+            edge("e1", "start", "out", "fetch", "in"),
+            edge("e2", "fetch", "out", "show", "in"),
+        ],
+    }
+}
+
+fn summarize_draft() -> Value {
+    json!({
+        "name": "Summarize a page",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": "Start", "config": "{\"fields\":[{\"name\":\"url\",\"type\":\"text\",\"value\":\"https://example.com\"}]}" },
+            { "id": "fetch", "kind": "data.http", "label": null, "config": "{\"url\":\"{{ input.url }}\"}" },
+            { "id": "summary", "kind": "ai.summarize", "label": "Summarize", "config": "{\"length\":\"short\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "fetch", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "out", "target": "summary", "targetPort": "in" },
+            { "source": "summary", "sourcePort": "out", "target": "show", "targetPort": "in" }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn describe_builds_a_valid_graph_with_defaults() {
+    let (c, scripted) = copilot(Scripted::new().text(&reply(summarize_draft())));
+    let stages = Mutex::new(Vec::new());
+    let progress = |p: Progress| {
+        if !matches!(p, Progress::Drafting { chars, .. } if chars > 0) {
+            stages.lock().unwrap().push(p);
+        }
+    };
+    let draft = c.describe("Summarize a web page", &progress).await.unwrap();
+
+    assert_eq!(draft.name, "Summarize a page");
+    assert_eq!(draft.attempts, 1);
+    assert_eq!(draft.nodes.len(), 4);
+    assert_eq!(draft.edges.len(), 3);
+    assert_eq!(draft.edges[0].id, "e_start_fetch");
+    let fetch = &draft.nodes[1];
+    assert_eq!(fetch.config["url"], "{{ input.url }}");
+    assert_eq!(fetch.config["method"], "GET", "defaults are filled in");
+    assert_eq!(fetch.config["retries"], 0);
+    assert_eq!(draft.nodes[3].config["title"], "Result");
+    assert_eq!(draft.nodes[2].label.as_deref(), Some("Summarize"));
+    assert!(draft.notes.is_empty(), "{:?}", draft.notes);
+    assert_eq!(
+        *stages.lock().unwrap(),
+        vec![
+            Progress::Drafting {
+                attempt: 1,
+                chars: 0
+            },
+            Progress::Validating
+        ]
+    );
+
+    let req = &scripted.requests()[0];
+    let system = req.system.as_deref().unwrap();
+    assert!(
+        system.contains("- data.http — HTTP request"),
+        "the catalog is in the prompt"
+    );
+    assert!(system.contains("retries (integer 0–10) default 0"));
+    assert!(system.contains("{{ nodes.<id>.output.<port> }}"));
+    assert_eq!(req.messages[0].text(), "Summarize a web page");
+    let Output::Json(schema) = &req.output else {
+        panic!("structured output expected")
+    };
+    let kinds = schema["properties"]["nodes"]["items"]["properties"]["kind"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(kinds.contains(&json!("ai.summarize")));
+}
+
+#[tokio::test]
+async fn small_mistakes_are_repaired_in_place() {
+    let messy = json!({
+        "name": "",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": "", "config": { "fields": [{ "name": "q" }] } },
+            { "id": "call api", "kind": "data.http", "label": null, "config": "{\"method\":\"post\",\"retries\":\"3\",\"timeoutSeconds\":9999,\"verbose\":true,\"failOnError\":\"false\"}" },
+            { "id": "start", "kind": "output.display", "label": null, "config": "{\"title\": 42}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "output", "target": "call api", "targetPort": "input" },
+            { "source": "call api", "sourcePort": "out", "target": "start_2", "targetPort": "value" }
+        ]
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(messy)));
+    let draft = c.describe("anything", &quiet()).await.unwrap();
+
+    assert_eq!(draft.name, "Untitled workflow");
+    let ids: Vec<&str> = draft.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["start", "call_api", "start_2"]);
+    assert_eq!(draft.nodes[0].label, None);
+    assert_eq!(
+        draft.nodes[0].config["fields"][0],
+        json!({ "name": "q", "type": "text", "value": "" })
+    );
+    let http = &draft.nodes[1].config;
+    assert_eq!(http["method"], "POST");
+    assert_eq!(http["retries"], 3);
+    assert_eq!(http["timeoutSeconds"], 600);
+    assert_eq!(http["failOnError"], false);
+    assert!(http.get("verbose").is_none());
+    assert_eq!(draft.nodes[2].config["title"], "42");
+    assert_eq!(draft.edges[0].source_port, "out");
+    assert_eq!(draft.edges[0].target_port, "in");
+    assert_eq!(draft.edges[1].target_port, "in");
+    let notes = draft.notes.join("\n");
+    for expected in [
+        "dropped unknown setting `verbose`",
+        "clamped to 600",
+        "renamed node `call api`",
+    ] {
+        assert!(notes.contains(expected), "{notes}");
+    }
+}
+
+#[tokio::test]
+async fn invalid_replies_are_retried_once_with_the_problems() {
+    let mut bad = summarize_draft();
+    bad["nodes"][2]["config"] = json!("{\"length\":\"tiny\"}");
+    bad["edges"][1]["sourcePort"] = json!("body");
+    bad["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "branch", "kind": "logic.if", "label": null, "config": "{}" }));
+    bad["edges"].as_array_mut().unwrap().push(
+        json!({ "source": "branch", "sourcePort": "yes", "target": "show", "targetPort": "in" }),
+    );
+    let (c, scripted) = copilot(
+        Scripted::new()
+            .text(&reply(bad))
+            .text(&reply(summarize_draft())),
+    );
+    let repairing = Mutex::new(Vec::new());
+    let progress = |p: Progress| {
+        if let Progress::Repairing { issues } = p {
+            repairing.lock().unwrap().extend(issues);
+        }
+    };
+    let draft = c.describe("Summarize a web page", &progress).await.unwrap();
+    assert_eq!(draft.attempts, 2);
+    assert_eq!(draft.nodes.len(), 4);
+
+    let issues = repairing.lock().unwrap().clone();
+    // `body` was repaired (HTTP has one output); `yes` can't be (If has two).
+    assert_eq!(
+        issues,
+        [
+            "edge `e_branch_show` uses missing port `yes` on node `branch`",
+            "node `summary`: setting `length` must be one of short, medium, long, not \"tiny\"",
+        ]
+    );
+
+    let second = &scripted.requests()[1];
+    assert_eq!(second.messages.len(), 3);
+    assert_eq!(second.messages[1].role, Role::Assistant);
+    let follow_up = second.messages[2].text();
+    assert!(
+        follow_up.starts_with("Your reply has these problems:"),
+        "{follow_up}"
+    );
+    assert!(follow_up.contains("missing port `yes`"));
+}
+
+#[tokio::test]
+async fn gives_up_after_the_second_invalid_reply() {
+    let cyclic = json!({
+        "name": "Loop",
+        "nodes": [
+            { "id": "a", "kind": "data.transform", "label": null, "config": "{}" },
+            { "id": "b", "kind": "data.transform", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "a", "sourcePort": "out", "target": "b", "targetPort": "in" },
+            { "source": "b", "sourcePort": "out", "target": "a", "targetPort": "in" }
+        ]
+    });
+    let (c, _) = copilot(
+        Scripted::new()
+            .text(&reply(cyclic.clone()))
+            .text("Sorry, here you go: not json"),
+    );
+    let err = c.describe("x", &quiet()).await.unwrap_err();
+    let CopilotError::Invalid { message, issues } = err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(
+        message,
+        "The model's reply still had 1 problem after a second try."
+    );
+    assert_eq!(issues, ["the reply wasn't a JSON object"]);
+}
+
+#[tokio::test]
+async fn missing_key_is_its_own_error() {
+    let c = Copilot::new(Arc::new(Ai::offline()));
+    let err = c
+        .describe("Summarize my email", &quiet())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        CopilotError::MissingKey {
+            provider: ProviderKind::Openrouter,
+            message: "No API key for OpenRouter. Add one in Settings → AI providers.".into()
+        }
+    );
+    let wire = serde_json::to_value(&err).unwrap();
+    assert_eq!(wire["kind"], "missingKey");
+    assert_eq!(wire["provider"], "openrouter");
+
+    let (c, _) = copilot(Scripted::new().error(AiError::Http {
+        provider: "OpenRouter",
+        status: 429,
+        message: "rate limited".into(),
+    }));
+    let err = c.describe("x", &quiet()).await.unwrap_err();
+    assert_eq!(err.to_string(), "OpenRouter returned 429: rate limited");
+}
+
+#[tokio::test]
+async fn edit_proposes_a_reviewable_diff() {
+    let ops = json!({
+        "summary": "Retry the request and log failures to a file.",
+        "operations": [
+            { "op": "updateNode", "id": "fetch", "kind": null, "label": null, "config": "{\"retries\":3,\"failOnError\":false}", "source": null, "sourcePort": null, "target": null, "targetPort": null },
+            { "op": "addNode", "id": "ok", "kind": "logic.if", "label": "Succeeded?", "config": "{\"condition\":\"{{ input.status < 400 }}\"}", "source": null, "sourcePort": null, "target": null, "targetPort": null },
+            { "op": "addNode", "id": "log", "kind": "output.write_file", "label": "Log failures", "config": "{\"path\":\"~/failures.log\",\"append\":true}", "source": null, "sourcePort": null, "target": null, "targetPort": null },
+            { "op": "addEdge", "id": null, "kind": null, "label": null, "config": null, "source": "fetch", "sourcePort": "out", "target": "ok", "targetPort": "in" },
+            { "op": "addEdge", "id": null, "kind": null, "label": null, "config": null, "source": "ok", "sourcePort": "true", "target": "show", "targetPort": "in" },
+            { "op": "addEdge", "id": null, "kind": null, "label": null, "config": null, "source": "ok", "sourcePort": "false", "target": "log", "targetPort": "in" }
+        ]
+    });
+    let (c, scripted) = copilot(Scripted::new().text(&reply(ops)));
+    let wf = fetch_flow();
+    let p = c
+        .edit(&wf, "add a retry and send failures to a file", &quiet())
+        .await
+        .unwrap();
+
+    assert_eq!(p.summary, "Retry the request and log failures to a file.");
+    let added: Vec<&str> = p.added_nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(added, ["ok", "log"]);
+    assert_eq!(p.added_nodes[1].config["append"], true);
+    assert_eq!(p.updated_nodes.len(), 1);
+    assert_eq!(p.updated_nodes[0].node.id, "fetch");
+    assert_eq!(p.updated_nodes[0].fields, ["failOnError", "retries"]);
+    assert_eq!(
+        p.updated_nodes[0].node.position,
+        Position { x: 1.0, y: 2.0 },
+        "kept"
+    );
+    assert_eq!(p.removed_nodes, Vec::<String>::new());
+    // fetch → show is replaced: the display's input takes one edge.
+    assert_eq!(p.removed_edges, ["e2"]);
+    assert_eq!(p.added_edges.len(), 3);
+    let lines: Vec<(ChangeKind, &str)> = p
+        .items
+        .iter()
+        .map(|i| (i.change, i.text.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (ChangeKind::Changed, "Update HTTP request"),
+            (ChangeKind::Added, "Add Succeeded?"),
+            (ChangeKind::Added, "Add Log failures"),
+            (ChangeKind::Added, "Connect HTTP request → Succeeded?"),
+            (ChangeKind::Added, "Connect Succeeded? → Display"),
+            (ChangeKind::Added, "Connect Succeeded? → Log failures"),
+            (ChangeKind::Removed, "Disconnect HTTP request → Display"),
+        ]
+    );
+    assert_eq!(
+        p.items[0].detail.as_deref(),
+        Some("failOnError: true → false · retries: 0 → 3")
+    );
+
+    let user = scripted.requests()[0].messages[0].text();
+    assert!(user.contains("\"id\": \"fetch\""), "{user}");
+    assert!(user.ends_with("Change request: add a retry and send failures to a file"));
+}
+
+#[tokio::test]
+async fn edit_ignores_problems_the_workflow_already_had() {
+    let mut wf = fetch_flow();
+    // Pre-existing: a list input fed an object.
+    wf.nodes.push(node("each", "logic.loop", json!({})));
+    wf.edges.push(edge("e3", "fetch", "out", "each", "in"));
+    let ops = json!({ "summary": "Rename", "operations": [
+        { "op": "updateNode", "id": "show", "label": "Show items", "config": null }
+    ]});
+    let (c, _) = copilot(Scripted::new().text(&reply(ops)));
+    let p = c.edit(&wf, "rename the display", &quiet()).await.unwrap();
+    assert_eq!(p.updated_nodes[0].fields, ["label"]);
+    assert_eq!(p.items[0].detail.as_deref(), Some("name → \"Show items\""));
+}
+
+#[tokio::test]
+async fn edit_ops_that_miss_are_sent_back() {
+    let first = json!({ "summary": "x", "operations": [
+        { "op": "removeNode", "id": "ghost" },
+        { "op": "addNode", "id": "x", "kind": "data.nope" },
+        { "op": "explode" }
+    ]});
+    let second = json!({ "summary": "Remove the display", "operations": [{ "op": "removeNode", "id": "show" }]});
+    let (c, scripted) = copilot(Scripted::new().text(&reply(first)).text(&reply(second)));
+    let p = c
+        .edit(&fetch_flow(), "remove the display", &quiet())
+        .await
+        .unwrap();
+    assert_eq!(p.attempts, 2);
+    assert_eq!(p.removed_nodes, ["show"]);
+    assert_eq!(p.removed_edges, ["e2"]);
+    assert_eq!(p.items.len(), 1, "the edge goes with its node");
+    let follow_up = scripted.requests()[1].messages[2].text();
+    assert!(follow_up.contains("operation 1 (removeNode): there is no node `ghost`"));
+    assert!(follow_up.contains("operation 2 (addNode): needs a known `kind`"));
+    assert!(follow_up.contains("operation 3: unknown op `explode`"));
+}
+
+#[tokio::test]
+async fn new_ids_never_clash_with_existing_ones() {
+    let ops = json!({ "summary": "Another display", "operations": [
+        { "op": "addNode", "id": "show", "kind": "output.display", "config": "{\"title\":\"Raw\"}" },
+        { "op": "addEdge", "source": "fetch", "sourcePort": "out", "target": "show", "targetPort": "in" }
+    ]});
+    let (c, _) = copilot(Scripted::new().text(&reply(ops)));
+    let p = c
+        .edit(&fetch_flow(), "also show the raw response", &quiet())
+        .await
+        .unwrap();
+    assert_eq!(p.added_nodes[0].id, "show_2");
+    assert_eq!(
+        p.added_edges[0].target, "show_2",
+        "later ops follow the rename"
+    );
+    assert!(p.removed_edges.is_empty());
+}
+
+#[tokio::test]
+async fn fix_sends_the_validation_errors() {
+    let mut wf = fetch_flow();
+    wf.nodes.push(node("each", "logic.loop", json!({})));
+    wf.edges.push(edge("e3", "fetch", "out", "each", "in"));
+    let ops = json!({ "summary": "Pull the items list out first.", "operations": [
+        { "op": "removeEdge", "id": "e3" },
+        { "op": "addNode", "id": "items", "kind": "data.transform", "config": "{\"template\":\"{{ input.body.items }}\"}" },
+        { "op": "addEdge", "source": "fetch", "sourcePort": "out", "target": "items", "targetPort": "in" },
+        { "op": "addEdge", "source": "items", "sourcePort": "out", "target": "each", "targetPort": "in" }
+    ]});
+    let (c, scripted) = copilot(Scripted::new().text(&reply(ops)));
+
+    let issues = c.validate(&wf);
+    assert_eq!(
+        issues,
+        [Issue {
+            node: None,
+            message: "edge `e3` connects incompatible port types".into()
+        }]
+    );
+    let p = c.fix(&wf, &quiet()).await.unwrap();
+    assert_eq!(p.removed_edges, ["e3"]);
+    assert_eq!(p.added_nodes[0].id, "items");
+    let user = scripted.requests()[0].messages[0].text();
+    assert!(
+        user.ends_with("Validation errors:\n- edge `e3` connects incompatible port types"),
+        "{user}"
+    );
+
+    let err = c.fix(&fetch_flow(), &quiet()).await.unwrap_err();
+    assert!(matches!(err, CopilotError::BadRequest { .. }), "{err:?}");
+}
+
+#[test]
+fn validate_names_nodes_by_label() {
+    let (c, _) = copilot(Scripted::new());
+    let mut wf = fetch_flow();
+    wf.nodes[1].label = Some("Get items".into());
+    wf.nodes[1].config["method"] = json!("FETCH");
+    wf.nodes[2].config["format"] = json!(3);
+    let issues = c.validate(&wf);
+    let messages: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "“Get items”: setting `method` must be one of GET, POST, PUT, PATCH, DELETE, not \"FETCH\"",
+            "“Display”: setting `format` must be text, not a number",
+        ]
+    );
+    assert_eq!(issues[0].node.as_deref(), Some("fetch"));
+}
+
+#[tokio::test]
+async fn suggestions_get_ports_that_fit_and_full_configs() {
+    let s = json!({ "suggestions": [
+        { "kind": "ai.extract", "label": "Pull fields", "config": "{\"instructions\":\"titles\"}", "sourcePort": "body", "targetPort": "in", "reason": "Turn the response into data" },
+        { "kind": "data.made_up", "label": null, "config": "{}", "sourcePort": "out", "targetPort": "in", "reason": "?" },
+        { "kind": "logic.loop", "label": null, "config": "{}", "sourcePort": "out", "targetPort": "in", "reason": "object can't feed a list" },
+        { "kind": "logic.if", "label": "OK?", "config": "{\"condition\": 5}", "sourcePort": "out", "targetPort": "x", "reason": "Check the status" }
+    ]});
+    let (c, _) = copilot(Scripted::new().text(&reply(s)));
+    let list = c.suggest(&fetch_flow(), "fetch").await.unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].kind, "ai.extract");
+    assert_eq!(list[0].source_port, "out");
+    assert_eq!(list[0].config["instructions"], "titles");
+    assert_eq!(list[0].config["provider"], "default");
+    assert_eq!(list[1].target_port, "in");
+    assert_eq!(list[1].config["condition"], "5");
+
+    let err = c.suggest(&fetch_flow(), "show").await.unwrap_err();
+    assert_eq!(err.to_string(), "“Display” has no outputs to connect to.");
+}
+
+#[tokio::test]
+async fn explain_uses_names_not_ids() {
+    let (c, scripted) =
+        copilot(Scripted::new().text("Calls the API, then passes `fetch`'s response to `show`."));
+    let text = c.explain(&fetch_flow(), "fetch").await.unwrap();
+    assert_eq!(
+        text,
+        "Calls the API, then passes “HTTP request”'s response to “Display”."
+    );
+    assert_eq!(scripted.requests()[0].output, Output::Text);
+    let err = c.explain(&fetch_flow(), "nope").await.unwrap_err();
+    assert!(matches!(err, CopilotError::BadRequest { .. }));
+}
+
+#[tokio::test]
+async fn test_inputs_fit_the_form() {
+    let mut wf = fetch_flow();
+    wf.nodes[0].config["fields"] = json!([
+        { "name": "topic", "type": "text", "value": "" },
+        { "name": "count", "type": "number", "value": "5" },
+        { "name": "draft", "type": "boolean", "value": "" }
+    ]);
+    let sets = json!({ "sets": [
+        { "label": "Typical", "values": [{ "name": "topic", "value": "Rust" }, { "name": "count", "value": "5" }, { "name": "draft", "value": "false" }] },
+        { "label": "Missing one", "values": [{ "name": "topic", "value": "x" }] },
+        { "label": "Edge case", "values": [{ "name": "topic", "value": "" }, { "name": "count", "value": "0" }, { "name": "draft", "value": "true" }] }
+    ]});
+    let (c, _) = copilot(Scripted::new().text(&reply(sets)));
+    let out = c.test_inputs(&wf).await.unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].label, "Typical");
+    assert_eq!(
+        Value::Object(out[0].values.clone()),
+        json!({ "topic": "Rust", "count": "5", "draft": false })
+    );
+    assert_eq!(out[1].values["draft"], true);
+
+    let mut none = fetch_flow();
+    none.nodes.remove(0);
+    let err = c.test_inputs(&none).await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "This workflow has no Manual trigger, so it takes no input."
+    );
+}
+
+/// Strict structured output (OpenAI, OpenRouter) needs every object closed
+/// and every property required.
+#[test]
+fn reply_schemas_suit_strict_mode() {
+    fn walk(v: &Value, path: &str) {
+        if v["type"] == "object" {
+            assert_eq!(v["additionalProperties"], false, "{path}");
+            let props: Vec<&String> = v["properties"].as_object().unwrap().keys().collect();
+            let required: Vec<&str> = v["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r.as_str().unwrap())
+                .collect();
+            assert_eq!(props.len(), required.len(), "{path}");
+            for (k, p) in v["properties"].as_object().unwrap() {
+                walk(p, &format!("{path}.{k}"));
+            }
+        }
+        if let Some(items) = v.get("items") {
+            walk(items, &format!("{path}[]"));
+        }
+    }
+    let catalog = Catalog::new(flow_nodes::catalog());
+    walk(&prompt::draft_schema(&catalog), "draft");
+    walk(&prompt::ops_schema(&catalog), "ops");
+    walk(&prompt::suggest_schema(&catalog), "suggest");
+    walk(&prompt::inputs_schema(), "inputs");
+    let kind =
+        &prompt::ops_schema(&catalog)["properties"]["operations"]["items"]["properties"]["kind"];
+    assert_eq!(kind["type"], json!(["string", "null"]));
+    assert!(kind["enum"].as_array().unwrap().contains(&Value::Null));
+}

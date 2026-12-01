@@ -24,6 +24,16 @@ export type { ProviderKind } from "./bindings/ProviderKind";
 export type { ProviderStatus } from "./bindings/ProviderStatus";
 export type { Workflow } from "./bindings/Workflow";
 export type { WorkflowSummary } from "./bindings/WorkflowSummary";
+export type { ChangeItem } from "./bindings/ChangeItem";
+export type { ChangeKind } from "./bindings/ChangeKind";
+export type { CopilotError } from "./bindings/CopilotError";
+export type { Draft } from "./bindings/Draft";
+export type { InputSet } from "./bindings/InputSet";
+export type { Issue } from "./bindings/Issue";
+export type { NodeChange } from "./bindings/NodeChange";
+export type { Progress } from "./bindings/Progress";
+export type { Proposal } from "./bindings/Proposal";
+export type { Suggestion } from "./bindings/Suggestion";
 
 export const CATEGORY_LABELS: Record<NodeCategory, string> = {
   trigger: "Triggers",

@@ -13,7 +13,7 @@ import {
   type OnConnectEnd,
   type XYPosition,
 } from "@xyflow/react";
-import { MousePointerClick } from "lucide-react";
+import { MousePointerClick, Sparkles } from "lucide-react";
 import { useResolvedTheme } from "../lib/theme";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
@@ -37,6 +37,8 @@ import { GRID, NODE_WIDTH, nodeHeight } from "./layout";
 import { QuickAdd } from "./QuickAdd";
 import { mergeDiffs } from "../store/graph";
 import { draggedKind } from "../components/Palette";
+import { CopilotComposer, CopilotLauncher, DiffReview, IssuesPill } from "../components/Copilot";
+import { reviewGraph, useCopilot } from "../store/copilot";
 
 const nodeTypes = { flow: FlowNodeView };
 const edgeTypes = { default: RunEdge };
@@ -80,9 +82,17 @@ function boxOf(n: FlowNode): Box {
 export function Canvas() {
   const theme = useResolvedTheme();
   const workflowId = useWorkflows((s) => s.currentId);
-  const nodes = useGraph((s) => s.nodes);
-  const edges = useGraph((s) => s.edges);
-  const isEmpty = nodes.length === 0;
+  const graphNodes = useGraph((s) => s.nodes);
+  const graphEdges = useGraph((s) => s.edges);
+  const review = useCopilot((s) => s.review);
+  const composing = useCopilot((s) => s.open);
+  const fitRequest = useCopilot((s) => s.fitRequest);
+  // While a proposal is under review the canvas shows it, read-only.
+  const { nodes, edges } = useMemo(
+    () => (review ? reviewGraph(review, graphNodes, graphEdges) : { nodes: graphNodes, edges: graphEdges }),
+    [review, graphNodes, graphEdges],
+  );
+  const isEmpty = graphNodes.length === 0;
   // Fit only workflows that open with nodes: on an empty canvas React Flow
   // would otherwise fit (and pan away) as soon as the first node is dropped.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,6 +112,12 @@ export function Canvas() {
     insertEdge: FlowEdge | null;
   } | null>(null);
   const altDown = useRef(false);
+
+  useEffect(() => {
+    if (!fitRequest) return;
+    const t = setTimeout(() => void rf.fitView({ duration: 360, padding: 0.2, maxZoom: 1 }), 60);
+    return () => clearTimeout(t);
+  }, [fitRequest, rf]);
 
   useEffect(() => {
     setEdgeHitTest((p) => edgeAt(p, wrapper.current));
@@ -288,7 +304,11 @@ export function Canvas() {
         selectionKeyCode={null}
         multiSelectionKeyCode={["Meta", "Shift"]}
         connectionRadius={24}
-        onlyRenderVisibleElements
+        onlyRenderVisibleElements={!review}
+        nodesDraggable={!review}
+        nodesConnectable={!review}
+        elementsSelectable={!review}
+        className={review ? "is-reviewing" : undefined}
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.2} color="var(--canvas-dot)" />
@@ -319,19 +339,29 @@ export function Canvas() {
       <QuickAdd />
       {showFps && <FpsMeter />}
 
-      {isEmpty && (
+      {isEmpty && !composing && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
           <div className="flex flex-col items-center gap-2 text-center">
             <div className="grid size-10 place-items-center rounded-lg border border-line bg-surface text-subtle shadow-pop">
               <MousePointerClick size={18} />
             </div>
             <p className="font-medium">Empty canvas</p>
-            <p className="max-w-[260px] text-muted">
-              Drag a node from the palette, or press <kbd className="kbd">/</kbd> to add one.
+            <p className="max-w-[280px] text-muted">
+              Drag a node from the palette, press <kbd className="kbd">/</kbd> to add one, or describe what you want.
             </p>
+            <button className="describe-cta pointer-events-auto mt-2" onClick={() => useCopilot.getState().openComposer("describe")}>
+              <Sparkles size={14} />
+              Describe a workflow
+              <kbd className="kbd">⌘J</kbd>
+            </button>
           </div>
         </div>
       )}
+
+      <IssuesPill />
+      <CopilotLauncher />
+      <CopilotComposer />
+      <DiffReview />
     </div>
   );
 }

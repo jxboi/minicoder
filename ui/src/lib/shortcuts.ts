@@ -11,6 +11,7 @@ import {
   selectAll,
 } from "../canvas/commands";
 import { useAi } from "../store/ai";
+import { useCopilot } from "../store/copilot";
 import { useApp } from "../store/app";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
@@ -28,10 +29,40 @@ export function useShortcuts() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const run0 = (fn: () => void) => {
+        e.preventDefault();
+        fn();
+      };
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const editor = useEditor.getState();
 
+      if (mod && key === "j") {
+        e.preventDefault();
+        const c = useCopilot.getState();
+        if (useApp.getState().mode !== "editor") useApp.getState().setMode("editor");
+        if (c.open) c.close();
+        else c.openComposer();
+        return;
+      }
+      // A proposal under review: Enter accepts, Escape rejects.
+      if (useCopilot.getState().review && !editor.paletteOpen && !useAi.getState().open) {
+        if (key === "enter" && !mod) {
+          e.preventDefault();
+          useCopilot.getState().accept();
+          return;
+        }
+        if (key === "escape") {
+          e.preventDefault();
+          useCopilot.getState().reject();
+          return;
+        }
+        if (mod && key === "z") {
+          // Undo while reviewing would edit the graph under the proposal.
+          e.preventDefault();
+          return;
+        }
+      }
       if (mod && key === "k") {
         e.preventDefault();
         editor.setPaletteOpen(!editor.paletteOpen);
@@ -60,6 +91,8 @@ export function useShortcuts() {
         return;
       }
       if (editor.paletteOpen || editor.quickAdd || useAi.getState().open || isTyping(e.target)) return;
+      if (useCopilot.getState().review) return;
+      if (useCopilot.getState().open && key === "escape") return run0(() => useCopilot.getState().close());
       if (useApp.getState().mode !== "editor") return;
 
       const graph = useGraph.getState();
