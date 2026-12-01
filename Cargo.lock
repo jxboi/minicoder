@@ -935,8 +935,10 @@ name = "flow-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "flow-ai",
  "flow-core",
  "flow-nodes",
+ "flow-store",
  "futures",
  "serde",
  "serde_json",

@@ -19,6 +19,8 @@ ts-rs.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+flow-ai.workspace = true
+flow-store.workspace = true
 async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 
