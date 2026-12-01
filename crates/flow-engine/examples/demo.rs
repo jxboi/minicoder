@@ -74,7 +74,7 @@ async fn main() {
                 let mut line = serde_json::to_string(&event).unwrap();
                 if line.len() > 220 {
                     line.truncate(220);
-                    line.push_str("…");
+                    line.push('…');
                 }
                 println!("{:>6} ms  {line}", started.elapsed().as_millis());
             }),
