@@ -10,8 +10,9 @@ if (import.meta.env.DEV) {
     import("./store/workflows"),
     import("./store/editor"),
     import("./canvas/commands"),
-  ]).then(([graph, workflows, editor, commands]) =>
-    Object.assign(window, { mc: { ...graph, ...workflows, ...editor, ...commands } }),
+    import("./store/run"),
+  ]).then(([graph, workflows, editor, commands, run]) =>
+    Object.assign(window, { mc: { ...graph, ...workflows, ...editor, ...commands, ...run } }),
   );
 }
 

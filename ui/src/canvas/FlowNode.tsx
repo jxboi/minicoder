@@ -5,6 +5,7 @@ import { nodeIcon } from "../lib/icons";
 import type { JsonValue, NodeDescriptor, PortSpec } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import type { FlowNode, NodeConfig } from "../store/graph";
+import { useRun, type NodeRun } from "../store/run";
 import { BODY_PAD, HEADER_H, NODE_WIDTH, ROW_H } from "./layout";
 
 /** A short line under the ports: the schema's `x-summary` field, else the
@@ -61,8 +62,47 @@ function PortRow({ input, output }: { input?: PortSpec; output?: PortSpec }) {
   );
 }
 
-function FlowNodeCard({ data, selected }: NodeProps<FlowNode>) {
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+}
+
+const STATUS_LABEL: Record<NodeRun["status"], string> = {
+  queued: "Queued",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  skipped: "Skipped",
+  cancelled: "Cancelled",
+};
+
+/** The right side of the header: a status mark, plus duration once done. */
+function RunBadge({ run }: { run: NodeRun | undefined }) {
+  if (!run) return <span className="run-mark" data-status="idle" />;
+  const title = [
+    STATUS_LABEL[run.status],
+    run.reason,
+    run.error,
+    run.durationMs !== undefined && run.status !== "skipped" ? formatDuration(run.durationMs) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const items = run.iterations ?? (run.itemsDone > 0 ? run.itemsDone : undefined);
+  return (
+    <span className="flex shrink-0 items-center gap-1.5" title={title}>
+      {items !== undefined && <span className="run-meta">×{items}</span>}
+      {run.durationMs !== undefined && (run.status === "done" || run.status === "failed") && (
+        <span className="run-meta">{formatDuration(run.durationMs)}</span>
+      )}
+      <span className="run-mark" data-status={run.status} />
+    </span>
+  );
+}
+
+function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   const d = useCatalog((s) => s.byKind[data.kind]);
+  const run = useRun((s) => s.nodes[id]);
   if (!d) {
     return (
       <div className="flow-node rounded-lg border border-dashed border-line-strong px-3 py-2 text-muted" style={{ width: NODE_WIDTH }}>
@@ -78,6 +118,7 @@ function FlowNodeCard({ data, selected }: NodeProps<FlowNode>) {
     <div
       className={clsx("flow-node", selected && "is-selected")}
       data-category={d.category}
+      data-run={run?.status}
       style={{ width: NODE_WIDTH }}
     >
       <div className="flex items-center gap-2.5 px-3" style={{ height: HEADER_H }}>
@@ -85,8 +126,7 @@ function FlowNodeCard({ data, selected }: NodeProps<FlowNode>) {
           <Icon size={13} strokeWidth={2} />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium">{data.label || d.label}</span>
-        {/* Run status (queued / running / done / failed) renders here in M2. */}
-        <span className="flow-node-status" data-status="idle" />
+        <RunBadge run={run} />
       </div>
       {rows > 0 && (
         <div className="border-t border-line" style={{ paddingBlock: BODY_PAD }}>

@@ -13,6 +13,7 @@ import {
 import { useApp } from "../store/app";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
+import { isActive, useRun } from "../store/run";
 import { useWorkflows } from "../store/workflows";
 
 function isTyping(target: EventTarget | null) {
@@ -32,6 +33,18 @@ export function useShortcuts() {
       if (mod && key === "k") {
         e.preventDefault();
         editor.setPaletteOpen(!editor.paletteOpen);
+        return;
+      }
+      // Run works from anywhere, including while editing a field.
+      if (mod && key === "enter") {
+        e.preventDefault();
+        const run = useRun.getState();
+        void (isActive(run.status) ? run.cancel() : run.start());
+        return;
+      }
+      if (mod && key === ".") {
+        e.preventDefault();
+        void useRun.getState().cancel();
         return;
       }
       if (mod && key === "n") {

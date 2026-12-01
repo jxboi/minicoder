@@ -1,8 +1,13 @@
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use flow_core::{NodeDescriptor, Workflow};
+use flow_engine::{Engine, RunEvent};
 use flow_store::{Store, WorkflowSummary};
+use serde_json::Value;
+use tauri::ipc::Channel;
 use tauri::{Manager, State};
+use tokio_util::sync::CancellationToken;
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
@@ -52,6 +57,68 @@ fn workflow_delete(db: State<Db>, id: String) -> CmdResult<()> {
     db.with(|s| s.delete(&id))
 }
 
+/// The engine and the runs in progress, by run id.
+struct Runs {
+    engine: Engine,
+    active: Arc<Mutex<HashMap<String, CancellationToken>>>,
+}
+
+impl Runs {
+    fn new() -> Self {
+        Self {
+            engine: Engine::builtin(),
+            active: Arc::default(),
+        }
+    }
+}
+
+/// Validates and starts a run; returns its id. Events stream over
+/// `on_event` until `runFinished`. Validation problems come back as the
+/// error, one per line.
+#[tauri::command]
+async fn run_workflow(
+    runs: State<'_, Runs>,
+    workflow: Workflow,
+    input: Option<Value>,
+    on_event: Channel<RunEvent>,
+) -> CmdResult<String> {
+    let sink = Arc::new(move |event: RunEvent| {
+        // The window may be gone; the run carries on regardless.
+        let _ = on_event.send(event);
+    });
+    let handle = runs
+        .engine
+        .start(&workflow, input.unwrap_or(Value::Null), sink)
+        .map_err(|e| e.0.join("\n"))?;
+    let run_id = handle.run_id.clone();
+    let active = runs.active.clone();
+    active
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(run_id.clone(), handle.canceller());
+    let id = run_id.clone();
+    tauri::async_runtime::spawn(async move {
+        handle.wait().await;
+        if let Ok(mut active) = active.lock() {
+            active.remove(&id);
+        }
+    });
+    Ok(run_id)
+}
+
+/// Cancels a run. Returns false if it already ended.
+#[tauri::command]
+fn cancel_run(runs: State<Runs>, run_id: String) -> CmdResult<bool> {
+    let active = runs.active.lock().map_err(|e| e.to_string())?;
+    Ok(match active.get(&run_id) {
+        Some(token) => {
+            token.cancel();
+            true
+        }
+        None => false,
+    })
+}
+
 /// Registers the IPC commands. The caller supplies the store (on disk in
 /// the app, in memory in tests).
 fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
@@ -63,11 +130,14 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         workflow_save,
         workflow_rename,
         workflow_delete,
+        run_workflow,
+        cancel_run,
     ])
 }
 
 pub fn run() {
     with_commands(tauri::Builder::default())
+        .manage(Runs::new())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -112,6 +182,7 @@ mod tests {
     fn workflow_commands_round_trip_over_ipc() {
         let app = with_commands(mock_builder())
             .manage(Db(Mutex::new(Store::open_in_memory().unwrap())))
+            .manage(Runs::new())
             .build(mock_context(noop_assets()))
             .unwrap();
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -151,5 +222,8 @@ mod tests {
         call(&webview, "workflow_delete", json!({ "id": id })).unwrap();
         let err = call(&webview, "workflow_load", json!({ "id": id })).unwrap_err();
         assert!(err.as_str().unwrap().contains("not found"), "{err}");
+
+        let ended = call(&webview, "cancel_run", json!({ "runId": "nope" })).unwrap();
+        assert_eq!(ended, json!(false));
     }
 }

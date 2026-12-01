@@ -1,0 +1,200 @@
+import { create } from "zustand";
+import { api } from "../lib/ipc";
+import type { JsonValue, RunEvent, RunStatus } from "../lib/types";
+import { useGraph } from "./graph";
+import { toast } from "./toast";
+import { useWorkflows } from "./workflows";
+
+export type Ports = { [port: string]: JsonValue };
+export type NodeRunStatus = "queued" | "running" | "done" | "failed" | "skipped" | "cancelled";
+
+export interface NodeRun {
+  status: NodeRunStatus;
+  inputs?: Ports;
+  outputs?: Ports;
+  error?: string;
+  /** Why a node was skipped. */
+  reason?: string;
+  durationMs?: number;
+  /** Loop branches: items run so far, and in total once finished. */
+  itemsDone: number;
+  iterations?: number;
+  /** Failed attempts that were retried. */
+  retries: number;
+  logs: string[];
+  /** Streamed text (LLM tokens, from M3). */
+  tokens: string;
+}
+
+/** `flowing` while the target works on the value, `done` once it has. */
+export type EdgeRun = "flowing" | "done";
+
+interface RunState {
+  runId: string | null;
+  status: "idle" | "starting" | "running" | RunStatus;
+  startedAt: number;
+  durationMs: number;
+  error: string | null;
+  nodes: Record<string, NodeRun>;
+  edges: Record<string, EdgeRun>;
+
+  start: () => Promise<void>;
+  cancel: () => Promise<void>;
+  clear: () => void;
+}
+
+/** Bumps on every start and clear; events carry the ticket of their run. */
+let current = 0;
+
+const blank = (status: NodeRunStatus): NodeRun => ({ status, itemsDone: 0, retries: 0, logs: [], tokens: "" });
+
+export const isActive = (s: RunState["status"]) => s === "starting" || s === "running";
+
+export const useRun = create<RunState>()((set, get) => ({
+  runId: null,
+  status: "idle",
+  startedAt: 0,
+  durationMs: 0,
+  error: null,
+  nodes: {},
+  edges: {},
+
+  start: async () => {
+    if (isActive(get().status)) return;
+    const { currentId, list } = useWorkflows.getState();
+    if (!currentId) return;
+    const name = list.find((w) => w.id === currentId)?.name ?? "";
+    const graph = useGraph.getState().toWire();
+    queue.length = 0;
+    const ticket = ++current;
+    set({ runId: null, status: "starting", startedAt: performance.now(), durationMs: 0, error: null, nodes: {}, edges: {} });
+    // Events from a run that was cleared (another workflow opened) are dropped.
+    const onEvent = (e: RunEvent) => ticket === current && push(e);
+    try {
+      const runId = await api.runWorkflow({ id: currentId, name, ...graph }, null, onEvent);
+      if (ticket === current) set({ runId });
+    } catch (e) {
+      if (ticket === current) set({ status: "idle" });
+      const lines = String(e).split("\n");
+      toast(lines.length > 1 ? `Can't run: ${lines.join(" · ")}` : `Can't run: ${lines[0]}`, 6000);
+    }
+  },
+
+  cancel: async () => {
+    const { runId, status } = get();
+    if (!runId || !isActive(status)) return;
+    await api.cancelRun(runId);
+  },
+
+  clear: () => {
+    current++;
+    queue.length = 0;
+    set({ runId: null, status: "idle", error: null, nodes: {}, edges: {} });
+  },
+}));
+
+// Events arrive in bursts (a fast node starts and finishes within a frame).
+// Apply them once per animation frame, in one store update.
+const queue: RunEvent[] = [];
+let frame = 0;
+
+function push(e: RunEvent) {
+  queue.push(e);
+  if (!frame) frame = requestAnimationFrame(flush);
+}
+
+function flush() {
+  frame = 0;
+  if (!queue.length) return;
+  const events = queue.splice(0);
+  useRun.setState((s) => reduce(s, events));
+}
+
+function reduce(s: RunState, events: RunEvent[]): Partial<RunState> {
+  const edgesByTarget = new Map<string, { id: string; source: string; port: string }[]>();
+  for (const e of useGraph.getState().edges) {
+    const list = edgesByTarget.get(e.target) ?? [];
+    list.push({ id: e.id, source: e.source, port: e.sourceHandle ?? "out" });
+    edgesByTarget.set(e.target, list);
+  }
+  const nodes = { ...s.nodes };
+  const edges = { ...s.edges };
+  const patch: Partial<RunState> = {};
+  const touch = (id: string) => (nodes[id] = { ...(nodes[id] ?? blank("queued")) });
+
+  for (const e of events) {
+    switch (e.type) {
+      case "runStarted":
+        patch.runId = e.runId;
+        patch.status = "running";
+        for (const id of e.nodes) nodes[id] = blank("queued");
+        break;
+      case "nodeStarted": {
+        const n = touch(e.node);
+        if (n.status === "queued" || e.iteration === undefined) {
+          n.status = "running";
+          n.inputs = e.inputs;
+        }
+        // Values travel along every edge whose source has produced them.
+        for (const edge of edgesByTarget.get(e.node) ?? []) {
+          const src = nodes[edge.source];
+          const sent = src?.status === "running" || (src?.status === "done" && src.outputs && edge.port in src.outputs);
+          if (sent && edges[edge.id] !== "done") edges[edge.id] = "flowing";
+        }
+        break;
+      }
+      case "nodeToken":
+        touch(e.node).tokens += e.text;
+        break;
+      case "nodeLog": {
+        const n = touch(e.node);
+        n.logs = [...n.logs, e.line].slice(-200);
+        break;
+      }
+      case "nodeOutput":
+        if (e.iteration === undefined) touch(e.node).outputs = e.outputs;
+        break;
+      case "nodeError": {
+        const n = touch(e.node);
+        if (e.willRetry) n.retries += 1;
+        else n.error = e.message;
+        break;
+      }
+      case "nodeFinished": {
+        const n = touch(e.node);
+        if (e.iteration !== undefined && e.iterations === undefined) {
+          n.itemsDone += 1;
+          break;
+        }
+        n.status = e.status;
+        n.durationMs = e.durationMs;
+        n.reason = e.reason;
+        n.iterations = e.iterations;
+        for (const edge of edgesByTarget.get(e.node) ?? []) {
+          if (edges[edge.id] === "flowing") edges[edge.id] = "done";
+        }
+        break;
+      }
+      case "runFinished":
+        patch.status = e.status;
+        patch.durationMs = e.durationMs;
+        patch.error = e.error ?? null;
+        for (const [id, n] of Object.entries(nodes)) {
+          if (n.status === "running" || n.status === "queued") {
+            nodes[id] = { ...n, status: n.status === "running" || e.status === "cancelled" ? "cancelled" : "skipped" };
+          }
+        }
+        for (const [id, state] of Object.entries(edges)) if (state === "flowing") edges[id] = "done";
+        break;
+    }
+  }
+  return { ...patch, nodes, edges };
+}
+
+// A run belongs to the workflow it started in.
+useWorkflows.subscribe((s, prev) => {
+  if (s.currentId !== prev.currentId) {
+    void useRun.getState().cancel();
+    useRun.getState().clear();
+  }
+});

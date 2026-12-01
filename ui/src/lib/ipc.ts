@@ -1,5 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { NodeDescriptor, Workflow, WorkflowSummary } from "./types";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import type { JsonValue, NodeDescriptor, RunEvent, Workflow, WorkflowSummary } from "./types";
 
 export const inTauri = isTauri();
 
@@ -11,6 +11,10 @@ export interface Api {
   saveWorkflow(workflow: Workflow): Promise<void>;
   renameWorkflow(id: string, name: string): Promise<void>;
   deleteWorkflow(id: string): Promise<void>;
+  /** Starts a run and resolves with its id; events stream to `onEvent`.
+   * Rejects with one validation problem per line if it can't run. */
+  runWorkflow(workflow: Workflow, input: JsonValue, onEvent: (e: RunEvent) => void): Promise<string>;
+  cancelRun(runId: string): Promise<boolean>;
 }
 
 const tauriApi: Api = {
@@ -21,6 +25,12 @@ const tauriApi: Api = {
   saveWorkflow: (workflow) => invoke("workflow_save", { workflow }),
   renameWorkflow: (id, name) => invoke("workflow_rename", { id, name }),
   deleteWorkflow: (id) => invoke("workflow_delete", { id }),
+  runWorkflow: (workflow, input, onEvent) => {
+    const onEventChannel = new Channel<RunEvent>();
+    onEventChannel.onmessage = onEvent;
+    return invoke("run_workflow", { workflow, input, onEvent: onEventChannel });
+  },
+  cancelRun: (runId) => invoke("cancel_run", { runId }),
 };
 
 /** `pnpm dev:ui` in a plain browser: the catalog snapshot plus localStorage. */
@@ -65,6 +75,8 @@ function browserApi(): Api {
       find(id);
       write(read().filter((r) => r.id !== id));
     },
+    runWorkflow: async (wf, input, onEvent) => (await import("./simulate")).simulateRun(wf, input, onEvent),
+    cancelRun: async (runId) => (await import("./simulate")).cancelSimulatedRun(runId),
   };
 }
 

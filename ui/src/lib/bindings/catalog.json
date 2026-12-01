@@ -20,10 +20,11 @@
           "default": [
             {
               "name": "input",
-              "type": "text"
+              "type": "text",
+              "value": ""
             }
           ],
-          "description": "The form shown on the Preview page.",
+          "description": "The form shown on the Preview page. Test values are used when you press Run.",
           "items": {
             "properties": {
               "name": {
@@ -39,6 +40,10 @@
                   "file"
                 ],
                 "title": "Type",
+                "type": "string"
+              },
+              "value": {
+                "title": "Test value",
                 "type": "string"
               }
             },
@@ -531,8 +536,8 @@
     "configSchema": {
       "properties": {
         "condition": {
-          "default": "{{ input }} != \"\"",
-          "description": "An expression that yields true or false.",
+          "default": "{{ input != \"\" }}",
+          "description": "An expression that yields true or false, e.g. {{ input.status == 200 }}.",
           "title": "Condition",
           "type": "string",
           "x-widget": "template"
@@ -747,6 +752,7 @@
       "properties": {
         "script": {
           "default": "// `input` holds the incoming value\ninput",
+          "description": "Rhai. The last expression is the output; `input` and `nodes` are in scope.",
           "title": "Script",
           "type": "string",
           "x-widget": "code"
@@ -788,6 +794,12 @@
           "type": "string",
           "x-widget": "code"
         },
+        "failOnError": {
+          "default": true,
+          "description": "Treat 4xx and 5xx responses as a failed step.",
+          "title": "Fail on HTTP error",
+          "type": "boolean"
+        },
         "headers": {
           "default": [],
           "items": {
@@ -818,6 +830,13 @@
           "title": "Method",
           "type": "string"
         },
+        "retries": {
+          "default": 0,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Retries",
+          "type": "integer"
+        },
         "timeoutSeconds": {
           "default": 30,
           "maximum": 600,
@@ -838,7 +857,9 @@
         "url",
         "headers",
         "body",
-        "timeoutSeconds"
+        "timeoutSeconds",
+        "retries",
+        "failOnError"
       ],
       "x-summary": "url"
     }
@@ -869,6 +890,7 @@
       "properties": {
         "template": {
           "default": "{{ input }}",
+          "description": "A single {{ expression }} keeps its type; anything else renders as text (JSON text is parsed).",
           "title": "Template",
           "type": "string",
           "x-widget": "template"

@@ -73,6 +73,8 @@ pub enum ValidationError {
     IncompatiblePorts { edge: String },
     #[error("input `{port}` on node `{node}` takes one edge but has several")]
     InputOverfilled { node: String, port: String },
+    #[error("these nodes form a cycle: {}", nodes.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "))]
+    Cycle { nodes: Vec<String> },
 }
 
 impl Workflow {
@@ -104,7 +106,61 @@ impl Workflow {
                 });
             }
         }
+        if errors.is_empty() {
+            let cyclic = self.cyclic_nodes();
+            if !cyclic.is_empty() {
+                errors.push(ValidationError::Cycle { nodes: cyclic });
+            }
+        }
         errors
+    }
+
+    /// Node ids in topological order (sources first, ties in node order),
+    /// or `None` if the graph has a cycle. Assumes `validate` passed.
+    pub fn topo_order(&self) -> Option<Vec<&str>> {
+        let order = self.kahn();
+        (order.len() == self.nodes.len()).then_some(order)
+    }
+
+    /// Nodes on or downstream of a cycle, which can never be scheduled.
+    fn cyclic_nodes(&self) -> Vec<String> {
+        let order = self.kahn();
+        let done: HashSet<&str> = order.into_iter().collect();
+        self.nodes
+            .iter()
+            .filter(|n| !done.contains(n.id.as_str()))
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
+    fn kahn(&self) -> Vec<&str> {
+        let mut remaining: HashMap<&str, usize> =
+            self.nodes.iter().map(|n| (n.id.as_str(), 0)).collect();
+        let mut out: HashMap<&str, Vec<&str>> = HashMap::new();
+        for e in &self.edges {
+            if let Some(d) = remaining.get_mut(e.target.as_str()) {
+                *d += 1;
+                out.entry(e.source.as_str()).or_default().push(&e.target);
+            }
+        }
+        let mut ready: std::collections::VecDeque<&str> = self
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .filter(|id| remaining[id] == 0)
+            .collect();
+        let mut order = Vec::with_capacity(self.nodes.len());
+        while let Some(id) = ready.pop_front() {
+            order.push(id);
+            for &next in out.get(id).map(Vec::as_slice).unwrap_or_default() {
+                let d = remaining.get_mut(next).expect("edge target is a node");
+                *d -= 1;
+                if *d == 0 {
+                    ready.push_back(next);
+                }
+            }
+        }
+        order
     }
 
     /// Checks that depend on node types: kinds exist, edges use real ports
@@ -331,6 +387,24 @@ mod tests {
         assert_eq!(value["edges"][0]["sourcePort"], json!("out"));
         let back: Workflow = serde_json::from_value(value).unwrap();
         assert_eq!(back, wf);
+    }
+
+    #[test]
+    fn detects_cycles_and_orders_dags() {
+        let mut wf = Workflow {
+            nodes: vec![node("a"), node("b"), node("c"), node("d")],
+            edges: vec![edge("e1", "c", "b"), edge("e2", "a", "c")],
+            ..Default::default()
+        };
+        assert_eq!(wf.topo_order().unwrap(), vec!["a", "d", "c", "b"]);
+        wf.edges.push(edge("e3", "b", "c"));
+        assert_eq!(wf.topo_order(), None);
+        assert_eq!(
+            wf.validate(),
+            vec![ValidationError::Cycle {
+                nodes: vec!["b".into(), "c".into()]
+            }]
+        );
     }
 
     #[test]
