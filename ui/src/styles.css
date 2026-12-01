@@ -1,0 +1,133 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens. Components use the Tailwind names below (bg-surface,
+   text-muted, border-line, ...) so themes only change these variables. */
+:root {
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --hover: #f1f1f3;
+  --active: #e9e9ec;
+  --line: #e6e6e9;
+  --line-strong: #d6d6db;
+  --text: #1b1b1f;
+  --muted: #64646e;
+  --subtle: #9b9ba4;
+  --accent: #5b5bd6;
+  --accent-hover: #4f4fc4;
+  --accent-fg: #ffffff;
+  --canvas: #fafafa;
+  --canvas-dot: #d4d4da;
+  --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.08);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0e0e10;
+  --surface: #141417;
+  --hover: #1c1c20;
+  --active: #232328;
+  --line: #24242a;
+  --line-strong: #303037;
+  --text: #ececef;
+  --muted: #9a9aa4;
+  --subtle: #66666f;
+  --accent: #7b7bf0;
+  --accent-hover: #8c8cf4;
+  --accent-fg: #ffffff;
+  --canvas: #101012;
+  --canvas-dot: #2a2a30;
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --shadow-pop: var(--shadow-pop);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  /* Desktop app: no text selection outside of inputs. */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+input,
+textarea,
+[contenteditable] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* React Flow theme bridge. */
+.react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__attribution {
+  opacity: 0.4;
+  font-size: 10px;
+}
+.react-flow__attribution a {
+  color: var(--subtle);
+}
+
+/* Thin, quiet scrollbars that only show while hovering the scroll area. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
+  scrollbar-color: var(--line-strong) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+:hover::-webkit-scrollbar-thumb {
+  background-color: var(--line-strong);
+}

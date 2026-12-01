@@ -1,0 +1,22 @@
+[package]
+name = "minicoder"
+description = "Workflow builder with integrated AI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "minicoder_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
+flow-core.workspace = true
+flow-nodes.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,58 @@
+import {
+  AlignLeft,
+  Bell,
+  Binary,
+  Bot,
+  Box,
+  Braces,
+  Clock,
+  Code,
+  FileOutput,
+  FolderOpen,
+  GitBranch,
+  Globe,
+  Merge,
+  Monitor,
+  Play,
+  Repeat,
+  ScanText,
+  Shuffle,
+  Sparkles,
+  Split,
+  Tags,
+  Timer,
+  Variable,
+  Webhook,
+  type LucideIcon,
+} from "lucide-react";
+
+// Icon names come from Rust node descriptors.
+const ICONS: Record<string, LucideIcon> = {
+  "align-left": AlignLeft,
+  bell: Bell,
+  binary: Binary,
+  bot: Bot,
+  braces: Braces,
+  clock: Clock,
+  code: Code,
+  "file-output": FileOutput,
+  "folder-open": FolderOpen,
+  "git-branch": GitBranch,
+  globe: Globe,
+  merge: Merge,
+  monitor: Monitor,
+  play: Play,
+  repeat: Repeat,
+  "scan-text": ScanText,
+  shuffle: Shuffle,
+  sparkles: Sparkles,
+  split: Split,
+  tags: Tags,
+  timer: Timer,
+  variable: Variable,
+  webhook: Webhook,
+};
+
+export function nodeIcon(name: string): LucideIcon {
+  return ICONS[name] ?? Box;
+}
