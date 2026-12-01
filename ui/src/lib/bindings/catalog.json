@@ -206,21 +206,29 @@
     "configSchema": {
       "properties": {
         "maxTokens": {
-          "default": 1024,
-          "maximum": 64000,
+          "default": 4096,
+          "maximum": 128000,
           "minimum": 1,
           "title": "Max tokens",
           "type": "integer"
         },
         "model": {
-          "default": "claude-sonnet-5-5",
-          "enum": [
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-haiku-5-5"
-          ],
-          "title": "Model",
-          "type": "string"
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
         },
         "prompt": {
           "default": "{{ input }}",
@@ -228,6 +236,19 @@
           "title": "Prompt",
           "type": "string",
           "x-widget": "template"
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
         },
         "system": {
           "default": "You are a helpful assistant.",
@@ -237,6 +258,7 @@
         },
         "temperature": {
           "default": 0.7,
+          "description": "OpenAI and Ollama only; Claude models sample at their defaults.",
           "maximum": 1.0,
           "minimum": 0.0,
           "title": "Temperature",
@@ -245,12 +267,14 @@
       },
       "type": "object",
       "x-order": [
-        "model",
-        "system",
         "prompt",
+        "system",
+        "provider",
+        "model",
         "temperature",
         "maxTokens"
-      ]
+      ],
+      "x-summary": "prompt"
     }
   },
   {
@@ -273,40 +297,78 @@
         "label": "Result",
         "type": "text",
         "multiple": false
+      },
+      {
+        "id": "tools",
+        "label": "Tools",
+        "type": "any",
+        "multiple": false
       }
     ],
     "configSchema": {
       "properties": {
         "instructions": {
-          "default": "",
+          "default": "Complete the task. Use the tools when they help.",
+          "description": "Connect nodes to the Tools port to let the agent call them.",
           "title": "Instructions",
           "type": "string",
           "x-widget": "textarea"
         },
         "maxSteps": {
-          "default": 10,
+          "default": 8,
           "maximum": 50,
           "minimum": 1,
           "title": "Max steps",
           "type": "integer"
         },
+        "maxTokens": {
+          "default": 4096,
+          "maximum": 128000,
+          "minimum": 1,
+          "title": "Max tokens",
+          "type": "integer"
+        },
         "model": {
-          "default": "claude-sonnet-5-5",
-          "enum": [
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-haiku-5-5"
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
           ],
-          "title": "Model",
+          "title": "Provider",
           "type": "string"
         }
       },
       "type": "object",
       "x-order": [
-        "model",
         "instructions",
-        "maxSteps"
-      ]
+        "provider",
+        "model",
+        "maxSteps",
+        "maxTokens"
+      ],
+      "x-summary": "model"
     }
   },
   {
@@ -333,6 +395,13 @@
     ],
     "configSchema": {
       "properties": {
+        "instructions": {
+          "default": "",
+          "description": "Optional: what each label means.",
+          "title": "Instructions",
+          "type": "string",
+          "x-widget": "textarea"
+        },
         "labels": {
           "default": [
             "positive",
@@ -346,21 +415,45 @@
           "type": "array"
         },
         "model": {
-          "default": "claude-sonnet-5-5",
-          "enum": [
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-haiku-5-5"
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
           ],
-          "title": "Model",
+          "title": "Provider",
           "type": "string"
         }
       },
       "type": "object",
       "x-order": [
-        "model",
-        "labels"
-      ]
+        "labels",
+        "instructions",
+        "provider",
+        "model"
+      ],
+      "x-summary": "model"
     }
   },
   {
@@ -387,18 +480,46 @@
     ],
     "configSchema": {
       "properties": {
+        "instructions": {
+          "default": "",
+          "description": "Optional: hints on what to pull out.",
+          "title": "Instructions",
+          "type": "string",
+          "x-widget": "textarea"
+        },
         "model": {
-          "default": "claude-sonnet-5-5",
-          "enum": [
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-haiku-5-5"
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
           ],
-          "title": "Model",
+          "title": "Provider",
           "type": "string"
         },
         "schema": {
-          "default": "{\n  \"type\": \"object\",\n  \"properties\": {}\n}",
+          "default": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"name\": { \"type\": \"string\" },\n    \"topics\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n  }\n}",
           "description": "JSON Schema the reply must match.",
           "title": "Output schema",
           "type": "string",
@@ -407,9 +528,12 @@
       },
       "type": "object",
       "x-order": [
-        "model",
-        "schema"
-      ]
+        "schema",
+        "instructions",
+        "provider",
+        "model"
+      ],
+      "x-summary": "model"
     }
   },
   {
@@ -447,21 +571,44 @@
           "type": "string"
         },
         "model": {
-          "default": "claude-sonnet-5-5",
-          "enum": [
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-haiku-5-5"
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
           ],
-          "title": "Model",
+          "title": "Provider",
           "type": "string"
         }
       },
       "type": "object",
       "x-order": [
-        "model",
-        "length"
-      ]
+        "length",
+        "provider",
+        "model"
+      ],
+      "x-summary": "model"
     }
   },
   {

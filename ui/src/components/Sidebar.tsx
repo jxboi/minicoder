@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
+import { useAi } from "../store/ai";
 import { useApp, type ThemePref } from "../store/app";
 import { useWorkflows } from "../store/workflows";
 import { InlineName } from "./InlineName";
@@ -104,8 +105,9 @@ export function Sidebar() {
           ))}
         </div>
         <button
+          onClick={() => useAi.getState().setOpen(true)}
           className="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-text"
-          title="Settings"
+          title="Settings (⌘,)"
         >
           <Settings size={15} />
         </button>

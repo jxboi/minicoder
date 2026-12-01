@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flow_core::NodeDescriptor;
+use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -30,6 +31,27 @@ pub enum NodeSignal {
     Log(String),
 }
 
+/// Runs a tool node with the given input and resolves with its output, or
+/// with the error message if it failed.
+pub type ToolCall = Arc<dyn Fn(Value) -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
+
+/// A node wired to an Agent's tools port, which the agent may run.
+#[derive(Clone)]
+pub struct NodeTool {
+    /// Unique among the agent's tools; `^[a-zA-Z0-9_-]{1,64}$`.
+    pub name: String,
+    pub description: String,
+    pub call: ToolCall,
+}
+
+impl std::fmt::Debug for NodeTool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeTool")
+            .field("name", &self.name)
+            .finish()
+    }
+}
+
 /// What a running node can see besides its inputs and config.
 #[derive(Clone)]
 pub struct NodeContext {
@@ -41,6 +63,8 @@ pub struct NodeContext {
     /// loop `item` and `index`.
     pub scope: Value,
     pub cancel: CancellationToken,
+    /// For an Agent: the nodes it may call.
+    pub tools: Vec<NodeTool>,
     signals: Arc<dyn Fn(NodeSignal) + Send + Sync>,
 }
 
@@ -59,8 +83,14 @@ impl NodeContext {
             run_input,
             scope,
             cancel,
+            tools: Vec::new(),
             signals,
         }
+    }
+
+    pub fn with_tools(mut self, tools: Vec<NodeTool>) -> Self {
+        self.tools = tools;
+        self
     }
 
     /// A context that drops signals; for tests and one-off evaluation.
@@ -163,6 +193,12 @@ pub trait NodeExecutor: Send + Sync {
     fn map(&self, _config: &Value) -> Option<MapSpec> {
         None
     }
+
+    /// The output port whose targets are this node's tools: the engine
+    /// doesn't schedule them, and hands them to the node as [`NodeTool`]s.
+    fn tools_port(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 struct Entry {
@@ -182,11 +218,17 @@ impl Registry {
         Self::default()
     }
 
-    /// The built-in catalog with every executor implemented so far.
+    /// The built-in catalog with every executor implemented so far. AI
+    /// nodes have no keys here; see [`Registry::builtin_with`].
     pub fn builtin() -> Self {
+        Self::builtin_with(Arc::new(flow_ai::Ai::offline()))
+    }
+
+    /// The built-in catalog, with AI nodes talking to models through `ai`.
+    pub fn builtin_with(ai: Arc<flow_ai::Ai>) -> Self {
         let mut registry = Self::new();
         for descriptor in crate::catalog() {
-            let executor = crate::nodes::executor(&descriptor.kind);
+            let executor = crate::nodes::executor(&descriptor.kind, &ai);
             registry.entries.insert(
                 descriptor.kind.clone(),
                 Entry {

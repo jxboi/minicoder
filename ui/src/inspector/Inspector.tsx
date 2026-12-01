@@ -1,8 +1,10 @@
-import { Copy, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Copy, KeyRound, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { deleteSelection, duplicateSelection, renameNode, updateConfig } from "../canvas/commands";
 import { nodeIcon } from "../lib/icons";
+import { PROVIDER_LABELS } from "../lib/ipc";
 import { CATEGORY_LABELS, PORT_TYPE_LABELS, type PortSpec } from "../lib/types";
+import { MODEL_KINDS, nodeModel, useAi, useMissingKey } from "../store/ai";
 import { useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
 import { CopyButton, RunPanel } from "./RunPanel";
@@ -32,6 +34,8 @@ export function Inspector() {
 function NodeInspector({ id }: { id: string }) {
   const data = useGraph((s) => s.nodes.find((n) => n.id === id)?.data);
   const d = useCatalog((s) => (data ? s.byKind[data.kind] : undefined));
+  const missingKey = useMissingKey(data?.kind ?? "", data?.config ?? {});
+  const defaultModel = useAi((s) => (data && MODEL_KINDS.has(data.kind) ? nodeModel({ ...data.config, model: "" }, s.settings) : null));
   if (!data || !d) return null;
   const Icon = nodeIcon(d.icon);
 
@@ -57,6 +61,20 @@ function NodeInspector({ id }: { id: string }) {
         </div>
       </div>
 
+      {missingKey && (
+        <div className="border-b border-line p-3">
+          <div className="key-callout">
+            <KeyRound size={14} className="mt-px shrink-0" />
+            <div className="flex-1">
+              No {PROVIDER_LABELS[missingKey]} API key yet. This node will fail until you add one.
+            </div>
+            <button onClick={() => useAi.getState().setOpen(true)} className="key-callout-action">
+              Add key
+            </button>
+          </div>
+        </div>
+      )}
+
       <RunPanel id={id} />
 
       <section className="border-b border-line p-3">
@@ -65,6 +83,7 @@ function NodeInspector({ id }: { id: string }) {
           schema={d.configSchema as FieldSchema}
           value={data.config}
           onChange={(key, value) => updateConfig(id, key, value)}
+          placeholders={defaultModel ? { model: `${defaultModel} (default)` } : undefined}
         />
       </section>
 

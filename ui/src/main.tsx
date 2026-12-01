@@ -11,8 +11,9 @@ if (import.meta.env.DEV) {
     import("./store/editor"),
     import("./canvas/commands"),
     import("./store/run"),
-  ]).then(([graph, workflows, editor, commands, run]) =>
-    Object.assign(window, { mc: { ...graph, ...workflows, ...editor, ...commands, ...run } }),
+    import("./store/ai"),
+  ]).then(([graph, workflows, editor, commands, run, ai]) =>
+    Object.assign(window, { mc: { ...graph, ...workflows, ...editor, ...commands, ...run, ...ai } }),
   );
 }
 

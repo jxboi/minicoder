@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
-import { Check, ChevronRight, Copy } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronRight, Copy, KeyRound } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import type { JsonValue } from "../lib/types";
+import { useAi } from "../store/ai";
 import { useRun, type NodeRun, type Ports } from "../store/run";
 
 const STATUS_TEXT: Record<NodeRun["status"], string> = {
@@ -40,13 +41,64 @@ export function RunPanel({ id }: { id: string }) {
         {run.retries > 0 && <Meta label="Retries">{run.retries}</Meta>}
         {run.reason && <Meta label="Reason">{run.reason}</Meta>}
       </dl>
-      {run.error && <div className="run-error">{run.error}</div>}
-      {run.tokens && <Block title="Streaming">{run.tokens}</Block>}
+      {run.error && <RunError message={run.error} />}
+      {run.tokens && <StreamBlock text={run.tokens} live={run.status === "running"} />}
       {display && <JsonBlock title={String(display.title ?? "Result")} value={display.value ?? null} open />}
       {run.inputs && Object.keys(run.inputs).length > 0 && <PortsBlock title="Inputs" ports={run.inputs} />}
       {outputs && Object.keys(outputs).length > 0 && <PortsBlock title="Outputs" ports={outputs} open />}
       {run.logs.length > 0 && <Block title="Log">{run.logs.join("\n")}</Block>}
     </section>
+  );
+}
+
+/** A missing provider key gets a way straight to Settings. */
+function RunError({ message }: { message: string }) {
+  const keyMissing = message.includes("No API key for");
+  return (
+    <div className="run-error">
+      {message}
+      {keyMissing && (
+        <button onClick={() => useAi.getState().setOpen(true)} className="run-error-action">
+          <KeyRound size={12} /> Open AI settings
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Model output as it streams, kept scrolled to the newest text unless the
+ * reader scrolled up. */
+function StreamBlock({ text, live }: { text: string; live: boolean }) {
+  const pre = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    const el = pre.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [text]);
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  return (
+    <div className="run-block" data-live={live || undefined}>
+      <div className="run-block-head">
+        <span className="flex flex-1 items-center gap-2">
+          {live ? "Streaming" : "Response"}
+          <span className="font-normal tabular-nums text-subtle">
+            {words} word{words === 1 ? "" : "s"}
+          </span>
+        </span>
+        <CopyButton text={text} />
+      </div>
+      <pre
+        ref={pre}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+        className="run-pre run-stream"
+      >
+        {text}
+        {live && <span className="stream-caret" />}
+      </pre>
+    </div>
   );
 }
 

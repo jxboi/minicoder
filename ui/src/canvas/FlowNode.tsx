@@ -1,8 +1,10 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import clsx from "clsx";
+import { KeyRound } from "lucide-react";
 import { nodeIcon } from "../lib/icons";
 import type { JsonValue, NodeDescriptor, PortSpec } from "../lib/types";
+import { useMissingKey } from "../store/ai";
 import { useCatalog } from "../store/catalog";
 import type { FlowNode, NodeConfig } from "../store/graph";
 import { useRun, type NodeRun } from "../store/run";
@@ -100,9 +102,23 @@ function RunBadge({ run }: { run: NodeRun | undefined }) {
   );
 }
 
+/** The tail of a model's streamed reply, live on the card. */
+function StreamPreview({ text, live }: { text: string; live: boolean }) {
+  const tail = text.length > 220 ? "…" + text.slice(-220).replace(/^\S*\s/, "") : text;
+  return (
+    <div className="node-stream" data-live={live || undefined}>
+      <div className="node-stream-text">
+        {tail}
+        {live && <span className="stream-caret" />}
+      </div>
+    </div>
+  );
+}
+
 function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   const d = useCatalog((s) => s.byKind[data.kind]);
   const run = useRun((s) => s.nodes[id]);
+  const missingKey = useMissingKey(data.kind, data.config);
   if (!d) {
     return (
       <div className="flow-node rounded-lg border border-dashed border-line-strong px-3 py-2 text-muted" style={{ width: NODE_WIDTH }}>
@@ -126,6 +142,11 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
           <Icon size={13} strokeWidth={2} />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium">{data.label || d.label}</span>
+        {missingKey && !run && (
+          <span className="node-key-missing" title="No API key for this node's provider: add one in Settings">
+            <KeyRound size={12} />
+          </span>
+        )}
         <RunBadge run={run} />
       </div>
       {rows > 0 && (
@@ -138,6 +159,7 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
       {line && (
         <div className="truncate border-t border-line px-3 py-1.5 font-mono text-[11px] text-subtle">{line}</div>
       )}
+      {run?.tokens && <StreamPreview text={run.tokens} live={run.status === "running"} />}
     </div>
   );
 }

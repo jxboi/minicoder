@@ -23,6 +23,10 @@ pub(crate) struct PlanNode {
     pub multiple: HashSet<String>,
     /// The first declared output port, if any.
     pub first_output: Option<String>,
+    /// What the node type does (an agent shows it to the model).
+    pub description: String,
+    /// For agents: the port whose targets are its tools.
+    pub tools_port: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -41,6 +45,10 @@ pub(crate) struct Plan {
     pub rank: Vec<usize>,
     /// For loop nodes: every node downstream of the `each` port.
     pub body: Vec<Option<Vec<usize>>>,
+    /// For agents: the nodes wired to their tools port. Tool nodes aren't
+    /// scheduled; they run when their agent calls them.
+    pub tools: Vec<Vec<usize>>,
+    pub is_tool: Vec<bool>,
 }
 
 /// Why a workflow can't run. Each message names nodes by their label.
@@ -108,6 +116,8 @@ impl Plan {
                     .map(|p| p.id.clone())
                     .collect(),
                 first_output: descriptor.outputs.first().map(|p| p.id.clone()),
+                description: descriptor.description.clone(),
+                tools_port: executor.tools_port(),
                 executor,
                 config,
             });
@@ -123,8 +133,35 @@ impl Plan {
             .collect();
         let mut incoming = vec![Vec::new(); nodes.len()];
         let mut outgoing = vec![Vec::new(); nodes.len()];
+        let mut tools = vec![Vec::new(); nodes.len()];
+        let mut is_tool = vec![false; nodes.len()];
         for e in &wf.edges {
             let (s, t) = (index[e.source.as_str()], index[e.target.as_str()]);
+            if nodes[s].tools_port == Some(e.source_port.as_str()) {
+                tools[s].push(t);
+                is_tool[t] = true;
+            }
+        }
+        let mut errors = Vec::new();
+        for e in &wf.edges {
+            let (s, t) = (index[e.source.as_str()], index[e.target.as_str()]);
+            if is_tool[t] && nodes[s].tools_port != Some(e.source_port.as_str()) {
+                errors.push(format!(
+                    "`{}` is an agent's tool, so the agent gives it its input; disconnect it from `{}`",
+                    nodes[t].id, nodes[s].id
+                ));
+                continue;
+            }
+            if is_tool[s] {
+                errors.push(format!(
+                    "`{}` is an agent's tool, and its result goes back to the agent; remove its outgoing connections",
+                    nodes[s].id
+                ));
+                continue;
+            }
+            if is_tool[t] {
+                continue;
+            }
             incoming[t].push(Incoming {
                 source: s,
                 source_port: e.source_port.clone(),
@@ -138,12 +175,31 @@ impl Plan {
             rank[index[id]] = r;
         }
 
+        for (i, n) in nodes.iter().enumerate() {
+            if is_tool[i] && tools.iter().filter(|t| t.contains(&i)).count() > 1 {
+                errors.push(format!("`{}` is a tool of more than one agent", n.id));
+            }
+            if is_tool[i] && (n.tools_port.is_some() || n.map.is_some()) {
+                errors.push(format!(
+                    "`{}` can't be a tool: agents and loops can't be called as tools",
+                    n.id
+                ));
+            }
+        }
+        if !errors.is_empty() {
+            errors.sort();
+            errors.dedup();
+            return Err(Invalid(errors.into_iter().map(humanize).collect()));
+        }
+
         let mut plan = Plan {
             nodes,
             incoming,
             outgoing,
             rank,
             body: Vec::new(),
+            tools,
+            is_tool,
         };
         plan.body = (0..plan.nodes.len())
             .map(|i| plan.nodes[i].map.map(|m| plan.downstream_of(i, m.each)))
@@ -223,7 +279,7 @@ impl Plan {
         let mut direct: Vec<usize> = set
             .iter()
             .copied()
-            .filter(|n| !nested.contains(n))
+            .filter(|n| !nested.contains(n) && !self.is_tool[*n])
             .collect();
         direct.sort_by_key(|&n| self.rank[n]);
         direct

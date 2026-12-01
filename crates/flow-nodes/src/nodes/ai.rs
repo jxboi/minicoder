@@ -1,0 +1,444 @@
+//! AI nodes: Prompt, Summarize, Extract, Classify and Agent. Each streams
+//! the model's text as tokens while it works.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use flow_ai::{
+    Ai, AiError, ChatRequest, ChatResponse, Delta, Message, Output, Part, ProviderKind, Role,
+    StopReason, ToolSpec,
+};
+use serde_json::{Value, json};
+
+use super::{input, out, scope_with_input, text};
+use crate::template;
+use crate::{NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
+
+/// Model calls can take a while; give them more room than the default.
+fn ai_policy(config: &Value) -> RunPolicy {
+    let mut policy = RunPolicy::from_config(config);
+    if config["timeoutSeconds"].is_null() {
+        policy.timeout = Some(std::time::Duration::from_secs(600));
+    }
+    policy
+}
+
+fn max_tokens(config: &Value, default: u32) -> u32 {
+    config["maxTokens"]
+        .as_u64()
+        .map(|n| n.clamp(1, 128_000) as u32)
+        .unwrap_or(default)
+}
+
+/// A value as prompt text: strings as they are, anything else as JSON.
+fn as_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
+}
+
+fn ai_error(e: AiError) -> NodeError {
+    NodeError(e.to_string())
+}
+
+/// Builds the request for the node's provider and model, streams the reply
+/// as tokens, and returns it.
+async fn complete(
+    ai: &Ai,
+    config: &Value,
+    ctx: &NodeContext,
+    build: impl FnOnce(String) -> ChatRequest,
+) -> Result<ChatResponse, NodeError> {
+    let (provider, model) = resolve(ai, config)?;
+    let req = build(model);
+    let on_delta = |d: Delta| {
+        if let Delta::Text(t) = d {
+            ctx.token(t);
+        }
+    };
+    let response = provider.chat(&req, &on_delta).await.map_err(ai_error)?;
+    check_stop(&response)?;
+    Ok(response)
+}
+
+fn resolve(ai: &Ai, config: &Value) -> Result<(Arc<dyn flow_ai::Provider>, String), NodeError> {
+    let provider = ProviderKind::parse(text(config, "provider", "default"));
+    ai.resolve(provider, text(config, "model", ""))
+        .map_err(ai_error)
+}
+
+fn check_stop(r: &ChatResponse) -> Result<(), NodeError> {
+    match r.stop {
+        StopReason::Refusal => Err(NodeError::new("the model declined this request")),
+        StopReason::MaxTokens if r.message.tool_calls().is_empty() && r.text().is_empty() => Err(
+            NodeError::new("the reply hit the token limit before any text; raise Max tokens"),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// Sends a prompt and streams the reply.
+pub struct Prompt(pub Arc<Ai>);
+
+#[async_trait]
+impl NodeExecutor for Prompt {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let prompt = template::render(text(config, "prompt", "{{ input }}"), &scope)?;
+        if prompt.trim().is_empty() {
+            return Err(NodeError::new("the prompt is empty"));
+        }
+        let system = template::render(text(config, "system", ""), &scope)?;
+        let r = complete(&self.0, config, ctx, |model| ChatRequest {
+            system: Some(system),
+            max_tokens: max_tokens(config, 4096),
+            temperature: config["temperature"].as_f64(),
+            ..ChatRequest::new(model, vec![Message::user(prompt)])
+        })
+        .await?;
+        Ok(out("out", json!(r.text())))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        ai_policy(config)
+    }
+}
+
+/// Condenses text.
+pub struct Summarize(pub Arc<Ai>);
+
+#[async_trait]
+impl NodeExecutor for Summarize {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let source = as_text(&input(&inputs));
+        if source.trim().is_empty() {
+            return Err(NodeError::new("nothing to summarize: the input is empty"));
+        }
+        let length = match text(config, "length", "medium") {
+            "short" => "in one or two sentences",
+            "long" => "in a few paragraphs, keeping the important details",
+            _ => "in one short paragraph",
+        };
+        let system = format!(
+            "Summarize the user's text {length}. Reply with the summary only, in the text's language."
+        );
+        let r = complete(&self.0, config, ctx, |model| ChatRequest {
+            system: Some(system),
+            max_tokens: 2048,
+            ..ChatRequest::new(model, vec![Message::user(source)])
+        })
+        .await?;
+        Ok(out("out", json!(r.text().trim())))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        ai_policy(config)
+    }
+}
+
+/// Makes a JSON Schema acceptable to strict structured output: every object
+/// closes with `additionalProperties: false` and requires all its properties.
+pub(crate) fn strict_schema(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            let is_object = map.get("type").and_then(Value::as_str) == Some("object")
+                || map.contains_key("properties");
+            if is_object {
+                let keys: Vec<Value> = map
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .map(|p| p.keys().map(|k| json!(k)).collect())
+                    .unwrap_or_default();
+                map.entry("additionalProperties").or_insert(json!(false));
+                map.entry("required").or_insert(Value::Array(keys));
+                map.entry("type").or_insert(json!("object"));
+            }
+            for (key, child) in map.iter_mut() {
+                if key != "required" && key != "enum" && key != "const" {
+                    strict_schema(child);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(strict_schema),
+        _ => {}
+    }
+}
+
+/// The JSON in a reply. Models honour the schema, but a local model may
+/// wrap it in a code fence.
+fn parse_json_reply(reply: &str) -> Result<Value, NodeError> {
+    let t = reply.trim();
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .map(|r| r.trim_end().trim_end_matches("```"))
+        .unwrap_or(t);
+    serde_json::from_str(t.trim())
+        .map_err(|e| NodeError(format!("the model's reply isn't valid JSON ({e})")))
+}
+
+/// Pulls structured data out of text, shaped by a JSON Schema.
+pub struct Extract(pub Arc<Ai>);
+
+#[async_trait]
+impl NodeExecutor for Extract {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let source = as_text(&input(&inputs));
+        if source.trim().is_empty() {
+            return Err(NodeError::new(
+                "nothing to extract from: the input is empty",
+            ));
+        }
+        let mut schema: Value = serde_json::from_str(text(config, "schema", "{}"))
+            .map_err(|e| NodeError(format!("the output schema isn't valid JSON ({e})")))?;
+        if !schema.is_object() {
+            return Err(NodeError::new("the output schema must be a JSON object"));
+        }
+        strict_schema(&mut schema);
+        let mut system = "Extract the requested data from the user's text. Reply with JSON that matches the schema. Use empty values for anything the text doesn't say.".to_string();
+        let hints = text(config, "instructions", "").trim();
+        if !hints.is_empty() {
+            system = format!("{system}\n\n{hints}");
+        }
+        let r = complete(&self.0, config, ctx, |model| ChatRequest {
+            system: Some(system),
+            max_tokens: 8192,
+            output: Output::Json(schema),
+            ..ChatRequest::new(model, vec![Message::user(source)])
+        })
+        .await?;
+        Ok(out("out", parse_json_reply(&r.text())?))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        ai_policy(config)
+    }
+}
+
+/// Picks one label for the input.
+pub struct Classify(pub Arc<Ai>);
+
+#[async_trait]
+impl NodeExecutor for Classify {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let labels: Vec<String> = config["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
+        if labels.len() < 2 {
+            return Err(NodeError::new("add at least two labels"));
+        }
+        let source = as_text(&input(&inputs));
+        let mut system = format!(
+            "Classify the user's text with exactly one of these labels: {}. Reply with JSON: {{\"label\": \"...\"}}.",
+            labels.join(", ")
+        );
+        let hints = text(config, "instructions", "").trim();
+        if !hints.is_empty() {
+            system = format!("{system}\n\n{hints}");
+        }
+        let schema = json!({
+            "type": "object",
+            "properties": { "label": { "type": "string", "enum": labels } },
+            "required": ["label"],
+            "additionalProperties": false,
+        });
+        let r = complete(&self.0, config, ctx, |model| ChatRequest {
+            system: Some(system),
+            max_tokens: 1024,
+            output: Output::Json(schema),
+            ..ChatRequest::new(model, vec![Message::user(source)])
+        })
+        .await?;
+        let reply = r.text();
+        let label = parse_json_reply(&reply)
+            .ok()
+            .and_then(|v| v["label"].as_str().map(str::to_string))
+            .unwrap_or_else(|| reply.trim().trim_matches('"').to_string());
+        let found = labels
+            .iter()
+            .find(|l| l.eq_ignore_ascii_case(&label))
+            .ok_or_else(|| {
+                NodeError(format!("the model answered “{label}”, which isn't a label"))
+            })?;
+        Ok(out("out", json!(found)))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        ai_policy(config)
+    }
+}
+
+/// Works on a task in a loop: the model may call the nodes wired to the
+/// Tools port, sees what they return, and answers when it's done.
+pub struct Agent(pub Arc<Ai>);
+
+fn tool_input_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "input": {
+                "description": "The value the node receives as its input: text, or a JSON object when the node reads fields from it."
+            }
+        },
+        "required": ["input"],
+    })
+}
+
+#[async_trait]
+impl NodeExecutor for Agent {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let task = as_text(&input(&inputs));
+        if task.trim().is_empty() {
+            return Err(NodeError::new(
+                "the task is empty: connect something to Task",
+            ));
+        }
+        let (provider, model) = resolve(&self.0, config)?;
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let instructions = template::render(text(config, "instructions", ""), &scope)?;
+        let max_steps = config["maxSteps"].as_u64().unwrap_or(8).clamp(1, 50);
+        let tools: Vec<ToolSpec> = ctx
+            .tools
+            .iter()
+            .map(|t| ToolSpec {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                input_schema: tool_input_schema(),
+            })
+            .collect();
+
+        let mut messages = vec![Message::user(task)];
+        let on_delta = |d: Delta| {
+            if let Delta::Text(t) = d {
+                ctx.token(t);
+            }
+        };
+        for step in 1..=max_steps {
+            let req = ChatRequest {
+                system: Some(instructions.clone()).filter(|s| !s.trim().is_empty()),
+                tools: tools.clone(),
+                max_tokens: max_tokens(config, 4096),
+                ..ChatRequest::new(model.clone(), messages.clone())
+            };
+            let r = provider.chat(&req, &on_delta).await.map_err(ai_error)?;
+            check_stop(&r)?;
+            let calls: Vec<(String, String, Value)> = r
+                .message
+                .tool_calls()
+                .into_iter()
+                .map(|(id, name, input)| (id.to_string(), name.to_string(), input.clone()))
+                .collect();
+            if calls.is_empty() || r.stop != StopReason::ToolUse {
+                return Ok(out("out", json!(r.text().trim())));
+            }
+            messages.push(r.message);
+            if !r_text_ends_with_newline(&messages) {
+                ctx.token("\n");
+            }
+
+            // Run this step's tool calls concurrently.
+            let runs = calls.iter().map(|(_, name, input)| {
+                let tool = ctx.tools.iter().find(|t| &t.name == name).cloned();
+                let arg = input.get("input").cloned().unwrap_or_else(|| input.clone());
+                ctx.log(format!("step {step} → {name}({})", short(&arg)));
+                async move {
+                    match tool {
+                        Some(t) => (t.call)(arg).await,
+                        None => Err(format!("there is no tool named `{name}`")),
+                    }
+                }
+            });
+            let results = futures::future::join_all(runs).await;
+            let mut parts = Vec::with_capacity(calls.len());
+            for ((id, name, _), result) in calls.into_iter().zip(results) {
+                let (content, is_error) = match result {
+                    Ok(v) => (as_text(&v), false),
+                    Err(e) => (e, true),
+                };
+                ctx.log(format!(
+                    "step {step} ← {name}{}: {}",
+                    if is_error { " failed" } else { "" },
+                    short(&json!(content))
+                ));
+                parts.push(Part::ToolResult {
+                    id,
+                    content,
+                    is_error,
+                });
+            }
+            messages.push(Message {
+                role: Role::User,
+                parts,
+            });
+        }
+        Err(NodeError(format!(
+            "stopped after {max_steps} steps without a final answer; raise Max steps"
+        )))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        ai_policy(config)
+    }
+
+    fn tools_port(&self) -> Option<&'static str> {
+        Some("tools")
+    }
+}
+
+/// Whether the last assistant text already ends a line, so streamed text
+/// from the next step starts on a fresh one.
+fn r_text_ends_with_newline(messages: &[Message]) -> bool {
+    messages
+        .last()
+        .map(|m| m.text())
+        .is_none_or(|t| t.is_empty() || t.ends_with('\n'))
+}
+
+fn short(v: &Value) -> String {
+    let s = match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let s = s.replace('\n', " ");
+    if s.chars().count() > 120 {
+        format!("{}…", s.chars().take(120).collect::<String>())
+    } else {
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests;

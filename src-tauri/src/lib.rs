@@ -1,8 +1,11 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use flow_ai::{Ai, AiSettings, Keychain, ProviderKind, ProviderStatus};
 use flow_core::{NodeDescriptor, Workflow};
 use flow_engine::{Engine, RunEvent};
+use flow_nodes::Registry;
 use flow_store::{Store, WorkflowSummary};
 use serde_json::Value;
 use tauri::ipc::Channel;
@@ -64,12 +67,77 @@ struct Runs {
 }
 
 impl Runs {
-    fn new() -> Self {
+    fn new(ai: Arc<Ai>) -> Self {
         Self {
-            engine: Engine::builtin(),
+            engine: Engine::new(Arc::new(Registry::builtin_with(ai))),
             active: Arc::default(),
         }
     }
+}
+
+/// Model access: settings (saved as JSON next to the database) and API keys
+/// (in the OS keychain). Keys go in through `ai_set_key` and never come
+/// back out; the UI only learns whether each provider has one.
+struct AiState {
+    ai: Arc<Ai>,
+    settings_path: Option<PathBuf>,
+}
+
+impl AiState {
+    fn load(dir: Option<PathBuf>, keys: Arc<dyn flow_ai::KeyStore>) -> Self {
+        let settings_path = dir.map(|d| d.join("ai-settings.json"));
+        let settings = settings_path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            ai: Arc::new(Ai::new(keys, settings)),
+            settings_path,
+        }
+    }
+}
+
+fn provider(id: &str) -> CmdResult<ProviderKind> {
+    ProviderKind::parse(id).ok_or_else(|| format!("unknown provider `{id}`"))
+}
+
+#[tauri::command]
+fn ai_settings(ai: State<AiState>) -> AiSettings {
+    ai.ai.settings()
+}
+
+#[tauri::command]
+fn ai_save_settings(ai: State<AiState>, settings: AiSettings) -> CmdResult<()> {
+    if let Some(path) = &ai.settings_path {
+        let json = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
+        std::fs::write(path, json).map_err(|e| e.to_string())?;
+    }
+    ai.ai.set_settings(settings);
+    Ok(())
+}
+
+/// Which providers have a key. Never the keys themselves.
+#[tauri::command]
+fn ai_providers(ai: State<AiState>) -> CmdResult<Vec<ProviderStatus>> {
+    ai.ai.status().map_err(|e| e.to_string())
+}
+
+/// Stores a key in the keychain and returns the updated statuses.
+#[tauri::command]
+fn ai_set_key(ai: State<AiState>, provider: String, key: String) -> CmdResult<Vec<ProviderStatus>> {
+    ai.ai
+        .set_key(self::provider(&provider)?, &key)
+        .map_err(|e| e.to_string())?;
+    ai_providers(ai)
+}
+
+#[tauri::command]
+fn ai_clear_key(ai: State<AiState>, provider: String) -> CmdResult<Vec<ProviderStatus>> {
+    ai.ai
+        .clear_key(self::provider(&provider)?)
+        .map_err(|e| e.to_string())?;
+    ai_providers(ai)
 }
 
 /// Validates and starts a run; returns its id. Events stream over
@@ -132,17 +200,25 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         workflow_delete,
         run_workflow,
         cancel_run,
+        ai_settings,
+        ai_save_settings,
+        ai_providers,
+        ai_set_key,
+        ai_clear_key,
     ])
 }
 
 pub fn run() {
     with_commands(tauri::Builder::default())
-        .manage(Runs::new())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = Store::open(dir.join("minicoder.db"))?;
             app.manage(Db(Mutex::new(store)));
+            let keys = Arc::new(Keychain::new(app.config().identifier.clone()));
+            let ai = AiState::load(Some(dir), keys);
+            app.manage(Runs::new(ai.ai.clone()));
+            app.manage(ai);
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -182,7 +258,7 @@ mod tests {
     fn workflow_commands_round_trip_over_ipc() {
         let app = with_commands(mock_builder())
             .manage(Db(Mutex::new(Store::open_in_memory().unwrap())))
-            .manage(Runs::new())
+            .manage(Runs::new(Arc::new(Ai::offline())))
             .build(mock_context(noop_assets()))
             .unwrap();
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -225,5 +301,58 @@ mod tests {
 
         let ended = call(&webview, "cancel_run", json!({ "runId": "nope" })).unwrap();
         assert_eq!(ended, json!(false));
+    }
+
+    /// Keys go in, only `hasKey` comes out; settings round-trip.
+    #[test]
+    fn ai_commands_never_return_keys() {
+        let ai = AiState::load(None, Arc::new(flow_ai::MemoryKeys::default()));
+        let app = with_commands(mock_builder())
+            .manage(Runs::new(ai.ai.clone()))
+            .manage(ai)
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+
+        let before = call(&webview, "ai_providers", json!({})).unwrap();
+        assert_eq!(before[0]["provider"], "openrouter");
+        assert_eq!(before[0]["hasKey"], false);
+        assert_eq!(before[3]["provider"], "ollama");
+        assert_eq!(before[3]["needsKey"], false);
+
+        let after = call(
+            &webview,
+            "ai_set_key",
+            json!({ "provider": "openrouter", "key": "sk-or-secret" }),
+        )
+        .unwrap();
+        assert_eq!(after[0]["hasKey"], true);
+        assert!(!after.to_string().contains("sk-or-secret"));
+
+        let cleared = call(
+            &webview,
+            "ai_clear_key",
+            json!({ "provider": "openrouter" }),
+        )
+        .unwrap();
+        assert_eq!(cleared[0]["hasKey"], false);
+        assert!(call(&webview, "ai_clear_key", json!({ "provider": "x" })).is_err());
+
+        let mut settings = call(&webview, "ai_settings", json!({})).unwrap();
+        assert_eq!(settings["defaultProvider"], "openrouter");
+        assert_eq!(settings["openrouterModel"], "anthropic/claude-sonnet-5.5");
+        settings["defaultProvider"] = json!("ollama");
+        settings["ollamaUrl"] = json!("http://10.0.0.2:11434");
+        call(
+            &webview,
+            "ai_save_settings",
+            json!({ "settings": settings }),
+        )
+        .unwrap();
+        let saved = call(&webview, "ai_settings", json!({})).unwrap();
+        assert_eq!(saved["defaultProvider"], "ollama");
+        assert_eq!(saved["ollamaUrl"], "http://10.0.0.2:11434");
     }
 }

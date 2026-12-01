@@ -554,7 +554,7 @@ fn rejects_invalid_workflows_before_running() {
     let err = h.engine.check(&cyclic).unwrap_err();
     assert_eq!(err.0, ["these nodes form a cycle: “t.step”, “Fetch”"]);
 
-    let ai = workflow(vec![node("p", "ai.prompt", json!({}))], vec![]);
+    let ai = workflow(vec![node("p", "ai.embed", json!({}))], vec![]);
     let err = h.engine.check(&ai).unwrap_err();
     assert!(err.0[0].contains("can't run yet"), "{err}");
 
@@ -579,5 +579,119 @@ fn rejects_invalid_workflows_before_running() {
     assert!(
         err.0.iter().any(|m| m.contains("also after it is done")),
         "{err}"
+    );
+}
+
+fn ai_engine(
+    model: flow_nodes::flow_ai::testing::Scripted,
+) -> (Engine, Arc<flow_nodes::flow_ai::testing::Scripted>) {
+    let model = Arc::new(model);
+    let ai = Arc::new(flow_nodes::flow_ai::Ai::with_provider(model.clone()));
+    (Engine::new(Arc::new(Registry::builtin_with(ai))), model)
+}
+
+#[tokio::test]
+async fn prompt_tokens_stream_as_run_events() {
+    let (engine, _) =
+        ai_engine(flow_nodes::flow_ai::testing::Scripted::new().text("Hello there friend"));
+    let wf = workflow(
+        vec![
+            node("p", "ai.prompt", json!({ "prompt": "hi" })),
+            node("d", "output.display", json!({})),
+        ],
+        vec![wire("p", "d")],
+    );
+    let events = run(&engine, &wf).await;
+    let tokens: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::NodeToken { node, text, .. } if node == "p" => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tokens, vec!["Hello ", "there ", "friend"]);
+    let first_token = position(&events, |e| matches!(e, RunEvent::NodeToken { .. }));
+    assert!(started(&events, "p") < first_token && first_token < finished(&events, "p").0);
+    assert_eq!(outputs(&events, "p")["out"], "Hello there friend");
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn agents_call_the_nodes_on_their_tools_port() {
+    use flow_nodes::flow_ai::testing::Scripted;
+    let (engine, model) = ai_engine(
+        Scripted::new()
+            .tool_call(
+                "c1",
+                "weather_lookup",
+                json!({ "input": { "city": "Oslo" } }),
+            )
+            .text("Oslo: sunny."),
+    );
+    let mut tool = node(
+        "w",
+        "data.transform",
+        json!({ "template": "{{ input.city }} is sunny" }),
+    );
+    tool.label = Some("Weather lookup".into());
+    let wf = workflow(
+        vec![
+            node("task", "data.set", json!({ "value": "weather in Oslo?" })),
+            node("agent", "ai.agent", json!({})),
+            tool,
+            node("d", "output.display", json!({})),
+        ],
+        vec![
+            wire("task", "agent"),
+            edge("agent", "tools", "w", "in"),
+            wire("agent", "d"),
+        ],
+    );
+    let events = run(&engine, &wf).await;
+    assert_eq!(run_finished(&events), (RunStatus::Succeeded, None));
+    // The tool ran inside the agent's run, as a node of its own.
+    let (agent_done, _) = finished(&events, "agent");
+    assert!(started(&events, "agent") < started(&events, "w"));
+    let (tool_done, status) = finished(&events, "w");
+    assert_eq!(status, NodeStatus::Done);
+    assert!(tool_done < agent_done);
+    assert_eq!(outputs(&events, "w")["out"], "Oslo is sunny");
+    assert_eq!(outputs(&events, "agent")["out"], "Oslo: sunny.");
+
+    let requests = model.requests();
+    let spec = &requests[0].tools[0];
+    assert_eq!(spec.name, "weather_lookup");
+    assert!(
+        spec.description.contains("{{ input.city }} is sunny"),
+        "{}",
+        spec.description
+    );
+    assert_eq!(
+        requests[1].messages[2].parts[0],
+        flow_nodes::flow_ai::Part::ToolResult {
+            id: "c1".into(),
+            content: "Oslo is sunny".into(),
+            is_error: false
+        }
+    );
+}
+
+#[test]
+fn tool_nodes_cannot_have_other_connections() {
+    let engine = Engine::builtin();
+    let wf = workflow(
+        vec![
+            node("agent", "ai.agent", json!({})),
+            node("t", "data.transform", json!({})),
+            node("after", "data.transform", json!({})),
+        ],
+        vec![edge("agent", "tools", "t", "in"), wire("t", "after")],
+    );
+    let err = engine.check(&wf).unwrap_err();
+    assert!(
+        err.0
+            .iter()
+            .any(|e| e.contains("remove its outgoing connections")),
+        "{err:?}"
     );
 }
