@@ -1,0 +1,109 @@
+// Mirrors `flow_engine::Recorder`: folds a run's events into a RunRecord.
+// The desktop app records in Rust; the browser dev build uses this.
+import type { JsonValue, NodeTrace, RunEvent, RunRecord, RunSummary, Workflow } from "./types";
+
+const blank = (): NodeTrace => ({ status: "skipped", retries: 0, logs: [], tokens: "" });
+
+export class Recorder {
+  private record: RunRecord;
+  private t0 = performance.now();
+
+  constructor(workflow: Workflow, input: JsonValue, fromNode: string | null) {
+    this.record = {
+      id: "",
+      workflowId: workflow.id,
+      startedAt: Date.now(),
+      durationMs: 0,
+      status: "cancelled",
+      input,
+      workflow: structuredClone(workflow),
+      nodes: {},
+    };
+    if (fromNode) this.record.fromNode = fromNode;
+  }
+
+  private node(id: string): NodeTrace {
+    return (this.record.nodes[id] ??= blank());
+  }
+
+  apply(e: RunEvent) {
+    const now = Math.round(performance.now() - this.t0);
+    switch (e.type) {
+      case "runStarted":
+        this.record.id = e.runId;
+        for (const id of e.nodes) this.node(id);
+        break;
+      case "nodeStarted": {
+        const n = this.node(e.node);
+        n.startedMs ??= now;
+        if (e.iteration === undefined || !n.inputs) n.inputs = e.inputs;
+        break;
+      }
+      case "nodeToken":
+        this.node(e.node).tokens += e.text;
+        break;
+      case "nodeLog": {
+        const n = this.node(e.node);
+        if (n.logs.length < 500) n.logs.push(e.line);
+        break;
+      }
+      case "nodeUsage": {
+        const n = this.node(e.node);
+        const u = (n.usage ??= { model: "", inputTokens: 0, outputTokens: 0, calls: 0 });
+        u.model = e.model;
+        u.inputTokens += e.inputTokens;
+        u.outputTokens += e.outputTokens;
+        u.calls += 1;
+        break;
+      }
+      case "nodeOutput":
+        if (e.iteration === undefined) this.node(e.node).outputs = e.outputs;
+        break;
+      case "nodeError": {
+        const n = this.node(e.node);
+        if (e.willRetry) n.retries += 1;
+        else n.error = e.message;
+        break;
+      }
+      case "nodeFinished": {
+        if (e.iteration !== undefined && e.iterations === undefined) break;
+        const n = this.node(e.node);
+        n.status = e.status;
+        n.durationMs = e.durationMs;
+        n.reason = e.reason;
+        n.iterations = e.iterations;
+        n.origin = e.origin;
+        break;
+      }
+      case "runFinished":
+        Object.assign(this.record, { id: e.runId, status: e.status, durationMs: e.durationMs, error: e.error });
+        if (e.status === "cancelled") {
+          for (const n of Object.values(this.record.nodes)) {
+            if (n.startedMs !== undefined && n.durationMs === undefined) n.status = "cancelled";
+          }
+        }
+        break;
+    }
+  }
+
+  finish(): RunRecord {
+    return this.record;
+  }
+}
+
+export const totalTokens = (nodes: Record<string, NodeTrace | { usage?: NodeTrace["usage"] }>) =>
+  Object.values(nodes).reduce((sum, n) => sum + (n.usage ? n.usage.inputTokens + n.usage.outputTokens : 0), 0);
+
+export function summarize(r: RunRecord): RunSummary {
+  return {
+    id: r.id,
+    workflowId: r.workflowId,
+    startedAt: r.startedAt,
+    durationMs: r.durationMs,
+    status: r.status,
+    error: r.error,
+    input: r.input,
+    fromNode: r.fromNode,
+    tokens: totalTokens(r.nodes),
+  };
+}

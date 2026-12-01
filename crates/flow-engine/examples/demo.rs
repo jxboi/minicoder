@@ -18,6 +18,7 @@ fn node(id: &str, kind: &str, config: serde_json::Value) -> Node {
         label: None,
         position: Position::default(),
         config,
+        pinned: None,
     }
 }
 

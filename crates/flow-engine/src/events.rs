@@ -1,9 +1,9 @@
 use flow_nodes::Ports;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// How a node's run ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum NodeStatus {
@@ -14,13 +14,24 @@ pub enum NodeStatus {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum RunStatus {
     Succeeded,
     Failed,
     Cancelled,
+}
+
+/// Where a node's outputs came from when it didn't execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Origin {
+    /// Mock data pinned on the node.
+    Pinned,
+    /// The previous run's outputs, kept for a re-run from a later node.
+    Reused,
 }
 
 /// What the engine reports while a workflow runs, in order. Inside a loop,
@@ -63,6 +74,18 @@ pub enum RunEvent {
         iteration: Option<u32>,
         line: String,
     },
+    /// Tokens used by one model call (an agent makes several).
+    NodeUsage {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        model: String,
+        #[ts(type = "number")]
+        input_tokens: u64,
+        #[ts(type = "number")]
+        output_tokens: u64,
+    },
     /// Values by output port. Only ports that got a value appear (an If
     /// node fills one of its two).
     NodeOutput {
@@ -97,6 +120,11 @@ pub enum RunEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         iterations: Option<u32>,
+        /// Set when the node didn't execute: its outputs were pinned, or
+        /// reused from the previous run.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        origin: Option<Origin>,
     },
     RunFinished {
         run_id: String,
@@ -116,6 +144,7 @@ impl RunEvent {
             RunEvent::NodeStarted { node, .. }
             | RunEvent::NodeToken { node, .. }
             | RunEvent::NodeLog { node, .. }
+            | RunEvent::NodeUsage { node, .. }
             | RunEvent::NodeOutput { node, .. }
             | RunEvent::NodeError { node, .. }
             | RunEvent::NodeFinished { node, .. } => Some(node),

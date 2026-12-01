@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use flow_core::Workflow;
-use flow_nodes::{Join, MapSpec, NodeExecutor, Registry, RunPolicy};
+use flow_nodes::{Join, MapSpec, NodeExecutor, Ports, Registry, RunPolicy};
 use serde_json::Value;
 
 pub(crate) struct PlanNode {
@@ -27,6 +27,8 @@ pub(crate) struct PlanNode {
     pub description: String,
     /// For agents: the port whose targets are its tools.
     pub tools_port: Option<&'static str>,
+    /// Mock outputs used instead of executing the node.
+    pub pinned: Option<Ports>,
 }
 
 #[derive(Clone)]
@@ -118,6 +120,7 @@ impl Plan {
                 first_output: descriptor.outputs.first().map(|p| p.id.clone()),
                 description: descriptor.description.clone(),
                 tools_port: executor.tools_port(),
+                pinned: n.pinned.clone(),
                 executor,
                 config,
             });
@@ -302,6 +305,49 @@ impl Plan {
         deps.sort_unstable();
         deps.dedup();
         deps
+    }
+
+    /// What a re-run from `start` executes: `start`, everything downstream
+    /// of it, and any loop whose branch that touches (a branch node only
+    /// runs inside its loop). Starting inside a loop's branch or at an
+    /// agent's tool isn't possible: neither runs on its own.
+    pub fn rerun_set(&self, start: usize) -> Result<Vec<usize>, String> {
+        let name = &self.nodes[start].name;
+        if self.is_tool[start] {
+            return Err(format!(
+                "“{name}” is an agent's tool; re-run from the agent instead"
+            ));
+        }
+        if let Some(l) = (0..self.nodes.len()).find(|&l| {
+            self.body[l]
+                .as_ref()
+                .is_some_and(|body| body.contains(&start))
+        }) {
+            return Err(format!(
+                "“{name}” runs once per item of “{}”; re-run from the loop instead",
+                self.nodes[l].name
+            ));
+        }
+        let mut set = HashSet::new();
+        let mut queue = VecDeque::from([start]);
+        while let Some(n) = queue.pop_front() {
+            if !set.insert(n) {
+                continue;
+            }
+            queue.extend(self.outgoing[n].iter().copied());
+            for (l, body) in self.body.iter().enumerate() {
+                if body.as_ref().is_some_and(|b| b.contains(&n)) {
+                    queue.push_back(l);
+                }
+            }
+        }
+        let mut out: Vec<usize> = set.into_iter().collect();
+        out.sort_by_key(|&n| self.rank[n]);
+        Ok(out)
+    }
+
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.nodes.iter().position(|n| n.id == id)
     }
 
     /// Branch nodes with no outgoing edges: their values are a loop's

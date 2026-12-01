@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -102,6 +103,7 @@ fn node(id: &str, kind: &str, config: Value) -> Node {
         label: None,
         position: Position::default(),
         config,
+        pinned: None,
     }
 }
 
@@ -694,4 +696,265 @@ fn tool_nodes_cannot_have_other_connections() {
             .any(|e| e.contains("remove its outgoing connections")),
         "{err:?}"
     );
+}
+
+/// Runs with options to the end and returns every event.
+async fn run_with(engine: &Engine, wf: &Workflow, options: RunOptions) -> Vec<RunEvent> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = engine
+        .start_with(
+            wf,
+            Value::Null,
+            options,
+            Arc::new(move |e| drop(tx.send(e))),
+        )
+        .unwrap();
+    handle.wait().await;
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    events
+}
+
+fn origin(events: &[RunEvent], id: &str) -> Option<Origin> {
+    events.iter().find_map(|e| match e {
+        RunEvent::NodeFinished {
+            node,
+            iteration: None,
+            origin,
+            ..
+        } if node == id => Some(*origin),
+        _ => None,
+    })?
+}
+
+fn ports(value: Value) -> Ports {
+    value.as_object().unwrap().clone()
+}
+
+#[tokio::test]
+async fn pinned_nodes_emit_their_mock_outputs_without_executing() {
+    let h = harness();
+    let mut fetch = step("fetch", json!({ "fail": true }));
+    fetch.pinned = Some(ports(json!({ "out": { "mock": true } })));
+    let wf = workflow(
+        vec![
+            step("a", json!({ "value": 1 })),
+            fetch,
+            step("show", json!({})),
+        ],
+        vec![wire("a", "fetch"), wire("fetch", "show")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    // It was handed its input, but its (failing) executor never ran.
+    assert!(!h.log.lock().unwrap().contains(&"fetch".to_string()));
+    assert!(matches!(
+        &events[started(&events, "fetch")],
+        RunEvent::NodeStarted { inputs, .. } if inputs["in"] == json!(1)
+    ));
+    assert_eq!(origin(&events, "fetch"), Some(Origin::Pinned));
+    assert_eq!(origin(&events, "a"), None);
+    assert_eq!(outputs(&events, "show")["out"], json!({ "mock": true }));
+}
+
+#[tokio::test]
+async fn a_rerun_executes_only_the_node_and_its_downstream() {
+    let h = harness();
+    // a → b → c, and a → side (not downstream of b).
+    let wf = workflow(
+        vec![
+            step("a", json!({ "value": "fresh" })),
+            step("b", json!({})),
+            step("c", json!({})),
+            step("side", json!({})),
+        ],
+        vec![wire("a", "b"), wire("b", "c"), wire("a", "side")],
+    );
+    let reuse = HashMap::from([
+        ("a".to_string(), ports(json!({ "out": "from last run" }))),
+        ("side".to_string(), ports(json!({ "out": "old side" }))),
+    ]);
+    let events = run_with(
+        &h.engine,
+        &wf,
+        RunOptions {
+            from: Some("b".into()),
+            reuse,
+        },
+    )
+    .await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    assert_eq!(*h.log.lock().unwrap(), ["b", "c"]);
+    assert_eq!(origin(&events, "a"), Some(Origin::Reused));
+    assert_eq!(origin(&events, "side"), Some(Origin::Reused));
+    assert_eq!(outputs(&events, "side")["out"], json!("old side"));
+    // b got a's reused output, not a fresh one.
+    assert_eq!(outputs(&events, "c")["out"], json!("from last run"));
+    // Reused nodes settle before anything runs.
+    assert!(finished(&events, "a").0 < started(&events, "b"));
+}
+
+#[tokio::test]
+async fn a_rerun_skips_nodes_the_last_run_has_no_outputs_for() {
+    let h = harness();
+    let wf = workflow(
+        vec![step("a", json!({})), step("b", json!({}))],
+        vec![wire("a", "b")],
+    );
+    let events = run_with(
+        &h.engine,
+        &wf,
+        RunOptions {
+            from: Some("b".into()),
+            reuse: HashMap::new(),
+        },
+    )
+    .await;
+    assert_eq!(finished(&events, "a").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "b").1, NodeStatus::Skipped);
+    assert!(h.log.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": [1, 2] })),
+            node("each", "logic.loop", json!({})),
+            step("inner", json!({})),
+            step("after", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "inner", "in"),
+            edge("each", "done", "after", "in"),
+        ],
+    );
+    let start = |from: &str| {
+        h.engine
+            .start_with(
+                &wf,
+                Value::Null,
+                RunOptions {
+                    from: Some(from.into()),
+                    reuse: HashMap::new(),
+                },
+                Arc::new(|_| {}),
+            )
+            .err()
+            .map(|e| e.to_string())
+    };
+    assert!(start("inner").unwrap().contains("re-run from the loop"));
+    assert!(start("ghost").unwrap().contains("no node `ghost`"));
+
+    // From the loop itself: it and its branch run again.
+    let reuse = HashMap::from([("src".to_string(), ports(json!({ "out": [7] })))]);
+    let events = run_with(
+        &h.engine,
+        &wf,
+        RunOptions {
+            from: Some("each".into()),
+            reuse,
+        },
+    )
+    .await;
+    assert_eq!(outputs(&events, "after")["out"], json!([7]));
+    assert_eq!(*h.log.lock().unwrap(), ["inner", "after"]);
+}
+
+#[tokio::test]
+async fn the_recorder_builds_a_trace_from_events() {
+    let h = harness();
+    let mut wf = workflow(
+        vec![
+            step("a", json!({ "value": [1, 2] })),
+            node("each", "logic.loop", json!({})),
+            step("inner", json!({})),
+            step("bad", json!({ "fail": true })),
+        ],
+        vec![
+            wire("a", "each"),
+            edge("each", "item", "inner", "in"),
+            edge("each", "done", "bad", "in"),
+        ],
+    );
+    wf.nodes[0].label = Some("Source".into());
+    let events = run(&h.engine, &wf).await;
+    let mut recorder = Recorder::new(wf.clone(), json!({ "topic": "x" }), None);
+    for e in &events {
+        recorder.apply(e);
+    }
+    // Usage can come from any node; sum per node.
+    for (i, o) in [(10, 2), (5, 1)] {
+        recorder.apply(&RunEvent::NodeUsage {
+            node: "inner".into(),
+            iteration: Some(0),
+            model: "m".into(),
+            input_tokens: i,
+            output_tokens: o,
+        });
+    }
+    let record = recorder.finish();
+    assert_eq!(record.status, RunStatus::Failed);
+    assert_eq!(record.input, json!({ "topic": "x" }));
+    assert_eq!(record.workflow, wf);
+    assert!(record.error.as_deref().unwrap().contains("boom"));
+    assert_eq!(record.nodes.len(), 4);
+    let inner = &record.nodes["inner"];
+    assert_eq!(inner.status, NodeStatus::Done);
+    assert_eq!(inner.iterations, Some(2));
+    assert_eq!(inner.outputs.as_ref().unwrap()["out"], json!([1, 2]));
+    let usage = inner.usage.as_ref().unwrap();
+    assert_eq!(
+        (usage.input_tokens, usage.output_tokens, usage.calls),
+        (15, 3, 2)
+    );
+    assert_eq!(record.total_tokens(), 18);
+    let bad = &record.nodes["bad"];
+    assert_eq!(bad.status, NodeStatus::Failed);
+    assert_eq!(bad.error.as_deref(), Some("boom"));
+    assert_eq!(bad.inputs.as_ref().unwrap()["in"], json!([1, 2]));
+    assert!(record.nodes["a"].started_ms.is_some());
+    assert_eq!(record.summary().tokens, 18);
+
+    // A record survives a JSON round trip (that's how the store keeps it).
+    let back: RunRecord = serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
+    assert_eq!(back, record);
+}
+
+#[tokio::test]
+async fn a_rerun_that_reaches_into_a_loop_branch_reruns_the_loop() {
+    let h = harness();
+    // `x` feeds the loop's branch from outside. Re-running from `x` must run
+    // `j` inside its loop (once per item), never on its own.
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": [1, 2] })),
+            node("each", "logic.loop", json!({})),
+            step("x", json!({ "value": "x" })),
+            node("j", "t.join", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "j", "in"),
+            wire("x", "j"),
+        ],
+    );
+    let reuse = HashMap::from([("src".to_string(), ports(json!({ "out": [1, 2] })))]);
+    let events = run_with(
+        &h.engine,
+        &wf,
+        RunOptions {
+            from: Some("x".into()),
+            reuse,
+        },
+    )
+    .await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    assert_eq!(*h.log.lock().unwrap(), ["x", "j", "j"]);
+    assert_eq!(origin(&events, "src"), Some(Origin::Reused));
+    assert_eq!(outputs(&events, "j")["out"], json!([[1, "x"], [2, "x"]]));
 }

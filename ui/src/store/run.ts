@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { JsonValue, RunEvent, RunStatus } from "../lib/types";
+import type { JsonValue, NodeTrace, Origin, RunEvent, RunOptions, RunStatus, TokenUsage } from "../lib/types";
 import { useGraph } from "./graph";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
@@ -24,6 +24,40 @@ export interface NodeRun {
   logs: string[];
   /** Streamed text (LLM tokens, from M3). */
   tokens: string;
+  /** Model tokens used, summed over the node's calls. */
+  usage?: TokenUsage;
+  /** Set when the node didn't execute: pinned mock data, or reused. */
+  origin?: Origin;
+  /** When it started, in ms after the run started. */
+  startedMs?: number;
+}
+
+/** A recorded node trace in the live run's shape. */
+export function fromTrace(t: NodeTrace): NodeRun {
+  return {
+    status: t.status,
+    inputs: t.inputs,
+    outputs: t.outputs,
+    error: t.error,
+    reason: t.reason,
+    durationMs: t.durationMs,
+    iterations: t.iterations,
+    itemsDone: t.iterations ?? 0,
+    retries: t.retries,
+    logs: t.logs,
+    tokens: t.tokens,
+    usage: t.usage,
+    origin: t.origin,
+    startedMs: t.startedMs,
+  };
+}
+
+export interface StartOptions {
+  /** The run's input payload; null runs with the trigger's test values. */
+  input?: JsonValue;
+  /** Re-run from this node, reusing `reuse` for everything upstream. */
+  from?: string;
+  reuse?: RunOptions["reuse"];
 }
 
 /** `flowing` while the target works on the value, `done` once it has. */
@@ -37,8 +71,11 @@ interface RunState {
   error: string | null;
   nodes: Record<string, NodeRun>;
   edges: Record<string, EdgeRun>;
+  /** What the current (or last) run was started with. */
+  input: JsonValue;
+  fromNode: string | null;
 
-  start: () => Promise<void>;
+  start: (opts?: StartOptions) => Promise<void>;
   cancel: () => Promise<void>;
   clear: () => void;
 }
@@ -58,20 +95,34 @@ export const useRun = create<RunState>()((set, get) => ({
   error: null,
   nodes: {},
   edges: {},
+  input: null,
+  fromNode: null,
 
-  start: async () => {
+  start: async (opts = {}) => {
     if (isActive(get().status)) return;
     const { currentId, list } = useWorkflows.getState();
     if (!currentId) return;
     const name = list.find((w) => w.id === currentId)?.name ?? "";
     const graph = useGraph.getState().toWire();
+    const input = opts.input ?? null;
     queue.length = 0;
     const ticket = ++current;
-    set({ runId: null, status: "starting", startedAt: performance.now(), durationMs: 0, error: null, nodes: {}, edges: {} });
+    set({
+      runId: null,
+      status: "starting",
+      startedAt: performance.now(),
+      durationMs: 0,
+      error: null,
+      nodes: {},
+      edges: {},
+      input,
+      fromNode: opts.from ?? null,
+    });
     // Events from a run that was cleared (another workflow opened) are dropped.
     const onEvent = (e: RunEvent) => ticket === current && push(e);
+    const options: RunOptions | undefined = opts.from ? { from: opts.from, reuse: opts.reuse ?? {} } : undefined;
     try {
-      const runId = await api.runWorkflow({ id: currentId, name, ...graph }, null, onEvent);
+      const runId = await api.runWorkflow({ id: currentId, name, ...graph }, input, onEvent, options);
       if (ticket === current) set({ runId });
     } catch (e) {
       if (ticket === current) set({ status: "idle" });
@@ -131,6 +182,7 @@ function reduce(s: RunState, events: RunEvent[]): Partial<RunState> {
         break;
       case "nodeStarted": {
         const n = touch(e.node);
+        n.startedMs ??= Math.round(performance.now() - s.startedAt);
         if (n.status === "queued" || e.iteration === undefined) {
           n.status = "running";
           n.inputs = e.inputs;
@@ -149,6 +201,17 @@ function reduce(s: RunState, events: RunEvent[]): Partial<RunState> {
       case "nodeLog": {
         const n = touch(e.node);
         n.logs = [...n.logs, e.line].slice(-200);
+        break;
+      }
+      case "nodeUsage": {
+        const n = touch(e.node);
+        const u = n.usage ?? { model: "", inputTokens: 0, outputTokens: 0, calls: 0 };
+        n.usage = {
+          model: e.model,
+          inputTokens: u.inputTokens + e.inputTokens,
+          outputTokens: u.outputTokens + e.outputTokens,
+          calls: u.calls + 1,
+        };
         break;
       }
       case "nodeOutput":
@@ -170,6 +233,7 @@ function reduce(s: RunState, events: RunEvent[]): Partial<RunState> {
         n.durationMs = e.durationMs;
         n.reason = e.reason;
         n.iterations = e.iterations;
+        n.origin = e.origin;
         for (const edge of edgesByTarget.get(e.node) ?? []) {
           if (edges[edge.id] === "flowing") edges[edge.id] = "done";
         }

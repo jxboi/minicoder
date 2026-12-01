@@ -26,6 +26,11 @@ pub struct Node {
     pub position: Position,
     #[serde(default)]
     pub config: Value,
+    /// Mock outputs by port. When set, runs use these values instead of
+    /// executing the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pinned: Option<serde_json::Map<String, Value>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -241,6 +246,7 @@ mod tests {
             label: None,
             position: Position::default(),
             config: Value::Null,
+            pinned: None,
         }
     }
 

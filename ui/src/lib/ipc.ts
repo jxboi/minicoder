@@ -6,6 +6,9 @@ import type {
   ProviderKind,
   ProviderStatus,
   RunEvent,
+  RunOptions,
+  RunRecord,
+  RunSummary,
   Workflow,
   WorkflowSummary,
 } from "./types";
@@ -21,9 +24,19 @@ export interface Api {
   renameWorkflow(id: string, name: string): Promise<void>;
   deleteWorkflow(id: string): Promise<void>;
   /** Starts a run and resolves with its id; events stream to `onEvent`.
-   * Rejects with one validation problem per line if it can't run. */
-  runWorkflow(workflow: Workflow, input: JsonValue, onEvent: (e: RunEvent) => void): Promise<string>;
+   * Rejects with one validation problem per line if it can't run. The run
+   * is in the history by the time `runFinished` arrives. */
+  runWorkflow(
+    workflow: Workflow,
+    input: JsonValue,
+    onEvent: (e: RunEvent) => void,
+    options?: RunOptions,
+  ): Promise<string>;
   cancelRun(runId: string): Promise<boolean>;
+  /** A workflow's past runs, newest first. */
+  listRuns(workflowId: string): Promise<RunSummary[]>;
+  loadRun(id: string): Promise<RunRecord>;
+  deleteRun(id: string): Promise<void>;
   aiSettings(): Promise<AiSettings>;
   saveAiSettings(settings: AiSettings): Promise<void>;
   /** Which providers have a key. The keys themselves never reach the UI. */
@@ -56,12 +69,15 @@ const tauriApi: Api = {
   saveWorkflow: (workflow) => invoke("workflow_save", { workflow }),
   renameWorkflow: (id, name) => invoke("workflow_rename", { id, name }),
   deleteWorkflow: (id) => invoke("workflow_delete", { id }),
-  runWorkflow: (workflow, input, onEvent) => {
+  runWorkflow: (workflow, input, onEvent, options) => {
     const onEventChannel = new Channel<RunEvent>();
     onEventChannel.onmessage = onEvent;
-    return invoke("run_workflow", { workflow, input, onEvent: onEventChannel });
+    return invoke("run_workflow", { workflow, input, options: options ?? null, onEvent: onEventChannel });
   },
   cancelRun: (runId) => invoke("cancel_run", { runId }),
+  listRuns: (workflowId) => invoke("run_list", { workflowId }),
+  loadRun: (id) => invoke("run_load", { id }),
+  deleteRun: (id) => invoke("run_delete", { id }),
   aiSettings: () => invoke("ai_settings"),
   saveAiSettings: (settings) => invoke("ai_save_settings", { settings }),
   aiProviders: () => invoke("ai_providers"),
@@ -111,6 +127,28 @@ function browserAi(): Pick<Api, "aiSettings" | "saveAiSettings" | "aiProviders" 
   };
 }
 
+const RUNS_KEPT = 100;
+
+/** Browser dev build: run history in localStorage. */
+const history = {
+  KEY: "minicoder.dev.runs",
+  read(): RunRecord[] {
+    try {
+      return JSON.parse(localStorage.getItem(this.KEY) ?? "[]");
+    } catch {
+      return [];
+    }
+  },
+  write(rows: RunRecord[]) {
+    try {
+      localStorage.setItem(this.KEY, JSON.stringify(rows));
+    } catch {
+      // Over quota: keep the newer half.
+      localStorage.setItem(this.KEY, JSON.stringify(rows.slice(0, Math.ceil(rows.length / 2))));
+    }
+  },
+};
+
 /** `pnpm dev:ui` in a plain browser: the catalog snapshot plus localStorage. */
 function browserApi(): Api {
   const KEY = "minicoder.dev.workflows";
@@ -152,9 +190,40 @@ function browserApi(): Api {
     deleteWorkflow: async (id) => {
       find(id);
       write(read().filter((r) => r.id !== id));
+      history.write(history.read().filter((r) => r.workflowId !== id));
     },
-    runWorkflow: async (wf, input, onEvent) => (await import("./simulate")).simulateRun(wf, input, onEvent),
+    runWorkflow: async (wf, input, onEvent, options) => {
+      // Record like the desktop app does: saved before `runFinished` lands.
+      const { Recorder } = await import("./trace");
+      const recorder = new Recorder(wf, input, options?.from ?? null);
+      const record = (e: RunEvent) => {
+        recorder.apply(e);
+        if (e.type === "runFinished") {
+          const rec = recorder.finish();
+          const rest = history.read().filter((r) => r.id !== rec.id);
+          const mine = rest.filter((r) => r.workflowId === rec.workflowId).slice(0, RUNS_KEPT - 1);
+          const others = rest.filter((r) => r.workflowId !== rec.workflowId);
+          history.write([rec, ...mine, ...others]);
+        }
+        onEvent(e);
+      };
+      return (await import("./simulate")).simulateRun(wf, input, record, options);
+    },
     cancelRun: async (runId) => (await import("./simulate")).cancelSimulatedRun(runId),
+    listRuns: async (workflowId) => {
+      const { summarize } = await import("./trace");
+      return history
+        .read()
+        .filter((r) => r.workflowId === workflowId)
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .map(summarize);
+    },
+    loadRun: async (id) => {
+      const rec = history.read().find((r) => r.id === id);
+      if (!rec) throw new Error(`run \`${id}\` not found`);
+      return rec;
+    },
+    deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
   };
 }

@@ -1,10 +1,12 @@
-//! SQLite persistence for workflows. One row per workflow; the graph is
-//! stored as JSON so the schema doesn't churn as node types evolve.
+//! SQLite persistence for workflows and their run history. One row per
+//! workflow and per run; graphs and traces are stored as JSON so the
+//! schema doesn't churn as node types evolve.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use flow_core::{Edge, Node, Workflow};
+use flow_engine::{RunRecord, RunStatus, RunSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -13,6 +15,8 @@ use ts_rs::TS;
 pub enum StoreError {
     #[error("workflow `{0}` not found")]
     NotFound(String),
+    #[error("run `{0}` not found")]
+    RunNotFound(String),
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("stored graph is corrupt: {0}")]
@@ -42,14 +46,34 @@ struct Graph {
 }
 
 /// Each entry upgrades the schema by one version (`PRAGMA user_version`).
-const MIGRATIONS: &[&str] = &["CREATE TABLE workflows (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE workflows (
         id          TEXT PRIMARY KEY,
         name        TEXT NOT NULL,
         graph       TEXT NOT NULL,
         node_count  INTEGER NOT NULL DEFAULT 0,
         created_at  INTEGER NOT NULL,
         updated_at  INTEGER NOT NULL
-    );"];
+    );",
+    // Run history. The scalar columns serve the list; `record` holds the
+    // whole RunRecord (input, graph snapshot, per-node traces).
+    "CREATE TABLE runs (
+        id           TEXT PRIMARY KEY,
+        workflow_id  TEXT NOT NULL,
+        started_at   INTEGER NOT NULL,
+        duration_ms  INTEGER NOT NULL,
+        status       TEXT NOT NULL,
+        error        TEXT,
+        input        TEXT NOT NULL,
+        from_node    TEXT,
+        tokens       INTEGER NOT NULL DEFAULT 0,
+        record       TEXT NOT NULL
+    );
+    CREATE INDEX runs_by_workflow ON runs (workflow_id, started_at DESC);",
+];
+
+/// Runs kept per workflow; older ones are dropped as new ones are saved.
+pub const RUNS_KEPT: usize = 100;
 
 pub struct Store {
     conn: Connection,
@@ -160,11 +184,100 @@ impl Store {
         self.expect_one(changed, id)
     }
 
+    /// Deletes the workflow and its run history.
     pub fn delete(&self, id: &str) -> Result<()> {
         let changed = self
             .conn
             .execute("DELETE FROM workflows WHERE id = ?1", [id])?;
-        self.expect_one(changed, id)
+        self.expect_one(changed, id)?;
+        self.conn
+            .execute("DELETE FROM runs WHERE workflow_id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Saves a finished run (replacing one with the same id) and drops the
+    /// workflow's runs beyond the newest [`RUNS_KEPT`].
+    pub fn save_run(&self, run: &RunRecord) -> Result<()> {
+        let status = match run.status {
+            RunStatus::Succeeded => "succeeded",
+            RunStatus::Failed => "failed",
+            RunStatus::Cancelled => "cancelled",
+        };
+        self.conn.execute(
+            "INSERT OR REPLACE INTO runs
+               (id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, record)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                run.id,
+                run.workflow_id,
+                run.started_at,
+                run.duration_ms as i64,
+                status,
+                run.error,
+                serde_json::to_string(&run.input)?,
+                run.from_node,
+                run.total_tokens() as i64,
+                serde_json::to_string(run)?,
+            ],
+        )?;
+        self.conn.execute(
+            "DELETE FROM runs WHERE workflow_id = ?1 AND id NOT IN (
+               SELECT id FROM runs WHERE workflow_id = ?1
+               ORDER BY started_at DESC, rowid DESC LIMIT ?2)",
+            params![run.workflow_id, RUNS_KEPT as i64],
+        )?;
+        Ok(())
+    }
+
+    /// A workflow's runs, newest first, without their traces.
+    pub fn list_runs(&self, workflow_id: &str) -> Result<Vec<RunSummary>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens
+             FROM runs WHERE workflow_id = ?1 ORDER BY started_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([workflow_id], |r| {
+            Ok((
+                RunSummary {
+                    id: r.get(0)?,
+                    workflow_id: r.get(1)?,
+                    started_at: r.get(2)?,
+                    duration_ms: r.get::<_, i64>(3)? as u64,
+                    status: match r.get::<_, String>(4)?.as_str() {
+                        "succeeded" => RunStatus::Succeeded,
+                        "failed" => RunStatus::Failed,
+                        _ => RunStatus::Cancelled,
+                    },
+                    error: r.get(5)?,
+                    input: serde_json::Value::Null,
+                    from_node: r.get(7)?,
+                    tokens: r.get::<_, i64>(8)? as u64,
+                },
+                r.get::<_, String>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (mut summary, input) = row?;
+            summary.input = serde_json::from_str(&input)?;
+            out.push(summary);
+        }
+        Ok(out)
+    }
+
+    pub fn load_run(&self, id: &str) -> Result<RunRecord> {
+        let record: Option<String> = self
+            .conn
+            .query_row("SELECT record FROM runs WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        let record = record.ok_or_else(|| StoreError::RunNotFound(id.to_string()))?;
+        Ok(serde_json::from_str(&record)?)
+    }
+
+    pub fn delete_run(&self, id: &str) -> Result<()> {
+        match self.conn.execute("DELETE FROM runs WHERE id = ?1", [id])? {
+            0 => Err(StoreError::RunNotFound(id.to_string())),
+            _ => Ok(()),
+        }
     }
 
     fn expect_one(&self, changed: usize, id: &str) -> Result<()> {
@@ -201,6 +314,7 @@ mod tests {
                 label: Some("Start".into()),
                 position: Position { x: 10.0, y: 20.5 },
                 config: json!({ "fields": [] }),
+                pinned: None,
             },
             Node {
                 id: "b".into(),
@@ -208,6 +322,7 @@ mod tests {
                 label: None,
                 position: Position { x: 300.0, y: 20.0 },
                 config: json!({ "title": "Result" }),
+                pinned: Some(json!({ "display": "mock" }).as_object().unwrap().clone()),
             },
         ];
         wf.edges = vec![Edge {
@@ -301,5 +416,131 @@ mod tests {
             .execute("UPDATE workflows SET graph = 'nope'", [])
             .unwrap();
         assert!(matches!(store.load(&wf.id), Err(StoreError::Corrupt(_))));
+    }
+
+    fn record(store_wf: &Workflow, id: &str, started_at: i64, status: RunStatus) -> RunRecord {
+        use flow_engine::{NodeStatus, NodeTrace, RunEvent, TokenUsage};
+        let mut rec = flow_engine::Recorder::new(store_wf.clone(), json!({ "topic": id }), None);
+        rec.apply(&RunEvent::RunStarted {
+            run_id: id.into(),
+            workflow_id: store_wf.id.clone(),
+            nodes: vec!["a".into(), "b".into()],
+        });
+        rec.apply(&RunEvent::RunFinished {
+            run_id: id.into(),
+            status,
+            duration_ms: 42,
+            error: None,
+        });
+        let mut r = rec.finish();
+        r.started_at = started_at;
+        r.nodes.insert(
+            "b".into(),
+            NodeTrace {
+                usage: Some(TokenUsage {
+                    model: "m".into(),
+                    input_tokens: 7,
+                    output_tokens: 3,
+                    calls: 1,
+                }),
+                ..serde_json::from_value::<NodeTrace>(json!({ "status": "done" })).unwrap()
+            },
+        );
+        assert_eq!(r.nodes["b"].status, NodeStatus::Done);
+        r
+    }
+
+    #[test]
+    fn runs_save_list_load_and_delete() {
+        let store = Store::open_in_memory().unwrap();
+        let mut wf = store.create("Flow").unwrap();
+        sample(&mut wf);
+        let other = store.create("Other").unwrap();
+        store
+            .save_run(&record(&wf, "r1", 1_000, RunStatus::Succeeded))
+            .unwrap();
+        store
+            .save_run(&record(&wf, "r2", 2_000, RunStatus::Failed))
+            .unwrap();
+        store
+            .save_run(&record(&other, "o1", 1_500, RunStatus::Cancelled))
+            .unwrap();
+
+        let list = store.list_runs(&wf.id).unwrap();
+        let ids: Vec<&str> = list.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["r2", "r1"]);
+        assert_eq!(list[0].status, RunStatus::Failed);
+        assert_eq!(list[0].input, json!({ "topic": "r2" }));
+        assert_eq!(list[0].tokens, 10);
+        assert_eq!(list[0].duration_ms, 42);
+        assert_eq!(
+            store.list_runs(&other.id).unwrap()[0].status,
+            RunStatus::Cancelled
+        );
+
+        let loaded = store.load_run("r1").unwrap();
+        assert_eq!(loaded, record(&wf, "r1", 1_000, RunStatus::Succeeded));
+        assert_eq!(loaded.workflow.nodes[1].pinned, wf.nodes[1].pinned);
+
+        store.delete_run("r1").unwrap();
+        assert!(matches!(
+            store.load_run("r1"),
+            Err(StoreError::RunNotFound(_))
+        ));
+        assert!(matches!(
+            store.delete_run("r1"),
+            Err(StoreError::RunNotFound(_))
+        ));
+
+        // Deleting a workflow drops its history, and only its history.
+        store.delete(&wf.id).unwrap();
+        assert!(store.list_runs(&wf.id).unwrap().is_empty());
+        assert_eq!(store.list_runs(&other.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn history_keeps_the_newest_runs() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = store.create("Busy").unwrap();
+        for i in 0..RUNS_KEPT + 5 {
+            store
+                .save_run(&record(
+                    &wf,
+                    &format!("r{i}"),
+                    i as i64,
+                    RunStatus::Succeeded,
+                ))
+                .unwrap();
+        }
+        let list = store.list_runs(&wf.id).unwrap();
+        assert_eq!(list.len(), RUNS_KEPT);
+        assert_eq!(list[0].id, format!("r{}", RUNS_KEPT + 4));
+        assert_eq!(list.last().unwrap().id, "r5");
+    }
+
+    #[test]
+    fn history_survives_reopen_and_upgrades_an_old_database() {
+        let dir = std::env::temp_dir().join(format!("flow-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        // A database from before run history (schema version 1).
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let wf = store.create("Kept").unwrap();
+        store
+            .save_run(&record(&wf, "r", 5, RunStatus::Succeeded))
+            .unwrap();
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.list_runs(&wf.id).unwrap().len(), 1);
+        assert_eq!(
+            reopened.load_run("r").unwrap().input,
+            json!({ "topic": "r" })
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

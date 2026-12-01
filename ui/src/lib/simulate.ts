@@ -4,9 +4,9 @@
 // `{{ path.to.value }}` lookups only; real runs use the Rust engine.
 // AI nodes stream made-up replies (no keys, no network), and agents call
 // the nodes on their tools port.
-import { MODEL_KINDS, nodeProvider, useAi } from "../store/ai";
+import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
 import { PROVIDER_LABELS } from "./ipc";
-import type { JsonValue, RunEvent, Workflow } from "./types";
+import type { JsonValue, RunEvent, RunOptions, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
 const cancelled = new Set<string>();
@@ -41,6 +41,7 @@ interface AiIo {
   log: (line: string) => void;
   tools: { name: string; call: (input: JsonValue) => Promise<JsonValue> }[];
   cancelled: () => boolean;
+  usage: (model: string, inputTokens: number, outputTokens: number) => void;
 }
 
 const asText = (v: JsonValue) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2));
@@ -179,13 +180,31 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
   }
 }
 
-async function execute(kind: string, config: Record<string, JsonValue>, input: JsonValue, scope: Ports, io: AiIo): Promise<Ports> {
+/** Roughly what a model call would bill: about four characters a token. */
+function usageFor(config: Record<string, JsonValue>, input: JsonValue, outputs: Ports, io: AiIo) {
+  const chars = (v: JsonValue) => asText(v).length;
+  const prompt = chars(input) + chars((config.prompt ?? config.instructions ?? "") as JsonValue) + 120;
+  const reply = chars(outputs.out ?? null);
+  const calls = Math.max(1, io.tools.length + (io.tools.length ? 1 : 0));
+  io.usage(nodeModel(config, useAi.getState().settings), Math.round((prompt / 4) * calls), Math.round(reply / 4) + 8 * calls);
+}
+
+async function execute(kind: string, config: Record<string, JsonValue>, input: JsonValue, scope: Ports, io: AiIo, runInput: JsonValue = null): Promise<Ports> {
   const s = { ...scope, input };
-  if (MODEL_KINDS.has(kind) || kind === "ai.embed") return simulateAi(kind, config, input, s, io);
+  if (MODEL_KINDS.has(kind) || kind === "ai.embed") {
+    const outputs = await simulateAi(kind, config, input, s, io);
+    usageFor(config, input, outputs, io);
+    return outputs;
+  }
   switch (kind) {
     case "trigger.manual": {
       const out: Ports = {};
-      for (const f of (config.fields as { name: string; value?: string }[]) ?? []) if (f.name) out[f.name] = f.value ?? "";
+      for (const f of (config.fields as { name: string; type?: string; value?: string }[]) ?? []) {
+        if (!f.name) continue;
+        const raw = f.value ?? "";
+        out[f.name] = f.type === "number" ? Number(raw) || 0 : f.type === "boolean" ? /^(true|yes|1|on)$/i.test(raw) : raw;
+      }
+      if (runInput && typeof runInput === "object" && !Array.isArray(runInput)) Object.assign(out, runInput);
       return { out };
     }
     case "data.http": {
@@ -212,22 +231,58 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
   }
 }
 
-export async function simulateRun(wf: Workflow, _input: JsonValue, emit: (e: RunEvent) => void): Promise<string> {
+export async function simulateRun(
+  wf: Workflow,
+  runInput: JsonValue,
+  emit: (e: RunEvent) => void,
+  options?: RunOptions,
+): Promise<string> {
+  // Nodes on an agent's tools port run only when the agent calls them.
+  const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
+  const toolIds = new Set(toolEdges.map((e) => e.target));
+  const edges = wf.edges.filter((e) => !toolIds.has(e.target));
+  // A re-run executes its start node and everything downstream.
+  let rerun: Set<string> | null = null;
+  if (options?.from) {
+    if (!wf.nodes.some((n) => n.id === options.from)) throw new Error(`there's no node \`${options.from}\` to re-run from`);
+    if (toolIds.has(options.from)) throw new Error("this node is an agent's tool; re-run from the agent instead");
+    rerun = new Set();
+    const queue = [options.from];
+    while (queue.length) {
+      const id = queue.shift()!;
+      if (rerun.has(id)) continue;
+      rerun.add(id);
+      for (const e of edges) if (e.source === id) queue.push(e.target);
+    }
+  }
   const runId = crypto.randomUUID();
   const t0 = performance.now();
   queueMicrotask(async () => {
     emit({ type: "runStarted", runId, workflowId: wf.id, nodes: wf.nodes.map((n) => n.id) });
     const done = new Map<string, Ports>();
     const failed = new Set<string>();
-    // Nodes on an agent's tools port run only when the agent calls them.
-    const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
-    const toolIds = new Set(toolEdges.map((e) => e.target));
     const remaining = new Set(wf.nodes.filter((n) => !toolIds.has(n.id)).map((n) => n.id));
-    const edges = wf.edges.filter((e) => !toolIds.has(e.target));
+    if (rerun) {
+      for (const id of [...remaining]) {
+        if (rerun.has(id)) continue;
+        remaining.delete(id);
+        const outputs = options?.reuse[id];
+        if (outputs) {
+          done.set(id, outputs);
+          emit({ type: "nodeOutput", node: id, outputs });
+          emit({ type: "nodeFinished", node: id, status: "done", durationMs: 0, origin: "reused" });
+        } else {
+          failed.add(id);
+          emit({ type: "nodeFinished", node: id, status: "skipped", durationMs: 0, reason: "didn't run last time" });
+        }
+      }
+    }
+    const pinnedOf = (id: string) => wf.nodes.find((n) => n.id === id)?.pinned as Ports | undefined;
     const scopeNow = (): Ports => ({ nodes: Object.fromEntries([...done].map(([id, output]) => [id, { output }])) });
     const ioFor = (id: string): AiIo => ({
       token: (text) => emit({ type: "nodeToken", node: id, text }),
       log: (line) => emit({ type: "nodeLog", node: id, line }),
+      usage: (model, inputTokens, outputTokens) => emit({ type: "nodeUsage", node: id, model, inputTokens, outputTokens }),
       cancelled: () => cancelled.has(runId),
       tools: toolEdges
         .filter((e) => e.source === id)
@@ -238,10 +293,17 @@ export async function simulateRun(wf: Workflow, _input: JsonValue, emit: (e: Run
             const start = performance.now();
             emit({ type: "nodeStarted", node: t.id, inputs: { in: input } });
             try {
-              await sleep(300 + Math.random() * 300);
-              const outputs = await execute(t.kind, t.config as Record<string, JsonValue>, input, scopeNow(), ioFor(t.id));
+              const pinned = pinnedOf(t.id);
+              await sleep(pinned ? 40 : 300 + Math.random() * 300);
+              const outputs = pinned ?? (await execute(t.kind, t.config as Record<string, JsonValue>, input, scopeNow(), ioFor(t.id)));
               emit({ type: "nodeOutput", node: t.id, outputs });
-              emit({ type: "nodeFinished", node: t.id, status: "done", durationMs: Math.round(performance.now() - start) });
+              emit({
+                type: "nodeFinished",
+                node: t.id,
+                status: "done",
+                durationMs: Math.round(performance.now() - start),
+                ...(pinned ? { origin: "pinned" as const } : {}),
+              });
               return outputs.out ?? outputs;
             } catch (e) {
               emit({ type: "nodeError", node: t.id, message: (e as Error).message, attempt: 1, willRetry: false });
@@ -274,11 +336,20 @@ export async function simulateRun(wf: Workflow, _input: JsonValue, emit: (e: Run
           const start = performance.now();
           emit({ type: "nodeStarted", node: n.id, inputs });
           try {
-            await sleep(350 + Math.random() * 300);
-            const outputs = await execute(n.kind, n.config as Record<string, JsonValue>, inputs.in ?? null, scopeNow(), ioFor(n.id));
+            const pinned = pinnedOf(n.id);
+            await sleep(pinned ? 40 : 350 + Math.random() * 300);
+            const outputs =
+              pinned ??
+              (await execute(n.kind, n.config as Record<string, JsonValue>, inputs.in ?? null, scopeNow(), ioFor(n.id), runInput));
             done.set(n.id, outputs);
             emit({ type: "nodeOutput", node: n.id, outputs });
-            emit({ type: "nodeFinished", node: n.id, status: "done", durationMs: Math.round(performance.now() - start) });
+            emit({
+              type: "nodeFinished",
+              node: n.id,
+              status: "done",
+              durationMs: Math.round(performance.now() - start),
+              ...(pinned ? { origin: "pinned" as const } : {}),
+            });
           } catch (e) {
             failed.add(n.id);
             error ??= `${n.label ?? n.kind}: ${(e as Error).message}`;

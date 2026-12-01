@@ -6,4 +6,9 @@ export type Node = { id: string, kind: string,
 /**
  * A user-chosen name; the UI falls back to the descriptor's label.
  */
-label?: string, position: Position, config: JsonValue, };
+label?: string, position: Position, config: JsonValue, 
+/**
+ * Mock outputs by port. When set, runs use these values instead of
+ * executing the node.
+ */
+pinned?: { [key in string]: JsonValue }, };

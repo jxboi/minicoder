@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use flow_ai::{Ai, AiSettings, Keychain, ProviderKind, ProviderStatus};
 use flow_core::{NodeDescriptor, Workflow};
-use flow_engine::{Engine, RunEvent};
+use flow_engine::{Engine, Recorder, RunEvent, RunOptions, RunRecord, RunSummary};
 use flow_nodes::Registry;
 use flow_store::{Store, WorkflowSummary};
 use serde_json::Value;
@@ -15,9 +15,14 @@ use tokio_util::sync::CancellationToken;
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
 
-struct Db(Mutex<Store>);
+#[derive(Clone)]
+struct Db(Arc<Mutex<Store>>);
 
 impl Db {
+    fn new(store: Store) -> Self {
+        Self(Arc::new(Mutex::new(store)))
+    }
+
     fn with<T>(&self, f: impl FnOnce(&Store) -> flow_store::Result<T>) -> CmdResult<T> {
         let store = self.0.lock().map_err(|e| e.to_string())?;
         f(&store).map_err(|e| e.to_string())
@@ -58,6 +63,23 @@ fn workflow_rename(db: State<Db>, id: String, name: String) -> CmdResult<()> {
 #[tauri::command]
 fn workflow_delete(db: State<Db>, id: String) -> CmdResult<()> {
     db.with(|s| s.delete(&id))
+}
+
+/// A workflow's past runs, newest first.
+#[tauri::command]
+fn run_list(db: State<Db>, workflow_id: String) -> CmdResult<Vec<RunSummary>> {
+    db.with(|s| s.list_runs(&workflow_id))
+}
+
+/// One past run with its per-node traces.
+#[tauri::command]
+fn run_load(db: State<Db>, id: String) -> CmdResult<RunRecord> {
+    db.with(|s| s.load_run(&id))
+}
+
+#[tauri::command]
+fn run_delete(db: State<Db>, id: String) -> CmdResult<()> {
+    db.with(|s| s.delete_run(&id))
 }
 
 /// The engine and the runs in progress, by run id.
@@ -140,23 +162,48 @@ fn ai_clear_key(ai: State<AiState>, provider: String) -> CmdResult<Vec<ProviderS
     ai_providers(ai)
 }
 
-/// Validates and starts a run; returns its id. Events stream over
-/// `on_event` until `runFinished`. Validation problems come back as the
-/// error, one per line.
+/// Validates and starts a run (or, with `options.from`, a re-run from one
+/// node); returns its id. Events stream over `on_event` until
+/// `runFinished`, by which time the run is in the history. Validation
+/// problems come back as the error, one per line.
 #[tauri::command]
 async fn run_workflow(
     runs: State<'_, Runs>,
+    db: State<'_, Db>,
     workflow: Workflow,
     input: Option<Value>,
+    options: Option<RunOptions>,
     on_event: Channel<RunEvent>,
 ) -> CmdResult<String> {
+    let input = input.unwrap_or(Value::Null);
+    let options = options.unwrap_or_default();
+    let recorder = Mutex::new(Some(Recorder::new(
+        workflow.clone(),
+        input.clone(),
+        options.from.clone(),
+    )));
+    let db = db.inner().clone();
     let sink = Arc::new(move |event: RunEvent| {
+        if let Ok(mut slot) = recorder.lock() {
+            if let Some(r) = slot.as_mut() {
+                r.apply(&event);
+            }
+            // Saved before the UI hears the run ended, so its history
+            // refresh finds it.
+            if matches!(event, RunEvent::RunFinished { .. }) {
+                if let Some(record) = slot.take().map(Recorder::finish) {
+                    if let Err(e) = db.with(|s| s.save_run(&record)) {
+                        eprintln!("couldn't save run {}: {e}", record.id);
+                    }
+                }
+            }
+        }
         // The window may be gone; the run carries on regardless.
         let _ = on_event.send(event);
     });
     let handle = runs
         .engine
-        .start(&workflow, input.unwrap_or(Value::Null), sink)
+        .start_with(&workflow, input, options, sink)
         .map_err(|e| e.0.join("\n"))?;
     let run_id = handle.run_id.clone();
     let active = runs.active.clone();
@@ -200,6 +247,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         workflow_delete,
         run_workflow,
         cancel_run,
+        run_list,
+        run_load,
+        run_delete,
         ai_settings,
         ai_save_settings,
         ai_providers,
@@ -214,7 +264,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = Store::open(dir.join("minicoder.db"))?;
-            app.manage(Db(Mutex::new(store)));
+            app.manage(Db::new(store));
             let keys = Arc::new(Keychain::new(app.config().identifier.clone()));
             let ai = AiState::load(Some(dir), keys);
             app.manage(Runs::new(ai.ai.clone()));
@@ -257,7 +307,7 @@ mod tests {
     #[test]
     fn workflow_commands_round_trip_over_ipc() {
         let app = with_commands(mock_builder())
-            .manage(Db(Mutex::new(Store::open_in_memory().unwrap())))
+            .manage(Db::new(Store::open_in_memory().unwrap()))
             .manage(Runs::new(Arc::new(Ai::offline())))
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -301,6 +351,11 @@ mod tests {
 
         let ended = call(&webview, "cancel_run", json!({ "runId": "nope" })).unwrap();
         assert_eq!(ended, json!(false));
+
+        let runs = call(&webview, "run_list", json!({ "workflowId": id })).unwrap();
+        assert_eq!(runs, json!([]));
+        let err = call(&webview, "run_load", json!({ "id": "nope" })).unwrap_err();
+        assert!(err.as_str().unwrap().contains("not found"), "{err}");
     }
 
     /// Keys go in, only `hasKey` comes out; settings round-trip.

@@ -29,6 +29,12 @@ pub enum NodeSignal {
     Token(String),
     /// A line for the node's log (e.g. `print` in a script).
     Log(String),
+    /// Tokens one model call used.
+    Usage {
+        model: String,
+        input_tokens: u64,
+        output_tokens: u64,
+    },
 }
 
 /// Runs a tool node with the given input and resolves with its output, or
@@ -115,6 +121,14 @@ impl NodeContext {
 
     pub fn log(&self, line: impl Into<String>) {
         self.signal(NodeSignal::Log(line.into()))
+    }
+
+    pub fn usage(&self, model: &str, input_tokens: u64, output_tokens: u64) {
+        self.signal(NodeSignal::Usage {
+            model: model.to_string(),
+            input_tokens,
+            output_tokens,
+        })
     }
 }
 
