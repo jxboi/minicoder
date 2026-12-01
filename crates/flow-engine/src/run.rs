@@ -1,0 +1,599 @@
+//! The scheduler. A run executes a set of nodes: each starts as soon as
+//! everything it waits for has settled, so independent branches run
+//! concurrently. A loop node runs its branch as a nested set, once per item.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use flow_nodes::{Join, NodeContext, NodeSignal, Ports};
+use futures::future::BoxFuture;
+use futures::{FutureExt, StreamExt};
+use serde_json::{Map, Value, json};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+use crate::events::{NodeStatus, RunEvent};
+use crate::plan::Plan;
+
+pub type EventSink = Arc<dyn Fn(RunEvent) + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub(crate) struct NodeResult {
+    pub status: NodeStatus,
+    pub inputs: Ports,
+    pub outputs: Ports,
+    pub error: Option<String>,
+    pub duration: Duration,
+}
+
+impl NodeResult {
+    fn skipped() -> Self {
+        Self {
+            status: NodeStatus::Skipped,
+            inputs: Ports::new(),
+            outputs: Ports::new(),
+            error: None,
+            duration: Duration::ZERO,
+        }
+    }
+}
+
+pub(crate) type Results = HashMap<usize, NodeResult>;
+
+pub(crate) struct Run {
+    pub id: String,
+    pub plan: Plan,
+    pub input: Value,
+    pub cancel: CancellationToken,
+    pub sink: EventSink,
+}
+
+/// Everything a set can read: what settled outside it, plus its own results.
+struct View<'a> {
+    base: &'a Results,
+    local: &'a Results,
+}
+
+impl View<'_> {
+    fn get(&self, n: usize) -> Option<&NodeResult> {
+        self.local.get(&n).or_else(|| self.base.get(&n))
+    }
+
+    fn snapshot(&self) -> Results {
+        let mut all = self.base.clone();
+        all.extend(self.local.iter().map(|(k, v)| (*k, v.clone())));
+        all
+    }
+}
+
+enum Decision {
+    Wait,
+    Skip(&'static str),
+    Start(Ports),
+}
+
+fn ms(d: Duration) -> u64 {
+    d.as_millis().try_into().unwrap_or(u64::MAX)
+}
+
+impl Run {
+    fn emit(&self, event: RunEvent) {
+        (self.sink)(event)
+    }
+
+    /// Runs `set` to completion and returns the result of each of its
+    /// nodes (for a loop, also its branch's aggregated results).
+    pub fn run_set(
+        self: Arc<Self>,
+        set: Vec<usize>,
+        base: Arc<Results>,
+        iteration: Option<u32>,
+        extra: Map<String, Value>,
+    ) -> BoxFuture<'static, Results> {
+        async move {
+            let plan = &self.plan;
+            let mut pending = plan.direct(&set);
+            let members: HashSet<usize> = pending.iter().copied().collect();
+            let mut local = Results::new();
+            let mut running = JoinSet::new();
+            let mut task_node = HashMap::new();
+
+            loop {
+                if !self.cancel.is_cancelled() {
+                    let mut still = Vec::with_capacity(pending.len());
+                    for n in std::mem::take(&mut pending) {
+                        let view = View {
+                            base: &base,
+                            local: &local,
+                        };
+                        match self.decide(n, &members, &view) {
+                            Decision::Wait => still.push(n),
+                            Decision::Skip(reason) => {
+                                self.emit(RunEvent::NodeFinished {
+                                    node: plan.nodes[n].id.clone(),
+                                    iteration,
+                                    status: NodeStatus::Skipped,
+                                    duration_ms: 0,
+                                    reason: Some(reason.into()),
+                                    iterations: None,
+                                });
+                                local.insert(n, NodeResult::skipped());
+                            }
+                            Decision::Start(inputs) => {
+                                let snapshot = Arc::new(view.snapshot());
+                                let run = self.clone();
+                                let extra = extra.clone();
+                                let handle = running.spawn(async move {
+                                    run.run_node(n, inputs, snapshot, iteration, extra).await
+                                });
+                                task_node.insert(handle.id(), n);
+                            }
+                        }
+                    }
+                    pending = still;
+                }
+
+                let Some(joined) = running.join_next_with_id().await else {
+                    if !pending.is_empty() && !self.cancel.is_cancelled() {
+                        // Only reachable if a loop's branch waits on the
+                        // loop's own output through another path.
+                        for n in pending.drain(..) {
+                            self.finish_failed(
+                                n,
+                                iteration,
+                                "can't be scheduled: it waits on itself through a loop".into(),
+                                Instant::now(),
+                            );
+                            local.insert(n, failed("can't be scheduled", Ports::new()));
+                        }
+                    }
+                    break;
+                };
+                match joined {
+                    Ok((_, results)) => local.extend(results),
+                    Err(e) => {
+                        let n = task_node[&e.id()];
+                        let message = if e.is_panic() {
+                            "the node crashed"
+                        } else {
+                            "the node was stopped"
+                        };
+                        self.finish_failed(n, iteration, message.into(), Instant::now());
+                        local.insert(n, failed(message, Ports::new()));
+                    }
+                }
+            }
+            local
+        }
+        .boxed()
+    }
+
+    fn decide(&self, n: usize, members: &HashSet<usize>, view: &View) -> Decision {
+        let plan = &self.plan;
+        let node = &plan.nodes[n];
+        let deps = plan.deps(n);
+        let settled = deps
+            .iter()
+            .all(|d| !members.contains(d) || view.get(*d).is_some());
+
+        let mut delivered: Vec<(&str, Value)> = Vec::new();
+        let mut upstream_failed = false;
+        for e in &plan.incoming[n] {
+            match view.get(e.source) {
+                Some(r) if r.status == NodeStatus::Done => {
+                    if let Some(v) = r.outputs.get(&e.source_port) {
+                        delivered.push((&e.target_port, v.clone()));
+                    }
+                }
+                Some(r) if matches!(r.status, NodeStatus::Failed | NodeStatus::Cancelled) => {
+                    upstream_failed = true;
+                }
+                _ => {}
+            }
+        }
+
+        let eager = node.join == Join::Any && !delivered.is_empty();
+        if !settled && !eager {
+            return Decision::Wait;
+        }
+        if upstream_failed && !eager {
+            return Decision::Skip("an earlier step failed");
+        }
+        if !plan.incoming[n].is_empty() && delivered.is_empty() {
+            return Decision::Skip("no input arrived (branch not taken)");
+        }
+        let mut inputs = Ports::new();
+        for (port, value) in delivered {
+            if node.multiple.contains(port) {
+                let list = inputs
+                    .entry(port.to_string())
+                    .or_insert_with(|| Value::Array(vec![]));
+                list.as_array_mut().expect("list").push(value);
+            } else {
+                inputs.insert(port.to_string(), value);
+            }
+        }
+        Decision::Start(inputs)
+    }
+
+    /// The template scope a node sees.
+    fn scope(&self, results: &Results, extra: &Map<String, Value>) -> Value {
+        let mut nodes = Map::new();
+        for (&i, r) in results {
+            let n = &self.plan.nodes[i];
+            if r.status == NodeStatus::Done {
+                nodes.insert(
+                    n.id.clone(),
+                    json!({ "output": r.outputs, "label": n.name }),
+                );
+            }
+        }
+        let mut scope = Map::new();
+        scope.insert("nodes".into(), Value::Object(nodes));
+        scope.extend(extra.clone());
+        Value::Object(scope)
+    }
+
+    fn finish_failed(&self, n: usize, iteration: Option<u32>, message: String, started: Instant) {
+        let id = self.plan.nodes[n].id.clone();
+        self.emit(RunEvent::NodeError {
+            node: id.clone(),
+            iteration,
+            message,
+            attempt: 1,
+            will_retry: false,
+        });
+        self.emit(RunEvent::NodeFinished {
+            node: id,
+            iteration,
+            status: NodeStatus::Failed,
+            duration_ms: ms(started.elapsed()),
+            reason: None,
+            iterations: None,
+        });
+    }
+
+    /// Runs one node with its timeout and retries; for a loop node, then its
+    /// branch once per item.
+    async fn run_node(
+        self: Arc<Self>,
+        n: usize,
+        inputs: Ports,
+        snapshot: Arc<Results>,
+        iteration: Option<u32>,
+        extra: Map<String, Value>,
+    ) -> Results {
+        let node = &self.plan.nodes[n];
+        let started = Instant::now();
+        self.emit(RunEvent::NodeStarted {
+            node: node.id.clone(),
+            iteration,
+            inputs: inputs.clone(),
+        });
+        let scope = self.scope(&snapshot, &extra);
+        let signals: Arc<dyn Fn(NodeSignal) + Send + Sync> = {
+            let sink = self.sink.clone();
+            let id = node.id.clone();
+            Arc::new(move |signal| {
+                sink(match signal {
+                    NodeSignal::Token(text) => RunEvent::NodeToken {
+                        node: id.clone(),
+                        iteration,
+                        text,
+                    },
+                    NodeSignal::Log(line) => RunEvent::NodeLog {
+                        node: id.clone(),
+                        iteration,
+                        line,
+                    },
+                })
+            })
+        };
+        let ctx = NodeContext::new(
+            self.id.clone(),
+            node.id.clone(),
+            self.input.clone(),
+            scope,
+            self.cancel.child_token(),
+            signals,
+        );
+
+        let outcome = self.attempts(n, &inputs, &ctx, iteration).await;
+        let mut results = Results::new();
+        let outcome = match (outcome, node.map) {
+            (Ok(ports), Some(spec)) => {
+                let done = self
+                    .run_loop(n, spec, ports, &snapshot, iteration, &extra, &mut results)
+                    .await;
+                if let Err(Stop::Failed(message)) = &done {
+                    self.emit(RunEvent::NodeError {
+                        node: node.id.clone(),
+                        iteration,
+                        message: message.clone(),
+                        attempt: 1,
+                        will_retry: false,
+                    });
+                }
+                done
+            }
+            (other, _) => other,
+        };
+
+        let duration = started.elapsed();
+        let result = match outcome {
+            Ok(outputs) => {
+                self.emit(RunEvent::NodeOutput {
+                    node: node.id.clone(),
+                    iteration,
+                    outputs: outputs.clone(),
+                });
+                NodeResult {
+                    status: NodeStatus::Done,
+                    inputs,
+                    outputs,
+                    error: None,
+                    duration,
+                }
+            }
+            Err(Stop::Failed(message)) => failed(&message, inputs),
+            Err(Stop::Cancelled) => NodeResult {
+                status: NodeStatus::Cancelled,
+                ..NodeResult::skipped()
+            },
+        };
+        self.emit(RunEvent::NodeFinished {
+            node: node.id.clone(),
+            iteration,
+            status: result.status,
+            duration_ms: ms(duration),
+            reason: None,
+            iterations: None,
+        });
+        results.insert(n, NodeResult { duration, ..result });
+        results
+    }
+
+    async fn attempts(
+        &self,
+        n: usize,
+        inputs: &Ports,
+        ctx: &NodeContext,
+        iteration: Option<u32>,
+    ) -> Result<Ports, Stop> {
+        let node = &self.plan.nodes[n];
+        let policy = node.policy;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let work = node.executor.execute(inputs.clone(), &node.config, ctx);
+            let timed = async {
+                match policy.timeout {
+                    Some(limit) => tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+                        Err(flow_nodes::NodeError(format!(
+                            "timed out after {}",
+                            human(limit)
+                        )))
+                    }),
+                    None => work.await,
+                }
+            };
+            let message = tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err(Stop::Cancelled),
+                result = timed => match result {
+                    Ok(ports) => return Ok(ports),
+                    Err(e) => e.0,
+                },
+            };
+            let will_retry = attempt <= policy.retries;
+            self.emit(RunEvent::NodeError {
+                node: node.id.clone(),
+                iteration,
+                message: message.clone(),
+                attempt,
+                will_retry,
+            });
+            if !will_retry {
+                return Err(Stop::Failed(message));
+            }
+            let backoff = policy
+                .retry_delay
+                .saturating_mul(1 << (attempt - 1).min(8))
+                .min(Duration::from_secs(30));
+            tokio::select! {
+                _ = self.cancel.cancelled() => return Err(Stop::Cancelled),
+                _ = tokio::time::sleep(backoff) => {}
+            }
+        }
+    }
+
+    /// Runs a loop's branch once per item (up to `concurrency` at a time),
+    /// reports each branch node's combined result, and returns the loop's
+    /// outputs: the items and, on `done`, each item's result.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_loop(
+        self: &Arc<Self>,
+        n: usize,
+        spec: flow_nodes::MapSpec,
+        mut ports: Ports,
+        snapshot: &Results,
+        outer_iteration: Option<u32>,
+        extra: &Map<String, Value>,
+        results: &mut Results,
+    ) -> Result<Ports, Stop> {
+        let plan = &self.plan;
+        let items = match ports.get(spec.each) {
+            Some(Value::Array(items)) => items.clone(),
+            _ => return Err(Stop::Failed(format!("`{}` must be a list", spec.each))),
+        };
+        let body = plan.body[n].clone().unwrap_or_default();
+
+        let runs: Vec<Results> = futures::stream::iter(items.iter().cloned().enumerate())
+            .map(|(i, item)| {
+                let mut base = snapshot.clone();
+                let mut outputs = ports.clone();
+                outputs.insert(spec.each.into(), item.clone());
+                base.insert(
+                    n,
+                    NodeResult {
+                        status: NodeStatus::Done,
+                        inputs: Ports::new(),
+                        outputs,
+                        error: None,
+                        duration: Duration::ZERO,
+                    },
+                );
+                let mut extra = extra.clone();
+                extra.insert("item".into(), item);
+                extra.insert("index".into(), json!(i));
+                self.clone()
+                    .run_set(body.clone(), Arc::new(base), Some(i as u32), extra)
+            })
+            .buffered(spec.concurrency.max(1))
+            .collect()
+            .await;
+
+        // Combine each branch node's per-item results into lists.
+        for &b in &body {
+            let per: Vec<Option<&NodeResult>> = runs.iter().map(|r| r.get(&b)).collect();
+            let statuses: Vec<NodeStatus> = per.iter().flatten().map(|r| r.status).collect();
+            let status = if statuses.contains(&NodeStatus::Failed) {
+                NodeStatus::Failed
+            } else if statuses.contains(&NodeStatus::Cancelled) {
+                NodeStatus::Cancelled
+            } else if statuses.contains(&NodeStatus::Done) {
+                NodeStatus::Done
+            } else {
+                NodeStatus::Skipped
+            };
+            let mut port_names: Vec<&String> = Vec::new();
+            for r in per.iter().flatten() {
+                for k in r.outputs.keys() {
+                    if !port_names.contains(&k) {
+                        port_names.push(k);
+                    }
+                }
+            }
+            let collect = |pick: &dyn Fn(&NodeResult) -> Option<&Ports>| -> Ports {
+                let mut out = Ports::new();
+                for port in &port_names {
+                    let list = per
+                        .iter()
+                        .map(|r| {
+                            r.and_then(pick)
+                                .and_then(|p| p.get(*port))
+                                .cloned()
+                                .unwrap_or(Value::Null)
+                        })
+                        .collect();
+                    out.insert((*port).clone(), Value::Array(list));
+                }
+                out
+            };
+            let outputs = collect(&|r| Some(&r.outputs));
+            let duration = per.iter().flatten().map(|r| r.duration).sum();
+            let id = plan.nodes[b].id.clone();
+            if status == NodeStatus::Done {
+                self.emit(RunEvent::NodeOutput {
+                    node: id.clone(),
+                    iteration: outer_iteration,
+                    outputs: outputs.clone(),
+                });
+            }
+            self.emit(RunEvent::NodeFinished {
+                node: id,
+                iteration: outer_iteration,
+                status,
+                duration_ms: ms(duration),
+                reason: None,
+                iterations: Some(items.len() as u32),
+            });
+            let error = per.iter().flatten().find_map(|r| r.error.clone());
+            results.insert(
+                b,
+                NodeResult {
+                    status,
+                    inputs: per
+                        .iter()
+                        .flatten()
+                        .next()
+                        .map(|r| r.inputs.clone())
+                        .unwrap_or_default(),
+                    outputs,
+                    error,
+                    duration,
+                },
+            );
+        }
+
+        if self.cancel.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        if let Some((i, r)) = runs.iter().enumerate().find_map(|(i, r)| {
+            r.iter()
+                .find(|(_, r)| r.status == NodeStatus::Failed)
+                .map(|(b, r)| (i, (b, r)))
+        }) {
+            let (b, r) = r;
+            return Err(Stop::Failed(format!(
+                "item {} failed at “{}”: {}",
+                i + 1,
+                plan.nodes[*b].name,
+                r.error.as_deref().unwrap_or("error")
+            )));
+        }
+
+        let leaves = plan.leaves(&body);
+        let value_of = |r: &Results, leaf: usize| -> Value {
+            let Some(res) = r.get(&leaf).filter(|r| r.status == NodeStatus::Done) else {
+                return Value::Null;
+            };
+            let first = plan.nodes[leaf].first_output.as_ref();
+            match first.and_then(|p| res.outputs.get(p)) {
+                Some(v) => v.clone(),
+                // A sink (e.g. Display): its input is the result.
+                None if first.is_none() => res.inputs.get("in").cloned().unwrap_or(Value::Null),
+                None => Value::Null,
+            }
+        };
+        let done: Vec<Value> = runs
+            .iter()
+            .zip(&items)
+            .map(|(r, item)| match leaves.as_slice() {
+                [] => item.clone(),
+                [leaf] => value_of(r, *leaf),
+                many => Value::Object(
+                    many.iter()
+                        .map(|&l| (plan.nodes[l].id.clone(), value_of(r, l)))
+                        .collect(),
+                ),
+            })
+            .collect();
+        ports.insert(spec.done.into(), Value::Array(done));
+        Ok(ports)
+    }
+}
+
+enum Stop {
+    Failed(String),
+    Cancelled,
+}
+
+fn failed(message: &str, inputs: Ports) -> NodeResult {
+    NodeResult {
+        status: NodeStatus::Failed,
+        inputs,
+        outputs: Ports::new(),
+        error: Some(message.into()),
+        duration: Duration::ZERO,
+    }
+}
+
+fn human(d: Duration) -> String {
+    if d.as_secs() >= 1 && d.subsec_millis() == 0 {
+        format!("{}s", d.as_secs())
+    } else {
+        format!("{}ms", d.as_millis())
+    }
+}

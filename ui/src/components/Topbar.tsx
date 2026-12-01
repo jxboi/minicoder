@@ -1,4 +1,6 @@
-import { ChevronRight, Command as CommandIcon, Play, Redo2, Undo2 } from "lucide-react";
+import { ChevronRight, Command as CommandIcon, Play, Redo2, Square, Undo2 } from "lucide-react";
+import { formatDuration } from "../canvas/FlowNode";
+import { isActive, useRun } from "../store/run";
 import clsx from "clsx";
 import { useApp, type Mode } from "../store/app";
 import { useEditor } from "../store/editor";
@@ -87,16 +89,64 @@ export function Topbar() {
           <CommandIcon size={12} />
           <span className="text-[12px]">K</span>
         </button>
+        <RunControl />
+      </div>
+    </header>
+  );
+}
+
+const RESULT_LABEL = { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled" } as const;
+
+/** Run / Stop, and the last run's outcome. */
+function RunControl() {
+  const status = useRun((s) => s.status);
+  const durationMs = useRun((s) => s.durationMs);
+  const error = useRun((s) => s.error);
+  const nodeCount = useGraph((s) => s.nodes.length);
+  const running = isActive(status);
+
+  const showFailure = () => {
+    const failed = Object.entries(useRun.getState().nodes).find(([, n]) => n.status === "failed");
+    if (failed) useGraph.getState().setSelection([failed[0]]);
+  };
+
+  return (
+    <div className="flex items-center gap-2">
+      {status in RESULT_LABEL && (
         <button
-          disabled
-          title="Running workflows arrives with the engine (M2)"
+          onClick={showFailure}
+          title={error ?? undefined}
+          className="run-result pop-in flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-hover"
+          data-status={status}
+        >
+          <span className="run-mark" data-status={status === "succeeded" ? "done" : status} />
+          {RESULT_LABEL[status as keyof typeof RESULT_LABEL]}
+          <span className="text-subtle tabular-nums">{formatDuration(durationMs)}</span>
+        </button>
+      )}
+      {running ? (
+        <button
+          onClick={() => void useRun.getState().cancel()}
+          title="Stop the run (⌘.)"
+          className="flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 font-medium transition-colors hover:bg-hover"
+        >
+          <span className="run-mark" data-status="running" />
+          Stop
+          <Square size={10} fill="currentColor" className="text-muted" />
+        </button>
+      ) : (
+        <button
+          onClick={() => void useRun.getState().start()}
+          disabled={nodeCount === 0}
+          title="Run the workflow (⌘↵)"
           className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
         >
           <Play size={12} fill="currentColor" />
           Run
+          <kbd className="ml-0.5 text-[11px] font-normal opacity-70">⌘↵</kbd>
         </button>
-      </div>
-    </header>
+      )}
+    </div>
   );
 }
 

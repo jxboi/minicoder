@@ -12,6 +12,11 @@ license = "MIT"
 flow-core = { path = "crates/flow-core" }
 flow-nodes = { path = "crates/flow-nodes" }
 flow-store = { path = "crates/flow-store" }
+flow-engine = { path = "crates/flow-engine" }
+async-trait = "0.1"
+futures = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-util = "0.7"
 rusqlite = { version = "0.37", features = ["bundled"] }
 ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
 uuid = { version = "1", features = ["v4"] }

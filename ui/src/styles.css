@@ -24,6 +24,7 @@
   --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.08);
   --shadow-node: 0 1px 2px rgb(0 0 0 / 0.04);
   --danger: #d93f3f;
+  --ok: #2f9e6e;
   --overlay: rgb(10 10 14 / 0.18);
   --minimap-mask: rgb(240 240 243 / 0.7);
   --minimap-node: #d6d6dc;
@@ -60,6 +61,7 @@
   --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px rgb(0 0 0 / 0.5);
   --shadow-node: 0 1px 2px rgb(0 0 0 / 0.3);
   --danger: #e5534b;
+  --ok: #45b886;
   --overlay: rgb(0 0 0 / 0.45);
   --minimap-mask: rgb(14 14 16 / 0.7);
   --minimap-node: #34343c;
@@ -187,7 +189,7 @@ textarea,
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   box-shadow: var(--shadow-node);
-  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out, opacity 180ms ease-out;
 }
 .react-flow__node:hover .flow-node {
   border-color: color-mix(in srgb, var(--text) 22%, var(--line-strong));
@@ -200,10 +202,85 @@ textarea,
 .react-flow__node.dragging .flow-node {
   box-shadow: var(--shadow-pop);
 }
-.flow-node-status {
-  width: 6px;
-  height: 6px;
+/* Run state on node cards. Motion stays subtle: a soft breathing ring
+   while running, a one-time settle when done. */
+.flow-node[data-run="running"] {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line-strong));
+  animation: node-running 1.6s ease-in-out infinite;
+}
+.flow-node[data-run="done"] {
+  animation: node-settle 420ms ease-out;
+}
+.flow-node[data-run="failed"],
+.react-flow__node:hover .flow-node[data-run="failed"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent), var(--shadow-node);
+}
+.flow-node[data-run="skipped"],
+.flow-node[data-run="cancelled"] {
+  opacity: 0.55;
+}
+.flow-node[data-run="queued"] {
+  opacity: 0.85;
+}
+@keyframes node-running {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-node); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent), var(--shadow-node); }
+}
+@keyframes node-settle {
+  from { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 22%, transparent), var(--shadow-node); }
+  to { box-shadow: 0 0 0 0 transparent, var(--shadow-node); }
+}
+.run-meta {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--subtle);
+}
+.run-mark {
+  position: relative;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
+  flex-shrink: 0;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.run-mark[data-status="idle"] { display: none; }
+.run-mark[data-status="queued"] { border: 1.5px solid var(--line-strong); }
+.run-mark[data-status="running"] {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: spin 700ms linear infinite;
+}
+.run-mark[data-status="done"] { background: var(--ok); animation: mark-pop 220ms ease-out; }
+.run-mark[data-status="failed"] { background: var(--danger); animation: mark-pop 220ms ease-out; }
+.run-mark[data-status="skipped"] { border: 1.5px dashed var(--subtle); }
+.run-mark[data-status="cancelled"] { background: var(--subtle); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes mark-pop {
+  from { transform: scale(0.4); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* Run state on edges: dashes travel while a value is being worked on,
+   then the edge stays tinted to show the path data took. */
+.run-edge {
+  stroke-width: 1.75;
+  transition: stroke 200ms ease-out, opacity 200ms ease-out;
+}
+.run-edge[data-state="flowing"] {
+  stroke: var(--accent);
+  stroke-dasharray: 5 6;
+  animation: edge-flow 500ms linear infinite;
+}
+.run-edge[data-state="done"] {
+  stroke: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  animation: edge-done 600ms ease-out;
+}
+@keyframes edge-flow { to { stroke-dashoffset: -11; } }
+@keyframes edge-done {
+  from { stroke-width: 3; }
 }
 
 /* Ports, colored by type. */
@@ -277,6 +354,67 @@ textarea,
   border-radius: 6px;
 }
 .drag-ghost svg { width: 13px; height: 13px; }
+
+/* Inspector: last run. */
+.run-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--hover);
+}
+.run-status[data-status="done"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.run-status[data-status="failed"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.run-status[data-status="running"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.run-status .run-mark { width: 6px; height: 6px; }
+.run-status .run-mark[data-status="running"] { width: 9px; height: 9px; }
+.run-error {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.run-block {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.run-block-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+.run-pre {
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font: 11.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.j-key { color: var(--text); }
+.j-str { color: var(--port-list); }
+.j-num { color: var(--port-number); }
+.j-lit { color: var(--port-object); }
+.run-result[data-status="failed"] { color: var(--danger); }
 
 /* Small UI pieces. */
 .kbd {

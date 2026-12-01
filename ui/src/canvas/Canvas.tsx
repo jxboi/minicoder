@@ -30,6 +30,7 @@ import {
   setEdgeHitTest,
 } from "./commands";
 import { FlowNodeView } from "./FlowNode";
+import { RunEdge } from "./RunEdge";
 import { FpsMeter } from "./FpsMeter";
 import { snapBox, type Box } from "./guides";
 import { GRID, NODE_WIDTH, nodeHeight } from "./layout";
@@ -38,6 +39,7 @@ import { mergeDiffs } from "../store/graph";
 import { draggedKind } from "../components/Palette";
 
 const nodeTypes = { flow: FlowNodeView };
+const edgeTypes = { default: RunEdge };
 
 /** Last pointer position over the canvas, in flow space (for paste and `/`). */
 export const pointer: { flow: XYPosition | null } = { flow: null };
@@ -261,6 +263,7 @@ export function Canvas() {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={useGraph.getState().onEdgesChange}
         onConnect={connect}

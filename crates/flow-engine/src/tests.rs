@@ -1,0 +1,583 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use flow_core::{Edge, Node, NodeCategory, NodeDescriptor, PortSpec, PortType, Position, Workflow};
+use flow_nodes::{NodeContext, NodeError, NodeExecutor, Ports, Registry, RunPolicy};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::*;
+
+/// A test node: logs when it starts, waits `ms`, then fails if `fail` (or
+/// for its first `flaky` attempts), else emits `value` or its input.
+struct Step {
+    log: Arc<Mutex<Vec<String>>>,
+    attempts: Mutex<u64>,
+}
+
+#[async_trait]
+impl NodeExecutor for Step {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        self.log.lock().unwrap().push(ctx.node_id.clone());
+        let attempt = {
+            let mut a = self.attempts.lock().unwrap();
+            *a += 1;
+            *a
+        };
+        tokio::time::sleep(Duration::from_millis(config["ms"].as_u64().unwrap_or(0))).await;
+        if config["fail"].as_bool() == Some(true) {
+            return Err(NodeError::new("boom"));
+        }
+        if attempt <= config["flaky"].as_u64().unwrap_or(0) {
+            return Err(NodeError::new(format!("flake {attempt}")));
+        }
+        let value = config
+            .get("value")
+            .cloned()
+            .or_else(|| inputs.get("in").cloned())
+            .unwrap_or(json!(ctx.node_id));
+        let mut out = Ports::new();
+        out.insert("out".into(), value);
+        Ok(out)
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        RunPolicy {
+            retry_delay: Duration::from_millis(10),
+            ..RunPolicy::from_config(config)
+        }
+    }
+}
+
+fn descriptor(kind: &str, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> NodeDescriptor {
+    NodeDescriptor {
+        kind: kind.into(),
+        label: kind.into(),
+        category: NodeCategory::Data,
+        description: String::new(),
+        icon: "box".into(),
+        inputs,
+        outputs,
+        config_schema: json!({ "type": "object", "properties": {} }),
+    }
+}
+
+struct Harness {
+    engine: Engine,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+fn harness() -> Harness {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::builtin();
+    let any = |id: &str| PortSpec::new(id, id, PortType::Any);
+    for (kind, inputs) in [
+        ("t.step", vec![any("in")]),
+        ("t.join", vec![any("in").multiple()]),
+    ] {
+        registry.register(
+            descriptor(kind, inputs, vec![any("out")]),
+            Arc::new(Step {
+                log: log.clone(),
+                attempts: Mutex::new(0),
+            }),
+        );
+    }
+    Harness {
+        engine: Engine::new(Arc::new(registry)),
+        log,
+    }
+}
+
+fn node(id: &str, kind: &str, config: Value) -> Node {
+    Node {
+        id: id.into(),
+        kind: kind.into(),
+        label: None,
+        position: Position::default(),
+        config,
+    }
+}
+
+fn step(id: &str, config: Value) -> Node {
+    node(id, "t.step", config)
+}
+
+fn edge(source: &str, source_port: &str, target: &str, target_port: &str) -> Edge {
+    Edge {
+        id: format!("{source}.{source_port}->{target}.{target_port}"),
+        source: source.into(),
+        source_port: source_port.into(),
+        target: target.into(),
+        target_port: target_port.into(),
+    }
+}
+
+fn wire(source: &str, target: &str) -> Edge {
+    edge(source, "out", target, "in")
+}
+
+fn workflow(nodes: Vec<Node>, edges: Vec<Edge>) -> Workflow {
+    Workflow {
+        id: "wf".into(),
+        name: "test".into(),
+        nodes,
+        edges,
+    }
+}
+
+/// Runs to the end and returns every event.
+async fn run(engine: &Engine, wf: &Workflow) -> Vec<RunEvent> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = engine
+        .start(wf, Value::Null, Arc::new(move |e| drop(tx.send(e))))
+        .unwrap();
+    handle.wait().await;
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    events
+}
+
+fn position(events: &[RunEvent], pred: impl Fn(&RunEvent) -> bool) -> usize {
+    events.iter().position(pred).expect("event")
+}
+
+fn started(events: &[RunEvent], id: &str) -> usize {
+    position(
+        events,
+        |e| matches!(e, RunEvent::NodeStarted { node, iteration: None, .. } if node == id),
+    )
+}
+
+fn finished(events: &[RunEvent], id: &str) -> (usize, NodeStatus) {
+    let i = position(
+        events,
+        |e| matches!(e, RunEvent::NodeFinished { node, iteration: None, .. } if node == id),
+    );
+    let RunEvent::NodeFinished { status, .. } = &events[i] else {
+        unreachable!()
+    };
+    (i, *status)
+}
+
+fn outputs(events: &[RunEvent], id: &str) -> Ports {
+    events
+        .iter()
+        .find_map(|e| match e {
+            RunEvent::NodeOutput {
+                node,
+                iteration: None,
+                outputs,
+            } if node == id => Some(outputs.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no output for {id}"))
+}
+
+fn run_finished(events: &[RunEvent]) -> (RunStatus, Option<String>) {
+    match events.last() {
+        Some(RunEvent::RunFinished { status, error, .. }) => (*status, error.clone()),
+        other => panic!("last event is {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn runs_a_chain_in_order_and_passes_values() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("c", json!({})),
+            step("b", json!({})),
+            step("a", json!({ "value": 41 })),
+        ],
+        vec![wire("b", "c"), wire("a", "b")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert!(matches!(&events[0], RunEvent::RunStarted { nodes, .. } if nodes.len() == 3));
+    assert_eq!(*h.log.lock().unwrap(), ["a", "b", "c"]);
+    assert!(finished(&events, "a").0 < started(&events, "b"));
+    assert!(finished(&events, "b").0 < started(&events, "c"));
+    assert_eq!(outputs(&events, "c")["out"], json!(41));
+    let RunEvent::NodeStarted { inputs, .. } = &events[started(&events, "c")] else {
+        unreachable!()
+    };
+    assert_eq!(inputs["in"], json!(41));
+    assert_eq!(run_finished(&events), (RunStatus::Succeeded, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_branches_run_concurrently() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": 1 })),
+            step("left", json!({ "ms": 1000, "value": "L" })),
+            step("right", json!({ "ms": 1000, "value": "R" })),
+            node("join", "t.join", json!({})),
+        ],
+        vec![
+            wire("src", "left"),
+            wire("src", "right"),
+            wire("left", "join"),
+            wire("right", "join"),
+        ],
+    );
+    let t = tokio::time::Instant::now();
+    let events = run(&h.engine, &wf).await;
+    // Both branches wait a second; together they took one, not two.
+    assert!(
+        t.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(started(&events, "right") < finished(&events, "left").0);
+    assert!(started(&events, "left") < finished(&events, "right").0);
+    // A multi-edge input collects values in edge order.
+    let RunEvent::NodeStarted { inputs, .. } = &events[started(&events, "join")] else {
+        unreachable!()
+    };
+    assert_eq!(inputs["in"], json!(["L", "R"]));
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn a_failure_skips_dependents_but_not_other_branches() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("a", json!({})),
+            step("bad", json!({ "fail": true })),
+            step("after_bad", json!({})),
+            step("after_that", json!({})),
+            step("other", json!({})),
+        ],
+        vec![
+            wire("a", "bad"),
+            wire("bad", "after_bad"),
+            wire("after_bad", "after_that"),
+            wire("a", "other"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(finished(&events, "bad").1, NodeStatus::Failed);
+    assert_eq!(finished(&events, "after_bad").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "after_that").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "other").1, NodeStatus::Done);
+    assert!(!h.log.lock().unwrap().contains(&"after_bad".to_string()));
+    assert!(events.iter().any(|e| matches!(e,
+        RunEvent::NodeError { node, message, will_retry: false, .. } if node == "bad" && message == "boom")));
+    assert_eq!(
+        run_finished(&events),
+        (RunStatus::Failed, Some("t.step: boom".into()))
+    );
+}
+
+#[tokio::test]
+async fn cancelling_stops_running_nodes_and_starts_nothing_new() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("a", json!({})),
+            step("slow", json!({ "ms": 60_000 })),
+            step("never", json!({})),
+        ],
+        vec![wire("a", "slow"), wire("slow", "never")],
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = h
+        .engine
+        .start(&wf, Value::Null, Arc::new(move |e| drop(tx.send(e))))
+        .unwrap();
+    let mut events = Vec::new();
+    while let Some(e) = rx.recv().await {
+        let slow_started = matches!(&e, RunEvent::NodeStarted { node, .. } if node == "slow");
+        events.push(e);
+        if slow_started {
+            break;
+        }
+    }
+    handle.cancel();
+    let status = tokio::time::timeout(Duration::from_secs(5), handle.wait())
+        .await
+        .expect("cancel is prompt");
+    assert_eq!(status, RunStatus::Cancelled);
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    assert_eq!(finished(&events, "slow").1, NodeStatus::Cancelled);
+    assert!(!events.iter().any(|e| e.node() == Some("never")));
+    assert_eq!(run_finished(&events).0, RunStatus::Cancelled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeouts_fail_a_node_after_its_retries() {
+    let h = harness();
+    let wf = workflow(
+        vec![step(
+            "slow",
+            json!({ "ms": 10_000, "timeoutSeconds": 1, "retries": 1 }),
+        )],
+        vec![],
+    );
+    let events = run(&h.engine, &wf).await;
+    let errors: Vec<(u32, bool, String)> = events
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::NodeError {
+                attempt,
+                will_retry,
+                message,
+                ..
+            } => Some((*attempt, *will_retry, message.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            (1, true, "timed out after 1s".to_string()),
+            (2, false, "timed out after 1s".to_string())
+        ]
+    );
+    assert_eq!(finished(&events, "slow").1, NodeStatus::Failed);
+    assert_eq!(run_finished(&events).0, RunStatus::Failed);
+}
+
+#[tokio::test]
+async fn retries_recover_flaky_nodes() {
+    let h = harness();
+    let wf = workflow(
+        vec![step("flaky", json!({ "flaky": 2, "retries": 3 }))],
+        vec![],
+    );
+    let events = run(&h.engine, &wf).await;
+    let retried = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                RunEvent::NodeError {
+                    will_retry: true,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(retried, 2);
+    assert_eq!(finished(&events, "flaky").1, NodeStatus::Done);
+    assert_eq!(h.log.lock().unwrap().len(), 3);
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn if_skips_the_branch_not_taken() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": { "status": 404 } })),
+            node(
+                "check",
+                "logic.if",
+                json!({ "condition": "{{ input.status == 200 }}" }),
+            ),
+            step("yes", json!({})),
+            step("no", json!({})),
+            step("after_no", json!({})),
+        ],
+        vec![
+            wire("src", "check"),
+            edge("check", "true", "yes", "in"),
+            edge("check", "false", "no", "in"),
+            wire("no", "after_no"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(finished(&events, "yes").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "no").1, NodeStatus::Done);
+    assert_eq!(
+        outputs(&events, "after_no")["out"],
+        json!({ "status": 404 })
+    );
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn loops_run_their_branch_per_item_and_collect_results() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": [1, 2, 3] })),
+            node("each", "logic.loop", json!({ "concurrency": 2 })),
+            node(
+                "times",
+                "data.transform",
+                json!({ "template": "{{ item * 10 + index }}" }),
+            ),
+            node(
+                "label",
+                "data.transform",
+                json!({ "template": "#{{ input }}" }),
+            ),
+            step("after", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "times", "in"),
+            wire("times", "label"),
+            edge("each", "done", "after", "in"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(
+        outputs(&events, "each")["done"],
+        json!(["#10", "#21", "#32"])
+    );
+    assert_eq!(outputs(&events, "times")["out"], json!([10, 21, 32]));
+    assert_eq!(
+        outputs(&events, "after")["out"],
+        json!(["#10", "#21", "#32"])
+    );
+    let per_item = events
+        .iter()
+        .filter(|e| matches!(e, RunEvent::NodeFinished { node, iteration: Some(_), .. } if node == "label"))
+        .count();
+    assert_eq!(per_item, 3);
+    assert!(matches!(
+        &events[finished(&events, "label").0],
+        RunEvent::NodeFinished {
+            iterations: Some(3),
+            status: NodeStatus::Done,
+            ..
+        }
+    ));
+    // The loop finishes after its branch.
+    assert!(finished(&events, "label").0 < finished(&events, "each").0);
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn a_failing_item_fails_the_loop() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": [1, 0] })),
+            node("each", "logic.loop", json!({})),
+            node(
+                "check",
+                "logic.code",
+                json!({ "script": "if input == 0 { throw \"zero\" } input" }),
+            ),
+            step("after", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "check", "in"),
+            edge("each", "done", "after", "in"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(finished(&events, "check").1, NodeStatus::Failed);
+    assert_eq!(finished(&events, "each").1, NodeStatus::Failed);
+    assert_eq!(finished(&events, "after").1, NodeStatus::Skipped);
+    let (status, error) = run_finished(&events);
+    assert_eq!(status, RunStatus::Failed);
+    assert!(error.unwrap().contains("item 2 failed"));
+}
+
+#[tokio::test]
+async fn transform_reads_any_finished_node_by_id() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            node(
+                "form",
+                "trigger.manual",
+                json!({ "fields": [{ "name": "who", "type": "text", "value": "Ada" }] }),
+            ),
+            step(
+                "fetch",
+                json!({ "value": { "body": { "greeting": "hello" } } }),
+            ),
+            node(
+                "say",
+                "data.transform",
+                json!({ "template": "{{ nodes.fetch.output.out.body.greeting }}, {{ nodes.form.output.out.who }}" }),
+            ),
+            node("show", "output.display", json!({ "title": "Says" })),
+        ],
+        vec![
+            wire("form", "fetch"),
+            wire("fetch", "say"),
+            wire("say", "show"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(outputs(&events, "say")["out"], json!("hello, Ada"));
+    assert_eq!(
+        outputs(&events, "show")["display"]["value"],
+        json!("hello, Ada")
+    );
+}
+
+#[tokio::test]
+async fn merge_first_to_finish_starts_early() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("fast", json!({ "value": "fast" })),
+            step("slow", json!({ "ms": 300, "value": "slow" })),
+            node("m", "logic.merge", json!({ "mode": "first to finish" })),
+        ],
+        vec![wire("fast", "m"), wire("slow", "m")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(outputs(&events, "m")["out"], json!(["fast"]));
+    assert!(finished(&events, "m").0 < finished(&events, "slow").0);
+}
+
+#[test]
+fn rejects_invalid_workflows_before_running() {
+    let h = harness();
+    let mut cyclic = workflow(
+        vec![step("a", json!({})), step("b", json!({}))],
+        vec![wire("a", "b"), wire("b", "a")],
+    );
+    cyclic.nodes[1].label = Some("Fetch".into());
+    let err = h.engine.check(&cyclic).unwrap_err();
+    assert_eq!(err.0, ["these nodes form a cycle: “t.step”, “Fetch”"]);
+
+    let ai = workflow(vec![node("p", "ai.prompt", json!({}))], vec![]);
+    let err = h.engine.check(&ai).unwrap_err();
+    assert!(err.0[0].contains("can't run yet"), "{err}");
+
+    assert_eq!(
+        h.engine.check(&workflow(vec![], vec![])).unwrap_err().0,
+        ["add a node first"]
+    );
+
+    let tangled = workflow(
+        vec![
+            step("src", json!({})),
+            node("each", "logic.loop", json!({})),
+            node("x", "t.join", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "x", "in"),
+            edge("each", "done", "x", "in"),
+        ],
+    );
+    let err = h.engine.check(&tangled).unwrap_err();
+    assert!(
+        err.0.iter().any(|m| m.contains("also after it is done")),
+        "{err}"
+    );
+}

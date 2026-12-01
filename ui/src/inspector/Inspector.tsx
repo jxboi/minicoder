@@ -5,6 +5,7 @@ import { nodeIcon } from "../lib/icons";
 import { CATEGORY_LABELS, PORT_TYPE_LABELS, type PortSpec } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
+import { CopyButton, RunPanel } from "./RunPanel";
 import { SchemaForm, type FieldSchema } from "./SchemaForm";
 
 export function Inspector() {
@@ -56,6 +57,8 @@ function NodeInspector({ id }: { id: string }) {
         </div>
       </div>
 
+      <RunPanel id={id} />
+
       <section className="border-b border-line p-3">
         <h4 className="section-title">Settings</h4>
         <SchemaForm
@@ -73,7 +76,7 @@ function NodeInspector({ id }: { id: string }) {
               <PortLine key={`in-${p.id}`} port={p} dir="in" />
             ))}
             {d.outputs.map((p) => (
-              <PortLine key={`out-${p.id}`} port={p} dir="out" />
+              <PortLine key={`out-${p.id}`} port={p} dir="out" reference={`{{ nodes.${id}.output.${p.id} }}`} />
             ))}
           </div>
         </section>
@@ -82,15 +85,20 @@ function NodeInspector({ id }: { id: string }) {
   );
 }
 
-function PortLine({ port, dir }: { port: PortSpec; dir: "in" | "out" }) {
+function PortLine({ port, dir, reference }: { port: PortSpec; dir: "in" | "out"; reference?: string }) {
   return (
-    <div className="flex h-6 items-center gap-2">
+    <div className="group flex h-6 items-center gap-2">
       <span className="port-dot" data-type={port.type} />
       <span className="flex-1 truncate">{port.label}</span>
       <span className="text-[11px] text-subtle">
         {dir === "in" ? "input" : "output"} · {PORT_TYPE_LABELS[port.type]}
         {port.multiple ? " · many" : ""}
       </span>
+      {reference && (
+        <span className="opacity-0 transition-opacity group-hover:opacity-100">
+          <CopyButton text={reference} title={`Copy ${reference} for use in templates`} />
+        </span>
+      )}
     </div>
   );
 }
@@ -112,6 +120,7 @@ function MultiSelection({ count }: { count: number }) {
 }
 
 const SHORTCUTS: [string, string][] = [
+  ["Run / Stop", "⌘↵"],
   ["Add node", "/"],
   ["Command menu", "⌘K"],
   ["Undo / Redo", "⌘Z  ⇧⌘Z"],

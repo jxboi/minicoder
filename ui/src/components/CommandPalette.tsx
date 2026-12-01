@@ -11,7 +11,9 @@ import {
   Monitor,
   Moon,
   Pencil,
+  Play,
   Redo2,
+  Square,
   SquareDashedMousePointer,
   Sun,
   Trash2,
@@ -28,6 +30,7 @@ import { useApp } from "../store/app";
 import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
+import { isActive, useRun } from "../store/run";
 import { useWorkflows } from "../store/workflows";
 
 function Item({
@@ -62,6 +65,7 @@ export function CommandPalette() {
   const workflows = useWorkflows((s) => s.list);
   const currentId = useWorkflows((s) => s.currentId);
   const mode = useApp((s) => s.mode);
+  const running = useRun((s) => isActive(s.status));
 
   useEffect(() => {
     if (open) setSearch("");
@@ -101,6 +105,18 @@ export function CommandPalette() {
           />
           <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
             <Command.Empty className="px-3 py-6 text-center text-muted">No results.</Command.Empty>
+
+            <Command.Group heading="Run">
+              {running ? (
+                <Item value="Stop run" icon={icon(Square)} shortcut="⌘." onSelect={run(() => void useRun.getState().cancel())}>
+                  Stop run
+                </Item>
+              ) : (
+                <Item value="Run workflow" keywords={["execute", "start"]} icon={icon(Play)} shortcut="⌘↵" onSelect={run(() => void useRun.getState().start())}>
+                  Run workflow
+                </Item>
+              )}
+            </Command.Group>
 
             {editor && (
               <Command.Group heading="Edit">

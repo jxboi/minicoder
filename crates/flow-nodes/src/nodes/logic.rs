@@ -1,0 +1,255 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use super::{input, out, scope_with_input, text};
+use crate::template;
+use crate::{Join, MapSpec, NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
+
+/// Sends its input to `true` or `false`. Only the taken port gets a value,
+/// so the other branch is skipped.
+pub struct If;
+
+#[async_trait]
+impl NodeExecutor for If {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let verdict = template::eval(text(config, "condition", "{{ input }}"), &scope)?;
+        let port = if template::truthy(&verdict) {
+            "true"
+        } else {
+            "false"
+        };
+        Ok(out(port, input(&inputs)))
+    }
+}
+
+/// Emits each item of a list on `item`; the engine runs that branch once per
+/// item and collects the results on `done`.
+pub struct Loop;
+
+#[async_trait]
+impl NodeExecutor for Loop {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        _config: &Value,
+        _ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        match input(&inputs) {
+            items @ Value::Array(_) => Ok(out("item", items)),
+            Value::Null => Ok(out("item", Value::Array(vec![]))),
+            other => Err(NodeError(format!(
+                "Loop needs a list, got {}",
+                type_name(&other)
+            ))),
+        }
+    }
+
+    fn map(&self, config: &Value) -> Option<MapSpec> {
+        let concurrency = config["concurrency"].as_u64().unwrap_or(4).clamp(1, 32) as usize;
+        Some(MapSpec {
+            each: "item",
+            done: "done",
+            concurrency,
+        })
+    }
+}
+
+fn type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// Combines its branches into a list: every value that arrived, in edge
+/// order, or only the first one in "first to finish" mode.
+pub struct Merge;
+
+fn first_mode(config: &Value) -> bool {
+    text(config, "mode", "wait for all") == "first to finish"
+}
+
+#[async_trait]
+impl NodeExecutor for Merge {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        _ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let mut values = match input(&inputs) {
+            Value::Array(values) => values,
+            Value::Null => vec![],
+            one => vec![one],
+        };
+        if first_mode(config) {
+            values.truncate(1);
+        }
+        Ok(out("out", Value::Array(values)))
+    }
+
+    fn join(&self, config: &Value) -> Join {
+        if first_mode(config) {
+            Join::Any
+        } else {
+            Join::All
+        }
+    }
+}
+
+/// Waits, then passes its input through.
+pub struct Delay;
+
+const MAX_DELAY_SECONDS: f64 = 86_400.0;
+
+#[async_trait]
+impl NodeExecutor for Delay {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let seconds = config["seconds"]
+            .as_f64()
+            .unwrap_or(1.0)
+            .clamp(0.0, MAX_DELAY_SECONDS);
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs_f64(seconds)) => Ok(out("out", input(&inputs))),
+            _ = ctx.cancel.cancelled() => Err(NodeError::new("cancelled")),
+        }
+    }
+
+    /// The wait is the point, so the default timeout doesn't apply.
+    fn policy(&self, config: &Value) -> RunPolicy {
+        RunPolicy {
+            timeout: None,
+            ..RunPolicy::from_config(config)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    async fn run_if(condition: &str, value: Value) -> Ports {
+        let ctx = NodeContext::detached(json!({ "nodes": { "a": { "output": { "out": 7 } } } }));
+        If.execute(out("in", value), &json!({ "condition": condition }), &ctx)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn if_routes_to_one_port() {
+        let taken = run_if("{{ input.status == 200 }}", json!({ "status": 200 })).await;
+        assert_eq!(taken.keys().collect::<Vec<_>>(), ["true"]);
+        assert_eq!(taken["true"], json!({ "status": 200 }));
+
+        let taken = run_if("{{ input.status == 200 }}", json!({ "status": 500 })).await;
+        assert_eq!(taken.keys().collect::<Vec<_>>(), ["false"]);
+
+        // Rendered text is judged by truthiness; other nodes are in scope.
+        assert!(run_if("{{ input }}", json!("")).await.contains_key("false"));
+        assert!(
+            run_if("{{ nodes.a.output.out > 5 }}", json!(null))
+                .await
+                .contains_key("true")
+        );
+        assert!(
+            run_if("{% if input %}no{% endif %}", json!(1))
+                .await
+                .contains_key("false")
+        );
+    }
+
+    #[tokio::test]
+    async fn if_reports_bad_conditions() {
+        let ctx = NodeContext::detached(json!({}));
+        let err = If
+            .execute(
+                out("in", json!(1)),
+                &json!({ "condition": "{{ input. }}" }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.0.starts_with("template:"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn loop_emits_items_and_declares_its_ports() {
+        let ctx = NodeContext::detached(json!({}));
+        let config = json!({ "concurrency": 2 });
+        let ports = Loop
+            .execute(out("in", json!([1, 2])), &config, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(ports["item"], json!([1, 2]));
+        assert_eq!(
+            Loop.map(&config),
+            Some(MapSpec {
+                each: "item",
+                done: "done",
+                concurrency: 2
+            })
+        );
+        let err = Loop
+            .execute(out("in", json!({ "a": 1 })), &config, &ctx)
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, "Loop needs a list, got an object");
+    }
+
+    #[tokio::test]
+    async fn merge_modes() {
+        let ctx = NodeContext::detached(json!({}));
+        let all = json!({ "mode": "wait for all" });
+        let first = json!({ "mode": "first to finish" });
+        let got = Merge
+            .execute(out("in", json!([1, 2])), &all, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(got["out"], json!([1, 2]));
+        let got = Merge
+            .execute(out("in", json!([2])), &first, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(got["out"], json!([2]));
+        assert_eq!(Merge.join(&all), Join::All);
+        assert_eq!(Merge.join(&first), Join::Any);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delay_waits_and_can_be_cancelled() {
+        let ctx = NodeContext::detached(json!({}));
+        let started = tokio::time::Instant::now();
+        let got = Delay
+            .execute(out("in", json!("x")), &json!({ "seconds": 2 }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(got["out"], json!("x"));
+        assert!(started.elapsed() >= Duration::from_secs(2));
+        ctx.cancel.cancel();
+        assert!(
+            Delay
+                .execute(Ports::new(), &json!({ "seconds": 60 }), &ctx)
+                .await
+                .is_err()
+        );
+        assert_eq!(Delay.policy(&json!({})).timeout, None);
+    }
+}
