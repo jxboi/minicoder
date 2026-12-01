@@ -40,6 +40,7 @@ async fn main() {
     let workflow = Workflow {
         id: "demo".into(),
         name: "Demo".into(),
+        frames: Vec::new(),
         nodes: vec![
             node(
                 "form",

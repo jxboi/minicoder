@@ -7,4 +7,8 @@ export type WorkflowSummary = { id: string, name: string,
 /**
  * Milliseconds since the Unix epoch.
  */
-updatedAt: number, nodeCount: number, };
+updatedAt: number, nodeCount: number, 
+/**
+ * Whether its schedule, webhook and file triggers are on.
+ */
+triggersEnabled: boolean, };

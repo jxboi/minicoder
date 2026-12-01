@@ -85,6 +85,17 @@ fn key_values(title: &str) -> Value {
     })
 }
 
+/// Values offered as you type; any other value is allowed too.
+fn suggest(mut field: Value, options: &[&str]) -> Value {
+    field["x-suggestions"] = json!(options);
+    field
+}
+
+fn placeholder(mut field: Value, text: &str) -> Value {
+    field["x-placeholder"] = json!(text);
+    field
+}
+
 /// Adds a description to a field schema.
 fn about(mut field: Value, description: &str) -> Value {
     field["description"] = json!(description);
@@ -176,7 +187,7 @@ fn defs() -> Vec<Def> {
                     "trigger.schedule",
                     "Schedule",
                     Trigger,
-                    "Run on a cron schedule",
+                    "Run on a cron schedule while the app is open",
                     "clock",
                 ),
                 vec![],
@@ -187,10 +198,29 @@ fn defs() -> Vec<Def> {
                     "cron",
                     about(
                         text("Cron expression", "0 9 * * 1-5", None),
-                        "Minute, hour, day, month, weekday.",
+                        "Minute, hour, day of month, month, weekday. `*/15 * * * *` is every 15 minutes; `0 9 * * 1-5` is 9:00 on weekdays.",
                     ),
                 ),
-                ("timezone", choice("Time zone", &["local", "UTC"], "local")),
+                (
+                    "timezone",
+                    about(
+                        suggest(
+                            text("Time zone", "local", None),
+                            &[
+                                "local",
+                                "UTC",
+                                "America/New_York",
+                                "America/Los_Angeles",
+                                "Europe/London",
+                                "Europe/Berlin",
+                                "Asia/Tokyo",
+                                "Asia/Singapore",
+                                "Australia/Sydney",
+                            ],
+                        ),
+                        "“local” follows this computer. A time missed while the computer slept runs once on waking, never once per missed time.",
+                    ),
+                ),
             ],
         ),
         cfg(
@@ -206,8 +236,49 @@ fn defs() -> Vec<Def> {
                 vec![port("out", "Request", Object)],
             ),
             vec![
-                ("method", choice("Method", &["POST", "GET", "PUT"], "POST")),
-                ("path", text("Path", "/hooks/my-flow", None)),
+                (
+                    "method",
+                    choice("Method", &["POST", "GET", "PUT", "ANY"], "POST"),
+                ),
+                (
+                    "path",
+                    about(
+                        placeholder(text("Path", "", None), "Workflow id"),
+                        "Served at http://127.0.0.1:<port>/hooks/<path>. Empty uses the workflow's id.",
+                    ),
+                ),
+                (
+                    "secret",
+                    about(
+                        placeholder(text("Shared secret", "", Some("secret")), "None"),
+                        "If set, callers must send it in the X-Webhook-Secret header.",
+                    ),
+                ),
+                (
+                    "respond",
+                    about(
+                        choice("Respond", &["immediately", "after run"], "immediately"),
+                        "“after run” waits up to 30 s and replies with the run's Display outputs.",
+                    ),
+                ),
+                ("responseStatus", integer("Response status", 200, 299, 202)),
+                (
+                    "responseBody",
+                    about(
+                        placeholder(
+                            text("Response body", "", Some("code")),
+                            "{\"ok\": true, \"runId\": \"…\"}",
+                        ),
+                        "Sent when responding immediately. `{{ runId }}` is replaced with the run's id.",
+                    ),
+                ),
+                (
+                    "testBody",
+                    about(
+                        text("Test body", "{\n  \"hello\": \"world\"\n}", Some("code")),
+                        "The request body used when you press Run.",
+                    ),
+                ),
             ],
         ),
         cfg(
@@ -224,8 +295,24 @@ fn defs() -> Vec<Def> {
             ),
             vec![
                 ("folder", text("Folder", "~/Downloads", None)),
-                ("pattern", text("Pattern", "*.pdf", None)),
+                (
+                    "pattern",
+                    about(
+                        text("Pattern", "*.pdf", None),
+                        "A glob matched against file names, or against paths inside the folder when it has a `/`. Empty matches every file.",
+                    ),
+                ),
                 ("recursive", boolean("Include subfolders", false)),
+                ("onCreate", boolean("When a file is added", true)),
+                ("onModify", boolean("When a file changes", false)),
+                ("onDelete", boolean("When a file is removed", false)),
+                (
+                    "debounceMs",
+                    about(
+                        integer("Debounce (ms)", 50, 60_000, 500),
+                        "Changes that arrive within this window start one run together.",
+                    ),
+                ),
             ],
         ),
         // AI
@@ -654,6 +741,8 @@ fn defs() -> Vec<Def> {
 const SUMMARY_FIELDS: &[(&str, &str)] = &[
     ("data.http", "url"),
     ("trigger.webhook", "path"),
+    ("trigger.schedule", "cron"),
+    ("trigger.file_watch", "folder"),
     ("ai.prompt", "prompt"),
     ("ai.agent", "model"),
     ("ai.classify", "model"),

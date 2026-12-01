@@ -8,6 +8,8 @@ import { MODEL_KINDS, nodeModel, useAi, useMissingKey } from "../store/ai";
 import { useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
 import { NodeAssist } from "./NodeAssist";
+import { TriggerPanel } from "../components/Triggers";
+import { BACKGROUND_TRIGGERS } from "../lib/types";
 import { CopyButton, RunPanel } from "./RunPanel";
 import { SchemaForm, type FieldSchema } from "./SchemaForm";
 
@@ -75,6 +77,8 @@ function NodeInspector({ id }: { id: string }) {
           </div>
         </div>
       )}
+
+      {BACKGROUND_TRIGGERS.has(data.kind) && <TriggerPanel id={id} kind={data.kind} config={data.config} />}
 
       <RunPanel id={id} />
 

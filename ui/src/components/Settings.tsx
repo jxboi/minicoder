@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Monitor, Moon, Sparkles, Sun, X } from "lucide-react";
+import { Check, KeyRound, Monitor, Moon, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
-import { inTauri, PROVIDER_LABELS } from "../lib/ipc";
+import { api, inTauri, PROVIDER_LABELS } from "../lib/ipc";
+import { toast } from "../store/toast";
 import type { AiSettings, ProviderKind, ProviderStatus } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useApp, type ThemePref } from "../store/app";
 
-type Section = "ai" | "appearance";
+type Section = "ai" | "triggers" | "appearance";
+const TITLES: Record<Section, string> = { ai: "AI providers", triggers: "Triggers", appearance: "Appearance" };
 
 const PROVIDERS: {
   kind: ProviderKind;
@@ -77,13 +79,16 @@ export function Settings() {
           <NavItem active={section === "ai"} onClick={() => setSection("ai")} icon={<Sparkles size={14} />}>
             AI providers
           </NavItem>
+          <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
+            Triggers
+          </NavItem>
           <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
             Appearance
           </NavItem>
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-6 pr-3">
-            <h2 className="text-[14px] font-medium">{section === "ai" ? "AI providers" : "Appearance"}</h2>
+            <h2 className="text-[14px] font-medium">{TITLES[section]}</h2>
             <button
               onClick={close}
               title="Close (Esc)"
@@ -93,7 +98,7 @@ export function Settings() {
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            {section === "ai" ? <AiSection /> : <AppearanceSection />}
+            {section === "ai" ? <AiSection /> : section === "triggers" ? <TriggersSection /> : <AppearanceSection />}
           </div>
         </div>
       </div>
@@ -313,6 +318,59 @@ function Segmented({
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+function TriggersSection() {
+  const [port, setPort] = useState<string | null>(null);
+  const [saved, setSaved] = useState<number | null>(null);
+  useEffect(() => {
+    void api.triggerSettings().then((s) => {
+      setPort(String(s.webhookPort));
+      setSaved(s.webhookPort);
+    });
+  }, []);
+  if (port === null) return <div className="h-40" />;
+  const value = Number(port);
+  const valid = Number.isInteger(value) && value >= 1024 && value <= 65535;
+  const save = async () => {
+    if (!valid || value === saved) return;
+    try {
+      await api.saveTriggerSettings({ webhookPort: value });
+      setSaved(value);
+      toast(`Webhooks now listen on port ${value}`);
+    } catch (e) {
+      toast(`Couldn't save: ${e}`);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        Workflows with triggers turned on run on their schedule, when their webhook is called, or when watched files change, for
+        as long as Minicoder is open. Turn them on with the switch in the top bar.
+      </p>
+      <div>
+        <h3 className="section-title">Webhook port</h3>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] text-subtle">http://127.0.0.1:</span>
+          <input
+            value={port}
+            onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))}
+            onBlur={() => void save()}
+            onKeyDown={(e) => e.key === "Enter" && void save()}
+            inputMode="numeric"
+            className="field w-24 font-mono text-[12px]"
+          />
+          <span className="font-mono text-[12px] text-subtle">/hooks/…</span>
+        </div>
+        <p className={clsx("mt-2 text-[12px]", valid ? "text-subtle" : "text-[var(--danger)]")}>
+          {valid
+            ? "Only this computer can reach it. Enabled workflows move to the new port right away."
+            : "Use a port between 1024 and 65535."}
+        </p>
+        {!inTauri && <p className="mt-1 text-[12px] text-subtle">Browser preview: webhooks arrive through the dev server instead.</p>}
+      </div>
     </div>
   );
 }

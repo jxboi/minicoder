@@ -17,6 +17,9 @@ import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 import { runShortcut } from "../store/preview";
 import { useRun } from "../store/run";
+import { autoLayout } from "../canvas/arrange";
+import { addFrame } from "../canvas/frames";
+import { viewportCenter } from "../canvas/actions";
 import { useWorkflows } from "../store/workflows";
 
 function isTyping(target: EventTarget | null) {
@@ -109,11 +112,13 @@ export function useShortcuts() {
         if (key === "v") return run(() => paste(pointer.flow ?? undefined));
         if (key === "d") return run(duplicateSelection);
         if (key === "a") return run(selectAll);
+        if (key === "g") return run(() => void addFrame(viewportCenter(rf)));
         return;
       }
       if (e.altKey) return;
       if (key === "backspace" || key === "delete") return run(deleteSelection);
       if (key === "/") return run(() => quickAdd(rf, pointer.flow));
+      if (key === "l" && e.shiftKey) return run(() => autoLayout(rf));
       if (key === "f") return run(() => void rf.fitView({ duration: 180, padding: 0.2, maxZoom: 1 }));
       if (key === "escape") return run(() => graph.setSelection([]));
     };

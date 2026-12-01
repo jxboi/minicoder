@@ -207,6 +207,25 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       if (runInput && typeof runInput === "object" && !Array.isArray(runInput)) Object.assign(out, runInput);
       return { out };
     }
+    case "trigger.schedule":
+      return { out: { time: new Date().toISOString(), timestamp: Date.now(), cron: config.cron ?? "", timezone: config.timezone ?? "local" } };
+    case "trigger.webhook": {
+      let body: JsonValue = String(config.testBody ?? "");
+      try {
+        body = body ? JSON.parse(body) : null;
+      } catch {
+        /* text */
+      }
+      const method = config.method === "ANY" ? "POST" : (config.method ?? "POST");
+      const path = `/hooks/${String(config.path ?? "").replace(/^\/+|\/+$/g, "")}`;
+      return { out: { method, path, headers: { "content-type": "application/json" }, query: {}, body, receivedAt: new Date().toISOString() } };
+    }
+    case "trigger.file_watch": {
+      const folder = String(config.folder ?? "~").replace(/\/+$/, "");
+      const name = String(config.pattern || "example.txt").replace(/\*\*?/g, "example");
+      const event = { path: `${folder}/${name}`, name, kind: "create" };
+      return { out: { folder, ...event, count: 1, events: [event] } };
+    }
     case "data.http": {
       const res = await fetch(String(evalTemplate(String(config.url), s)), { method: String(config.method ?? "GET") });
       const text = await res.text();
@@ -221,6 +240,11 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
     }
     case "data.transform":
       return { out: evalTemplate(String(config.template), s) };
+    case "logic.if": {
+      const verdict = evalTemplate(String(config.condition ?? "{{ input }}"), s);
+      const yes = !(verdict === false || verdict === null || verdict === 0 || verdict === "" || /^(false|no|0)$/i.test(String(verdict)));
+      return yes ? { true: input } : { false: input };
+    }
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
@@ -277,6 +301,25 @@ export async function simulateRun(
         }
       }
     }
+    // Started by a trigger: it emits the event, the other triggers skip.
+    const otherTrigger = new Set<string>();
+    if (options?.trigger) {
+      for (const n of wf.nodes) {
+        if (!n.kind.startsWith("trigger.") || !remaining.has(n.id)) continue;
+        remaining.delete(n.id);
+        if (n.id === options.trigger) {
+          const outputs = { out: runInput };
+          done.set(n.id, outputs);
+          emit({ type: "nodeStarted", node: n.id, inputs: {} });
+          emit({ type: "nodeOutput", node: n.id, outputs });
+          emit({ type: "nodeFinished", node: n.id, status: "done", durationMs: 0 });
+        } else {
+          failed.add(n.id);
+          otherTrigger.add(n.id);
+          emit({ type: "nodeFinished", node: n.id, status: "skipped", durationMs: 0, reason: "another trigger started this run" });
+        }
+      }
+    }
     const pinnedOf = (id: string) => wf.nodes.find((n) => n.id === id)?.pinned as Ports | undefined;
     const scopeNow = (): Ports => ({ nodes: Object.fromEntries([...done].map(([id, output]) => [id, { output }])) });
     const ioFor = (id: string): AiIo => ({
@@ -325,13 +368,22 @@ export async function simulateRun(
           const incoming = edges.filter((e) => e.target === n.id);
           if (incoming.some((e) => failed.has(e.source))) {
             failed.add(n.id);
-            emit({ type: "nodeFinished", node: n.id, status: "skipped", durationMs: 0, reason: "an earlier step failed" });
+            const offBranch = incoming.every((e) => otherTrigger.has(e.source));
+            if (offBranch) otherTrigger.add(n.id);
+            const reason = offBranch ? "another trigger started this run" : "an earlier step failed";
+            emit({ type: "nodeFinished", node: n.id, status: "skipped", durationMs: 0, reason });
             return;
           }
           const inputs: Ports = {};
           for (const e of incoming) {
             const v = done.get(e.source)?.[e.sourcePort];
             if (v !== undefined) inputs[e.targetPort] = v;
+          }
+          // Only fed by an If's other branch: not taken.
+          if (incoming.length && Object.keys(inputs).length === 0) {
+            failed.add(n.id);
+            emit({ type: "nodeFinished", node: n.id, status: "skipped", durationMs: 0, reason: "branch not taken" });
+            return;
           }
           const start = performance.now();
           emit({ type: "nodeStarted", node: n.id, inputs });

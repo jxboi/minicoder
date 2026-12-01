@@ -1,8 +1,8 @@
-// Layered left-to-right layout for graphs the copilot creates, and spots for
-// nodes it adds to an existing graph. Small graphs only need something
-// tidy and instant, so this is a few passes of a Sugiyama-style layout
-// rather than a layout engine.
+// Layered left-to-right layout: Auto-layout (⌘K, the canvas toolbar) and
+// graphs the copilot creates use the same one. Also spots for nodes the
+// copilot adds to an existing graph.
 import type { XYPosition } from "@xyflow/react";
+import dagre from "@dagrejs/dagre";
 import { describe } from "../store/catalog";
 import type { FlowNode } from "../store/graph";
 import { GRID, NODE_WIDTH, nodeHeight } from "./layout";
@@ -59,46 +59,65 @@ function portIndex(kind: string, port: string) {
 }
 
 /**
- * Positions for a whole graph, columns by rank, each node level with the
- * nodes that feed it where there's room.
+ * Positions for a whole graph the copilot made (sizes estimated, since
+ * nothing is measured yet), laid out like Auto-layout and centered
+ * vertically on `origin`.
  */
 export function layoutGraph(nodes: LNode[], edges: LEdge[], origin: XYPosition = { x: 0, y: 0 }): Record<string, XYPosition> {
-  const rank = ranks(nodes, edges);
-  const kindOf = new Map(nodes.map((n) => [n.id, n.kind]));
-  const columns: LNode[][] = [];
-  for (const n of nodes) (columns[rank.get(n.id)!] ??= []).push(n);
-  const center = new Map<string, number>();
-  const pos: Record<string, XYPosition> = {};
-
-  columns.forEach((col, r) => {
-    if (!col) return;
-    const want = col.map((n, i) => {
-      const parents = edges.filter((e) => e.target === n.id && center.has(e.source));
-      if (!parents.length) return { n, y: i * 120, order: i };
-      // Branches fan out: offset by the source port's row.
-      const ys = parents.map((e) => center.get(e.source)! + (portIndex(kindOf.get(e.source)!, e.sourcePort) - 0.5) * 24);
-      return { n, y: ys.reduce((a, b) => a + b, 0) / ys.length - estimatedHeight(n.kind) / 2, order: i };
-    });
-    want.sort((a, b) => a.y - b.y || a.order - b.order);
-    // Sweep down so nothing overlaps, then shift the column back so it's
-    // centered on where its nodes wanted to be.
-    let bottom = -Infinity;
-    const placed = want.map(({ n, y }) => {
-      const top = Math.max(y, bottom + ROW_GAP);
-      bottom = top + estimatedHeight(n.kind);
-      return { n, y: top, wanted: y };
-    });
-    const shift = placed.reduce((a, p) => a + (p.wanted - p.y), 0) / placed.length;
-    for (const p of placed) {
-      const y = p.y + shift;
-      pos[p.n.id] = { x: snap(origin.x + r * (NODE_WIDTH + COL_GAP)), y: snap(origin.y + y) };
-      center.set(p.n.id, origin.y + y + estimatedHeight(p.n.kind) / 2);
-    }
-  });
-  // Recenter vertically on the origin.
+  const sized = nodes.map((n) => ({ id: n.id, w: NODE_WIDTH, h: estimatedHeight(n.kind), kind: n.kind }));
+  const pos = layered(sized, edges);
   const ys = Object.values(pos).map((p) => p.y);
-  const mid = (Math.min(...ys) + Math.max(...ys)) / 2 - origin.y;
-  for (const p of Object.values(pos)) p.y = snap(p.y - mid);
+  const xs = Object.values(pos).map((p) => p.x);
+  const dx = origin.x - Math.min(...xs);
+  const dy = origin.y - (Math.min(...ys) + Math.max(...ys)) / 2;
+  for (const p of Object.values(pos)) {
+    p.x = snap(p.x + dx);
+    p.y = snap(p.y + dy);
+  }
+  return pos;
+}
+
+export interface Sized {
+  id: string;
+  w: number;
+  h: number;
+  kind?: string;
+}
+
+/**
+ * Layered (Sugiyama) layout, left to right: ranks by network simplex,
+ * crossing reduction, then compact coordinates (dagre). Returns each
+ * node's top-left corner, snapped to the grid.
+ */
+export function layered(
+  nodes: Sized[],
+  edges: { source: string; target: string; sourcePort?: string }[],
+  /** Node id → group (frame) id: a group's nodes are kept together. */
+  groups: Record<string, string> = {},
+): Record<string, XYPosition> {
+  const compound = Object.keys(groups).length > 0;
+  const g = new dagre.graphlib.Graph({ multigraph: true, compound });
+  g.setGraph({ rankdir: "LR", nodesep: ROW_GAP, ranksep: COL_GAP, edgesep: 20, marginx: 0, marginy: 0 });
+  g.setDefaultEdgeLabel(() => ({}));
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const n of nodes) g.setNode(n.id, { width: n.w, height: n.h });
+  for (const group of new Set(Object.values(groups))) g.setNode(`group:${group}`, {});
+  for (const [id, group] of Object.entries(groups)) if (ids.has(id)) g.setParent(id, `group:${group}`);
+  const kindOf = new Map(nodes.map((n) => [n.id, n.kind]));
+  edges.forEach((e, i) => {
+    if (e.source === e.target || !ids.has(e.source) || !ids.has(e.target)) return;
+    // Earlier output ports (an If's `true`) weigh a little more, which
+    // tends to keep them on the straighter path.
+    const kind = kindOf.get(e.source);
+    const weight = kind && e.sourcePort ? 2 - Math.min(1, portIndex(kind, e.sourcePort) * 0.5) : 1;
+    g.setEdge(e.source, e.target, { weight }, `e${i}`);
+  });
+  dagre.layout(g);
+  const pos: Record<string, XYPosition> = {};
+  for (const n of nodes) {
+    const p = g.node(n.id);
+    pos[n.id] = { x: snap(p.x - n.w / 2), y: snap(p.y - n.h / 2) };
+  }
   return pos;
 }
 

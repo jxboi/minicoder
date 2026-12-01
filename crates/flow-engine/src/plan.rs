@@ -12,6 +12,7 @@ use serde_json::Value;
 
 pub(crate) struct PlanNode {
     pub id: String,
+    pub kind: String,
     /// The user's label, else the node type's.
     pub name: String,
     pub config: Value,
@@ -107,6 +108,7 @@ impl Plan {
             let config = n.config.clone();
             nodes.push(PlanNode {
                 id: n.id.clone(),
+                kind: n.kind.clone(),
                 name: name_of(&n.id),
                 policy: executor.policy(&config),
                 join: executor.join(&config),

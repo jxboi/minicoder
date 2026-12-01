@@ -1,10 +1,60 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+/**
+ * Browser dev build only: `/hooks/*` requests go to the open page over the
+ * HMR socket, where the stand-in trigger hub (ui/src/lib/simulate-triggers.ts)
+ * runs the workflow and decides the reply, as the desktop app's local
+ * webhook server would.
+ */
+function devWebhooks(): Plugin {
+  return {
+    name: "minicoder-dev-webhooks",
+    apply: "serve",
+    configureServer(server) {
+      const waiting = new Map<string, (r: { status: number; body: unknown }) => void>();
+      server.ws.on("mc:webhook-reply", (data: { id: string; status: number; body: unknown }) => {
+        waiting.get(data.id)?.(data);
+        waiting.delete(data.id);
+      });
+      server.middlewares.use("/hooks", (req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const url = new URL(req.url ?? "/", "http://localhost");
+          const id = Math.random().toString(36).slice(2);
+          const send = (status: number, body: unknown) => {
+            res.statusCode = status;
+            const text = typeof body === "string" ? body : JSON.stringify(body);
+            res.setHeader("content-type", typeof body === "string" ? "text/plain; charset=utf-8" : "application/json");
+            res.end(text);
+          };
+          const timer = setTimeout(() => {
+            waiting.delete(id);
+            send(503, { ok: false, error: "Open the dev build in a browser to receive webhooks" });
+          }, 3000);
+          waiting.set(id, (r) => {
+            clearTimeout(timer);
+            send(r.status, r.body);
+          });
+          server.ws.send("mc:webhook", {
+            id,
+            method: req.method ?? "POST",
+            path: `/hooks${url.pathname}`,
+            headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v)])),
+            query: Object.fromEntries(url.searchParams),
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
   root: "ui",
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), devWebhooks()],
   clearScreen: false,
   server: {
     port: 1420,

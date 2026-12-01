@@ -18,7 +18,9 @@ pub use data::{JsonParse, SetVariable, Transform};
 pub use http::Http;
 pub use logic::{Delay, If, Loop, Merge};
 pub use output::Display;
-pub use trigger::Manual;
+pub use trigger::{
+    FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
+};
 
 use crate::{NodeExecutor, Ports};
 
@@ -32,6 +34,9 @@ pub fn executor(kind: &str, ai: &Arc<flow_ai::Ai>) -> Option<Arc<dyn NodeExecuto
         "ai.classify" => Arc::new(Classify(ai)),
         "ai.agent" => Arc::new(Agent(ai)),
         "trigger.manual" => Arc::new(Manual),
+        "trigger.schedule" => Arc::new(Schedule),
+        "trigger.webhook" => Arc::new(Webhook),
+        "trigger.file_watch" => Arc::new(FileWatch),
         "data.http" => Arc::new(Http),
         "data.transform" => Arc::new(Transform),
         "data.set" => Arc::new(SetVariable),

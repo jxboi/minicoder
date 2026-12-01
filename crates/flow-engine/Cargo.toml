@@ -19,10 +19,15 @@ ts-rs.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+divan.workspace = true
 flow-ai.workspace = true
 flow-store.workspace = true
 async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+
+[[bench]]
+name = "engine"
+harness = false
 
 [lints]
 workspace = true

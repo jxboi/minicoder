@@ -7,7 +7,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { create } from "zustand";
-import type { JsonValue, WireEdge, WireNode, Workflow } from "../lib/types";
+import type { JsonValue, WireEdge, WireFrame, WireNode, Workflow } from "../lib/types";
 
 export type NodeConfig = Record<string, JsonValue>;
 export type Ports = Record<string, JsonValue>;
@@ -16,6 +16,12 @@ export type NodeData = { kind: string; label?: string; config: NodeConfig; pinne
 export type FlowNode = Node<NodeData, "flow">;
 /** `sourceHandle` / `targetHandle` hold port ids. */
 export type FlowEdge = Edge;
+/** A titled, colored group box. Nodes fully inside move with it. */
+export type FrameData = { title: string; color: string };
+export type FrameNode = Node<FrameData, "frame"> & { width: number; height: number };
+
+/** Frames sit below edges and nodes, even while selected (+1000). */
+export const FRAME_Z = -2000;
 
 /**
  * Undo/redo is a command pattern over diffs: a command records, per changed
@@ -28,6 +34,7 @@ type Pair<T> = [before: T | null, after: T | null];
 export interface Diff {
   nodes: Record<string, Pair<FlowNode>>;
   edges: Record<string, Pair<FlowEdge>>;
+  frames?: Record<string, Pair<FrameNode>>;
 }
 interface Command {
   label: string;
@@ -46,6 +53,13 @@ export const emptyDiff = (): Diff => ({ nodes: {}, edges: {} });
 /** Combine two diffs applied in sequence into one. */
 export function mergeDiffs(a: Diff, b: Diff): Diff {
   const out: Diff = { nodes: { ...a.nodes }, edges: { ...a.edges } };
+  if (a.frames || b.frames) {
+    const frames = { ...a.frames };
+    for (const [id, [before, after]] of Object.entries(b.frames ?? {})) {
+      frames[id] = [a.frames && id in a.frames ? a.frames[id][0] : before, after];
+    }
+    out.frames = frames;
+  }
   for (const [id, [before, after]] of Object.entries(b.nodes)) {
     out.nodes[id] = [id in a.nodes ? a.nodes[id][0] : before, after];
   }
@@ -57,7 +71,25 @@ export function mergeDiffs(a: Diff, b: Diff): Diff {
 
 // Only the persistent fields go into history; selection, measurements and
 // drag state stay whatever they currently are.
-const cleanNode = (n: FlowNode): FlowNode => ({ id: n.id, type: "flow", position: { ...n.position }, data: n.data });
+const cleanNode = (n: FlowNode): FlowNode => ({
+  id: n.id,
+  type: "flow",
+  position: { ...n.position },
+  data: n.data,
+  // A size estimate lets React Flow paint a new node in its first frame
+  // instead of waiting a frame to measure it.
+  ...(n.initialWidth ? { initialWidth: n.initialWidth, initialHeight: n.initialHeight } : {}),
+});
+const cleanFrame = (f: FrameNode): FrameNode => ({
+  id: f.id,
+  type: "frame",
+  position: { ...f.position },
+  width: f.width,
+  height: f.height,
+  data: f.data,
+  zIndex: FRAME_Z,
+  dragHandle: ".frame-handle",
+});
 const cleanEdge = (e: FlowEdge): FlowEdge => ({
   id: e.id,
   source: e.source,
@@ -95,6 +127,7 @@ function applySide<T extends { id: string; selected?: boolean }>(
 interface GraphState {
   nodes: FlowNode[];
   edges: FlowEdge[];
+  frames: FrameNode[];
   past: Command[];
   future: Command[];
   /** Bumps on every persistent change; autosave watches it. */
@@ -102,11 +135,12 @@ interface GraphState {
 
   /** Replace the whole graph (opening a workflow). Clears history. */
   load: (wf: Workflow) => void;
-  toWire: () => Pick<Workflow, "nodes" | "edges">;
+  toWire: () => Pick<Workflow, "nodes" | "edges" | "frames">;
 
   /** Transient changes from React Flow (drag frames, selection, sizes). */
   onNodesChange: (changes: NodeChange<FlowNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<FlowEdge>[]) => void;
+  onFramesChange: (changes: NodeChange<FrameNode>[]) => void;
 
   /** Run an undoable command. `select` replaces the selection afterwards. */
   exec: (label: string, diff: Diff, opts?: { coalesceKey?: string; select?: string[] }) => void;
@@ -116,7 +150,7 @@ interface GraphState {
 }
 
 function isEmpty(d: Diff) {
-  return Object.keys(d.nodes).length === 0 && Object.keys(d.edges).length === 0;
+  return Object.keys(d.nodes).length === 0 && Object.keys(d.edges).length === 0 && Object.keys(d.frames ?? {}).length === 0;
 }
 
 export const useGraph = create<GraphState>()((set, get) => {
@@ -125,6 +159,7 @@ export const useGraph = create<GraphState>()((set, get) => {
     set((s) => ({
       nodes: applySide(s.nodes, diff.nodes, side, sel),
       edges: applySide(s.edges, diff.edges, side, sel ? new Set() : null),
+      frames: applySide(s.frames, diff.frames ?? {}, side, sel),
       revision: s.revision + 1,
     }));
   };
@@ -132,6 +167,7 @@ export const useGraph = create<GraphState>()((set, get) => {
   return {
     nodes: [],
     edges: [],
+    frames: [],
     past: [],
     future: [],
     revision: 0,
@@ -140,17 +176,19 @@ export const useGraph = create<GraphState>()((set, get) => {
       set({
         nodes: wf.nodes.map(fromWireNode),
         edges: wf.edges.map(fromWireEdge),
+        frames: (wf.frames ?? []).map(fromWireFrame),
         past: [],
         future: [],
       }),
 
     toWire: () => {
-      const { nodes, edges } = get();
-      return { nodes: nodes.map(toWireNode), edges: edges.map(toWireEdge) };
+      const { nodes, edges, frames } = get();
+      return { nodes: nodes.map(toWireNode), edges: edges.map(toWireEdge), frames: frames.map(toWireFrame) };
     },
 
     onNodesChange: (changes) => set((s) => ({ nodes: applyNodeChanges(changes, s.nodes) })),
     onEdgesChange: (changes) => set((s) => ({ edges: applyEdgeChanges(changes, s.edges) })),
+    onFramesChange: (changes) => set((s) => ({ frames: applyNodeChanges(changes, s.frames) as FrameNode[] })),
 
     exec: (label, raw, opts = {}) => {
       const diff: Diff = {
@@ -160,6 +198,11 @@ export const useGraph = create<GraphState>()((set, get) => {
         edges: Object.fromEntries(
           Object.entries(raw.edges).map(([id, [b, a]]) => [id, [b && cleanEdge(b), a && cleanEdge(a)]]),
         ),
+        ...(raw.frames && {
+          frames: Object.fromEntries(
+            Object.entries(raw.frames).map(([id, [b, a]]) => [id, [b && cleanFrame(b), a && cleanFrame(a)]]),
+          ),
+        }),
       };
       if (isEmpty(diff)) return;
       write(diff, 1, opts.select ?? null);
@@ -195,6 +238,7 @@ export const useGraph = create<GraphState>()((set, get) => {
       set((s) => ({
         nodes: s.nodes.map((x) => (!!x.selected === n.has(x.id) ? x : { ...x, selected: n.has(x.id) })),
         edges: s.edges.map((x) => (!!x.selected === e.has(x.id) ? x : { ...x, selected: e.has(x.id) })),
+        frames: s.frames.map((x) => (!!x.selected === n.has(x.id) ? x : { ...x, selected: n.has(x.id) })),
       }));
     },
   };
@@ -233,6 +277,28 @@ export function pinNode(id: string, pinned: Ports | null) {
   const { pinned: _, ...rest } = node.data;
   const next: FlowNode = { ...node, data: pinned ? { ...rest, pinned } : rest };
   useGraph.getState().exec(pinned ? "Pin data" : "Unpin data", { nodes: { [id]: [node, next] }, edges: {} });
+}
+
+export function fromWireFrame(f: WireFrame): FrameNode {
+  return cleanFrame({
+    id: f.id,
+    type: "frame",
+    position: { x: f.position.x, y: f.position.y },
+    width: f.width,
+    height: f.height,
+    data: { title: f.title, color: f.color },
+  });
+}
+
+function toWireFrame(f: FrameNode): WireFrame {
+  return {
+    id: f.id,
+    title: f.data.title,
+    color: f.data.color,
+    position: { x: f.position.x, y: f.position.y },
+    width: f.width,
+    height: f.height,
+  };
 }
 
 function toWireEdge(e: FlowEdge): WireEdge {

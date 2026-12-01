@@ -25,11 +25,20 @@ import {
   Trash2,
   Undo2,
   Workflow,
+  Network,
+  Frame,
+  Zap,
+  ZapOff,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { addAtCenter, generateStressTest, quickAdd } from "../canvas/actions";
 import { deleteSelection, duplicateSelection, selectAll } from "../canvas/commands";
+import { autoLayout } from "../canvas/arrange";
+import { addFrame } from "../canvas/frames";
+import { viewportCenter } from "../canvas/actions";
+import { useTriggers } from "../store/triggers";
+import { BACKGROUND_TRIGGERS } from "../lib/types";
 import { nodeIcon } from "../lib/icons";
 import { CATEGORY_LABELS } from "../lib/types";
 import { useAi } from "../store/ai";
@@ -77,6 +86,9 @@ export function CommandPalette() {
   const running = useRun((s) => isActive(s.status));
   const issueCount = useIssues((s) => s.list.length);
   const hasNodes = useGraph((s) => s.nodes.length > 0);
+  const anySelected = useGraph((s) => s.nodes.some((n) => n.selected));
+  const hasTriggers = useGraph((s) => s.nodes.some((n) => BACKGROUND_TRIGGERS.has(n.data.kind)));
+  const triggersOn = useTriggers((s) => !!(currentId && s.byWorkflow[currentId]?.enabled));
   const selectedOne = useGraph((s) => {
     const sel = s.nodes.filter((n) => n.selected);
     return sel.length === 1 ? sel[0].id : null;
@@ -218,6 +230,26 @@ export function CommandPalette() {
                 <Item value="Select all" icon={icon(SquareDashedMousePointer)} shortcut="⌘A" onSelect={run(selectAll)}>
                   Select all
                 </Item>
+                {hasNodes && (
+                  <Item
+                    value="Auto-layout tidy up arrange"
+                    keywords={["layout", "organize", "align", "dagre"]}
+                    icon={icon(Network)}
+                    shortcut="⇧L"
+                    onSelect={run(() => autoLayout(rf))}
+                  >
+                    Auto-layout
+                  </Item>
+                )}
+                <Item
+                  value="Add frame group"
+                  keywords={["group", "box", "section"]}
+                  icon={icon(Frame)}
+                  shortcut="⌘G"
+                  onSelect={run(() => void addFrame(viewportCenter(rf)))}
+                >
+                  {anySelected ? "Frame the selection" : "Add frame"}
+                </Item>
               </Command.Group>
             )}
 
@@ -228,6 +260,16 @@ export function CommandPalette() {
               <Item value="Rename workflow" icon={icon(Pencil)} onSelect={run(() => useEditor.setState({ renaming: true }))}>
                 Rename workflow…
               </Item>
+              {currentId && (hasTriggers || triggersOn) && (
+                <Item
+                  value={triggersOn ? "Turn triggers off" : "Turn triggers on"}
+                  keywords={["schedule", "webhook", "file watcher", "enable", "disable", "cron"]}
+                  icon={icon(triggersOn ? ZapOff : Zap)}
+                  onSelect={run(() => void useTriggers.getState().toggle(currentId))}
+                >
+                  {triggersOn ? "Turn triggers off" : "Turn triggers on"}
+                </Item>
+              )}
               {workflows
                 .filter((w) => w.id !== currentId)
                 .map((w) => (

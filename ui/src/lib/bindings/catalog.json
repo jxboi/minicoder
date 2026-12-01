@@ -63,7 +63,7 @@
     "kind": "trigger.schedule",
     "label": "Schedule",
     "category": "trigger",
-    "description": "Run on a cron schedule",
+    "description": "Run on a cron schedule while the app is open",
     "icon": "clock",
     "inputs": [],
     "outputs": [
@@ -78,25 +78,34 @@
       "properties": {
         "cron": {
           "default": "0 9 * * 1-5",
-          "description": "Minute, hour, day, month, weekday.",
+          "description": "Minute, hour, day of month, month, weekday. `*/15 * * * *` is every 15 minutes; `0 9 * * 1-5` is 9:00 on weekdays.",
           "title": "Cron expression",
           "type": "string"
         },
         "timezone": {
           "default": "local",
-          "enum": [
-            "local",
-            "UTC"
-          ],
+          "description": "“local” follows this computer. A time missed while the computer slept runs once on waking, never once per missed time.",
           "title": "Time zone",
-          "type": "string"
+          "type": "string",
+          "x-suggestions": [
+            "local",
+            "UTC",
+            "America/New_York",
+            "America/Los_Angeles",
+            "Europe/London",
+            "Europe/Berlin",
+            "Asia/Tokyo",
+            "Asia/Singapore",
+            "Australia/Sydney"
+          ]
         }
       },
       "type": "object",
       "x-order": [
         "cron",
         "timezone"
-      ]
+      ],
+      "x-summary": "cron"
     }
   },
   {
@@ -121,21 +130,69 @@
           "enum": [
             "POST",
             "GET",
-            "PUT"
+            "PUT",
+            "ANY"
           ],
           "title": "Method",
           "type": "string"
         },
         "path": {
-          "default": "/hooks/my-flow",
+          "default": "",
+          "description": "Served at http://127.0.0.1:<port>/hooks/<path>. Empty uses the workflow's id.",
           "title": "Path",
+          "type": "string",
+          "x-placeholder": "Workflow id"
+        },
+        "respond": {
+          "default": "immediately",
+          "description": "“after run” waits up to 30 s and replies with the run's Display outputs.",
+          "enum": [
+            "immediately",
+            "after run"
+          ],
+          "title": "Respond",
           "type": "string"
+        },
+        "responseBody": {
+          "default": "",
+          "description": "Sent when responding immediately. `{{ runId }}` is replaced with the run's id.",
+          "title": "Response body",
+          "type": "string",
+          "x-placeholder": "{\"ok\": true, \"runId\": \"…\"}",
+          "x-widget": "code"
+        },
+        "responseStatus": {
+          "default": 202,
+          "maximum": 299,
+          "minimum": 200,
+          "title": "Response status",
+          "type": "integer"
+        },
+        "secret": {
+          "default": "",
+          "description": "If set, callers must send it in the X-Webhook-Secret header.",
+          "title": "Shared secret",
+          "type": "string",
+          "x-placeholder": "None",
+          "x-widget": "secret"
+        },
+        "testBody": {
+          "default": "{\n  \"hello\": \"world\"\n}",
+          "description": "The request body used when you press Run.",
+          "title": "Test body",
+          "type": "string",
+          "x-widget": "code"
         }
       },
       "type": "object",
       "x-order": [
         "method",
-        "path"
+        "path",
+        "secret",
+        "respond",
+        "responseStatus",
+        "responseBody",
+        "testBody"
       ],
       "x-summary": "path"
     }
@@ -157,13 +214,37 @@
     ],
     "configSchema": {
       "properties": {
+        "debounceMs": {
+          "default": 500,
+          "description": "Changes that arrive within this window start one run together.",
+          "maximum": 60000,
+          "minimum": 50,
+          "title": "Debounce (ms)",
+          "type": "integer"
+        },
         "folder": {
           "default": "~/Downloads",
           "title": "Folder",
           "type": "string"
         },
+        "onCreate": {
+          "default": true,
+          "title": "When a file is added",
+          "type": "boolean"
+        },
+        "onDelete": {
+          "default": false,
+          "title": "When a file is removed",
+          "type": "boolean"
+        },
+        "onModify": {
+          "default": false,
+          "title": "When a file changes",
+          "type": "boolean"
+        },
         "pattern": {
           "default": "*.pdf",
+          "description": "A glob matched against file names, or against paths inside the folder when it has a `/`. Empty matches every file.",
           "title": "Pattern",
           "type": "string"
         },
@@ -177,8 +258,13 @@
       "x-order": [
         "folder",
         "pattern",
-        "recursive"
-      ]
+        "recursive",
+        "onCreate",
+        "onModify",
+        "onDelete",
+        "debounceMs"
+      ],
+      "x-summary": "folder"
     }
   },
   {

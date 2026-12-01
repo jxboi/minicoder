@@ -55,6 +55,7 @@ fn fetch_flow() -> Workflow {
     Workflow {
         id: "wf".into(),
         name: "Fetch".into(),
+        frames: Vec::new(),
         nodes: vec![
             node("start", "trigger.manual", json!({})),
             node(

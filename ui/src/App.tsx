@@ -15,6 +15,7 @@ import { useAi } from "./store/ai";
 import { useApp } from "./store/app";
 import { useCatalog } from "./store/catalog";
 import { useWorkflows } from "./store/workflows";
+import { useTriggers } from "./store/triggers";
 
 function Shell() {
   useThemeClass();
@@ -51,6 +52,7 @@ export function App() {
     // The catalog must be in place before a workflow's nodes render.
     void useCatalog.getState().load().then(() => useWorkflows.getState().init());
     void useAi.getState().load();
+    void useTriggers.getState().init();
   }, []);
 
   return (

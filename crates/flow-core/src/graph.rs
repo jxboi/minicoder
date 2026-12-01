@@ -44,6 +44,30 @@ pub struct Edge {
     pub target_port: String,
 }
 
+/// A titled, colored box on the canvas that groups the nodes inside it.
+/// Purely visual: the engine ignores frames, and which nodes belong to one
+/// is decided by position (a node fully inside moves with it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Frame {
+    pub id: String,
+    pub title: String,
+    /// A palette name the UI knows (`gray`, `blue`, `green`, …).
+    #[serde(default = "Frame::default_color")]
+    pub color: String,
+    /// Top-left corner, in canvas coordinates.
+    pub position: Position,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Frame {
+    fn default_color() -> String {
+        "gray".into()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -54,6 +78,10 @@ pub struct Workflow {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub edges: Vec<Edge>,
+    /// Canvas group boxes. Older workflows have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Frame>>", optional)]
+    pub frames: Vec<Frame>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, TS)]
@@ -388,11 +416,43 @@ mod tests {
             name: "Test".into(),
             nodes: vec![node("a"), node("b")],
             edges: vec![edge("e", "a", "b")],
+            frames: vec![],
         };
         let value = serde_json::to_value(&wf).unwrap();
         assert_eq!(value["edges"][0]["sourcePort"], json!("out"));
         let back: Workflow = serde_json::from_value(value).unwrap();
         assert_eq!(back, wf);
+    }
+
+    #[test]
+    fn frames_are_optional_and_round_trip() {
+        // A workflow saved before frames existed still loads.
+        let old: Workflow = serde_json::from_value(json!({
+            "id": "wf", "name": "Old", "nodes": [], "edges": []
+        }))
+        .unwrap();
+        assert!(old.frames.is_empty());
+        assert!(serde_json::to_value(&old).unwrap().get("frames").is_none());
+
+        let wf = Workflow {
+            frames: vec![Frame {
+                id: "f".into(),
+                title: "Ingest".into(),
+                color: "blue".into(),
+                position: Position { x: -20.0, y: 40.0 },
+                width: 480.0,
+                height: 260.0,
+            }],
+            ..old
+        };
+        let value = serde_json::to_value(&wf).unwrap();
+        assert_eq!(value["frames"][0]["color"], json!("blue"));
+        assert_eq!(serde_json::from_value::<Workflow>(value).unwrap(), wf);
+        let no_color: Frame = serde_json::from_value(json!({
+            "id": "f", "title": "", "position": { "x": 0, "y": 0 }, "width": 1, "height": 1
+        }))
+        .unwrap();
+        assert_eq!(no_color.color, "gray");
     }
 
     #[test]

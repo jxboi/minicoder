@@ -1,4 +1,5 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
   Draft,
@@ -8,6 +9,10 @@ import type {
   Proposal,
   Suggestion,
   JsonValue,
+  RunTrigger,
+  TriggerPreview,
+  TriggerSettings,
+  WorkflowTriggers,
   NodeDescriptor,
   ProviderKind,
   ProviderStatus,
@@ -18,6 +23,8 @@ import type {
   Workflow,
   WorkflowSummary,
 } from "./types";
+
+import { createTriggerHub, type TriggerHubSim } from "./simulate-triggers";
 
 export const inTauri = isTauri();
 
@@ -58,6 +65,18 @@ export interface Api {
   copilotSuggest(workflow: Workflow, nodeId: string): Promise<Suggestion[]>;
   copilotExplain(workflow: Workflow, nodeId: string): Promise<string>;
   copilotTestInputs(workflow: Workflow): Promise<InputSet[]>;
+  // Triggers (schedule, webhook, file watcher).
+  /** Turns a workflow's triggers on; rejects if it can't run or has none. */
+  enableTriggers(workflowId: string): Promise<WorkflowTriggers>;
+  disableTriggers(workflowId: string): Promise<WorkflowTriggers>;
+  /** Every enabled workflow's triggers. */
+  triggerStatuses(): Promise<WorkflowTriggers[]>;
+  /** Next times, URL or folder for a trigger node's config (enabled or not). */
+  triggerPreview(workflowId: string, kind: string, config: JsonValue): Promise<TriggerPreview>;
+  triggerSettings(): Promise<TriggerSettings>;
+  saveTriggerSettings(settings: TriggerSettings): Promise<void>;
+  /** Live updates: status changes and finished trigger runs. */
+  onTriggers(on: { status: (s: WorkflowTriggers) => void; run: (r: RunSummary) => void }): Promise<() => void>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -112,6 +131,19 @@ const tauriApi: Api = {
   copilotSuggest: (workflow, nodeId) => invoke("copilot_suggest", { workflow, nodeId }),
   copilotExplain: (workflow, nodeId) => invoke("copilot_explain", { workflow, nodeId }),
   copilotTestInputs: (workflow) => invoke("copilot_test_inputs", { workflow }),
+  enableTriggers: (workflowId) => invoke("triggers_enable", { workflowId }),
+  disableTriggers: (workflowId) => invoke("triggers_disable", { workflowId }),
+  triggerStatuses: () => invoke("triggers_status"),
+  triggerPreview: (workflowId, kind, config) => invoke("trigger_preview", { workflowId, kind, config }),
+  triggerSettings: () => invoke("trigger_settings"),
+  saveTriggerSettings: (settings) => invoke("trigger_save_settings", { settings }),
+  onTriggers: async (on) => {
+    const stops = await Promise.all([
+      listen<WorkflowTriggers>("trigger-status", (e) => on.status(e.payload)),
+      listen<RunSummary>("trigger-run", (e) => on.run(e.payload)),
+    ]);
+    return () => stops.forEach((stop) => stop());
+  },
 };
 
 /** Browser dev build: settings in localStorage. Keys are never stored, only
@@ -178,6 +210,32 @@ const history = {
   },
 };
 
+/** Runs in the simulator and records like the desktop app does: saved
+ * before `runFinished` lands. */
+async function record(
+  wf: Workflow,
+  input: JsonValue,
+  onEvent: (e: RunEvent) => void,
+  options?: RunOptions,
+  trigger?: RunTrigger,
+): Promise<string> {
+  const { Recorder, summarize } = await import("./trace");
+  const recorder = new Recorder(wf, input, options?.from ?? null, trigger);
+  const apply = (e: RunEvent) => {
+    recorder.apply(e);
+    if (e.type === "runFinished") {
+      const rec = recorder.finish();
+      const rest = history.read().filter((r) => r.id !== rec.id);
+      const mine = rest.filter((r) => r.workflowId === rec.workflowId).slice(0, RUNS_KEPT - 1);
+      const others = rest.filter((r) => r.workflowId !== rec.workflowId);
+      history.write([rec, ...mine, ...others]);
+      if (trigger) triggers.finished(summarize(rec));
+    }
+    onEvent(e);
+  };
+  return (await import("./simulate")).simulateRun(wf, input, apply, options);
+}
+
 /** `pnpm dev:ui` in a plain browser: the catalog snapshot plus localStorage. */
 function browserApi(): Api {
   const KEY = "minicoder.dev.workflows";
@@ -204,7 +262,13 @@ function browserApi(): Api {
     listWorkflows: async () =>
       read()
         .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((r) => ({ id: r.id, name: r.name, updatedAt: r.updatedAt, nodeCount: r.nodes.length })),
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          updatedAt: r.updatedAt,
+          nodeCount: r.nodes.length,
+          triggersEnabled: triggers.isEnabled(r.id),
+        })),
     createWorkflow: async (name) => {
       const wf: Workflow = { id: crypto.randomUUID(), name, nodes: [], edges: [] };
       write([...read(), { ...wf, updatedAt: Date.now() }]);
@@ -214,30 +278,18 @@ function browserApi(): Api {
       const { updatedAt: _, ...wf } = find(id);
       return wf;
     },
-    saveWorkflow: async (wf) => update(wf.id, wf),
+    saveWorkflow: async (wf) => {
+      update(wf.id, wf);
+      triggers.update(wf);
+    },
     renameWorkflow: async (id, name) => update(id, { name }),
     deleteWorkflow: async (id) => {
       find(id);
+      await triggers.disable(id);
       write(read().filter((r) => r.id !== id));
       history.write(history.read().filter((r) => r.workflowId !== id));
     },
-    runWorkflow: async (wf, input, onEvent, options) => {
-      // Record like the desktop app does: saved before `runFinished` lands.
-      const { Recorder } = await import("./trace");
-      const recorder = new Recorder(wf, input, options?.from ?? null);
-      const record = (e: RunEvent) => {
-        recorder.apply(e);
-        if (e.type === "runFinished") {
-          const rec = recorder.finish();
-          const rest = history.read().filter((r) => r.id !== rec.id);
-          const mine = rest.filter((r) => r.workflowId === rec.workflowId).slice(0, RUNS_KEPT - 1);
-          const others = rest.filter((r) => r.workflowId !== rec.workflowId);
-          history.write([rec, ...mine, ...others]);
-        }
-        onEvent(e);
-      };
-      return (await import("./simulate")).simulateRun(wf, input, record, options);
-    },
+    runWorkflow: (wf, input, onEvent, options) => record(wf, input, onEvent, options),
     cancelRun: async (runId) => (await import("./simulate")).cancelSimulatedRun(runId),
     listRuns: async (workflowId) => {
       const { summarize } = await import("./trace");
@@ -255,6 +307,13 @@ function browserApi(): Api {
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
     ...browserCopilot(),
+    enableTriggers: (id) => triggers.enable(id),
+    disableTriggers: (id) => triggers.disable(id),
+    triggerStatuses: () => triggers.statuses(),
+    triggerPreview: (id, kind, config) => triggers.preview(id, kind, (config ?? {}) as Record<string, JsonValue>),
+    triggerSettings: () => triggers.settings(),
+    saveTriggerSettings: (s) => triggers.saveSettings(s),
+    onTriggers: async (on) => triggers.listen(on),
   };
 }
 
@@ -281,4 +340,14 @@ function browserCopilot(): Pick<
   };
 }
 
+// The browser dev build's stand-in trigger hub (unused in the desktop app).
+let triggers: TriggerHubSim;
 export const api: Api = inTauri ? tauriApi : browserApi();
+if (!inTauri) {
+  triggers = createTriggerHub({
+    loadWorkflow: (id) => api.loadWorkflow(id),
+    runWorkflow: (wf, input, trigger) =>
+      record(wf, input, () => {}, { reuse: {}, trigger: trigger.node }, trigger),
+  });
+  if (import.meta.env.DEV) Object.assign(window, { mcTriggers: triggers });
+}

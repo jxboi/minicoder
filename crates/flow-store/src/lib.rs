@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use flow_core::{Edge, Node, Workflow};
+use flow_core::{Edge, Frame, Node, Workflow};
 use flow_engine::{RunRecord, RunStatus, RunSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -37,12 +37,16 @@ pub struct WorkflowSummary {
     pub updated_at: i64,
     #[ts(type = "number")]
     pub node_count: i64,
+    /// Whether its schedule, webhook and file triggers are on.
+    pub triggers_enabled: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Graph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    #[serde(default)]
+    frames: Vec<Frame>,
 }
 
 /// Each entry upgrades the schema by one version (`PRAGMA user_version`).
@@ -70,6 +74,10 @@ const MIGRATIONS: &[&str] = &[
         record       TEXT NOT NULL
     );
     CREATE INDEX runs_by_workflow ON runs (workflow_id, started_at DESC);",
+    // Triggers: a per-workflow on/off switch, and what started each run
+    // (JSON, null for runs started from the editor).
+    "ALTER TABLE workflows ADD COLUMN triggers_enabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE runs ADD COLUMN trigger TEXT;",
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -112,7 +120,7 @@ impl Store {
     /// Most recently edited first.
     pub fn list(&self) -> Result<Vec<WorkflowSummary>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, name, updated_at, node_count FROM workflows
+            "SELECT id, name, updated_at, node_count, triggers_enabled FROM workflows
              ORDER BY updated_at DESC, created_at DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -121,8 +129,27 @@ impl Store {
                 name: r.get(1)?,
                 updated_at: r.get(2)?,
                 node_count: r.get(3)?,
+                triggers_enabled: r.get(4)?,
             })
         })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Turns a workflow's triggers on or off. Doesn't count as an edit.
+    pub fn set_triggers_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE workflows SET triggers_enabled = ?2 WHERE id = ?1",
+            params![id, enabled],
+        )?;
+        self.expect_one(changed, id)
+    }
+
+    /// Ids of the workflows whose triggers are on.
+    pub fn triggers_enabled(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id FROM workflows WHERE triggers_enabled != 0")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -151,12 +178,17 @@ impl Store {
             )
             .optional()?;
         let (name, graph) = row.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
-        let Graph { nodes, edges } = serde_json::from_str(&graph)?;
+        let Graph {
+            nodes,
+            edges,
+            frames,
+        } = serde_json::from_str(&graph)?;
         Ok(Workflow {
             id: id.to_string(),
             name,
             nodes,
             edges,
+            frames,
         })
     }
 
@@ -205,8 +237,8 @@ impl Store {
         };
         self.conn.execute(
             "INSERT OR REPLACE INTO runs
-               (id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, record)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+               (id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, record, trigger)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 run.id,
                 run.workflow_id,
@@ -218,6 +250,7 @@ impl Store {
                 run.from_node,
                 run.total_tokens() as i64,
                 serde_json::to_string(run)?,
+                run.trigger.as_ref().map(serde_json::to_string).transpose()?,
             ],
         )?;
         self.conn.execute(
@@ -232,7 +265,7 @@ impl Store {
     /// A workflow's runs, newest first, without their traces.
     pub fn list_runs(&self, workflow_id: &str) -> Result<Vec<RunSummary>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens
+            "SELECT id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, trigger
              FROM runs WHERE workflow_id = ?1 ORDER BY started_at DESC, rowid DESC",
         )?;
         let rows = stmt.query_map([workflow_id], |r| {
@@ -251,14 +284,17 @@ impl Store {
                     input: serde_json::Value::Null,
                     from_node: r.get(7)?,
                     tokens: r.get::<_, i64>(8)? as u64,
+                    trigger: None,
                 },
                 r.get::<_, String>(6)?,
+                r.get::<_, Option<String>>(9)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (mut summary, input) = row?;
+            let (mut summary, input, trigger) = row?;
             summary.input = serde_json::from_str(&input)?;
+            summary.trigger = trigger.as_deref().map(serde_json::from_str).transpose()?;
             out.push(summary);
         }
         Ok(out)
@@ -293,10 +329,13 @@ fn graph_json(wf: &Workflow) -> Result<String> {
     struct GraphRef<'a> {
         nodes: &'a [Node],
         edges: &'a [Edge],
+        #[serde(skip_serializing_if = "<[Frame]>::is_empty")]
+        frames: &'a [Frame],
     }
     Ok(serde_json::to_string(&GraphRef {
         nodes: &wf.nodes,
         edges: &wf.edges,
+        frames: &wf.frames,
     })?)
 }
 
@@ -307,6 +346,14 @@ mod tests {
     use serde_json::json;
 
     fn sample(wf: &mut Workflow) {
+        wf.frames = vec![Frame {
+            id: "f".into(),
+            title: "Inputs".into(),
+            color: "green".into(),
+            position: Position { x: -20.0, y: -40.0 },
+            width: 300.0,
+            height: 200.0,
+        }];
         wf.nodes = vec![
             Node {
                 id: "a".into(),
@@ -362,6 +409,39 @@ mod tests {
         assert_eq!(names(&store), ["A", "B"]);
         store.rename(&b.id, "B2").unwrap();
         assert_eq!(names(&store), ["B2", "A"]);
+    }
+
+    #[test]
+    fn triggers_switch_is_stored_and_listed() {
+        let store = Store::open_in_memory().unwrap();
+        let a = store.create("A").unwrap();
+        let b = store.create("B").unwrap();
+        assert!(store.triggers_enabled().unwrap().is_empty());
+        store.set_triggers_enabled(&b.id, true).unwrap();
+        assert_eq!(store.triggers_enabled().unwrap(), [b.id.as_str()]);
+        let list = store.list().unwrap();
+        let on = |id: &str| list.iter().find(|w| w.id == id).unwrap().triggers_enabled;
+        assert!(on(&b.id) && !on(&a.id));
+        store.set_triggers_enabled(&b.id, false).unwrap();
+        assert!(store.triggers_enabled().unwrap().is_empty());
+        assert!(matches!(
+            store.set_triggers_enabled("ghost", true),
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn graphs_saved_before_frames_still_load() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = store.create("Old").unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE workflows SET graph = ?1",
+                [r#"{"nodes":[],"edges":[]}"#],
+            )
+            .unwrap();
+        assert!(store.load(&wf.id).unwrap().frames.is_empty());
     }
 
     #[test]
@@ -466,9 +546,21 @@ mod tests {
             .save_run(&record(&other, "o1", 1_500, RunStatus::Cancelled))
             .unwrap();
 
+        let mut hooked = record(&wf, "r3", 500, RunStatus::Succeeded);
+        hooked.trigger = Some(flow_engine::RunTrigger {
+            kind: "trigger.webhook".into(),
+            node: "a".into(),
+            detail: "POST /hooks/x".into(),
+        });
+        store.save_run(&hooked).unwrap();
+        assert_eq!(store.list_runs(&wf.id).unwrap()[2].trigger, hooked.trigger);
+        assert_eq!(store.load_run("r3").unwrap().trigger, hooked.trigger);
+        store.delete_run("r3").unwrap();
+
         let list = store.list_runs(&wf.id).unwrap();
         let ids: Vec<&str> = list.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["r2", "r1"]);
+        assert_eq!(list[0].trigger, None);
         assert_eq!(list[0].status, RunStatus::Failed);
         assert_eq!(list[0].input, json!({ "topic": "r2" }));
         assert_eq!(list[0].tokens, 10);

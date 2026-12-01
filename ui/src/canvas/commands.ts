@@ -74,6 +74,8 @@ export function makeNode(kind: string, position: XYPosition, config?: NodeConfig
     type: "flow",
     position,
     data: { kind, label, config: config ?? defaultConfig(d) },
+    initialWidth: NODE_WIDTH,
+    initialHeight: nodeHeight(rowsOf(kind)),
   };
 }
 
@@ -197,9 +199,12 @@ export function kindsFor(list: NodeDescriptor[], side: HandleSide, type: PortTyp
 }
 
 export function deleteSelection() {
-  const { nodes, edges } = g();
+  const { nodes, edges, frames } = g();
   const gone = new Set(nodes.filter((n) => n.selected).map((n) => n.id));
   const diff = emptyDiff();
+  // A selected frame goes; the nodes inside it stay.
+  const framesGone = frames.filter((f) => f.selected);
+  if (framesGone.length) diff.frames = Object.fromEntries(framesGone.map((f) => [f.id, [f, null]]));
   for (const n of nodes) if (gone.has(n.id)) diff.nodes[n.id] = [n, null];
   for (const e of edges) {
     if (e.selected || gone.has(e.source) || gone.has(e.target)) diff.edges[e.id] = [e, null];

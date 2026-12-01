@@ -154,6 +154,7 @@ pub(crate) fn build_draft(
     let mut wf = Workflow {
         id: String::new(),
         name: name.clone(),
+        frames: Vec::new(),
         nodes,
         edges,
     };

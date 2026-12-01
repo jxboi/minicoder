@@ -5,6 +5,7 @@ import { formatDuration } from "../canvas/FlowNode";
 import { formatTokens } from "../lib/pricing";
 import type { JsonValue, RunSummary } from "../lib/types";
 import { replay, usePreview } from "../store/preview";
+import { triggerKindLabel } from "../store/triggers";
 
 /** "just now", "4m ago", "3h ago", else a date. Re-renders each minute. */
 export function useRelativeTime(at: number): string {
@@ -110,9 +111,14 @@ const HistoryRow = memo(function HistoryRow({ run, number }: { run: RunSummary; 
         <div className="flex items-center gap-1.5">
           <span className="font-medium tabular-nums">#{number}</span>
           {run.fromNode && <span className="history-tag">re-run</span>}
+          {run.trigger && (
+            <span className="history-tag" data-trigger title={run.trigger.detail}>
+              {triggerKindLabel(run.trigger.kind)}
+            </span>
+          )}
           <span className="ml-auto shrink-0 text-[11px] tabular-nums text-subtle">{when}</span>
         </div>
-        <div className="truncate text-[11.5px] text-muted">{inputPreview(run.input)}</div>
+        <div className="truncate text-[11.5px] text-muted">{run.trigger ? run.trigger.detail : inputPreview(run.input)}</div>
         <div className="flex gap-2 text-[11px] tabular-nums text-subtle">
           <span>{formatDuration(run.durationMs)}</span>
           {run.tokens > 0 && <span>{formatTokens(run.tokens)} tok</span>}
