@@ -1,0 +1,223 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Command } from "cmdk";
+import { useReactFlow } from "@xyflow/react";
+import {
+  Activity,
+  ArrowLeftRight,
+  Copy,
+  FilePlus2,
+  Gauge,
+  Maximize,
+  Monitor,
+  Moon,
+  Pencil,
+  Redo2,
+  SquareDashedMousePointer,
+  Sun,
+  Trash2,
+  Undo2,
+  Workflow,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { addAtCenter, generateStressTest, quickAdd } from "../canvas/actions";
+import { deleteSelection, duplicateSelection, selectAll } from "../canvas/commands";
+import { nodeIcon } from "../lib/icons";
+import { CATEGORY_LABELS } from "../lib/types";
+import { useApp } from "../store/app";
+import { useCatalog } from "../store/catalog";
+import { useEditor } from "../store/editor";
+import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
+import { useWorkflows } from "../store/workflows";
+
+function Item({
+  icon,
+  children,
+  shortcut,
+  onSelect,
+  value,
+  keywords,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  shortcut?: string;
+  onSelect: () => void;
+  value: string;
+  keywords?: string[];
+}) {
+  return (
+    <Command.Item value={value} keywords={keywords} onSelect={onSelect} className="cmd-item">
+      <span className="grid size-5 place-items-center text-muted">{icon}</span>
+      <span className="flex-1 truncate">{children}</span>
+      {shortcut && <kbd className="kbd">{shortcut}</kbd>}
+    </Command.Item>
+  );
+}
+
+export function CommandPalette() {
+  const open = useEditor((s) => s.paletteOpen);
+  const [search, setSearch] = useState("");
+  const rf = useReactFlow<FlowNode, FlowEdge>();
+  const catalog = useCatalog((s) => s.list);
+  const workflows = useWorkflows((s) => s.list);
+  const currentId = useWorkflows((s) => s.currentId);
+  const mode = useApp((s) => s.mode);
+
+  useEffect(() => {
+    if (open) setSearch("");
+  }, [open]);
+
+  if (!open) return null;
+  const close = () => useEditor.getState().setPaletteOpen(false);
+  const run = (fn: () => void) => () => {
+    close();
+    // Let the dialog unmount (and focus return) before acting.
+    requestAnimationFrame(fn);
+  };
+  const editor = mode === "editor";
+  const icon = (I: typeof Undo2) => <I size={14} />;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-center bg-[var(--overlay)] pt-[14vh]" onMouseDown={close}>
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        className="pop-in h-fit w-[560px] max-w-[calc(100vw-32px)] overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
+      >
+        <Command
+          loop
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              close();
+            }
+          }}
+        >
+          <Command.Input
+            autoFocus
+            value={search}
+            onValueChange={setSearch}
+            placeholder="Type a command or search…"
+            className="h-12 w-full border-b border-line bg-transparent px-4 text-[14px] outline-none placeholder:text-subtle"
+          />
+          <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
+            <Command.Empty className="px-3 py-6 text-center text-muted">No results.</Command.Empty>
+
+            {editor && (
+              <Command.Group heading="Edit">
+                <Item value="Add node" icon={icon(SquareDashedMousePointer)} shortcut="/" onSelect={run(() => quickAdd(rf, null))}>
+                  Add node…
+                </Item>
+                <Item value="Undo" icon={icon(Undo2)} shortcut="⌘Z" onSelect={run(useGraph.getState().undo)}>
+                  Undo
+                </Item>
+                <Item value="Redo" icon={icon(Redo2)} shortcut="⇧⌘Z" onSelect={run(useGraph.getState().redo)}>
+                  Redo
+                </Item>
+                <Item value="Duplicate selection" icon={icon(Copy)} shortcut="⌘D" onSelect={run(duplicateSelection)}>
+                  Duplicate selection
+                </Item>
+                <Item value="Delete selection" icon={icon(Trash2)} shortcut="⌫" onSelect={run(deleteSelection)}>
+                  Delete selection
+                </Item>
+                <Item value="Select all" icon={icon(SquareDashedMousePointer)} shortcut="⌘A" onSelect={run(selectAll)}>
+                  Select all
+                </Item>
+              </Command.Group>
+            )}
+
+            <Command.Group heading="Workflow">
+              <Item value="New workflow" icon={icon(FilePlus2)} shortcut="⌘N" onSelect={run(() => void useWorkflows.getState().create())}>
+                New workflow
+              </Item>
+              <Item value="Rename workflow" icon={icon(Pencil)} onSelect={run(() => useEditor.setState({ renaming: true }))}>
+                Rename workflow…
+              </Item>
+              {workflows
+                .filter((w) => w.id !== currentId)
+                .map((w) => (
+                  <Item
+                    key={w.id}
+                    value={`Open ${w.name} ${w.id}`}
+                    keywords={["switch", "go to"]}
+                    icon={icon(Workflow)}
+                    onSelect={run(() => void useWorkflows.getState().open(w.id))}
+                  >
+                    Open <span className="text-text">{w.name}</span>
+                  </Item>
+                ))}
+            </Command.Group>
+
+            <Command.Group heading="View">
+              <Item
+                value="Switch to Preview Editor"
+                icon={icon(ArrowLeftRight)}
+                onSelect={run(() => useApp.getState().setMode(editor ? "preview" : "editor"))}
+              >
+                Switch to {editor ? "Preview" : "Editor"}
+              </Item>
+              {editor && (
+                <>
+                  <Item value="Fit view" icon={icon(Maximize)} shortcut="F" onSelect={run(() => void rf.fitView({ duration: 180, padding: 0.2, maxZoom: 1 }))}>
+                    Fit view
+                  </Item>
+                  <Item value="Zoom in" icon={icon(ZoomIn)} onSelect={run(() => void rf.zoomIn({ duration: 150 }))}>
+                    Zoom in
+                  </Item>
+                  <Item value="Zoom out" icon={icon(ZoomOut)} onSelect={run(() => void rf.zoomOut({ duration: 150 }))}>
+                    Zoom out
+                  </Item>
+                </>
+              )}
+              <Item value="Theme light" icon={icon(Sun)} onSelect={run(() => useApp.getState().setTheme("light"))}>
+                Theme: Light
+              </Item>
+              <Item value="Theme dark" icon={icon(Moon)} onSelect={run(() => useApp.getState().setTheme("dark"))}>
+                Theme: Dark
+              </Item>
+              <Item value="Theme system" icon={icon(Monitor)} onSelect={run(() => useApp.getState().setTheme("system"))}>
+                Theme: System
+              </Item>
+            </Command.Group>
+
+            {editor && search && (
+              <Command.Group heading="Add node">
+                {catalog.map((d) => {
+                  const Icon = nodeIcon(d.icon);
+                  return (
+                    <Item
+                      key={d.kind}
+                      value={`Add ${d.label}`}
+                      keywords={[CATEGORY_LABELS[d.category]]}
+                      icon={
+                        <span className="flow-node-icon grid size-5 place-items-center rounded-[5px]" data-category={d.category}>
+                          <Icon size={12} />
+                        </span>
+                      }
+                      onSelect={run(() => addAtCenter(rf, d.kind))}
+                    >
+                      Add {d.label}
+                    </Item>
+                  );
+                })}
+              </Command.Group>
+            )}
+
+            <Command.Group heading="Developer">
+              <Item value="Toggle FPS meter" icon={icon(Activity)} onSelect={run(useEditor.getState().toggleFps)}>
+                Toggle FPS meter
+              </Item>
+              <Item
+                value="Generate 500 node stress test"
+                keywords={["perf", "performance", "benchmark"]}
+                icon={icon(Gauge)}
+                onSelect={run(() => void generateStressTest(rf, 500))}
+              >
+                Generate 500-node stress test
+              </Item>
+            </Command.Group>
+          </Command.List>
+        </Command>
+      </div>
+    </div>
+  );
+}

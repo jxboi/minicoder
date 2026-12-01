@@ -3,5 +3,5 @@
 mod descriptor;
 mod graph;
 
-pub use descriptor::{NodeCategory, NodeDescriptor};
+pub use descriptor::{NodeCategory, NodeDescriptor, PortSpec, PortType};
 pub use graph::{Edge, Node, Position, ValidationError, Workflow};

@@ -1,13 +1,17 @@
-// Mirrors `flow_core::NodeDescriptor` (serde camelCase).
-export type NodeCategory = "trigger" | "ai" | "logic" | "data" | "output";
+// Shared types are generated from Rust by ts-rs (`cargo test` refreshes
+// ./bindings). Only UI-side helpers live here.
+import type { NodeCategory } from "./bindings/NodeCategory";
+import type { PortType } from "./bindings/PortType";
 
-export interface NodeDescriptor {
-  kind: string;
-  label: string;
-  category: NodeCategory;
-  description: string;
-  icon: string;
-}
+export type { Edge as WireEdge } from "./bindings/Edge";
+export type { JsonValue } from "./bindings/serde_json/JsonValue";
+export type { Node as WireNode } from "./bindings/Node";
+export type { NodeCategory } from "./bindings/NodeCategory";
+export type { NodeDescriptor } from "./bindings/NodeDescriptor";
+export type { PortSpec } from "./bindings/PortSpec";
+export type { PortType } from "./bindings/PortType";
+export type { Workflow } from "./bindings/Workflow";
+export type { WorkflowSummary } from "./bindings/WorkflowSummary";
 
 export const CATEGORY_LABELS: Record<NodeCategory, string> = {
   trigger: "Triggers",
@@ -18,3 +22,17 @@ export const CATEGORY_LABELS: Record<NodeCategory, string> = {
 };
 
 export const CATEGORY_ORDER: NodeCategory[] = ["trigger", "ai", "logic", "data", "output"];
+
+/** Mirrors `flow_core::PortType::accepts`. */
+export function accepts(target: PortType, source: PortType): boolean {
+  return target === source || target === "any" || source === "any" || target === "text";
+}
+
+export const PORT_TYPE_LABELS: Record<PortType, string> = {
+  any: "Any",
+  text: "Text",
+  number: "Number",
+  boolean: "Boolean",
+  object: "Object",
+  list: "List",
+};

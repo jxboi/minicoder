@@ -1,15 +1,24 @@
-import { Canvas } from "./components/Canvas";
-import { Inspector } from "./components/Inspector";
+import { useEffect } from "react";
+import { ReactFlowProvider } from "@xyflow/react";
+import { Canvas } from "./canvas/Canvas";
+import { CommandPalette } from "./components/CommandPalette";
 import { Palette } from "./components/Palette";
 import { Preview } from "./components/Preview";
 import { Sidebar } from "./components/Sidebar";
+import { Toasts } from "./components/Toasts";
 import { Topbar } from "./components/Topbar";
+import { Inspector } from "./inspector/Inspector";
+import { useShortcuts } from "./lib/shortcuts";
 import { useThemeClass } from "./lib/theme";
 import { useApp } from "./store/app";
+import { useCatalog } from "./store/catalog";
+import { useWorkflows } from "./store/workflows";
 
-export function App() {
+function Shell() {
   useThemeClass();
+  useShortcuts();
   const mode = useApp((s) => s.mode);
+  const ready = useWorkflows((s) => s.ready);
 
   return (
     <div className="flex h-full">
@@ -20,7 +29,7 @@ export function App() {
           {mode === "editor" ? (
             <>
               <Palette />
-              <Canvas />
+              {ready ? <Canvas /> : <div className="flex-1 bg-[var(--canvas)]" />}
               <Inspector />
             </>
           ) : (
@@ -28,6 +37,21 @@ export function App() {
           )}
         </div>
       </main>
+      <CommandPalette />
+      <Toasts />
     </div>
+  );
+}
+
+export function App() {
+  useEffect(() => {
+    // The catalog must be in place before a workflow's nodes render.
+    void useCatalog.getState().load().then(() => useWorkflows.getState().init());
+  }, []);
+
+  return (
+    <ReactFlowProvider>
+      <Shell />
+    </ReactFlowProvider>
   );
 }
