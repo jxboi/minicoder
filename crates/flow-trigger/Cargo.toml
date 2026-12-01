@@ -24,6 +24,7 @@ tokio-util.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
+flow-store.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread", "net", "io-util", "signal"] }
 
 [lints]

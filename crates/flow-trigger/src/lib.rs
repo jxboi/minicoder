@@ -27,6 +27,7 @@ use ts_rs::TS;
 use schedule::Tick;
 pub use schedule::{Clock, CronSpec, SystemClock};
 use watch::WatchSpec;
+pub use watch::expand_home;
 use webhook::Route;
 pub use webhook::{SECRET_HEADER, route_path};
 

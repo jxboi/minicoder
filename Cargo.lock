@@ -1221,6 +1221,7 @@ dependencies = [
  "flow-core",
  "flow-engine",
  "flow-nodes",
+ "flow-store",
  "globset",
  "notify",
  "serde",
