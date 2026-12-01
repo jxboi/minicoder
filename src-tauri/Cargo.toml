@@ -17,6 +17,11 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["macos-private-api"] }
 flow-core.workspace = true
 flow-nodes.workspace = true
+flow-store.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tauri = { version = "2", features = ["macos-private-api", "test"] }
+serde_json.workspace = true

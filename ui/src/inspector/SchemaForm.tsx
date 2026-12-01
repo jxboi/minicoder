@@ -1,0 +1,286 @@
+// Renders a form from a node's JSON Schema config (the subset our node
+// descriptors use: string / enum / number / integer / boolean / arrays of
+// strings or flat objects, plus `x-widget` and `x-order` hints).
+import { useId } from "react";
+import { Minus, Plus } from "lucide-react";
+import clsx from "clsx";
+import type { JsonValue } from "../lib/types";
+
+export interface FieldSchema {
+  type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
+  title?: string;
+  description?: string;
+  enum?: string[];
+  default?: JsonValue;
+  minimum?: number;
+  maximum?: number;
+  items?: FieldSchema;
+  properties?: Record<string, FieldSchema>;
+  "x-widget"?: "textarea" | "code" | "template";
+  "x-order"?: string[];
+}
+
+type Obj = Record<string, JsonValue>;
+
+export function orderedKeys(schema: FieldSchema): string[] {
+  const keys = Object.keys(schema.properties ?? {});
+  const order = schema["x-order"] ?? [];
+  return [...order.filter((k) => keys.includes(k)), ...keys.filter((k) => !order.includes(k))];
+}
+
+export function SchemaForm({
+  schema,
+  value,
+  onChange,
+}: {
+  schema: FieldSchema;
+  value: Obj;
+  onChange: (key: string, value: JsonValue) => void;
+}) {
+  const keys = orderedKeys(schema);
+  if (keys.length === 0) return <p className="text-muted">This node has no settings.</p>;
+  return (
+    <div className="flex flex-col gap-4">
+      {keys.map((key) => (
+        <Field
+          key={key}
+          schema={schema.properties![key]}
+          name={key}
+          value={value[key] ?? schema.properties![key].default ?? null}
+          onChange={(v) => onChange(key, v)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Field({
+  schema,
+  name,
+  value,
+  onChange,
+  compact,
+}: {
+  schema: FieldSchema;
+  name: string;
+  value: JsonValue;
+  onChange: (v: JsonValue) => void;
+  compact?: boolean;
+}) {
+  const id = useId();
+  const label = schema.title ?? name;
+  const control = <Control id={id} schema={schema} value={value} onChange={onChange} label={label} />;
+  if (compact) return control;
+  if (schema.type === "boolean") {
+    return (
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <label htmlFor={id} className="font-medium">
+            {label}
+          </label>
+          {schema.description && <p className="text-[12px] text-subtle">{schema.description}</p>}
+        </div>
+        {control}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="font-medium">
+        {label}
+      </label>
+      {control}
+      {schema.description && <p className="text-[12px] text-subtle">{schema.description}</p>}
+    </div>
+  );
+}
+
+function Control({
+  id,
+  schema,
+  value,
+  onChange,
+  label,
+}: {
+  id: string;
+  schema: FieldSchema;
+  value: JsonValue;
+  onChange: (v: JsonValue) => void;
+  label: string;
+}) {
+  switch (schema.type) {
+    case "boolean":
+      return (
+        <button
+          id={id}
+          role="switch"
+          aria-checked={value === true}
+          onClick={() => onChange(!(value === true))}
+          className="switch"
+        >
+          <span />
+        </button>
+      );
+    case "number":
+    case "integer":
+      return <NumberControl id={id} schema={schema} value={value} onChange={onChange} />;
+    case "array":
+      return <ArrayControl schema={schema} value={Array.isArray(value) ? value : []} onChange={onChange} label={label} />;
+    case "string":
+    default: {
+      const text = typeof value === "string" ? value : value == null ? "" : JSON.stringify(value);
+      if (schema.enum) {
+        return (
+          <select id={id} value={text} onChange={(e) => onChange(e.target.value)} className="field">
+            {schema.enum.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        );
+      }
+      const widget = schema["x-widget"];
+      if (widget) {
+        return (
+          <textarea
+            id={id}
+            value={text}
+            onChange={(e) => onChange(e.target.value)}
+            spellCheck={widget === "textarea"}
+            rows={widget === "code" ? 6 : widget === "textarea" ? 4 : 2}
+            className={clsx("field resize-y py-1.5", widget !== "textarea" && "font-mono text-[12px]")}
+          />
+        );
+      }
+      return (
+        <input
+          id={id}
+          value={text}
+          onChange={(e) => onChange(e.target.value)}
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          className="field"
+        />
+      );
+    }
+  }
+}
+
+function NumberControl({
+  id,
+  schema,
+  value,
+  onChange,
+}: {
+  id: string;
+  schema: FieldSchema;
+  value: JsonValue;
+  onChange: (v: JsonValue) => void;
+}) {
+  const n = typeof value === "number" ? value : Number(schema.default ?? 0);
+  const step = schema.type === "integer" ? 1 : (schema.maximum ?? 10) - (schema.minimum ?? 0) <= 2 ? 0.05 : 0.1;
+  const clamp = (v: number) => Math.min(schema.maximum ?? Infinity, Math.max(schema.minimum ?? -Infinity, v));
+  const slider = schema.minimum !== undefined && schema.maximum !== undefined && schema.maximum - schema.minimum <= 2;
+  return (
+    <div className="flex items-center gap-2">
+      {slider && (
+        <input
+          type="range"
+          min={schema.minimum}
+          max={schema.maximum}
+          step={step}
+          value={n}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="range flex-1"
+        />
+      )}
+      <input
+        id={id}
+        type="number"
+        value={Number.isFinite(n) ? n : ""}
+        min={schema.minimum}
+        max={schema.maximum}
+        step={step}
+        onChange={(e) => {
+          if (e.target.value === "") return;
+          const v = clamp(Number(e.target.value));
+          onChange(schema.type === "integer" ? Math.round(v) : v);
+        }}
+        className={clsx("field tabular-nums", slider ? "w-[72px]" : "w-full")}
+      />
+    </div>
+  );
+}
+
+function ArrayControl({
+  schema,
+  value,
+  onChange,
+  label,
+}: {
+  schema: FieldSchema;
+  value: JsonValue[];
+  onChange: (v: JsonValue) => void;
+  label: string;
+}) {
+  const item = schema.items ?? { type: "string" };
+  const isObject = item.type === "object";
+  const blank = (): JsonValue =>
+    isObject
+      ? Object.fromEntries(orderedKeys(item).map((k) => [k, item.properties![k].default ?? (item.properties![k].enum?.[0] ?? "")]))
+      : "";
+  const set = (i: number, v: JsonValue) => onChange(value.map((x, j) => (j === i ? v : x)));
+  const keys = isObject ? orderedKeys(item) : [];
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {isObject && value.length > 0 && (
+        <div className="grid gap-1.5 pr-7 text-[11px] text-subtle" style={{ gridTemplateColumns: `repeat(${keys.length}, 1fr)` }}>
+          {keys.map((k) => (
+            <span key={k}>{item.properties![k].title ?? k}</span>
+          ))}
+        </div>
+      )}
+      {value.map((v, i) => (
+        <div key={i} className="flex items-center gap-1.5">
+          {isObject ? (
+            <div className="grid flex-1 gap-1.5" style={{ gridTemplateColumns: `repeat(${keys.length}, 1fr)` }}>
+              {keys.map((k) => {
+                const obj = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Obj;
+                return (
+                  <Field
+                    key={k}
+                    compact
+                    name={k}
+                    schema={item.properties![k]}
+                    value={obj[k] ?? ""}
+                    onChange={(nv) => set(i, { ...obj, [k]: nv })}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex-1">
+              <Field compact name={`${label} ${i + 1}`} schema={item} value={v} onChange={(nv) => set(i, nv)} />
+            </div>
+          )}
+          <button
+            title="Remove"
+            onClick={() => onChange(value.filter((_, j) => j !== i))}
+            className="grid size-6 shrink-0 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
+          >
+            <Minus size={13} />
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() => onChange([...value, blank()])}
+        className="flex h-7 items-center gap-1.5 self-start rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
+      >
+        <Plus size={13} /> Add {isObject ? "row" : "item"}
+      </button>
+    </div>
+  );
+}

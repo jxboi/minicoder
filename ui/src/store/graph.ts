@@ -1,0 +1,236 @@
+import {
+  applyEdgeChanges,
+  applyNodeChanges,
+  type Edge,
+  type EdgeChange,
+  type Node,
+  type NodeChange,
+} from "@xyflow/react";
+import { create } from "zustand";
+import type { JsonValue, WireEdge, WireNode, Workflow } from "../lib/types";
+
+export type NodeConfig = Record<string, JsonValue>;
+export type NodeData = { kind: string; label?: string; config: NodeConfig };
+export type FlowNode = Node<NodeData, "flow">;
+/** `sourceHandle` / `targetHandle` hold port ids. */
+export type FlowEdge = Edge;
+
+/**
+ * Undo/redo is a command pattern over diffs: a command records, per changed
+ * node or edge id, the value before and after (`null` = absent). Applying a
+ * command writes the "after" side, reverting writes the "before" side, so
+ * every editing action (add, delete, move, connect, configure, insert into
+ * an edge, paste…) gets an exact inverse for free.
+ */
+type Pair<T> = [before: T | null, after: T | null];
+export interface Diff {
+  nodes: Record<string, Pair<FlowNode>>;
+  edges: Record<string, Pair<FlowEdge>>;
+}
+interface Command {
+  label: string;
+  diff: Diff;
+  /** Consecutive commands with the same key within a short window merge
+   * (typing into a field becomes one undo step). */
+  coalesceKey?: string;
+  at: number;
+}
+
+const COALESCE_MS = 1000;
+const HISTORY_LIMIT = 200;
+
+export const emptyDiff = (): Diff => ({ nodes: {}, edges: {} });
+
+/** Combine two diffs applied in sequence into one. */
+export function mergeDiffs(a: Diff, b: Diff): Diff {
+  const out: Diff = { nodes: { ...a.nodes }, edges: { ...a.edges } };
+  for (const [id, [before, after]] of Object.entries(b.nodes)) {
+    out.nodes[id] = [id in a.nodes ? a.nodes[id][0] : before, after];
+  }
+  for (const [id, [before, after]] of Object.entries(b.edges)) {
+    out.edges[id] = [id in a.edges ? a.edges[id][0] : before, after];
+  }
+  return out;
+}
+
+// Only the persistent fields go into history; selection, measurements and
+// drag state stay whatever they currently are.
+const cleanNode = (n: FlowNode): FlowNode => ({ id: n.id, type: "flow", position: { ...n.position }, data: n.data });
+const cleanEdge = (e: FlowEdge): FlowEdge => ({
+  id: e.id,
+  source: e.source,
+  target: e.target,
+  sourceHandle: e.sourceHandle,
+  targetHandle: e.targetHandle,
+});
+
+function applySide<T extends { id: string; selected?: boolean }>(
+  items: T[],
+  pairs: Record<string, Pair<T>>,
+  side: 0 | 1,
+  select: Set<string> | null,
+): T[] {
+  if (Object.keys(pairs).length === 0 && !select) return items;
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    const pair = pairs[item.id];
+    seen.add(item.id);
+    if (!pair) {
+      out.push(select && item.selected ? { ...item, selected: false } : item);
+      continue;
+    }
+    const next = pair[side];
+    if (next) out.push({ ...item, ...next, selected: select ? select.has(item.id) : item.selected });
+  }
+  for (const [id, pair] of Object.entries(pairs)) {
+    const next = pair[side];
+    if (next && !seen.has(id)) out.push({ ...next, selected: select?.has(id) ?? false });
+  }
+  return out;
+}
+
+interface GraphState {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  past: Command[];
+  future: Command[];
+  /** Bumps on every persistent change; autosave watches it. */
+  revision: number;
+
+  /** Replace the whole graph (opening a workflow). Clears history. */
+  load: (wf: Workflow) => void;
+  toWire: () => Pick<Workflow, "nodes" | "edges">;
+
+  /** Transient changes from React Flow (drag frames, selection, sizes). */
+  onNodesChange: (changes: NodeChange<FlowNode>[]) => void;
+  onEdgesChange: (changes: EdgeChange<FlowEdge>[]) => void;
+
+  /** Run an undoable command. `select` replaces the selection afterwards. */
+  exec: (label: string, diff: Diff, opts?: { coalesceKey?: string; select?: string[] }) => void;
+  undo: () => void;
+  redo: () => void;
+  setSelection: (nodeIds: string[], edgeIds?: string[]) => void;
+}
+
+function isEmpty(d: Diff) {
+  return Object.keys(d.nodes).length === 0 && Object.keys(d.edges).length === 0;
+}
+
+export const useGraph = create<GraphState>()((set, get) => {
+  const write = (diff: Diff, side: 0 | 1, select: string[] | null) => {
+    const sel = select ? new Set(select) : null;
+    set((s) => ({
+      nodes: applySide(s.nodes, diff.nodes, side, sel),
+      edges: applySide(s.edges, diff.edges, side, sel ? new Set() : null),
+      revision: s.revision + 1,
+    }));
+  };
+
+  return {
+    nodes: [],
+    edges: [],
+    past: [],
+    future: [],
+    revision: 0,
+
+    load: (wf) =>
+      set({
+        nodes: wf.nodes.map(fromWireNode),
+        edges: wf.edges.map(fromWireEdge),
+        past: [],
+        future: [],
+      }),
+
+    toWire: () => {
+      const { nodes, edges } = get();
+      return { nodes: nodes.map(toWireNode), edges: edges.map(toWireEdge) };
+    },
+
+    onNodesChange: (changes) => set((s) => ({ nodes: applyNodeChanges(changes, s.nodes) })),
+    onEdgesChange: (changes) => set((s) => ({ edges: applyEdgeChanges(changes, s.edges) })),
+
+    exec: (label, raw, opts = {}) => {
+      const diff: Diff = {
+        nodes: Object.fromEntries(
+          Object.entries(raw.nodes).map(([id, [b, a]]) => [id, [b && cleanNode(b), a && cleanNode(a)]]),
+        ),
+        edges: Object.fromEntries(
+          Object.entries(raw.edges).map(([id, [b, a]]) => [id, [b && cleanEdge(b), a && cleanEdge(a)]]),
+        ),
+      };
+      if (isEmpty(diff)) return;
+      write(diff, 1, opts.select ?? null);
+      const now = Date.now();
+      set((s) => {
+        const last = s.past[s.past.length - 1];
+        if (opts.coalesceKey && last?.coalesceKey === opts.coalesceKey && now - last.at < COALESCE_MS) {
+          const merged = { ...last, diff: mergeDiffs(last.diff, diff), at: now };
+          return { past: [...s.past.slice(0, -1), merged], future: [] };
+        }
+        const cmd: Command = { label, diff, coalesceKey: opts.coalesceKey, at: now };
+        return { past: [...s.past, cmd].slice(-HISTORY_LIMIT), future: [] };
+      });
+    },
+
+    undo: () => {
+      const cmd = get().past.at(-1);
+      if (!cmd) return;
+      write(cmd.diff, 0, null);
+      set((s) => ({ past: s.past.slice(0, -1), future: [...s.future, cmd] }));
+    },
+
+    redo: () => {
+      const cmd = get().future.at(-1);
+      if (!cmd) return;
+      write(cmd.diff, 1, null);
+      set((s) => ({ future: s.future.slice(0, -1), past: [...s.past, { ...cmd, coalesceKey: undefined }] }));
+    },
+
+    setSelection: (nodeIds, edgeIds = []) => {
+      const n = new Set(nodeIds);
+      const e = new Set(edgeIds);
+      set((s) => ({
+        nodes: s.nodes.map((x) => (!!x.selected === n.has(x.id) ? x : { ...x, selected: n.has(x.id) })),
+        edges: s.edges.map((x) => (!!x.selected === e.has(x.id) ? x : { ...x, selected: e.has(x.id) })),
+      }));
+    },
+  };
+});
+
+export function fromWireNode(n: WireNode): FlowNode {
+  const config = n.config && typeof n.config === "object" && !Array.isArray(n.config) ? n.config : {};
+  return {
+    id: n.id,
+    type: "flow",
+    position: { x: n.position.x, y: n.position.y },
+    data: { kind: n.kind, label: n.label, config: config as NodeConfig },
+  };
+}
+
+export function fromWireEdge(e: WireEdge): FlowEdge {
+  return { id: e.id, source: e.source, target: e.target, sourceHandle: e.sourcePort, targetHandle: e.targetPort };
+}
+
+function toWireNode(n: FlowNode): WireNode {
+  const out: WireNode = {
+    id: n.id,
+    kind: n.data.kind,
+    position: { x: n.position.x, y: n.position.y },
+    config: n.data.config,
+  };
+  if (n.data.label) out.label = n.data.label;
+  return out;
+}
+
+function toWireEdge(e: FlowEdge): WireEdge {
+  return {
+    id: e.id,
+    source: e.source,
+    sourcePort: e.sourceHandle ?? "out",
+    target: e.target,
+    targetPort: e.targetHandle ?? "in",
+  };
+}
+
+export const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().slice(0, 8)}`;

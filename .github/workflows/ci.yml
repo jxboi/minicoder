@@ -37,3 +37,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # `cargo test` regenerates the TypeScript bindings (ts-rs) and the
+      # catalog snapshot; fail if the committed copies are stale.
+      - name: Generated bindings are up to date
+        run: git status --porcelain -- ui/src/lib/bindings && test -z "$(git status --porcelain -- ui/src/lib/bindings)"

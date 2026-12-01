@@ -1,26 +1,36 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+use crate::NodeDescriptor;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct Position {
     pub x: f64,
     pub y: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct Node {
     pub id: String,
     pub kind: String,
+    /// A user-chosen name; the UI falls back to the descriptor's label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
     pub position: Position,
     #[serde(default)]
     pub config: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct Edge {
     pub id: String,
     pub source: String,
@@ -29,8 +39,9 @@ pub struct Edge {
     pub target_port: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct Workflow {
     pub id: String,
     pub name: String,
@@ -40,8 +51,9 @@ pub struct Workflow {
     pub edges: Vec<Edge>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export)]
 pub enum ValidationError {
     #[error("duplicate node id `{id}`")]
     DuplicateNode { id: String },
@@ -49,6 +61,18 @@ pub enum ValidationError {
     MissingNode { edge: String, node: String },
     #[error("edge `{edge}` connects node `{node}` to itself")]
     SelfLoop { edge: String, node: String },
+    #[error("node `{node}` has unknown kind `{kind}`")]
+    UnknownKind { node: String, kind: String },
+    #[error("edge `{edge}` uses missing port `{port}` on node `{node}`")]
+    MissingPort {
+        edge: String,
+        node: String,
+        port: String,
+    },
+    #[error("edge `{edge}` connects incompatible port types")]
+    IncompatiblePorts { edge: String },
+    #[error("input `{port}` on node `{node}` takes one edge but has several")]
+    InputOverfilled { node: String, port: String },
 }
 
 impl Workflow {
@@ -82,6 +106,71 @@ impl Workflow {
         }
         errors
     }
+
+    /// Checks that depend on node types: kinds exist, edges use real ports
+    /// of compatible types, and single inputs have at most one edge.
+    pub fn validate_ports<'a>(
+        &self,
+        describe: impl Fn(&str) -> Option<&'a NodeDescriptor>,
+    ) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        let mut kinds = HashMap::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            match describe(&node.kind) {
+                Some(d) => {
+                    kinds.insert(node.id.as_str(), d);
+                }
+                None => errors.push(ValidationError::UnknownKind {
+                    node: node.id.clone(),
+                    kind: node.kind.clone(),
+                }),
+            }
+        }
+        let mut fed: HashMap<(&str, &str), usize> = HashMap::new();
+        for edge in &self.edges {
+            let (Some(src), Some(dst)) = (
+                kinds.get(edge.source.as_str()),
+                kinds.get(edge.target.as_str()),
+            ) else {
+                continue; // reported by `validate` or as an unknown kind
+            };
+            let out = src.output(&edge.source_port);
+            let inp = dst.input(&edge.target_port);
+            if out.is_none() {
+                errors.push(ValidationError::MissingPort {
+                    edge: edge.id.clone(),
+                    node: edge.source.clone(),
+                    port: edge.source_port.clone(),
+                });
+            }
+            if inp.is_none() {
+                errors.push(ValidationError::MissingPort {
+                    edge: edge.id.clone(),
+                    node: edge.target.clone(),
+                    port: edge.target_port.clone(),
+                });
+            }
+            let (Some(out), Some(inp)) = (out, inp) else {
+                continue;
+            };
+            if !inp.ty.accepts(out.ty) {
+                errors.push(ValidationError::IncompatiblePorts {
+                    edge: edge.id.clone(),
+                });
+            }
+            let count = fed
+                .entry((edge.target.as_str(), edge.target_port.as_str()))
+                .or_default();
+            *count += 1;
+            if *count == 2 && !inp.multiple {
+                errors.push(ValidationError::InputOverfilled {
+                    node: edge.target.clone(),
+                    port: edge.target_port.clone(),
+                });
+            }
+        }
+        errors
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +182,7 @@ mod tests {
         Node {
             id: id.into(),
             kind: "logic.if".into(),
+            label: None,
             position: Position::default(),
             config: Value::Null,
         }
@@ -106,6 +196,127 @@ mod tests {
             target: target.into(),
             target_port: "in".into(),
         }
+    }
+
+    fn descriptors() -> Vec<NodeDescriptor> {
+        use crate::{NodeCategory, PortSpec, PortType};
+        let d = |kind: &str, inputs, outputs| NodeDescriptor {
+            kind: kind.into(),
+            label: kind.into(),
+            category: NodeCategory::Data,
+            description: String::new(),
+            icon: "box".into(),
+            inputs,
+            outputs,
+            config_schema: json!({ "type": "object", "properties": {} }),
+        };
+        vec![
+            d(
+                "text.src",
+                vec![],
+                vec![PortSpec::new("out", "Out", PortType::Text)],
+            ),
+            d(
+                "num.sink",
+                vec![PortSpec::new("in", "In", PortType::Number)],
+                vec![],
+            ),
+            d(
+                "text.sink",
+                vec![PortSpec::new("in", "In", PortType::Text)],
+                vec![],
+            ),
+            d(
+                "merge",
+                vec![PortSpec::new("in", "In", PortType::Any).multiple()],
+                vec![],
+            ),
+        ]
+    }
+
+    fn typed(id: &str, kind: &str) -> Node {
+        Node {
+            kind: kind.into(),
+            ..node(id)
+        }
+    }
+
+    fn port_errors(wf: &Workflow) -> Vec<ValidationError> {
+        let ds = descriptors();
+        wf.validate_ports(|k| ds.iter().find(|d| d.kind == k))
+    }
+
+    #[test]
+    fn compatible_ports_validate() {
+        let wf = Workflow {
+            nodes: vec![
+                typed("a", "text.src"),
+                typed("b", "text.src"),
+                typed("t", "text.sink"),
+                typed("m", "merge"),
+            ],
+            edges: vec![
+                edge("e1", "a", "t"),
+                edge("e2", "a", "m"),
+                edge("e3", "b", "m"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(port_errors(&wf), vec![]);
+    }
+
+    #[test]
+    fn reports_port_errors() {
+        let mut bad_port = edge("e3", "a", "t");
+        bad_port.source_port = "nope".into();
+        let wf = Workflow {
+            nodes: vec![
+                typed("a", "text.src"),
+                typed("b", "text.src"),
+                typed("n", "num.sink"),
+                typed("t", "text.sink"),
+                typed("x", "ghost.kind"),
+            ],
+            edges: vec![
+                edge("e1", "a", "n"),
+                edge("e2", "a", "t"),
+                bad_port,
+                edge("e4", "b", "t"),
+                edge("e5", "a", "x"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            port_errors(&wf),
+            vec![
+                ValidationError::UnknownKind {
+                    node: "x".into(),
+                    kind: "ghost.kind".into()
+                },
+                ValidationError::IncompatiblePorts { edge: "e1".into() },
+                ValidationError::MissingPort {
+                    edge: "e3".into(),
+                    node: "a".into(),
+                    port: "nope".into()
+                },
+                ValidationError::InputOverfilled {
+                    node: "t".into(),
+                    port: "in".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn label_is_optional_on_the_wire() {
+        let value = serde_json::to_value(node("a")).unwrap();
+        assert!(value.get("label").is_none());
+        let named: Node = serde_json::from_value(json!({
+            "id": "a", "kind": "k", "label": "Mine", "position": { "x": 1, "y": 2 }
+        }))
+        .unwrap();
+        assert_eq!(named.label.as_deref(), Some("Mine"));
+        assert_eq!(named.config, Value::Null);
     }
 
     #[test]

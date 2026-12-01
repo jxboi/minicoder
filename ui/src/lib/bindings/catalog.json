@@ -1,0 +1,1066 @@
+[
+  {
+    "kind": "trigger.manual",
+    "label": "Manual trigger",
+    "category": "trigger",
+    "description": "Start a run by hand, with an input form",
+    "icon": "play",
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Input",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "fields": {
+          "default": [
+            {
+              "name": "input",
+              "type": "text"
+            }
+          ],
+          "description": "The form shown on the Preview page.",
+          "items": {
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "type": {
+                "default": "text",
+                "enum": [
+                  "text",
+                  "number",
+                  "boolean",
+                  "file"
+                ],
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "title": "Input fields",
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "fields"
+      ]
+    }
+  },
+  {
+    "kind": "trigger.schedule",
+    "label": "Schedule",
+    "category": "trigger",
+    "description": "Run on a cron schedule",
+    "icon": "clock",
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Tick",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "cron": {
+          "default": "0 9 * * 1-5",
+          "description": "Minute, hour, day, month, weekday.",
+          "title": "Cron expression",
+          "type": "string"
+        },
+        "timezone": {
+          "default": "local",
+          "enum": [
+            "local",
+            "UTC"
+          ],
+          "title": "Time zone",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "cron",
+        "timezone"
+      ]
+    }
+  },
+  {
+    "kind": "trigger.webhook",
+    "label": "Webhook",
+    "category": "trigger",
+    "description": "Run when a local HTTP endpoint is called",
+    "icon": "webhook",
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Request",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "method": {
+          "default": "POST",
+          "enum": [
+            "POST",
+            "GET",
+            "PUT"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "path": {
+          "default": "/hooks/my-flow",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "method",
+        "path"
+      ],
+      "x-summary": "path"
+    }
+  },
+  {
+    "kind": "trigger.file_watch",
+    "label": "File watcher",
+    "category": "trigger",
+    "description": "Run when files in a folder change",
+    "icon": "folder-open",
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Event",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "folder": {
+          "default": "~/Downloads",
+          "title": "Folder",
+          "type": "string"
+        },
+        "pattern": {
+          "default": "*.pdf",
+          "title": "Pattern",
+          "type": "string"
+        },
+        "recursive": {
+          "default": false,
+          "title": "Include subfolders",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "folder",
+        "pattern",
+        "recursive"
+      ]
+    }
+  },
+  {
+    "kind": "ai.prompt",
+    "label": "Prompt",
+    "category": "ai",
+    "description": "Send a prompt to an LLM and stream the reply",
+    "icon": "sparkles",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Reply",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "maxTokens": {
+          "default": 1024,
+          "maximum": 64000,
+          "minimum": 1,
+          "title": "Max tokens",
+          "type": "integer"
+        },
+        "model": {
+          "default": "claude-sonnet-5-5",
+          "enum": [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "{{ input }}",
+          "description": "Use {{ input }} for the incoming value.",
+          "title": "Prompt",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "system": {
+          "default": "You are a helpful assistant.",
+          "title": "System prompt",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "temperature": {
+          "default": 0.7,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Temperature",
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "model",
+        "system",
+        "prompt",
+        "temperature",
+        "maxTokens"
+      ]
+    }
+  },
+  {
+    "kind": "ai.agent",
+    "label": "Agent",
+    "category": "ai",
+    "description": "An LLM that can call other nodes as tools",
+    "icon": "bot",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Task",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Result",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "instructions": {
+          "default": "",
+          "title": "Instructions",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "maxSteps": {
+          "default": 10,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Max steps",
+          "type": "integer"
+        },
+        "model": {
+          "default": "claude-sonnet-5-5",
+          "enum": [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5"
+          ],
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "model",
+        "instructions",
+        "maxSteps"
+      ]
+    }
+  },
+  {
+    "kind": "ai.classify",
+    "label": "Classify",
+    "category": "ai",
+    "description": "Sort input into one of several labels",
+    "icon": "tags",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Text",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Label",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "labels": {
+          "default": [
+            "positive",
+            "neutral",
+            "negative"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "model": {
+          "default": "claude-sonnet-5-5",
+          "enum": [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5"
+          ],
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "model",
+        "labels"
+      ]
+    }
+  },
+  {
+    "kind": "ai.extract",
+    "label": "Extract",
+    "category": "ai",
+    "description": "Pull structured JSON out of text",
+    "icon": "scan-text",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Text",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Data",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "model": {
+          "default": "claude-sonnet-5-5",
+          "enum": [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "schema": {
+          "default": "{\n  \"type\": \"object\",\n  \"properties\": {}\n}",
+          "description": "JSON Schema the reply must match.",
+          "title": "Output schema",
+          "type": "string",
+          "x-widget": "code"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "model",
+        "schema"
+      ]
+    }
+  },
+  {
+    "kind": "ai.summarize",
+    "label": "Summarize",
+    "category": "ai",
+    "description": "Condense long text",
+    "icon": "align-left",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Text",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Summary",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "length": {
+          "default": "medium",
+          "enum": [
+            "short",
+            "medium",
+            "long"
+          ],
+          "title": "Length",
+          "type": "string"
+        },
+        "model": {
+          "default": "claude-sonnet-5-5",
+          "enum": [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5"
+          ],
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "model",
+        "length"
+      ]
+    }
+  },
+  {
+    "kind": "ai.embed",
+    "label": "Embed",
+    "category": "ai",
+    "description": "Turn text into a vector embedding",
+    "icon": "binary",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Text",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Vector",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "model": {
+          "default": "voyage-3",
+          "enum": [
+            "voyage-3",
+            "text-embedding-3-small",
+            "nomic-embed-text"
+          ],
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "model"
+      ]
+    }
+  },
+  {
+    "kind": "logic.if",
+    "label": "If",
+    "category": "logic",
+    "description": "Branch on a condition",
+    "icon": "git-branch",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "true",
+        "label": "True",
+        "type": "any",
+        "multiple": false
+      },
+      {
+        "id": "false",
+        "label": "False",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "condition": {
+          "default": "{{ input }} != \"\"",
+          "description": "An expression that yields true or false.",
+          "title": "Condition",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "condition"
+      ]
+    }
+  },
+  {
+    "kind": "logic.switch",
+    "label": "Switch",
+    "category": "logic",
+    "description": "Route to one of many branches",
+    "icon": "split",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "match",
+        "label": "Match",
+        "type": "any",
+        "multiple": false
+      },
+      {
+        "id": "default",
+        "label": "Default",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "cases": {
+          "default": [
+            "a",
+            "b"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "value": {
+          "default": "{{ input.type }}",
+          "title": "Value",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "value",
+        "cases"
+      ]
+    }
+  },
+  {
+    "kind": "logic.loop",
+    "label": "Loop",
+    "category": "logic",
+    "description": "Run a branch for each item in a list",
+    "icon": "repeat",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Items",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "item",
+        "label": "Each item",
+        "type": "any",
+        "multiple": false
+      },
+      {
+        "id": "done",
+        "label": "Done",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "concurrency": {
+          "default": 4,
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Concurrency",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "concurrency"
+      ]
+    }
+  },
+  {
+    "kind": "logic.merge",
+    "label": "Merge",
+    "category": "logic",
+    "description": "Wait for branches and combine them",
+    "icon": "merge",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Inputs",
+        "type": "any",
+        "multiple": true
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Merged",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "mode": {
+          "default": "wait for all",
+          "enum": [
+            "wait for all",
+            "first to finish"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "mode"
+      ]
+    }
+  },
+  {
+    "kind": "logic.delay",
+    "label": "Delay",
+    "category": "logic",
+    "description": "Pause for a set time",
+    "icon": "timer",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Output",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "seconds": {
+          "default": 1.0,
+          "maximum": 86400.0,
+          "minimum": 0.0,
+          "title": "Seconds",
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "seconds"
+      ]
+    }
+  },
+  {
+    "kind": "logic.code",
+    "label": "Code",
+    "category": "logic",
+    "description": "Run a sandboxed Rhai script",
+    "icon": "code",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Output",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "script": {
+          "default": "// `input` holds the incoming value\ninput",
+          "title": "Script",
+          "type": "string",
+          "x-widget": "code"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "script"
+      ]
+    }
+  },
+  {
+    "kind": "data.http",
+    "label": "HTTP request",
+    "category": "data",
+    "description": "Call any HTTP API",
+    "icon": "globe",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Response",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "body": {
+          "default": "",
+          "title": "Body",
+          "type": "string",
+          "x-widget": "code"
+        },
+        "headers": {
+          "default": [],
+          "items": {
+            "properties": {
+              "key": {
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "title": "Headers",
+          "type": "array"
+        },
+        "method": {
+          "default": "GET",
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "default": 30,
+          "maximum": 600,
+          "minimum": 1,
+          "title": "Timeout (s)",
+          "type": "integer"
+        },
+        "url": {
+          "default": "https://",
+          "title": "URL",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "method",
+        "url",
+        "headers",
+        "body",
+        "timeoutSeconds"
+      ],
+      "x-summary": "url"
+    }
+  },
+  {
+    "kind": "data.transform",
+    "label": "Transform",
+    "category": "data",
+    "description": "Reshape data with a template",
+    "icon": "shuffle",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Output",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "template": {
+          "default": "{{ input }}",
+          "title": "Template",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "template"
+      ]
+    }
+  },
+  {
+    "kind": "data.set",
+    "label": "Set variable",
+    "category": "data",
+    "description": "Store a value for later nodes",
+    "icon": "variable",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Output",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "name": {
+          "default": "value",
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "default": "{{ input }}",
+          "title": "Value",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "name",
+        "value"
+      ]
+    }
+  },
+  {
+    "kind": "data.json_parse",
+    "label": "Parse JSON",
+    "category": "data",
+    "description": "Parse a string into JSON",
+    "icon": "braces",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Text",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Data",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {},
+      "type": "object",
+      "x-order": []
+    }
+  },
+  {
+    "kind": "output.display",
+    "label": "Display",
+    "category": "output",
+    "description": "Show a result on the Preview page",
+    "icon": "monitor",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Value",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [],
+    "configSchema": {
+      "properties": {
+        "format": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "markdown",
+            "json",
+            "text"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "title": {
+          "default": "Result",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "title",
+        "format"
+      ]
+    }
+  },
+  {
+    "kind": "output.write_file",
+    "label": "Write file",
+    "category": "output",
+    "description": "Write data to a file",
+    "icon": "file-output",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Data",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [],
+    "configSchema": {
+      "properties": {
+        "append": {
+          "default": false,
+          "title": "Append",
+          "type": "boolean"
+        },
+        "path": {
+          "default": "~/Desktop/output.txt",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "path",
+        "append"
+      ]
+    }
+  },
+  {
+    "kind": "output.notify",
+    "label": "Notify",
+    "category": "output",
+    "description": "Send a desktop notification",
+    "icon": "bell",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Message",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "outputs": [],
+    "configSchema": {
+      "properties": {
+        "body": {
+          "default": "{{ input }}",
+          "title": "Body",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "title": {
+          "default": "Minicoder",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "title",
+        "body"
+      ]
+    }
+  }
+]

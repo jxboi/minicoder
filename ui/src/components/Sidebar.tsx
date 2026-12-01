@@ -1,6 +1,9 @@
-import { Moon, Monitor, Plus, Settings, Sun, Workflow } from "lucide-react";
+import { useState } from "react";
+import { Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useApp, type ThemePref } from "../store/app";
+import { useWorkflows } from "../store/workflows";
+import { InlineName } from "./InlineName";
 
 const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
   { value: "light", icon: Sun, label: "Light" },
@@ -11,6 +14,10 @@ const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
 export function Sidebar() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
+  const list = useWorkflows((s) => s.list);
+  const currentId = useWorkflows((s) => s.currentId);
+  const { open, create, rename, remove } = useWorkflows.getState();
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   return (
     <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-bg">
@@ -27,21 +34,58 @@ export function Sidebar() {
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[11px] font-medium text-subtle">Workflows</span>
         <button
+          onClick={() => void create()}
           className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
-          title="New workflow"
+          title="New workflow (⌘N)"
         >
           <Plus size={14} />
         </button>
       </div>
 
-      <nav className="flex flex-col gap-px px-2">
-        <a className="flex h-7 items-center gap-2 rounded-md bg-active px-2 text-text">
-          <Workflow size={14} className="text-muted" />
-          <span className="truncate">Untitled workflow</span>
-        </a>
+      <nav className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
+        {list.map((w) => (
+          <div
+            key={w.id}
+            onClick={() => void open(w.id)}
+            onMouseLeave={() => confirming === w.id && setConfirming(null)}
+            className={clsx(
+              "group flex h-7 shrink-0 items-center gap-2 rounded-md px-2 transition-colors",
+              w.id === currentId ? "bg-active text-text" : "text-muted hover:bg-hover hover:text-text",
+            )}
+          >
+            <Workflow size={14} className="shrink-0 text-subtle" />
+            <InlineName value={w.name} onCommit={(name) => void rename(w.id, name)} className="flex-1" />
+            {confirming === w.id ? (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirming(null);
+                  void remove(w.id);
+                }}
+                className="rounded bg-[var(--danger)] px-1.5 text-[11px] font-medium text-white"
+              >
+                Delete
+              </button>
+            ) : (
+              <>
+                <span className="text-[11px] text-subtle tabular-nums group-hover:hidden">{w.nodeCount || ""}</span>
+                <button
+                  title="Delete workflow"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirming(w.id);
+                  }}
+                  className="hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </>
+            )}
+          </div>
+        ))}
       </nav>
 
-      <div className="mt-auto flex items-center justify-between border-t border-line px-2 py-2">
+      <div className="flex items-center justify-between border-t border-line px-2 py-2">
         <div className="flex rounded-md bg-hover p-0.5">
           {THEMES.map(({ value, icon: Icon, label }) => (
             <button

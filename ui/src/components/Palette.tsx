@@ -1,19 +1,42 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState, type DragEvent } from "react";
+import { useReactFlow } from "@xyflow/react";
 import { Search } from "lucide-react";
-import { getNodeCatalog } from "../lib/ipc";
+import { addAtCenter } from "../canvas/actions";
+import { NODE_WIDTH } from "../canvas/layout";
 import { nodeIcon } from "../lib/icons";
 import { CATEGORY_LABELS, CATEGORY_ORDER, type NodeDescriptor } from "../lib/types";
+import { useCatalog } from "../store/catalog";
+import type { FlowEdge, FlowNode } from "../store/graph";
+
+/** The kind being dragged from the palette (dataTransfer is unreadable
+ * during dragover, and the canvas wants to preview edge insertion). */
+export const draggedKind: { current: string | null } = { current: null };
+
+/** A drag ghost that looks like the node header, not a palette row. */
+function setGhost(e: DragEvent, d: NodeDescriptor, source: HTMLElement) {
+  const ghost = document.createElement("div");
+  ghost.className = "drag-ghost";
+  ghost.dataset.category = d.category;
+  ghost.style.width = `${NODE_WIDTH}px`;
+  const icon = source.querySelector("svg")?.cloneNode(true);
+  const tile = document.createElement("span");
+  tile.className = "flow-node-icon";
+  if (icon) tile.append(icon);
+  const label = document.createElement("span");
+  label.textContent = d.label;
+  ghost.append(tile, label);
+  document.body.append(ghost);
+  e.dataTransfer.setDragImage(ghost, NODE_WIDTH / 2, 20);
+  requestAnimationFrame(() => ghost.remove());
+}
 
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 export function Palette() {
-  const [nodes, setNodes] = useState<NodeDescriptor[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const nodes = useCatalog((s) => s.list);
+  const error = useCatalog((s) => s.error);
   const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    getNodeCatalog().then(setNodes, (e: Error) => setError(e.message));
-  }, []);
+  const rf = useReactFlow<FlowNode, FlowEdge>();
 
   const index = useMemo(
     () => nodes.map((n) => ({ node: n, words: words(`${n.label} ${n.description} ${CATEGORY_LABELS[n.category]}`) })),
@@ -66,9 +89,19 @@ export function Palette() {
                 <div
                   key={n.kind}
                   title={n.description}
-                  className="group flex h-8 items-center gap-2.5 rounded-md px-2 transition-colors hover:bg-hover"
+                  draggable
+                  data-category={n.category}
+                  onDragStart={(e) => {
+                    draggedKind.current = n.kind;
+                    e.dataTransfer.effectAllowed = "copy";
+                    e.dataTransfer.setData("application/x-minicoder-node", n.kind);
+                    setGhost(e, n, e.currentTarget);
+                  }}
+                  onDragEnd={() => (draggedKind.current = null)}
+                  onClick={() => addAtCenter(rf, n.kind)}
+                  className="group flex h-8 cursor-grab items-center gap-2.5 rounded-md px-2 transition-colors hover:bg-hover active:cursor-grabbing"
                 >
-                  <span className="grid size-5 place-items-center rounded-[5px] border border-line bg-bg text-muted group-hover:text-text">
+                  <span className="flow-node-icon grid size-5 place-items-center rounded-[5px]">
                     <Icon size={12} />
                   </span>
                   <span className="truncate">{n.label}</span>

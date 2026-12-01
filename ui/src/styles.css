@@ -22,6 +22,23 @@
   --canvas: #fafafa;
   --canvas-dot: #d4d4da;
   --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.08);
+  --shadow-node: 0 1px 2px rgb(0 0 0 / 0.04);
+  --danger: #d93f3f;
+  --overlay: rgb(10 10 14 / 0.18);
+  --minimap-mask: rgb(240 240 243 / 0.7);
+  --minimap-node: #d6d6dc;
+  /* Node categories (icon tiles) and port types (handles). */
+  --cat-trigger: #2f9e6e;
+  --cat-ai: #7c5cdb;
+  --cat-logic: #d9822b;
+  --cat-data: #2f7bd9;
+  --cat-output: #d14b8f;
+  --port-any: #9b9ba4;
+  --port-text: #2f7bd9;
+  --port-number: #d9822b;
+  --port-boolean: #d14b8f;
+  --port-object: #7c5cdb;
+  --port-list: #2f9e6e;
   color-scheme: light;
 }
 
@@ -41,6 +58,22 @@
   --canvas: #101012;
   --canvas-dot: #2a2a30;
   --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px rgb(0 0 0 / 0.5);
+  --shadow-node: 0 1px 2px rgb(0 0 0 / 0.3);
+  --danger: #e5534b;
+  --overlay: rgb(0 0 0 / 0.45);
+  --minimap-mask: rgb(14 14 16 / 0.7);
+  --minimap-node: #34343c;
+  --cat-trigger: #45b886;
+  --cat-ai: #9a82f0;
+  --cat-logic: #e59a4c;
+  --cat-data: #5a9cf0;
+  --cat-output: #e56aa8;
+  --port-any: #7a7a84;
+  --port-text: #5a9cf0;
+  --port-number: #e59a4c;
+  --port-boolean: #e56aa8;
+  --port-object: #9a82f0;
+  --port-list: #45b886;
   color-scheme: dark;
 }
 
@@ -98,7 +131,268 @@ textarea,
 .react-flow {
   --xy-background-color: var(--canvas);
   --xy-attribution-background-color: transparent;
+  --xy-edge-stroke: var(--line-strong);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-edge-stroke-width: 1.5;
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 1.5;
+  --xy-selection-background-color: color-mix(in srgb, var(--accent) 8%, transparent);
+  --xy-selection-border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  --xy-node-boxshadow-selected: none;
+  --xy-minimap-background-color: var(--surface);
 }
+/* Focusing a node near the edge must not scroll the canvas container
+   (it would shift the whole viewport); panning is React Flow's job. */
+.react-flow,
+.react-flow__renderer {
+  overflow: clip !important;
+}
+.react-flow__node-flow {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+}
+.react-flow__edge.selected .react-flow__edge-path,
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--accent);
+}
+.react-flow__edge.is-insert-target .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+}
+.react-flow__minimap.flow-minimap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: var(--shadow-node);
+}
+
+/* Category tint, inherited by icon tiles. */
+[data-category="trigger"] { --cat: var(--cat-trigger); }
+[data-category="ai"] { --cat: var(--cat-ai); }
+[data-category="logic"] { --cat: var(--cat-logic); }
+[data-category="data"] { --cat: var(--cat-data); }
+[data-category="output"] { --cat: var(--cat-output); }
+.flow-node-icon {
+  color: var(--cat, var(--muted));
+  background: color-mix(in srgb, var(--cat, var(--muted)) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cat, var(--muted)) 22%, transparent);
+}
+
+/* Node card. */
+.flow-node {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-node);
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+.react-flow__node:hover .flow-node {
+  border-color: color-mix(in srgb, var(--text) 22%, var(--line-strong));
+}
+.flow-node.is-selected,
+.react-flow__node:hover .flow-node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), var(--shadow-node);
+}
+.react-flow__node.dragging .flow-node {
+  box-shadow: var(--shadow-pop);
+}
+.flow-node-status {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+/* Ports, colored by type. */
+[data-type="any"] { --port: var(--port-any); }
+[data-type="text"] { --port: var(--port-text); }
+[data-type="number"] { --port: var(--port-number); }
+[data-type="boolean"] { --port: var(--port-boolean); }
+[data-type="object"] { --port: var(--port-object); }
+[data-type="list"] { --port: var(--port-list); }
+.react-flow__handle.flow-port {
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--port);
+  transition: transform 120ms ease-out, background-color 120ms ease-out;
+}
+.react-flow__handle.flow-port:hover,
+.react-flow__handle.flow-port.connectingto {
+  transform: translate(var(--hx, -50%), -50%) scale(1.35);
+  background: var(--port);
+}
+.react-flow__handle-left.flow-port { --hx: -50%; }
+.react-flow__handle-right.flow-port { --hx: 50%; }
+.react-flow__handle.flow-port.connectingfrom {
+  background: var(--port);
+}
+/* While connecting, dim ports that can't take the connection. */
+.react-flow__handle.flow-port.connectionindicator:not(.valid).connectingto {
+  opacity: 0.35;
+}
+.port-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--port);
+}
+
+/* Alignment guides (flow coordinates, inside the viewport). */
+.flow-guide {
+  position: absolute;
+  pointer-events: none;
+  background: var(--danger);
+  z-index: 1000;
+}
+.flow-guide[data-axis="x"] { width: 1px; transform: translateX(-0.5px); }
+.flow-guide[data-axis="y"] { height: 1px; transform: translateY(-0.5px); }
+
+/* Palette drag ghost (rendered once off-screen for setDragImage). */
+.drag-ghost {
+  position: fixed;
+  top: -200px;
+  left: -400px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  font-weight: 500;
+  color: var(--text);
+}
+.drag-ghost .flow-node-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.drag-ghost svg { width: 13px; height: 13px; }
+
+/* Small UI pieces. */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  font: 500 11px/1 var(--font-sans);
+  color: var(--muted);
+}
+.section-title {
+  margin-bottom: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--subtle);
+}
+.field {
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+textarea.field { line-height: 1.5; }
+.field:hover { border-color: var(--line-strong); }
+.field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+select.field {
+  appearance: none;
+  padding-right: 24px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--subtle) 50%),
+    linear-gradient(135deg, var(--subtle) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transition: background-color 150ms ease-out;
+}
+.switch span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 150ms ease-out;
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] span { transform: translateX(12px); }
+.range { accent-color: var(--accent); }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  transition: background-color 120ms ease-out;
+}
+.btn:hover { background: var(--hover); }
+.save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--port-list);
+  transition: background-color 150ms ease-out;
+}
+.save-dot[data-state="pending"],
+.save-dot[data-state="saving"] { background: var(--subtle); }
+.save-dot[data-state="error"] { background: var(--danger); }
+
+/* cmdk lists (⌘K and quick-add). */
+[cmdk-group-heading] {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--subtle);
+}
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: default;
+}
+.cmd-item[data-selected="true"] { background: var(--hover); }
+.cmd-item[data-disabled="true"] { opacity: 0.4; }
+
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.pop-in { animation: pop-in 140ms ease-out; }
 .react-flow__attribution {
   opacity: 0.4;
   font-size: 10px;
