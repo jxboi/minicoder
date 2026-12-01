@@ -86,6 +86,23 @@ pub fn url(port: u16, path: &str) -> String {
 struct Listening {
     port: u16,
     stop: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Listening {
+    /// Stops serving and waits until the port is released: graceful for
+    /// up to a second (requests in flight finish), then forced.
+    async fn shut(self) {
+        self.stop.cancel();
+        let mut task = self.task;
+        if tokio::time::timeout(Duration::from_secs(1), &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -137,8 +154,9 @@ impl Server {
             if port == 0 || l.port == port {
                 return Ok(l.port);
             }
-            l.stop.cancel();
-            *listening = None;
+            if let Some(l) = listening.take() {
+                l.shut().await;
+            }
         }
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
             .await
@@ -156,12 +174,16 @@ impl Server {
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(hub);
         let shutdown = stop.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app)
                 .with_graceful_shutdown(shutdown.cancelled_owned())
                 .await;
         });
-        *listening = Some(Listening { port: bound, stop });
+        *listening = Some(Listening {
+            port: bound,
+            stop,
+            task,
+        });
         Ok(bound)
     }
 
@@ -170,8 +192,9 @@ impl Server {
     }
 
     pub async fn stop(&self) {
-        if let Some(l) = self.listening.lock().await.take() {
-            l.stop.cancel();
+        let taken = self.listening.lock().await.take();
+        if let Some(l) = taken {
+            l.shut().await;
         }
     }
 }
