@@ -10,7 +10,9 @@ import { create } from "zustand";
 import type { JsonValue, WireEdge, WireNode, Workflow } from "../lib/types";
 
 export type NodeConfig = Record<string, JsonValue>;
-export type NodeData = { kind: string; label?: string; config: NodeConfig };
+export type Ports = Record<string, JsonValue>;
+/** `pinned`: mock outputs by port, used instead of executing the node. */
+export type NodeData = { kind: string; label?: string; config: NodeConfig; pinned?: Ports };
 export type FlowNode = Node<NodeData, "flow">;
 /** `sourceHandle` / `targetHandle` hold port ids. */
 export type FlowEdge = Edge;
@@ -204,7 +206,7 @@ export function fromWireNode(n: WireNode): FlowNode {
     id: n.id,
     type: "flow",
     position: { x: n.position.x, y: n.position.y },
-    data: { kind: n.kind, label: n.label, config: config as NodeConfig },
+    data: { kind: n.kind, label: n.label, config: config as NodeConfig, ...(n.pinned ? { pinned: n.pinned as Ports } : {}) },
   };
 }
 
@@ -220,7 +222,17 @@ function toWireNode(n: FlowNode): WireNode {
     config: n.data.config,
   };
   if (n.data.label) out.label = n.data.label;
+  if (n.data.pinned) out.pinned = n.data.pinned;
   return out;
+}
+
+/** Pins mock outputs on a node (or unpins with null), as one undo step. */
+export function pinNode(id: string, pinned: Ports | null) {
+  const node = useGraph.getState().nodes.find((n) => n.id === id);
+  if (!node) return;
+  const { pinned: _, ...rest } = node.data;
+  const next: FlowNode = { ...node, data: pinned ? { ...rest, pinned } : rest };
+  useGraph.getState().exec(pinned ? "Pin data" : "Unpin data", { nodes: { [id]: [node, next] }, edges: {} });
 }
 
 function toWireEdge(e: FlowEdge): WireEdge {

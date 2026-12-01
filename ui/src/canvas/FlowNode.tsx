@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import clsx from "clsx";
-import { KeyRound } from "lucide-react";
+import { KeyRound, Pin } from "lucide-react";
 import { nodeIcon } from "../lib/icons";
 import type { JsonValue, NodeDescriptor, PortSpec } from "../lib/types";
 import { useMissingKey } from "../store/ai";
@@ -145,6 +145,11 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
         {missingKey && !run && (
           <span className="node-key-missing" title="No API key for this node's provider: add one in Settings">
             <KeyRound size={12} />
+          </span>
+        )}
+        {data.pinned && (
+          <span className="node-pinned" title="Pinned: runs use its mock data instead of running it">
+            <Pin size={11} />
           </span>
         )}
         <RunBadge run={run} />

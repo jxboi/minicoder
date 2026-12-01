@@ -1,0 +1,372 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
+import clsx from "clsx";
+import { formatDuration } from "../canvas/FlowNode";
+import { Block, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
+import { nodeIcon } from "../lib/icons";
+import { estimateCost, formatCost, formatTokens } from "../lib/pricing";
+import type { JsonValue, TokenUsage } from "../lib/types";
+import { useCatalog } from "../store/catalog";
+import { pinNode, useGraph, type Ports } from "../store/graph";
+import { rerunFrom, usePreview } from "../store/preview";
+import { isActive, useRun, type NodeRun } from "../store/run";
+import { useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary } from "./view";
+
+const STATUS_TEXT: Record<NodeRun["status"], string> = {
+  queued: "Queued",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  skipped: "Skipped",
+  cancelled: "Cancelled",
+};
+
+/** The right column: the selected node's trace, else the run's timeline. */
+export function TracePanel() {
+  const selected = usePreview((s) => s.selected);
+  const graph = useViewGraph();
+  const exists = selected && graph.nodes.some((n) => n.id === selected);
+  return (
+    <aside className="flex w-[328px] shrink-0 flex-col overflow-hidden border-l border-line bg-surface">
+      {exists ? <NodeTrace key={selected} id={selected} /> : <Timeline />}
+    </aside>
+  );
+}
+
+function NodeTrace({ id }: { id: string }) {
+  const graph = useViewGraph();
+  const node = graph.nodes.find((n) => n.id === id)!;
+  const d = useCatalog((s) => s.byKind[node.kind]);
+  const run = useNodeRun(id);
+  const Icon = nodeIcon(d?.icon ?? "box");
+  const display = run?.outputs?.display as { title?: string; value?: JsonValue } | undefined;
+
+  return (
+    <>
+      <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-3" data-category={d?.category}>
+        <span className="flow-node-icon grid size-7 shrink-0 place-items-center rounded-md">
+          <Icon size={14} strokeWidth={2} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium leading-tight">{node.label || d?.label || node.kind}</div>
+          <div className="truncate text-[11px] text-subtle">{d?.label ?? node.kind}</div>
+        </div>
+        {run && (
+          <span className="run-status" data-status={run.status}>
+            <span className="run-mark" data-status={run.status} />
+            {STATUS_TEXT[run.status]}
+          </span>
+        )}
+        <button
+          onClick={() => usePreview.getState().select(null)}
+          className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text"
+          title="Close (Esc)"
+        >
+          <X size={13} />
+        </button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [&>*]:shrink-0">
+        {!run ? (
+          <p className="py-6 text-center text-[12px] text-muted">This node hasn't run yet.</p>
+        ) : (
+          <>
+            <Metrics run={run} />
+            {run.origin && (
+              <p className="trace-note" data-kind={run.origin}>
+                {run.origin === "pinned" ? <Pin size={12} /> : <RotateCcw size={12} />}
+                {run.origin === "pinned"
+                  ? "Used pinned data instead of running."
+                  : "Kept its outputs from the previous run."}
+              </p>
+            )}
+            {run.error && <RunError message={run.error} />}
+            {run.tokens && <StreamBlock text={run.tokens} live={run.status === "running"} />}
+            {run.inputs && Object.keys(run.inputs).length > 0 && <PortsBlock title="Inputs" ports={run.inputs} open />}
+            {display ? (
+              <JsonBlock title={String(display.title ?? "Shown")} value={display.value ?? null} open />
+            ) : (
+              run.outputs &&
+              Object.keys(run.outputs).length > 0 && <PortsBlock title="Outputs" ports={run.outputs} open={!run.tokens} />
+            )}
+            {run.logs.length > 0 && <Block title="Log">{run.logs.join("\n")}</Block>}
+          </>
+        )}
+        <Actions id={id} kind={node.kind} run={run} />
+      </div>
+    </>
+  );
+}
+
+function Metrics({ run }: { run: NodeRun }) {
+  const cost = estimateCost(run.usage);
+  return (
+    <dl className="trace-metrics">
+      <Metric label="Duration">
+        {run.durationMs !== undefined && run.status !== "skipped" ? formatDuration(run.durationMs) : "—"}
+      </Metric>
+      <Metric label="Started">{run.startedMs !== undefined ? `+${formatDuration(run.startedMs)}` : "—"}</Metric>
+      {run.usage ? (
+        <>
+          <Metric label="Tokens">
+            <span title={usageTitle(run.usage)}>
+              {formatTokens(run.usage.inputTokens)} in · {formatTokens(run.usage.outputTokens)} out
+            </span>
+          </Metric>
+          <Metric label="Cost">
+            <span title="Estimated from list prices">{cost === null ? "—" : `≈ ${formatCost(cost)}`}</span>
+          </Metric>
+          <Metric label="Model" wide>
+            <span className="truncate font-mono text-[11px]">{run.usage.model}</span>
+          </Metric>
+        </>
+      ) : null}
+      {(run.iterations !== undefined || run.itemsDone > 0) && (
+        <Metric label="Items">{run.iterations ?? `${run.itemsDone} so far`}</Metric>
+      )}
+      {run.retries > 0 && <Metric label="Retries">{run.retries}</Metric>}
+      {run.reason && (
+        <Metric label="Skipped" wide>
+          {run.reason}
+        </Metric>
+      )}
+    </dl>
+  );
+}
+
+const usageTitle = (u: TokenUsage) =>
+  `${u.inputTokens.toLocaleString()} input · ${u.outputTokens.toLocaleString()} output tokens over ${u.calls} call${u.calls === 1 ? "" : "s"}`;
+
+function Metric({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={clsx("trace-metric", wide && "col-span-2")}>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** Pin mock data and re-run from here. Pins go on the workflow (the editor's
+ * graph), so they apply to every later run until unpinned. */
+function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | undefined }) {
+  const current = useGraph((s) => s.nodes.find((n) => n.id === id));
+  const d = useCatalog((s) => s.byKind[kind]);
+  const busy = useRun((s) => isActive(s.status));
+  const hasRun = !!run && run.status !== "queued";
+  const [editing, setEditing] = useState(false);
+  const pinned = current?.data.pinned;
+  const isSink = !!d && d.outputs.length === 0;
+
+  const template = useMemo<Ports>(() => {
+    if (pinned) return pinned;
+    if (run?.outputs && run.status === "done") return run.outputs;
+    return Object.fromEntries((d?.outputs ?? []).map((p) => [p.id, null]));
+  }, [pinned, run, d]);
+
+  return (
+    <section className="flex flex-col gap-2 border-t border-line pt-3">
+      <h4 className="section-title !mb-0">Debug</h4>
+      <button
+        className="trace-action"
+        disabled={busy || !hasRun || !current}
+        onClick={() => rerunFrom(id)}
+        title={
+          !current
+            ? "This node is no longer in the workflow"
+            : !hasRun
+              ? "Run the workflow once first"
+              : "Run this node and everything after it, reusing earlier outputs"
+        }
+      >
+        <Play size={12} /> Re-run from here
+      </button>
+      {current && !isSink && !editing && (
+        <div className="flex gap-2">
+          {pinned ? (
+            <>
+              <button className="trace-action flex-1" onClick={() => setEditing(true)}>
+                <Pin size={12} /> Edit pinned data
+              </button>
+              <button className="trace-action" onClick={() => pinNode(id, null)} title="Run this node for real again">
+                <PinOff size={12} /> Unpin
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="trace-action flex-1"
+                disabled={!run?.outputs || run.status !== "done"}
+                onClick={() => run?.outputs && pinNode(id, run.outputs)}
+                title="Later runs use these outputs instead of running this node"
+              >
+                <Pin size={12} /> Pin these outputs
+              </button>
+              <button className="trace-action" onClick={() => setEditing(true)} title="Write mock outputs by hand">
+                Mock…
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {pinned && !editing && (
+        <JsonBlock title="Pinned data" value={pinned as JsonValue} />
+      )}
+      {editing && <PinEditor initial={template} onDone={() => setEditing(false)} id={id} ports={d?.outputs.map((p) => p.id) ?? []} />}
+    </section>
+  );
+}
+
+function PinEditor({ id, initial, ports, onDone }: { id: string; initial: Ports; ports: string[]; onDone: () => void }) {
+  const [text, setText] = useState(() => JSON.stringify(initial, null, 2));
+  const error = useMemo(() => {
+    try {
+      const v = JSON.parse(text);
+      if (!v || typeof v !== "object" || Array.isArray(v)) return "Use an object of output ports, like { \"out\": … }";
+      const unknown = Object.keys(v).filter((k) => !ports.includes(k));
+      if (ports.length && unknown.length) return `Unknown port${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")} (has ${ports.join(", ")})`;
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }, [text, ports]);
+  return (
+    <div className="flex flex-col gap-2">
+      <textarea
+        autoFocus
+        className={clsx("field min-h-[140px] py-2 font-mono text-[11.5px]", error && "is-invalid")}
+        spellCheck={false}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onDone();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !error) {
+            e.preventDefault();
+            e.stopPropagation();
+            pinNode(id, JSON.parse(text));
+            onDone();
+          }
+        }}
+      />
+      {error && <span className="text-[11.5px] text-[var(--danger)]">{error}</span>}
+      <div className="flex justify-end gap-2">
+        <button className="btn" onClick={onDone}>
+          Cancel
+        </button>
+        <button
+          className="btn-primary disabled:opacity-50"
+          disabled={!!error}
+          onClick={() => {
+            pinNode(id, JSON.parse(text));
+            onDone();
+          }}
+        >
+          Pin
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** With no node picked: every node of the run on one time axis. */
+function Timeline() {
+  const graph = useViewGraph();
+  const runs = useAllNodeRuns();
+  const summary = useViewSummary();
+  const catalog = useCatalog((s) => s.byKind);
+  const live = summary.status === "running" || summary.status === "starting";
+  const now = useNow(live);
+  const startedAt = useRun((s) => s.startedAt);
+
+  const rows = useMemo(() => {
+    const order = new Map(graph.nodes.map((n, i) => [n.id, i]));
+    return graph.nodes
+      .map((n) => ({ node: n, run: runs[n.id] }))
+      .sort((a, b) => {
+        const sa = a.run?.startedMs ?? Infinity;
+        const sb = b.run?.startedMs ?? Infinity;
+        return sa - sb || order.get(a.node.id)! - order.get(b.node.id)!;
+      });
+  }, [graph, runs]);
+
+  const elapsed = live ? now - startedAt : summary.durationMs;
+  const total = Math.max(
+    1,
+    elapsed,
+    ...rows.map((r) => (r.run?.startedMs ?? 0) + (r.run?.durationMs ?? 0)),
+  );
+  const tokens = Object.values(runs).reduce((n, r) => n + (r.usage ? r.usage.inputTokens + r.usage.outputTokens : 0), 0);
+  const cost = Object.values(runs).reduce<number | null>((sum, r) => {
+    const c = estimateCost(r.usage);
+    return c === null ? sum : (sum ?? 0) + c;
+  }, null);
+
+  if (summary.status === "idle" && !Object.keys(runs).length) {
+    return (
+      <div className="grid flex-1 place-items-center p-6 text-center text-[12px] text-muted">
+        <p className="max-w-[240px]">Run the workflow, then click a node on the map to see its inputs, outputs and timing.</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+        <span className="flex-1 font-medium">Run trace</span>
+        <span className="text-[11.5px] tabular-nums text-subtle">
+          {formatDuration(elapsed)}
+          {tokens > 0 && ` · ${formatTokens(tokens)} tok`}
+          {cost !== null && cost > 0 && ` · ≈ ${formatCost(cost)}`}
+        </span>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto py-2">
+        {rows.map(({ node, run }) => {
+          const d = catalog[node.kind];
+          const Icon = nodeIcon(d?.icon ?? "box");
+          const start = run?.startedMs ?? 0;
+          const dur = run?.status === "running" ? Math.max(0, elapsed - start) : (run?.durationMs ?? 0);
+          return (
+            <button
+              key={node.id}
+              className="timeline-row"
+              data-category={d?.category}
+              onClick={() => usePreview.getState().select(node.id)}
+            >
+              <span className="flow-node-icon grid size-5 shrink-0 place-items-center rounded">
+                <Icon size={11} strokeWidth={2} />
+              </span>
+              <span className="w-[96px] shrink-0 truncate text-left">{node.label || d?.label || node.kind}</span>
+              <span className="timeline-track">
+                {run?.startedMs !== undefined && (
+                  <span
+                    className="timeline-bar"
+                    data-status={run.status}
+                    style={{ left: `${(start / total) * 100}%`, width: `max(3px, ${(dur / total) * 100}%)` }}
+                  />
+                )}
+                {run?.origin && <span className="timeline-origin">{run.origin === "pinned" ? "pinned" : "last run"}</span>}
+              </span>
+              <span className="w-[46px] shrink-0 text-right text-[11px] tabular-nums text-subtle">
+                {run?.status === "skipped" ? "skip" : run?.durationMs !== undefined ? formatDuration(run.durationMs) : ""}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/** performance.now(), refreshed every animation frame while `on`. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (!on) return;
+    let f = 0;
+    const tick = () => {
+      setNow(performance.now());
+      f = requestAnimationFrame(tick);
+    };
+    f = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(f);
+  }, [on]);
+  return now;
+}

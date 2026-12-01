@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{NodeStatus, RunEvent};
+use crate::events::{NodeStatus, Origin, RunEvent};
 use crate::plan::Plan;
 
 pub type EventSink = Arc<dyn Fn(RunEvent) + Send + Sync>;
@@ -28,7 +28,16 @@ pub(crate) struct NodeResult {
 }
 
 impl NodeResult {
-    fn skipped() -> Self {
+    /// A node from the previous run whose outputs a re-run reuses.
+    pub fn reused(outputs: Ports) -> Self {
+        Self {
+            status: NodeStatus::Done,
+            outputs,
+            ..Self::skipped()
+        }
+    }
+
+    pub fn skipped() -> Self {
         Self {
             status: NodeStatus::Skipped,
             inputs: Ports::new(),
@@ -117,6 +126,7 @@ impl Run {
                                     duration_ms: 0,
                                     reason: Some(reason.into()),
                                     iterations: None,
+                                    origin: None,
                                 });
                                 local.insert(n, NodeResult::skipped());
                             }
@@ -251,6 +261,7 @@ impl Run {
             duration_ms: ms(started.elapsed()),
             reason: None,
             iterations: None,
+            origin: None,
         });
     }
 
@@ -325,9 +336,16 @@ impl Run {
             duration_ms: ms(duration),
             reason: None,
             iterations: None,
+            origin: self.origin(n, result.status),
         });
         results.insert(n, NodeResult { duration, ..result });
         results
+    }
+
+    /// Pinned nodes report where their outputs came from.
+    fn origin(&self, n: usize, status: NodeStatus) -> Option<Origin> {
+        (status == NodeStatus::Done && self.plan.nodes[n].pinned.is_some())
+            .then_some(Origin::Pinned)
     }
 
     /// A node's context; its signals become token and log events.
@@ -347,6 +365,17 @@ impl Run {
                         node: id.clone(),
                         iteration,
                         line,
+                    },
+                    NodeSignal::Usage {
+                        model,
+                        input_tokens,
+                        output_tokens,
+                    } => RunEvent::NodeUsage {
+                        node: id.clone(),
+                        iteration,
+                        model,
+                        input_tokens,
+                        output_tokens,
                     },
                 })
             })
@@ -437,6 +466,7 @@ impl Run {
             duration_ms: ms(started.elapsed()),
             reason: None,
             iterations: None,
+            origin: self.origin(t, status),
         });
         result
     }
@@ -449,6 +479,9 @@ impl Run {
         iteration: Option<u32>,
     ) -> Result<Ports, Stop> {
         let node = &self.plan.nodes[n];
+        if let Some(pinned) = &node.pinned {
+            return Ok(pinned.clone());
+        }
         let policy = node.policy;
         let mut attempt = 0;
         loop {
@@ -595,6 +628,7 @@ impl Run {
                 duration_ms: ms(duration),
                 reason: None,
                 iterations: Some(items.len() as u32),
+                origin: None,
             });
             let error = per.iter().flatten().find_map(|r| r.error.clone());
             results.insert(

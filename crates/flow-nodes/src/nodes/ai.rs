@@ -59,6 +59,7 @@ async fn complete(
         }
     };
     let response = provider.chat(&req, &on_delta).await.map_err(ai_error)?;
+    report_usage(ctx, &req, &response);
     check_stop(&response)?;
     Ok(response)
 }
@@ -67,6 +68,13 @@ fn resolve(ai: &Ai, config: &Value) -> Result<(Arc<dyn flow_ai::Provider>, Strin
     let provider = ProviderKind::parse(text(config, "provider", "default"));
     ai.resolve(provider, text(config, "model", ""))
         .map_err(ai_error)
+}
+
+fn report_usage(ctx: &NodeContext, req: &ChatRequest, r: &ChatResponse) {
+    let u = r.usage;
+    if u.input_tokens + u.output_tokens > 0 {
+        ctx.usage(&req.model, u.input_tokens, u.output_tokens);
+    }
 }
 
 fn check_stop(r: &ChatResponse) -> Result<(), NodeError> {
@@ -354,6 +362,7 @@ impl NodeExecutor for Agent {
                 ..ChatRequest::new(model.clone(), messages.clone())
             };
             let r = provider.chat(&req, &on_delta).await.map_err(ai_error)?;
+            report_usage(ctx, &req, &r);
             check_stop(&r)?;
             let calls: Vec<(String, String, Value)> = r
                 .message

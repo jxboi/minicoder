@@ -7,7 +7,9 @@
 mod events;
 mod plan;
 mod run;
+mod trace;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,12 +19,29 @@ use serde_json::{Map, Value};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use events::{NodeStatus, RunEvent, RunStatus};
+pub use events::{NodeStatus, Origin, RunEvent, RunStatus};
 pub use plan::Invalid;
 pub use run::EventSink;
+pub use trace::{NodeTrace, Recorder, RunRecord, RunSummary, TokenUsage};
 
 use crate::plan::Plan;
-use crate::run::Run;
+use crate::run::{NodeResult, Results, Run};
+
+/// How to run: everything (the default), or a re-run from one node.
+#[derive(Debug, Clone, Default, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunOptions {
+    /// Run only this node and what's downstream of it. Everything else
+    /// keeps its outputs from `reuse`; nodes missing there count as
+    /// skipped.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    /// Outputs by node id, from the run being repeated.
+    #[serde(default)]
+    pub reuse: HashMap<String, flow_nodes::Ports>,
+}
 
 #[derive(Clone)]
 pub struct Engine {
@@ -76,15 +95,75 @@ impl Engine {
         input: Value,
         sink: EventSink,
     ) -> Result<RunHandle, Invalid> {
+        self.start_with(workflow, input, RunOptions::default(), sink)
+    }
+
+    /// [`Engine::start`] with options: a re-run from one node reuses the
+    /// earlier outputs of everything it doesn't execute.
+    pub fn start_with(
+        &self,
+        workflow: &Workflow,
+        input: Value,
+        options: RunOptions,
+        sink: EventSink,
+    ) -> Result<RunHandle, Invalid> {
         let plan = Plan::build(workflow, &self.registry)?;
+        let set: Vec<usize> = match &options.from {
+            None => (0..plan.nodes.len()).collect(),
+            Some(id) => {
+                let start = plan.index_of(id).ok_or_else(|| {
+                    Invalid(vec![format!("there's no node `{id}` to re-run from")])
+                })?;
+                plan.rerun_set(start).map_err(|e| Invalid(vec![e]))?
+            }
+        };
         let run_id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
-        let all: Vec<usize> = (0..plan.nodes.len()).collect();
         sink(RunEvent::RunStarted {
             run_id: run_id.clone(),
             workflow_id: workflow.id.clone(),
             nodes: plan.nodes.iter().map(|n| n.id.clone()).collect(),
         });
+
+        // A re-run: what it doesn't execute settles now, from the last run.
+        let mut base = Results::new();
+        if options.from.is_some() {
+            let running: HashSet<usize> = set.iter().copied().collect();
+            for (i, node) in plan.nodes.iter().enumerate() {
+                if running.contains(&i) || plan.is_tool[i] {
+                    continue;
+                }
+                let finished = |status, reason: Option<&str>, origin| RunEvent::NodeFinished {
+                    node: node.id.clone(),
+                    iteration: None,
+                    status,
+                    duration_ms: 0,
+                    reason: reason.map(Into::into),
+                    iterations: None,
+                    origin,
+                };
+                match options.reuse.get(&node.id) {
+                    Some(outputs) => {
+                        sink(RunEvent::NodeOutput {
+                            node: node.id.clone(),
+                            iteration: None,
+                            outputs: outputs.clone(),
+                        });
+                        sink(finished(NodeStatus::Done, None, Some(Origin::Reused)));
+                        base.insert(i, NodeResult::reused(outputs.clone()));
+                    }
+                    None => {
+                        sink(finished(
+                            NodeStatus::Skipped,
+                            Some("didn't run last time"),
+                            None,
+                        ));
+                        base.insert(i, NodeResult::skipped());
+                    }
+                }
+            }
+        }
+
         let run = Arc::new(Run {
             id: run_id.clone(),
             plan,
@@ -96,7 +175,7 @@ impl Engine {
             let started = Instant::now();
             let results = run
                 .clone()
-                .run_set(all, Arc::default(), None, Map::new())
+                .run_set(set, Arc::new(base), None, Map::new())
                 .await;
             let failure = run
                 .plan

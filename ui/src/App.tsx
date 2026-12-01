@@ -3,7 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { Canvas } from "./canvas/Canvas";
 import { CommandPalette } from "./components/CommandPalette";
 import { Palette } from "./components/Palette";
-import { Preview } from "./components/Preview";
+import { Preview } from "./preview/Preview";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";

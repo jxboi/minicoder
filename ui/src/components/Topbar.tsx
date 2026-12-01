@@ -1,6 +1,7 @@
 import { ChevronRight, Command as CommandIcon, Play, Redo2, Square, Undo2 } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { isActive, useRun } from "../store/run";
+import { runShortcut, usePreview } from "../store/preview";
 import clsx from "clsx";
 import { useApp, type Mode } from "../store/app";
 import { useEditor } from "../store/editor";
@@ -107,7 +108,9 @@ function RunControl() {
 
   const showFailure = () => {
     const failed = Object.entries(useRun.getState().nodes).find(([, n]) => n.status === "failed");
-    if (failed) useGraph.getState().setSelection([failed[0]]);
+    if (!failed) return;
+    if (useApp.getState().mode === "preview") usePreview.setState({ selected: failed[0], opened: null });
+    else useGraph.getState().setSelection([failed[0]]);
   };
 
   return (
@@ -136,7 +139,7 @@ function RunControl() {
         </button>
       ) : (
         <button
-          onClick={() => void useRun.getState().start()}
+          onClick={runShortcut}
           disabled={nodeCount === 0}
           title="Run the workflow (⌘↵)"
           className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"

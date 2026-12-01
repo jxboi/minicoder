@@ -14,7 +14,8 @@ import { useAi } from "../store/ai";
 import { useApp } from "../store/app";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
-import { isActive, useRun } from "../store/run";
+import { runShortcut } from "../store/preview";
+import { useRun } from "../store/run";
 import { useWorkflows } from "../store/workflows";
 
 function isTyping(target: EventTarget | null) {
@@ -39,8 +40,7 @@ export function useShortcuts() {
       // Run works from anywhere, including while editing a field.
       if (mod && key === "enter") {
         e.preventDefault();
-        const run = useRun.getState();
-        void (isActive(run.status) ? run.cancel() : run.start());
+        runShortcut();
         return;
       }
       if (mod && key === ".") {

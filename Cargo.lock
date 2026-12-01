@@ -970,6 +970,7 @@ name = "flow-store"
 version = "0.1.0"
 dependencies = [
  "flow-core",
+ "flow-engine",
  "rusqlite",
  "serde",
  "serde_json",

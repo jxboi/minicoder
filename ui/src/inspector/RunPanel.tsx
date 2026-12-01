@@ -52,7 +52,7 @@ export function RunPanel({ id }: { id: string }) {
 }
 
 /** A missing provider key gets a way straight to Settings. */
-function RunError({ message }: { message: string }) {
+export function RunError({ message }: { message: string }) {
   const keyMissing = message.includes("No API key for");
   return (
     <div className="run-error">
@@ -68,7 +68,7 @@ function RunError({ message }: { message: string }) {
 
 /** Model output as it streams, kept scrolled to the newest text unless the
  * reader scrolled up. */
-function StreamBlock({ text, live }: { text: string; live: boolean }) {
+export function StreamBlock({ text, live }: { text: string; live: boolean }) {
   const pre = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
   useEffect(() => {
@@ -111,7 +111,7 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function PortsBlock({ title, ports, open }: { title: string; ports: Ports; open?: boolean }) {
+export function PortsBlock({ title, ports, open }: { title: string; ports: Ports; open?: boolean }) {
   // A single `in` / `out` port reads better without the port name.
   const keys = Object.keys(ports);
   const value = keys.length === 1 ? ports[keys[0]] : ports;
@@ -119,7 +119,7 @@ function PortsBlock({ title, ports, open }: { title: string; ports: Ports; open?
   return <JsonBlock title={label} value={value} open={open} />;
 }
 
-function Block({ title, children }: { title: string; children: string }) {
+export function Block({ title, children }: { title: string; children: string }) {
   return (
     <div className="run-block">
       <div className="run-block-head">
@@ -131,7 +131,7 @@ function Block({ title, children }: { title: string; children: string }) {
   );
 }
 
-function JsonBlock({ title, value, open: initiallyOpen = false }: { title: string; value: JsonValue; open?: boolean }) {
+export function JsonBlock({ title, value, open: initiallyOpen = false }: { title: string; value: JsonValue; open?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return (
@@ -157,7 +157,7 @@ function summarize(v: JsonValue): string {
 }
 
 /** Pretty JSON with quiet syntax colors. */
-function Json({ value }: { value: JsonValue }) {
+export function Json({ value }: { value: JsonValue }) {
   const text = JSON.stringify(value, null, 2) ?? "null";
   const parts: ReactNode[] = [];
   const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
