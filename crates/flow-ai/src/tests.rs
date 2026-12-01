@@ -1,0 +1,494 @@
+//! Providers against recorded streams and a local mock server; nothing here
+//! touches the network.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::stream::{LineDecoder, SseDecoder};
+use crate::*;
+
+const ANTHROPIC_TEXT: &str = include_str!("../tests/fixtures/anthropic_text.sse");
+const ANTHROPIC_TOOL: &str = include_str!("../tests/fixtures/anthropic_tool.sse");
+const OPENAI_TEXT: &str = include_str!("../tests/fixtures/openai_text.sse");
+const OPENAI_TOOL: &str = include_str!("../tests/fixtures/openai_tool.sse");
+const OLLAMA_TEXT: &str = include_str!("../tests/fixtures/ollama_text.ndjson");
+const OLLAMA_TOOL: &str = include_str!("../tests/fixtures/ollama_tool.ndjson");
+
+/// Collects deltas.
+fn recorder() -> (Arc<Mutex<Vec<Delta>>>, impl Fn(Delta) + Send + Sync) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    (seen, move |d| sink.lock().unwrap().push(d))
+}
+
+fn streamed_text(deltas: &[Delta]) -> String {
+    deltas
+        .iter()
+        .filter_map(|d| match d {
+            Delta::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Replays an SSE recording in `size`-byte chunks.
+fn replay_sse<D>(
+    raw: &str,
+    size: usize,
+    mut decoder: D,
+    on: OnDelta,
+    feed: impl Fn(&mut D, &stream::SseEvent, OnDelta) -> Result<(), AiError>,
+) -> D {
+    let mut sse = SseDecoder::default();
+    for chunk in raw.as_bytes().chunks(size) {
+        for ev in sse.push(chunk) {
+            feed(&mut decoder, &ev, on).unwrap();
+        }
+    }
+    for ev in sse.finish() {
+        feed(&mut decoder, &ev, on).unwrap();
+    }
+    decoder
+}
+
+#[test]
+fn anthropic_streams_text_and_keeps_thinking_blocks_for_replay() {
+    for size in [1, 3, 7, 64, usize::MAX] {
+        let (seen, on) = recorder();
+        let d = replay_sse(
+            ANTHROPIC_TEXT,
+            size.min(ANTHROPIC_TEXT.len()),
+            anthropic::Decoder::default(),
+            &on,
+            |d, ev, on| d.event(ev, on),
+        );
+        let r = d.finish().unwrap();
+        assert_eq!(
+            streamed_text(&seen.lock().unwrap()),
+            "Bonjour, le café ☕ est prêt."
+        );
+        assert_eq!(r.text(), "Bonjour, le café ☕ est prêt.");
+        assert_eq!(r.stop, StopReason::EndTurn);
+        assert_eq!(
+            r.usage,
+            Usage {
+                input_tokens: 25,
+                output_tokens: 14
+            }
+        );
+        assert_eq!(
+            r.message.parts[0],
+            Part::Opaque(
+                json!({ "type": "thinking", "thinking": "", "signature": "EqQBCkYIBxgCKkB" })
+            )
+        );
+    }
+}
+
+#[test]
+fn anthropic_assembles_tool_input_from_json_deltas() {
+    let (seen, on) = recorder();
+    let d = replay_sse(
+        ANTHROPIC_TOOL,
+        5,
+        anthropic::Decoder::default(),
+        &on,
+        |d, ev, on| d.event(ev, on),
+    );
+    let r = d.finish().unwrap();
+    assert_eq!(r.stop, StopReason::ToolUse);
+    assert_eq!(
+        r.message.tool_calls(),
+        vec![(
+            "toolu_01A",
+            "fetch_weather",
+            &json!({ "input": { "city": "Paris" } })
+        )]
+    );
+    assert!(
+        seen.lock()
+            .unwrap()
+            .contains(&Delta::ToolCall("fetch_weather".into()))
+    );
+}
+
+#[test]
+fn anthropic_stream_without_a_stop_is_an_error() {
+    let (_, on) = recorder();
+    let cut = &ANTHROPIC_TEXT[..ANTHROPIC_TEXT.find("event: message_delta").unwrap()];
+    let d = replay_sse(cut, 9, anthropic::Decoder::default(), &on, |d, ev, on| {
+        d.event(ev, on)
+    });
+    assert!(matches!(d.finish(), Err(AiError::Protocol(_))));
+}
+
+fn conversation() -> ChatRequest {
+    let mut req = ChatRequest::new(
+        "claude-opus-5-5",
+        vec![
+            Message::user("Weather in Paris?"),
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Opaque(json!({ "type": "thinking", "thinking": "", "signature": "sig" })),
+                    Part::ToolUse {
+                        id: "t1".into(),
+                        name: "fetch_weather".into(),
+                        input: json!({ "input": "Paris" }),
+                    },
+                ],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![Part::ToolResult {
+                    id: "t1".into(),
+                    content: "18°C".into(),
+                    is_error: false,
+                }],
+            },
+        ],
+    );
+    req.system = Some("Be brief.".into());
+    req.temperature = Some(0.2);
+    req.max_tokens = 512;
+    req.tools = vec![ToolSpec {
+        name: "fetch_weather".into(),
+        description: "Current weather".into(),
+        input_schema: json!({ "type": "object", "properties": { "input": {} } }),
+    }];
+    req.output = Output::Json(json!({ "type": "object" }));
+    req
+}
+
+#[test]
+fn anthropic_request_body() {
+    let body = anthropic::body(&conversation());
+    assert_eq!(body["model"], "claude-opus-5-5");
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["system"], "Be brief.");
+    assert!(
+        body.get("temperature").is_none(),
+        "Claude 5.5 rejects sampling params"
+    );
+    assert_eq!(body["fallbacks"], "default");
+    assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+    assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+    let assistant = &body["messages"][1]["content"];
+    assert_eq!(
+        assistant[0]["signature"], "sig",
+        "thinking replayed unchanged"
+    );
+    assert_eq!(assistant[1]["type"], "tool_use");
+    assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "t1");
+}
+
+#[test]
+fn openai_streams_text_and_usage() {
+    let (seen, on) = recorder();
+    let d = replay_sse(
+        OPENAI_TEXT,
+        4,
+        openai::Decoder::new(ProviderKind::Openai),
+        &on,
+        |d, ev, on| d.event(ev, on),
+    );
+    let r = d.finish().unwrap();
+    assert_eq!(
+        streamed_text(&seen.lock().unwrap()),
+        r#"{"label":"positive"}"#
+    );
+    assert_eq!(r.stop, StopReason::EndTurn);
+    assert_eq!(r.usage.input_tokens, 52);
+    assert_eq!(r.usage.output_tokens, 7);
+}
+
+#[test]
+fn openai_assembles_tool_calls() {
+    let (_, on) = recorder();
+    let d = replay_sse(
+        OPENAI_TOOL,
+        11,
+        openai::Decoder::new(ProviderKind::Openai),
+        &on,
+        |d, ev, on| d.event(ev, on),
+    );
+    let r = d.finish().unwrap();
+    assert_eq!(r.stop, StopReason::ToolUse);
+    assert_eq!(
+        r.message.tool_calls(),
+        vec![(
+            "call_abc",
+            "fetch_weather",
+            &json!({ "input": { "city": "Oslo" } })
+        )]
+    );
+}
+
+#[test]
+fn openai_request_body() {
+    let body = openai::body(&conversation(), ProviderKind::Openai);
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs[0], json!({ "role": "system", "content": "Be brief." }));
+    assert_eq!(msgs[1]["role"], "user");
+    assert_eq!(
+        msgs[2]["tool_calls"][0]["function"]["arguments"],
+        r#"{"input":"Paris"}"#
+    );
+    assert_eq!(msgs[3]["role"], "tool");
+    assert_eq!(msgs[3]["tool_call_id"], "t1");
+    assert_eq!(body["temperature"], 0.2);
+    assert_eq!(body["max_completion_tokens"], 512);
+    let routed = openai::body(&conversation(), ProviderKind::Openrouter);
+    assert_eq!(routed["max_tokens"], 512);
+    assert!(routed.get("max_completion_tokens").is_none());
+    assert_eq!(body["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(body["tools"][0]["function"]["name"], "fetch_weather");
+}
+
+fn replay_ndjson(raw: &str, size: usize, on: OnDelta) -> ChatResponse {
+    let mut lines = LineDecoder::default();
+    let mut d = ollama::Decoder::default();
+    for chunk in raw.as_bytes().chunks(size) {
+        for line in lines.push(chunk) {
+            d.line(&line, on).unwrap();
+        }
+    }
+    if let Some(rest) = lines.finish() {
+        d.line(&rest, on).unwrap();
+    }
+    d.finish().unwrap()
+}
+
+#[test]
+fn ollama_streams_text_and_tool_calls() {
+    let (seen, on) = recorder();
+    let r = replay_ndjson(OLLAMA_TEXT, 6, &on);
+    assert_eq!(streamed_text(&seen.lock().unwrap()), "Hello from Ollama");
+    assert_eq!(r.usage.output_tokens, 3);
+    assert_eq!(r.stop, StopReason::EndTurn);
+
+    let r = replay_ndjson(OLLAMA_TOOL, 13, &on);
+    assert_eq!(r.stop, StopReason::ToolUse);
+    assert_eq!(
+        r.message.tool_calls(),
+        vec![(
+            "call_1",
+            "fetch_weather",
+            &json!({ "input": { "city": "Lima" } })
+        )]
+    );
+}
+
+#[test]
+fn ollama_request_body() {
+    let body = ollama::body(&conversation());
+    assert_eq!(body["format"], json!({ "type": "object" }));
+    assert_eq!(body["options"]["temperature"], 0.2);
+    assert_eq!(body["options"]["num_predict"], 512);
+    assert_eq!(
+        body["messages"][2]["tool_calls"][0]["function"]["arguments"],
+        json!({ "input": "Paris" }),
+        "Ollama takes arguments as an object"
+    );
+}
+
+/// Serves one canned HTTP response on localhost and returns the raw request.
+async fn serve(
+    status: &str,
+    content_type: &str,
+    body: &'static str,
+) -> (String, tokio::task::JoinHandle<String>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let head = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut buf = vec![0; 16384];
+        // Read until the JSON body is complete (headers, then content-length bytes).
+        loop {
+            let n = socket.read(&mut buf).await.unwrap();
+            request.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&request);
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if body.len() >= len {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        socket.write_all(head.as_bytes()).await.unwrap();
+        // Dribble the body so the client sees many small chunks.
+        for chunk in body.as_bytes().chunks(17) {
+            socket.write_all(chunk).await.unwrap();
+            socket.flush().await.unwrap();
+        }
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    (format!("http://{addr}"), handle)
+}
+
+fn ai_against(base: &str) -> Ai {
+    Ai::new(
+        Arc::new(MemoryKeys::with(ProviderKind::Anthropic, "sk-test")),
+        AiSettings::default(),
+    )
+    .with_endpoints(Endpoints {
+        openrouter: base.into(),
+        anthropic: base.into(),
+        openai: base.into(),
+    })
+}
+
+#[tokio::test]
+async fn anthropic_over_http_sends_auth_headers_and_streams() {
+    let (base, server) = serve("200 OK", "text/event-stream", ANTHROPIC_TEXT).await;
+    let ai = ai_against(&base);
+    let (provider, model) = ai.resolve(Some(ProviderKind::Anthropic), "").unwrap();
+    assert_eq!(model, "claude-sonnet-5-5");
+    let (seen, on) = recorder();
+    let r = provider
+        .chat(&ChatRequest::new(model, vec![Message::user("hi")]), &on)
+        .await
+        .unwrap();
+    assert_eq!(r.text(), "Bonjour, le café ☕ est prêt.");
+    assert!(seen.lock().unwrap().len() >= 3);
+    let request = server.await.unwrap().to_ascii_lowercase();
+    assert!(request.starts_with("post /v1/messages"), "{request}");
+    assert!(request.contains("x-api-key: sk-test"));
+    assert!(request.contains("anthropic-version: 2026-10-21"));
+    assert!(request.contains("anthropic-beta: server-side-fallback-2026-07-01"));
+}
+
+#[tokio::test]
+async fn http_errors_carry_the_provider_message() {
+    let (base, _server) = serve(
+        "401 Unauthorized",
+        "application/json",
+        r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+    )
+    .await;
+    let ai = ai_against(&base);
+    let (provider, model) = ai.resolve(Some(ProviderKind::Anthropic), "").unwrap();
+    let (_, on) = recorder();
+    let err = provider
+        .chat(&ChatRequest::new(model, vec![Message::user("hi")]), &on)
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Anthropic returned 401: invalid x-api-key");
+}
+
+#[test]
+fn resolve_picks_provider_and_reports_missing_keys() {
+    let ai = Ai::offline();
+    let err = ai.resolve(None, "").err().unwrap();
+    assert_eq!(err, AiError::MissingKey(ProviderKind::Openrouter));
+    assert_eq!(
+        err.to_string(),
+        "No API key for OpenRouter. Add one in Settings → AI providers."
+    );
+    assert_eq!(
+        ai.resolve(None, "claude-opus-5-5").err().unwrap(),
+        AiError::MissingKey(ProviderKind::Anthropic)
+    );
+    assert_eq!(
+        ai.resolve(Some(ProviderKind::Openai), "anthropic/claude-opus-5.5")
+            .err()
+            .unwrap(),
+        AiError::MissingKey(ProviderKind::Openai),
+        "an explicit provider wins over the model name"
+    );
+    assert_eq!(
+        ai.resolve(None, "gpt-5-mini").err().unwrap(),
+        AiError::MissingKey(ProviderKind::Openai)
+    );
+    // Ollama is local and needs no key.
+    let (p, model) = ai.resolve(Some(ProviderKind::Ollama), "").unwrap();
+    assert_eq!(
+        (p.kind(), model.as_str()),
+        (ProviderKind::Ollama, "llama3.2")
+    );
+
+    ai.set_key(ProviderKind::Openai, "  sk-o  ").unwrap();
+    let (p, model) = ai.resolve(None, "o4-mini").unwrap();
+    assert_eq!(
+        (p.kind(), model.as_str()),
+        (ProviderKind::Openai, "o4-mini")
+    );
+    let status: Vec<(ProviderKind, bool)> = ai
+        .status()
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.provider, s.has_key))
+        .collect();
+    assert_eq!(
+        status,
+        vec![
+            (ProviderKind::Openrouter, false),
+            (ProviderKind::Anthropic, false),
+            (ProviderKind::Openai, true),
+            (ProviderKind::Ollama, true)
+        ]
+    );
+    ai.clear_key(ProviderKind::Openai).unwrap();
+    assert!(ai.resolve(None, "gpt-5").is_err());
+}
+
+#[test]
+fn settings_round_trip_with_defaults_for_missing_fields() {
+    assert_eq!(
+        AiSettings::default().default_provider,
+        ProviderKind::Openrouter
+    );
+    // Settings saved before OpenRouter existed still load.
+    let s: AiSettings = serde_json::from_value(json!({ "defaultProvider": "ollama" })).unwrap();
+    assert_eq!(s.openrouter_model, "anthropic/claude-sonnet-5.5");
+    assert_eq!(s.default_provider, ProviderKind::Ollama);
+    assert_eq!(s.anthropic_model, "claude-sonnet-5-5");
+    let v: Value = serde_json::to_value(&s).unwrap();
+    assert_eq!(v["ollamaUrl"], "http://localhost:11434");
+}
+
+#[tokio::test]
+async fn openrouter_over_http_is_the_default_and_uses_bearer_auth() {
+    let (base, server) = serve("200 OK", "text/event-stream", OPENAI_TEXT).await;
+    let ai = Ai::new(
+        Arc::new(MemoryKeys::with(ProviderKind::Openrouter, "sk-or-test")),
+        AiSettings::default(),
+    )
+    .with_endpoints(Endpoints {
+        openrouter: base.clone(),
+        anthropic: base.clone(),
+        openai: base,
+    });
+    let (provider, model) = ai.resolve(None, "").unwrap();
+    assert_eq!(provider.kind(), ProviderKind::Openrouter);
+    assert_eq!(model, "anthropic/claude-sonnet-5.5");
+    let (_, on) = recorder();
+    let r = provider
+        .chat(&ChatRequest::new(model, vec![Message::user("hi")]), &on)
+        .await
+        .unwrap();
+    assert_eq!(r.text(), r#"{"label":"positive"}"#);
+    let request = server.await.unwrap();
+    let lower = request.to_ascii_lowercase();
+    assert!(lower.starts_with("post /v1/chat/completions"), "{request}");
+    assert!(lower.contains("authorization: bearer sk-or-test"));
+    assert!(lower.contains("x-title: minicoder"));
+    assert!(request.contains(r#""model":"anthropic/claude-sonnet-5.5""#));
+}

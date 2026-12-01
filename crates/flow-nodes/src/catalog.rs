@@ -4,10 +4,41 @@
 use flow_core::{NodeCategory, NodeDescriptor, PortSpec, PortType};
 use serde_json::{Value, json};
 
-const MODELS: [&str; 3] = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+/// Offered in the model field; any other model name works too.
+const MODELS: &[&str] = &[
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-haiku-5.5",
+    "claude-sonnet-5-5",
+    "claude-opus-5-5",
+    "claude-haiku-5-5",
+    "gpt-5",
+    "gpt-5-mini",
+    "llama3.2",
+    "qwen3",
+];
 
+/// Free text with suggestions; empty means the provider's default model
+/// from Settings.
 fn model() -> Value {
-    json!({ "type": "string", "title": "Model", "enum": MODELS, "default": MODELS[0] })
+    json!({
+        "type": "string",
+        "title": "Model",
+        "default": "",
+        "x-placeholder": "Default from Settings",
+        "x-suggestions": MODELS,
+    })
+}
+
+fn provider() -> Value {
+    about(
+        choice(
+            "Provider",
+            &["default", "openrouter", "anthropic", "openai", "ollama"],
+            "default",
+        ),
+        "“default” follows the model name, else Settings.",
+    )
 }
 
 /// A string field. `widget` is a UI hint: `textarea`, `code` or `template`.
@@ -211,7 +242,13 @@ fn defs() -> Vec<Def> {
                 vec![port("out", "Reply", Text)],
             ),
             vec![
-                ("model", model()),
+                (
+                    "prompt",
+                    about(
+                        text("Prompt", "{{ input }}", Some("template")),
+                        "Use {{ input }} for the incoming value.",
+                    ),
+                ),
                 (
                     "system",
                     text(
@@ -220,15 +257,16 @@ fn defs() -> Vec<Def> {
                         Some("textarea"),
                     ),
                 ),
+                ("provider", provider()),
+                ("model", model()),
                 (
-                    "prompt",
+                    "temperature",
                     about(
-                        text("Prompt", "{{ input }}", Some("template")),
-                        "Use {{ input }} for the incoming value.",
+                        number("Temperature", 0.0, 1.0, 0.7),
+                        "OpenAI and Ollama only; Claude models sample at their defaults.",
                     ),
                 ),
-                ("temperature", number("Temperature", 0.0, 1.0, 0.7)),
-                ("maxTokens", integer("Max tokens", 1, 64000, 1024)),
+                ("maxTokens", integer("Max tokens", 1, 128000, 4096)),
             ],
         ),
         cfg(
@@ -241,12 +279,24 @@ fn defs() -> Vec<Def> {
                     "bot",
                 ),
                 vec![port("in", "Task", Any)],
-                vec![port("out", "Result", Text)],
+                vec![port("out", "Result", Text), port("tools", "Tools", Any)],
             ),
             vec![
+                (
+                    "instructions",
+                    about(
+                        text(
+                            "Instructions",
+                            "Complete the task. Use the tools when they help.",
+                            Some("textarea"),
+                        ),
+                        "Connect nodes to the Tools port to let the agent call them.",
+                    ),
+                ),
+                ("provider", provider()),
                 ("model", model()),
-                ("instructions", text("Instructions", "", Some("textarea"))),
-                ("maxSteps", integer("Max steps", 1, 50, 10)),
+                ("maxSteps", integer("Max steps", 1, 50, 8)),
+                ("maxTokens", integer("Max tokens", 1, 128000, 4096)),
             ],
         ),
         cfg(
@@ -262,11 +312,19 @@ fn defs() -> Vec<Def> {
                 vec![port("out", "Label", Text)],
             ),
             vec![
-                ("model", model()),
                 (
                     "labels",
                     string_list("Labels", &["positive", "neutral", "negative"]),
                 ),
+                (
+                    "instructions",
+                    about(
+                        text("Instructions", "", Some("textarea")),
+                        "Optional: what each label means.",
+                    ),
+                ),
+                ("provider", provider()),
+                ("model", model()),
             ],
         ),
         cfg(
@@ -282,18 +340,26 @@ fn defs() -> Vec<Def> {
                 vec![port("out", "Data", Object)],
             ),
             vec![
-                ("model", model()),
                 (
                     "schema",
                     about(
                         text(
                             "Output schema",
-                            "{\n  \"type\": \"object\",\n  \"properties\": {}\n}",
+                            "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"name\": { \"type\": \"string\" },\n    \"topics\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n  }\n}",
                             Some("code"),
                         ),
                         "JSON Schema the reply must match.",
                     ),
                 ),
+                (
+                    "instructions",
+                    about(
+                        text("Instructions", "", Some("textarea")),
+                        "Optional: hints on what to pull out.",
+                    ),
+                ),
+                ("provider", provider()),
+                ("model", model()),
             ],
         ),
         cfg(
@@ -309,11 +375,12 @@ fn defs() -> Vec<Def> {
                 vec![port("out", "Summary", Text)],
             ),
             vec![
-                ("model", model()),
                 (
                     "length",
                     choice("Length", &["short", "medium", "long"], "medium"),
                 ),
+                ("provider", provider()),
+                ("model", model()),
             ],
         ),
         cfg(
@@ -584,7 +651,15 @@ fn defs() -> Vec<Def> {
 
 /// The config field a node card shows under its ports, where the first
 /// string field isn't the most telling one.
-const SUMMARY_FIELDS: &[(&str, &str)] = &[("data.http", "url"), ("trigger.webhook", "path")];
+const SUMMARY_FIELDS: &[(&str, &str)] = &[
+    ("data.http", "url"),
+    ("trigger.webhook", "path"),
+    ("ai.prompt", "prompt"),
+    ("ai.agent", "model"),
+    ("ai.classify", "model"),
+    ("ai.extract", "model"),
+    ("ai.summarize", "model"),
+];
 
 pub fn catalog() -> Vec<NodeDescriptor> {
     defs()

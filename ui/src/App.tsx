@@ -4,12 +4,14 @@ import { Canvas } from "./canvas/Canvas";
 import { CommandPalette } from "./components/CommandPalette";
 import { Palette } from "./components/Palette";
 import { Preview } from "./components/Preview";
+import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { Topbar } from "./components/Topbar";
 import { Inspector } from "./inspector/Inspector";
 import { useShortcuts } from "./lib/shortcuts";
 import { useThemeClass } from "./lib/theme";
+import { useAi } from "./store/ai";
 import { useApp } from "./store/app";
 import { useCatalog } from "./store/catalog";
 import { useWorkflows } from "./store/workflows";
@@ -38,6 +40,7 @@ function Shell() {
         </div>
       </main>
       <CommandPalette />
+      <Settings />
       <Toasts />
     </div>
   );
@@ -47,6 +50,7 @@ export function App() {
   useEffect(() => {
     // The catalog must be in place before a workflow's nodes render.
     void useCatalog.getState().load().then(() => useWorkflows.getState().init());
+    void useAi.getState().load();
   }, []);
 
   return (

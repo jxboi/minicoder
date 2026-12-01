@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use flow_nodes::{Join, NodeContext, NodeSignal, Ports};
+use flow_nodes::{Join, NodeContext, NodeSignal, NodeTool, Ports, ToolCall};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -272,32 +272,8 @@ impl Run {
             inputs: inputs.clone(),
         });
         let scope = self.scope(&snapshot, &extra);
-        let signals: Arc<dyn Fn(NodeSignal) + Send + Sync> = {
-            let sink = self.sink.clone();
-            let id = node.id.clone();
-            Arc::new(move |signal| {
-                sink(match signal {
-                    NodeSignal::Token(text) => RunEvent::NodeToken {
-                        node: id.clone(),
-                        iteration,
-                        text,
-                    },
-                    NodeSignal::Log(line) => RunEvent::NodeLog {
-                        node: id.clone(),
-                        iteration,
-                        line,
-                    },
-                })
-            })
-        };
-        let ctx = NodeContext::new(
-            self.id.clone(),
-            node.id.clone(),
-            self.input.clone(),
-            scope,
-            self.cancel.child_token(),
-            signals,
-        );
+        let tools = self.tools_for(n, &snapshot, iteration, &extra);
+        let ctx = self.context(n, iteration, scope).with_tools(tools);
 
         let outcome = self.attempts(n, &inputs, &ctx, iteration).await;
         let mut results = Results::new();
@@ -352,6 +328,117 @@ impl Run {
         });
         results.insert(n, NodeResult { duration, ..result });
         results
+    }
+
+    /// A node's context; its signals become token and log events.
+    fn context(&self, n: usize, iteration: Option<u32>, scope: Value) -> NodeContext {
+        let id = self.plan.nodes[n].id.clone();
+        let signals: Arc<dyn Fn(NodeSignal) + Send + Sync> = {
+            let sink = self.sink.clone();
+            let id = id.clone();
+            Arc::new(move |signal| {
+                sink(match signal {
+                    NodeSignal::Token(text) => RunEvent::NodeToken {
+                        node: id.clone(),
+                        iteration,
+                        text,
+                    },
+                    NodeSignal::Log(line) => RunEvent::NodeLog {
+                        node: id.clone(),
+                        iteration,
+                        line,
+                    },
+                })
+            })
+        };
+        NodeContext::new(
+            self.id.clone(),
+            id,
+            self.input.clone(),
+            scope,
+            self.cancel.child_token(),
+            signals,
+        )
+    }
+
+    /// The tools an agent node may call: one per node on its tools port.
+    fn tools_for(
+        self: &Arc<Self>,
+        n: usize,
+        snapshot: &Arc<Results>,
+        iteration: Option<u32>,
+        extra: &Map<String, Value>,
+    ) -> Vec<NodeTool> {
+        let mut used = HashSet::new();
+        self.plan.tools[n]
+            .iter()
+            .map(|&t| {
+                let node = &self.plan.nodes[t];
+                let name = unique_tool_name(&node.name, &mut used);
+                let run = self.clone();
+                let snapshot = snapshot.clone();
+                let extra = extra.clone();
+                let call: ToolCall = Arc::new(move |input| {
+                    run.clone()
+                        .call_tool(t, input, snapshot.clone(), iteration, extra.clone())
+                        .boxed()
+                });
+                NodeTool {
+                    name,
+                    description: tool_description(node),
+                    call,
+                }
+            })
+            .collect()
+    }
+
+    /// Runs a tool node for its agent, reporting it like any other node.
+    async fn call_tool(
+        self: Arc<Self>,
+        t: usize,
+        input: Value,
+        snapshot: Arc<Results>,
+        iteration: Option<u32>,
+        extra: Map<String, Value>,
+    ) -> Result<Value, String> {
+        let node = &self.plan.nodes[t];
+        let started = Instant::now();
+        let mut inputs = Ports::new();
+        inputs.insert("in".into(), input);
+        self.emit(RunEvent::NodeStarted {
+            node: node.id.clone(),
+            iteration,
+            inputs: inputs.clone(),
+        });
+        let mut scope = self.scope(&snapshot, &extra);
+        scope["input"] = inputs["in"].clone();
+        let ctx = self.context(t, iteration, scope);
+        let outcome = self.attempts(t, &inputs, &ctx, iteration).await;
+        let (status, result) = match outcome {
+            Ok(outputs) => {
+                self.emit(RunEvent::NodeOutput {
+                    node: node.id.clone(),
+                    iteration,
+                    outputs: outputs.clone(),
+                });
+                let value = match node.first_output.as_ref().and_then(|p| outputs.get(p)) {
+                    Some(v) => v.clone(),
+                    None => Value::Object(outputs),
+                };
+                (NodeStatus::Done, Ok(value))
+            }
+            Err(Stop::Failed(message)) => (NodeStatus::Failed, Err(message)),
+            Err(Stop::Cancelled) => (NodeStatus::Cancelled, Err("cancelled".into())),
+        };
+        self.emit(RunEvent::NodeFinished {
+            node: node.id.clone(),
+            iteration,
+            status,
+            duration_ms: ms(started.elapsed()),
+            reason: None,
+            iterations: None,
+        });
+        result
     }
 
     async fn attempts(
@@ -588,6 +675,53 @@ fn failed(message: &str, inputs: Ports) -> NodeResult {
         error: Some(message.into()),
         duration: Duration::ZERO,
     }
+}
+
+/// A tool name the model APIs accept (`^[a-zA-Z0-9_-]{1,64}$`), made from
+/// the node's name and unique among the agent's tools.
+fn unique_tool_name(name: &str, used: &mut HashSet<String>) -> String {
+    let mut base: String = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    while base.contains("__") {
+        base = base.replace("__", "_");
+    }
+    let mut base = base.trim_matches('_').chars().take(56).collect::<String>();
+    if base.is_empty() {
+        base = "tool".into();
+    }
+    let mut name = base.clone();
+    let mut i = 2;
+    while !used.insert(name.clone()) {
+        name = format!("{base}_{i}");
+        i += 1;
+    }
+    name
+}
+
+/// What the model is told about a tool node: what it does, and the
+/// settings that use its input, so it knows what to pass.
+fn tool_description(node: &crate::plan::PlanNode) -> String {
+    let mut text = format!("{}: {}.", node.name, node.description.trim_end_matches('.'));
+    let uses: Vec<String> = node
+        .config
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| {
+            let v = v.as_str()?;
+            v.contains("input")
+                .then(|| format!("{k} = {}", v.chars().take(200).collect::<String>()))
+        })
+        .collect();
+    if !uses.is_empty() {
+        text.push_str(" Its settings read the input as `input`: ");
+        text.push_str(&uses.join("; "));
+    }
+    text
 }
 
 fn human(d: Duration) -> String {

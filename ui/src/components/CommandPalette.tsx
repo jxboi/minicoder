@@ -13,6 +13,7 @@ import {
   Pencil,
   Play,
   Redo2,
+  Settings,
   Square,
   SquareDashedMousePointer,
   Sun,
@@ -26,6 +27,7 @@ import { addAtCenter, generateStressTest, quickAdd } from "../canvas/actions";
 import { deleteSelection, duplicateSelection, selectAll } from "../canvas/commands";
 import { nodeIcon } from "../lib/icons";
 import { CATEGORY_LABELS } from "../lib/types";
+import { useAi } from "../store/ai";
 import { useApp } from "../store/app";
 import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
@@ -184,6 +186,9 @@ export function CommandPalette() {
                   </Item>
                 </>
               )}
+              <Item value="Settings" keywords={["preferences", "api key", "ai providers", "anthropic", "openai", "ollama"]} icon={icon(Settings)} shortcut="⌘," onSelect={run(() => useAi.getState().setOpen(true))}>
+                Settings…
+              </Item>
               <Item value="Theme light" icon={icon(Sun)} onSelect={run(() => useApp.getState().setTheme("light"))}>
                 Theme: Light
               </Item>

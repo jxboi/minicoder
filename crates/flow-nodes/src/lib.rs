@@ -8,5 +8,7 @@ pub mod template;
 
 pub use catalog::catalog;
 pub use exec::{
-    Join, MapSpec, NodeContext, NodeError, NodeExecutor, NodeSignal, Ports, Registry, RunPolicy,
+    Join, MapSpec, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool, Ports, Registry,
+    RunPolicy, ToolCall,
 };
+pub use flow_ai;

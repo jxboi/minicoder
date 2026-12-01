@@ -2,6 +2,10 @@
 // topological order with small delays so the live run UI can be developed
 // and screenshotted in a plain browser. Templates support plain
 // `{{ path.to.value }}` lookups only; real runs use the Rust engine.
+// AI nodes stream made-up replies (no keys, no network), and agents call
+// the nodes on their tools port.
+import { MODEL_KINDS, nodeProvider, useAi } from "../store/ai";
+import { PROVIDER_LABELS } from "./ipc";
 import type { JsonValue, RunEvent, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
@@ -31,8 +35,153 @@ function evalTemplate(t: string, scope: JsonValue): JsonValue {
   }
 }
 
-async function execute(kind: string, config: Record<string, JsonValue>, input: JsonValue, scope: Ports): Promise<Ports> {
+/** What an AI node can do while it runs: stream text, log, call tools. */
+interface AiIo {
+  token: (text: string) => void;
+  log: (line: string) => void;
+  tools: { name: string; call: (input: JsonValue) => Promise<JsonValue> }[];
+  cancelled: () => boolean;
+}
+
+const asText = (v: JsonValue) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2));
+
+/** Streams `text` a word or two at a time, like a model would. */
+async function stream(text: string, io: AiIo) {
+  const parts = text.match(/\S+\s*|\s+/g) ?? [];
+  for (let i = 0; i < parts.length && !io.cancelled(); ) {
+    const n = 1 + Math.floor(Math.random() * 2);
+    io.token(parts.slice(i, i + n).join(""));
+    i += n;
+    await sleep(22 + Math.random() * 38);
+  }
+}
+
+function sentences(text: string, max: number): string {
+  const all = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) ?? [text];
+  return all.slice(0, max).join(" ").trim();
+}
+
+/** A plausible value for `schema`, pulled from the text with heuristics. */
+function sampleFor(schema: Record<string, JsonValue>, text: string, key = ""): JsonValue {
+  const clauses = text
+    .split(/[.!?;,]|\band\b|\bbut\b/i)
+    .map((c) => c.trim().replace(/^(hi|hello|hey|i'm|i am|my|i'd like)\b\s*/i, ""))
+    .filter((c) => c.split(/\s+/).length >= 2 && !/^(hi|hello)/i.test(c));
+  switch (schema.type) {
+    case "object": {
+      const props = (schema.properties ?? {}) as Record<string, Record<string, JsonValue>>;
+      return Object.fromEntries(Object.entries(props).map(([k, p]) => [k, sampleFor(p, text, k)]));
+    }
+    case "array":
+      return clauses.slice(1, 4).map((c) => c.toLowerCase());
+    case "number":
+    case "integer":
+      return Number(/\d+(\.\d+)?/.exec(text)?.[0] ?? 0);
+    case "boolean":
+      return /\b(yes|true|urgent|asap)\b/i.test(text);
+    default: {
+      if (/name/i.test(key)) {
+        const names = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b/.exec(text.replace(/^(Hi|Hello|Hey)\b,?/, ""));
+        if (names) return names[1];
+      }
+      if (/order|id|number|ref/i.test(key)) return /#?\w*\d[\w-]*/.exec(text)?.[0] ?? "";
+      if (/email/i.test(key)) return /\S+@\S+\.\w+/.exec(text)?.[0] ?? "";
+      if (/date|when|deadline|due/i.test(key)) return /\b(mon|tues|wednes|thurs|fri|satur|sun)day\b/i.exec(text)?.[0] ?? "";
+      return clauses[0] ?? text.slice(0, 60);
+    }
+  }
+}
+
+async function simulateAi(kind: string, config: Record<string, JsonValue>, input: JsonValue, s: Ports, io: AiIo): Promise<Ports> {
+  const ai = useAi.getState();
+  const provider = nodeProvider(config, ai.settings);
+  if (!ai.providers.find((p) => p.provider === provider)?.hasKey) {
+    throw new Error(`No API key for ${PROVIDER_LABELS[provider]}. Add one in Settings → AI providers.`);
+  }
+  await sleep(260 + Math.random() * 240); // time to first token
+  const source = asText(input);
+  const words = source.replace(/[^\p{L}\p{N}\s'-]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+  switch (kind) {
+    case "ai.prompt": {
+      const prompt = asText(evalTemplate(String(config.prompt ?? "{{ input }}"), s));
+      const topic = sentences(prompt, 1).slice(0, 90) || "your request";
+      const reply =
+        `Here's a quick take on “${topic}”.\n\n` +
+        `The short version: start from what the input actually says, keep the parts that matter, and say the rest plainly. ` +
+        `${words.length ? `The key terms here are ${words.slice(0, 3).join(", ")}, so the answer leans on those. ` : ""}` +
+        `If you want more depth, raise Max tokens or ask a narrower question in the prompt.\n\n` +
+        `(Simulated reply: the browser preview has no model. Run the desktop app for real output.)`;
+      await stream(reply, io);
+      return { out: reply };
+    }
+    case "ai.summarize": {
+      const n = config.length === "short" ? 1 : config.length === "long" ? 4 : 2;
+      const reply = sentences(source, n) || "Nothing to summarize.";
+      await stream(reply, io);
+      return { out: reply };
+    }
+    case "ai.extract": {
+      let schema: Record<string, JsonValue>;
+      try {
+        schema = JSON.parse(String(config.schema ?? "{}"));
+      } catch (e) {
+        throw new Error(`the output schema isn't valid JSON (${(e as Error).message})`);
+      }
+      const data = sampleFor(schema, source);
+      await stream(JSON.stringify(data, null, 2), io);
+      return { out: data };
+    }
+    case "ai.classify": {
+      const labels = ((config.labels as string[]) ?? []).filter((l) => l.trim());
+      if (labels.length < 2) throw new Error("add at least two labels");
+      const neg = /(bad|terrible|awful|broken|hate|slow|refund|angry|worst|never)/i.test(source);
+      const pos = /(great|love|thanks|excellent|fast|happy|amazing|best|perfect)/i.test(source);
+      const label =
+        labels.find((l) => (neg && /neg/i.test(l)) || (pos && /pos/i.test(l))) ??
+        labels.find((l) => /neutral/i.test(l)) ??
+        labels[source.length % labels.length];
+      await stream(`{"label": "${label}"}`, io);
+      return { out: label };
+    }
+    case "ai.agent": {
+      let transcript = "";
+      const say = async (t: string) => {
+        transcript += t;
+        await stream(t, io);
+      };
+      if (!io.tools.length) {
+        await say(`Working on it: ${sentences(source, 1) || "the task"}\n\nDone — no tools were connected, so this answer comes from the model alone.`);
+        return { out: transcript.trim() };
+      }
+      const results: string[] = [];
+      let step = 1;
+      for (const tool of io.tools.slice(0, 3)) {
+        if (io.cancelled()) break;
+        await say(`${step === 1 ? "Let me" : "Next, I'll"} use ${tool.name} for this.\n`);
+        io.log(`step ${step} → ${tool.name}(${source.slice(0, 80)})`);
+        try {
+          const result = await tool.call(input);
+          const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
+          io.log(`step ${step} ← ${tool.name}: ${text}`);
+          results.push(`${tool.name} returned ${text}`);
+        } catch (e) {
+          io.log(`step ${step} ← ${tool.name} failed: ${(e as Error).message}`);
+          results.push(`${tool.name} failed (${(e as Error).message})`);
+        }
+        step += 1;
+        await sleep(200);
+      }
+      await say(`\nHere's what I found: ${results.join("; ")}.`);
+      return { out: transcript.slice(transcript.lastIndexOf("\n") + 1).trim() };
+    }
+    default:
+      throw new Error("can't run yet: this node arrives in a later version");
+  }
+}
+
+async function execute(kind: string, config: Record<string, JsonValue>, input: JsonValue, scope: Ports, io: AiIo): Promise<Ports> {
   const s = { ...scope, input };
+  if (MODEL_KINDS.has(kind) || kind === "ai.embed") return simulateAi(kind, config, input, s, io);
   switch (kind) {
     case "trigger.manual": {
       const out: Ports = {};
@@ -70,17 +219,48 @@ export async function simulateRun(wf: Workflow, _input: JsonValue, emit: (e: Run
     emit({ type: "runStarted", runId, workflowId: wf.id, nodes: wf.nodes.map((n) => n.id) });
     const done = new Map<string, Ports>();
     const failed = new Set<string>();
-    const remaining = new Set(wf.nodes.map((n) => n.id));
+    // Nodes on an agent's tools port run only when the agent calls them.
+    const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
+    const toolIds = new Set(toolEdges.map((e) => e.target));
+    const remaining = new Set(wf.nodes.filter((n) => !toolIds.has(n.id)).map((n) => n.id));
+    const edges = wf.edges.filter((e) => !toolIds.has(e.target));
+    const scopeNow = (): Ports => ({ nodes: Object.fromEntries([...done].map(([id, output]) => [id, { output }])) });
+    const ioFor = (id: string): AiIo => ({
+      token: (text) => emit({ type: "nodeToken", node: id, text }),
+      log: (line) => emit({ type: "nodeLog", node: id, line }),
+      cancelled: () => cancelled.has(runId),
+      tools: toolEdges
+        .filter((e) => e.source === id)
+        .flatMap((e) => wf.nodes.filter((n) => n.id === e.target))
+        .map((t) => ({
+          name: (t.label || t.kind.split(".").pop() || "tool").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          call: async (input: JsonValue) => {
+            const start = performance.now();
+            emit({ type: "nodeStarted", node: t.id, inputs: { in: input } });
+            try {
+              await sleep(300 + Math.random() * 300);
+              const outputs = await execute(t.kind, t.config as Record<string, JsonValue>, input, scopeNow(), ioFor(t.id));
+              emit({ type: "nodeOutput", node: t.id, outputs });
+              emit({ type: "nodeFinished", node: t.id, status: "done", durationMs: Math.round(performance.now() - start) });
+              return outputs.out ?? outputs;
+            } catch (e) {
+              emit({ type: "nodeError", node: t.id, message: (e as Error).message, attempt: 1, willRetry: false });
+              emit({ type: "nodeFinished", node: t.id, status: "failed", durationMs: Math.round(performance.now() - start) });
+              throw e;
+            }
+          },
+        })),
+    });
     let error: string | undefined;
     while (remaining.size && !cancelled.has(runId)) {
       const ready = wf.nodes.filter(
-        (n) => remaining.has(n.id) && wf.edges.every((e) => e.target !== n.id || !remaining.has(e.source)),
+        (n) => remaining.has(n.id) && edges.every((e) => e.target !== n.id || !remaining.has(e.source)),
       );
       if (!ready.length) break;
       await Promise.all(
         ready.map(async (n) => {
           remaining.delete(n.id);
-          const incoming = wf.edges.filter((e) => e.target === n.id);
+          const incoming = edges.filter((e) => e.target === n.id);
           if (incoming.some((e) => failed.has(e.source))) {
             failed.add(n.id);
             emit({ type: "nodeFinished", node: n.id, status: "skipped", durationMs: 0, reason: "an earlier step failed" });
@@ -93,10 +273,9 @@ export async function simulateRun(wf: Workflow, _input: JsonValue, emit: (e: Run
           }
           const start = performance.now();
           emit({ type: "nodeStarted", node: n.id, inputs });
-          const scope: Ports = { nodes: Object.fromEntries([...done].map(([id, output]) => [id, { output }])) };
           try {
             await sleep(350 + Math.random() * 300);
-            const outputs = await execute(n.kind, n.config as Record<string, JsonValue>, inputs.in ?? null, scope);
+            const outputs = await execute(n.kind, n.config as Record<string, JsonValue>, inputs.in ?? null, scopeNow(), ioFor(n.id));
             done.set(n.id, outputs);
             emit({ type: "nodeOutput", node: n.id, outputs });
             emit({ type: "nodeFinished", node: n.id, status: "done", durationMs: Math.round(performance.now() - start) });

@@ -10,6 +10,7 @@ import {
   paste,
   selectAll,
 } from "../canvas/commands";
+import { useAi } from "../store/ai";
 import { useApp } from "../store/app";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
@@ -47,12 +48,18 @@ export function useShortcuts() {
         void useRun.getState().cancel();
         return;
       }
+      if (mod && key === ",") {
+        e.preventDefault();
+        const ai = useAi.getState();
+        ai.setOpen(!ai.open);
+        return;
+      }
       if (mod && key === "n") {
         e.preventDefault();
         void useWorkflows.getState().create();
         return;
       }
-      if (editor.paletteOpen || editor.quickAdd || isTyping(e.target)) return;
+      if (editor.paletteOpen || editor.quickAdd || useAi.getState().open || isTyping(e.target)) return;
       if (useApp.getState().mode !== "editor") return;
 
       const graph = useGraph.getState();

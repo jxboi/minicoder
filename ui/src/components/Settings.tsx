@@ -1,0 +1,337 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, KeyRound, Monitor, Moon, Sparkles, Sun, X } from "lucide-react";
+import clsx from "clsx";
+import { inTauri, PROVIDER_LABELS } from "../lib/ipc";
+import type { AiSettings, ProviderKind, ProviderStatus } from "../lib/types";
+import { useAi } from "../store/ai";
+import { useApp, type ThemePref } from "../store/app";
+
+type Section = "ai" | "appearance";
+
+const PROVIDERS: {
+  kind: ProviderKind;
+  blurb: string;
+  keyHint: string;
+  modelField: keyof AiSettings;
+  models: string[];
+}[] = [
+  {
+    kind: "openrouter",
+    blurb: "One key for models from Anthropic, OpenAI, Google and more.",
+    keyHint: "sk-or-…",
+    modelField: "openrouterModel",
+    models: ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
+  },
+  {
+    kind: "anthropic",
+    blurb: "Claude models, direct from Anthropic.",
+    keyHint: "sk-ant-…",
+    modelField: "anthropicModel",
+    models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+  },
+  {
+    kind: "openai",
+    blurb: "GPT models through the Chat Completions API.",
+    keyHint: "sk-…",
+    modelField: "openaiModel",
+    models: ["gpt-5", "gpt-5-mini"],
+  },
+  {
+    kind: "ollama",
+    blurb: "Models running locally. No key needed.",
+    keyHint: "",
+    modelField: "ollamaModel",
+    models: ["llama3.2", "qwen3", "mistral"],
+  },
+];
+
+/** App settings: AI providers (keys, default models, Ollama URL) and
+ * appearance. Opens from the sidebar, ⌘, or ⌘K. */
+export function Settings() {
+  const open = useAi((s) => s.open);
+  const [section, setSection] = useState<Section>("ai");
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        useAi.getState().setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  if (!open) return null;
+  const close = () => useAi.getState().setOpen(false);
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={close}>
+      <div
+        role="dialog"
+        aria-label="Settings"
+        onMouseDown={(e) => e.stopPropagation()}
+        className="pop-in flex h-[min(620px,calc(100vh-48px))] w-[760px] max-w-full overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
+      >
+        <nav className="flex w-[188px] shrink-0 flex-col gap-px border-r border-line bg-bg p-2">
+          <div className="px-2 pb-2 pt-1.5 text-[11px] font-medium text-subtle">Settings</div>
+          <NavItem active={section === "ai"} onClick={() => setSection("ai")} icon={<Sparkles size={14} />}>
+            AI providers
+          </NavItem>
+          <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
+            Appearance
+          </NavItem>
+        </nav>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-6 pr-3">
+            <h2 className="text-[14px] font-medium">{section === "ai" ? "AI providers" : "Appearance"}</h2>
+            <button
+              onClick={close}
+              title="Close (Esc)"
+              className="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-text"
+            >
+              <X size={15} />
+            </button>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            {section === "ai" ? <AiSection /> : <AppearanceSection />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NavItem({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: ReactNode; children: ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={clsx(
+        "flex h-7 items-center gap-2 rounded-md px-2 text-left transition-colors",
+        active ? "bg-active text-text" : "text-muted hover:bg-hover hover:text-text",
+      )}
+    >
+      <span className="text-subtle">{icon}</span>
+      {children}
+    </button>
+  );
+}
+
+function AiSection() {
+  const settings = useAi((s) => s.settings);
+  const providers = useAi((s) => s.providers);
+  const loaded = useAi((s) => s.loaded);
+  const update = useAi((s) => s.update);
+  if (!loaded) return <div className="h-40" />;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        {inTauri
+          ? "API keys are stored in your system keychain. They stay on the Rust side of the app: this window only knows whether a key is set."
+          : "Browser preview: keys aren't stored here, and AI nodes stream simulated replies. Use the desktop app for real models."}
+      </p>
+
+      <div>
+        <h3 className="section-title">Default provider</h3>
+        <Segmented
+          value={settings.defaultProvider}
+          options={PROVIDERS.map((p) => ({ value: p.kind, label: PROVIDER_LABELS[p.kind] }))}
+          onChange={(v) => update({ defaultProvider: v as ProviderKind })}
+        />
+        <p className="mt-2 text-[12px] text-subtle">
+          Used by AI nodes set to “default” whose model name doesn't already name a provider.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        {PROVIDERS.map((p) => (
+          <ProviderCard
+            key={p.kind}
+            spec={p}
+            status={providers.find((s) => s.provider === p.kind)}
+            isDefault={settings.defaultProvider === p.kind}
+            settings={settings}
+            update={update}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ProviderCard({
+  spec,
+  status,
+  isDefault,
+  settings,
+  update,
+}: {
+  spec: (typeof PROVIDERS)[number];
+  status: ProviderStatus | undefined;
+  isDefault: boolean;
+  settings: AiSettings;
+  update: (patch: Partial<AiSettings>) => void;
+}) {
+  const ready = status?.hasKey ?? false;
+  const listId = `models-${spec.kind}`;
+  return (
+    <section className="rounded-lg border border-line" data-provider={spec.kind}>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <ProviderMark kind={spec.kind} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 font-medium">
+            {PROVIDER_LABELS[spec.kind]}
+            {isDefault && <span className="rounded border border-line px-1.5 text-[10.5px] font-normal text-subtle">Default</span>}
+          </div>
+          <div className="truncate text-[12px] text-muted">{spec.blurb}</div>
+        </div>
+        <span className="key-status" data-ready={ready}>
+          <span className="key-status-dot" />
+          {!status?.needsKey ? "Local" : ready ? "Key saved" : "No key"}
+        </span>
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        {status?.needsKey && <KeyField kind={spec.kind} hint={spec.keyHint} hasKey={ready} />}
+        {spec.kind === "ollama" && (
+          <Row label="Base URL">
+            <input
+              value={settings.ollamaUrl}
+              onChange={(e) => update({ ollamaUrl: e.target.value })}
+              spellCheck={false}
+              className="field font-mono text-[12px]"
+            />
+          </Row>
+        )}
+        <Row label="Default model">
+          <input
+            value={String(settings[spec.modelField])}
+            onChange={(e) => update({ [spec.modelField]: e.target.value })}
+            list={listId}
+            spellCheck={false}
+            className="field font-mono text-[12px]"
+          />
+          <datalist id={listId}>
+            {spec.models.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </Row>
+      </div>
+    </section>
+  );
+}
+
+function KeyField({ kind, hint, hasKey }: { kind: ProviderKind; hint: string; hasKey: boolean }) {
+  const [value, setValue] = useState("");
+  const [saved, setSaved] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const { setKey, clearKey } = useAi.getState();
+  const save = async () => {
+    if (!value.trim()) return;
+    if (await setKey(kind, value)) {
+      // The key goes straight to the keychain; nothing keeps a copy here.
+      setValue("");
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1600);
+    }
+  };
+  return (
+    <Row label="API key">
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
+          <input
+            ref={input}
+            type="password"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void save()}
+            placeholder={hasKey ? "•••••••••••••••• (saved — paste to replace)" : `Paste your key (${hint})`}
+            autoComplete="off"
+            spellCheck={false}
+            style={{ paddingLeft: 28 }}
+            className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+          />
+        </div>
+        {value.trim() ? (
+          <button onClick={() => void save()} className="btn-primary">
+            Save
+          </button>
+        ) : saved ? (
+          <span className="flex h-[30px] items-center gap-1 px-2 text-[12px] text-[var(--ok)]">
+            <Check size={13} /> Saved
+          </span>
+        ) : hasKey ? (
+          <button onClick={() => void clearKey(kind)} className="btn h-[30px] text-muted">
+            Remove
+          </button>
+        ) : null}
+      </div>
+    </Row>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="grid grid-cols-[112px_1fr] items-center gap-3">
+      <span className="text-[12.5px] text-muted">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </label>
+  );
+}
+
+function ProviderMark({ kind }: { kind: ProviderKind }) {
+  const letter = { openrouter: "R", anthropic: "A", openai: "O", ollama: "L" }[kind];
+  return (
+    <span className="provider-mark" data-provider={kind}>
+      {letter}
+    </span>
+  );
+}
+
+function Segmented({
+  value,
+  options,
+  onChange,
+}: {
+  value: string;
+  options: { value: string; label: string; icon?: ReactNode }[];
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="inline-flex rounded-md bg-hover p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          onClick={() => onChange(o.value)}
+          className={clsx(
+            "flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-[12.5px] transition-colors",
+            value === o.value ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:text-text",
+          )}
+        >
+          {o.icon}
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AppearanceSection() {
+  const theme = useApp((s) => s.theme);
+  const setTheme = useApp((s) => s.setTheme);
+  return (
+    <div>
+      <h3 className="section-title">Theme</h3>
+      <Segmented
+        value={theme}
+        onChange={(v) => setTheme(v as ThemePref)}
+        options={[
+          { value: "light", label: "Light", icon: <Sun size={13} /> },
+          { value: "dark", label: "Dark", icon: <Moon size={13} /> },
+          { value: "system", label: "System", icon: <Monitor size={13} /> },
+        ]}
+      />
+    </div>
+  );
+}

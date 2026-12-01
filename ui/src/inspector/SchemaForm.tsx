@@ -18,6 +18,9 @@ export interface FieldSchema {
   properties?: Record<string, FieldSchema>;
   "x-widget"?: "textarea" | "code" | "template";
   "x-order"?: string[];
+  "x-placeholder"?: string;
+  /** Offered in a dropdown; any other value is allowed too. */
+  "x-suggestions"?: string[];
 }
 
 type Obj = Record<string, JsonValue>;
@@ -32,10 +35,13 @@ export function SchemaForm({
   schema,
   value,
   onChange,
+  placeholders,
 }: {
   schema: FieldSchema;
   value: Obj;
   onChange: (key: string, value: JsonValue) => void;
+  /** Overrides `x-placeholder` per field (e.g. the resolved default model). */
+  placeholders?: Record<string, string>;
 }) {
   const keys = orderedKeys(schema);
   if (keys.length === 0) return <p className="text-muted">This node has no settings.</p>;
@@ -44,7 +50,9 @@ export function SchemaForm({
       {keys.map((key) => (
         <Field
           key={key}
-          schema={schema.properties![key]}
+          schema={
+            placeholders?.[key] ? { ...schema.properties![key], "x-placeholder": placeholders[key] } : schema.properties![key]
+          }
           name={key}
           value={value[key] ?? schema.properties![key].default ?? null}
           onChange={(v) => onChange(key, v)}
@@ -153,16 +161,28 @@ function Control({
           />
         );
       }
+      const suggestions = schema["x-suggestions"];
       return (
-        <input
-          id={id}
-          value={text}
-          onChange={(e) => onChange(e.target.value)}
-          spellCheck={false}
-          autoCorrect="off"
-          autoCapitalize="off"
-          className="field"
-        />
+        <>
+          <input
+            id={id}
+            value={text}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={schema["x-placeholder"]}
+            list={suggestions ? `${id}-options` : undefined}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            className="field placeholder:text-subtle"
+          />
+          {suggestions && (
+            <datalist id={`${id}-options`}>
+              {suggestions.map((o) => (
+                <option key={o} value={o} />
+              ))}
+            </datalist>
+          )}
+        </>
       );
     }
   }

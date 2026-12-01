@@ -3,6 +3,7 @@
 import type { NodeCategory } from "./bindings/NodeCategory";
 import type { PortType } from "./bindings/PortType";
 
+export type { AiSettings } from "./bindings/AiSettings";
 export type { Edge as WireEdge } from "./bindings/Edge";
 export type { JsonValue } from "./bindings/serde_json/JsonValue";
 export type { Node as WireNode } from "./bindings/Node";
@@ -13,6 +14,8 @@ export type { RunEvent } from "./bindings/RunEvent";
 export type { RunStatus } from "./bindings/RunStatus";
 export type { PortSpec } from "./bindings/PortSpec";
 export type { PortType } from "./bindings/PortType";
+export type { ProviderKind } from "./bindings/ProviderKind";
+export type { ProviderStatus } from "./bindings/ProviderStatus";
 export type { Workflow } from "./bindings/Workflow";
 export type { WorkflowSummary } from "./bindings/WorkflowSummary";
 

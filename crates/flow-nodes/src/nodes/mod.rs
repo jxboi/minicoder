@@ -1,5 +1,6 @@
 //! Executors for the built-in node types.
 
+mod ai;
 mod code;
 mod data;
 mod http;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+pub use ai::{Agent, Classify, Extract, Prompt, Summarize};
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, SetVariable, Transform};
 pub use http::Http;
@@ -21,8 +23,14 @@ pub use trigger::Manual;
 use crate::{NodeExecutor, Ports};
 
 /// The executor for a built-in kind, if it can run yet.
-pub fn executor(kind: &str) -> Option<Arc<dyn NodeExecutor>> {
+pub fn executor(kind: &str, ai: &Arc<flow_ai::Ai>) -> Option<Arc<dyn NodeExecutor>> {
+    let ai = ai.clone();
     Some(match kind {
+        "ai.prompt" => Arc::new(Prompt(ai)),
+        "ai.summarize" => Arc::new(Summarize(ai)),
+        "ai.extract" => Arc::new(Extract(ai)),
+        "ai.classify" => Arc::new(Classify(ai)),
+        "ai.agent" => Arc::new(Agent(ai)),
         "trigger.manual" => Arc::new(Manual),
         "data.http" => Arc::new(Http),
         "data.transform" => Arc::new(Transform),
