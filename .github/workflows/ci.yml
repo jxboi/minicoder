@@ -37,6 +37,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: cargo fmt --all --check
+      - run: pnpm check:layers
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       # Benches only need to keep compiling here; run them locally with
