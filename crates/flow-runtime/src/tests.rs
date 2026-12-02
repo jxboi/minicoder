@@ -257,3 +257,77 @@ async fn resolved_secrets_never_reach_events_or_records() {
     );
     assert!(record.error.as_deref().unwrap().contains(mask));
 }
+
+/// The repo-health example's GitHub fetch, saved the Phase 2 way: the graph
+/// names the `github` connection and holds no token. Run against a stand-in
+/// for the GitHub API that only answers authenticated requests.
+#[tokio::test]
+async fn repo_health_fixture_authenticates_through_a_connection() {
+    use flow_core::{Connection, ConnectionKind};
+    use flow_nodes::flow_ai::MemoryKeys;
+    use flow_nodes::{NodeDeps, Registry, Secrets};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const TOKEN: &str = "ghp_fixture_token_0123";
+    let saved = include_str!("../fixtures/repo-health-fetch.json");
+    assert!(!saved.contains(TOKEN));
+    assert!(!saved.to_ascii_lowercase().contains("authorization"));
+    let wf: Workflow = serde_json::from_str(saved).unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0; 8192];
+        let n = socket.read(&mut buf).await.unwrap();
+        let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+        let authed = request.starts_with("get /repos/flow/minicoder ")
+            && request.contains(&format!(
+                "authorization: bearer {}",
+                TOKEN.to_ascii_lowercase()
+            ));
+        let (status, body) = if authed {
+            (
+                "200 OK",
+                r#"{"full_name":"flow/minicoder","stargazers_count":42}"#,
+            )
+        } else {
+            ("401 Unauthorized", r#"{"message":"Bad credentials"}"#)
+        };
+        let response = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+    });
+
+    let secrets = Secrets::new(
+        Arc::new(vec![Connection {
+            id: "c-github".into(),
+            name: "github".into(),
+            kind: ConnectionKind::Bearer,
+            header: None,
+            // The stand-in API is local; the app's connection lists
+            // api.github.com.
+            host_allowlist: vec!["api.github.com".into(), "127.0.0.1".into()],
+        }]),
+        Arc::new(MemoryKeys::default().with_secret("c-github", TOKEN)),
+    );
+    let registry = Registry::with_deps(&NodeDeps::offline().with_secrets(secrets));
+    let runtime = Runtime::new(Engine::new(Arc::new(registry)), Arc::new(Memory::default()));
+    let record = runtime
+        .start(
+            RunRequest::new(wf, json!({ "api": api, "repo": "flow/minicoder" })),
+            Arc::new(|_| {}),
+        )
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
+    assert_eq!(record.status, RunStatus::Succeeded, "{:?}", record.error);
+    assert_eq!(
+        record.nodes["show"].outputs.as_ref().unwrap()["display"]["value"],
+        json!(42)
+    );
+    assert!(!serde_json::to_string(&record).unwrap().contains(TOKEN));
+}

@@ -10,14 +10,16 @@
 //!
 //! Real AI uses the app's provider settings and keys from the environment
 //! (see `common`). GitHub needs no key; unauthenticated calls are limited to
-//! 60 an hour, and one run makes 2 to 6.
+//! 60 an hour, and one run makes 2 to 6. With `GITHUB_TOKEN` set, the HTTP
+//! nodes authenticate through a `github` connection (`auth: "github"`), so
+//! the saved graph names the connection and never holds the token.
 
 mod common;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use common::{Args, edge, node, real_ai, run, save_to_app};
+use common::{Args, edge, has_github, node, real_ai, run, save_to_app};
 use flow_ai::{
     Ai, AiError, ChatRequest, ChatResponse, Delta, Message, OnDelta, Output, Part, Provider,
     ProviderKind, Role, StopReason, Usage,
@@ -28,7 +30,7 @@ use serde_json::{Value, json};
 const GITHUB: &str = "https://api.github.com/repos";
 
 fn github(id: &str, label: &str, at: (f64, f64), path: &str, url_input: &str) -> flow_core::Node {
-    node(
+    let mut n = node(
         id,
         "data.http",
         label,
@@ -42,7 +44,11 @@ fn github(id: &str, label: &str, at: (f64, f64), path: &str, url_input: &str) ->
             ],
             "timeoutSeconds": 20,
         }),
-    )
+    );
+    if has_github() {
+        n.config["auth"] = json!("github");
+    }
+    n
 }
 
 fn workflow(repo: &str, question: &str) -> Workflow {
