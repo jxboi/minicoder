@@ -121,6 +121,7 @@ How workflows work:
 - Template fields (prompt, url, condition, template, value, body…) use minijinja: `{{ input }}` is the value arriving on the node's input; `{{ nodes.<id>.output.<port> }}` reads an earlier node's output; inside a loop branch, `{{ item }}` and `{{ index }}`. After a manual trigger, form fields are `{{ input.<field> }}`.
 - logic.loop runs everything wired to its `item` port once per list item, then emits all results on `done`.
 - HTTP requests retry with their `retries` setting. Never put API keys, tokens or passwords in a config: set an HTTP node's `auth` to a connection's name, or write `{{ secrets.<connection name> }}` in its URL, headers or body. logic.if routes its input to `true` or `false`.
+- Documents: data.parse reads CSV (a table), PDF, DOCX or HTML (text) from its input or a `path`; a folder path gives a list of `{ source, text }`. To answer from documents, index them once with data.index (same `collection` and embedding `model` everywhere), then wire data.retrieve's `context` into an ai.prompt. A trigger.file_watch → data.parse → data.index branch keeps an index fresh. Show lists of rows with output.display `format` \"table\".
 - Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
 - Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
 

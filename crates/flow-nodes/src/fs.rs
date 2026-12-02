@@ -103,6 +103,38 @@ impl FsPolicy {
         Ok(target)
     }
 
+    /// A full or `~/` path inside the roots, spelled the way
+    /// [`FsPolicy::readable`] spells it (symlinks such as macOS's `/var` →
+    /// `/private/var` followed), even once the file is gone. Retrieval
+    /// files chunks under this name, so a file indexed from a folder scan
+    /// and later reported by a file watcher is the same source. Anything
+    /// else (`input`, a relative name, a path outside) comes back as is.
+    pub fn source_name(&self, raw: &str) -> String {
+        let t = raw.trim();
+        if !(t.starts_with('/') || t == "~" || t.starts_with("~/")) {
+            return raw.to_string();
+        }
+        let Ok(path) = self.lexical(t) else {
+            return raw.to_string();
+        };
+        let Some(existing) = path.ancestors().find(|a| a.exists()) else {
+            return raw.to_string();
+        };
+        let (Ok(real), Ok(rest)) = (existing.canonicalize(), path.strip_prefix(existing)) else {
+            return raw.to_string();
+        };
+        let real = if rest.as_os_str().is_empty() {
+            real
+        } else {
+            real.join(rest)
+        };
+        if self.check_inside(&real, t).is_ok() {
+            real.display().to_string()
+        } else {
+            raw.to_string()
+        }
+    }
+
     /// `raw` made absolute, with `~` expanded and `..` refused.
     fn lexical(&self, raw: &str) -> Result<PathBuf, NodeError> {
         let raw = raw.trim();
@@ -248,6 +280,34 @@ pub(crate) mod tests {
         symlink(root.join("real.txt"), root.join("alias.txt")).unwrap();
         assert!(policy.readable("alias.txt").is_ok());
         assert!(policy.writable("alias.txt").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_names_follow_symlinks_even_for_missing_files() {
+        use std::os::unix::fs::symlink;
+        let tmp = TempDir::new("fs-source");
+        let real = tmp.0.join("real");
+        std::fs::create_dir_all(real.join("notes")).unwrap();
+        std::fs::write(real.join("notes/a.md"), "a").unwrap();
+        symlink(&real, tmp.0.join("link")).unwrap();
+        let policy = FsPolicy::sandbox(tmp.0.join("link"));
+        let canon = real.canonicalize().unwrap();
+
+        let via_link = tmp.0.join("link/notes/a.md").display().to_string();
+        let read = policy.readable(&via_link).unwrap();
+        assert_eq!(policy.source_name(&via_link), read.display().to_string());
+        // A deleted file keeps the same spelling.
+        let gone = tmp.0.join("link/notes/gone/b.md").display().to_string();
+        assert_eq!(
+            policy.source_name(&gone),
+            canon.join("notes/gone/b.md").display().to_string()
+        );
+        // Names that aren't full paths, and paths outside, are kept.
+        assert_eq!(policy.source_name("input"), "input");
+        assert_eq!(policy.source_name("notes/a.md"), "notes/a.md");
+        assert_eq!(policy.source_name("/etc/hosts"), "/etc/hosts");
+        assert_eq!(FsPolicy::default().source_name(&via_link), via_link);
     }
 
     #[test]

@@ -46,6 +46,12 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
     ("data.http", same_defaults::<crate::nodes::HttpConfig>),
     ("output.notify", same_defaults::<crate::nodes::NotifyConfig>),
     ("ai.embed", same_defaults::<crate::nodes::EmbedConfig>),
+    ("data.parse", same_defaults::<crate::nodes::ParseConfig>),
+    ("data.index", same_defaults::<crate::nodes::IndexConfig>),
+    (
+        "data.retrieve",
+        same_defaults::<crate::nodes::RetrieveConfig>,
+    ),
 ];
 
 #[cfg(test)]
