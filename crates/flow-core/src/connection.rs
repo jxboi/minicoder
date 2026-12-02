@@ -38,7 +38,7 @@ pub struct Connection {
     pub host_allowlist: Vec<String>,
 }
 
-/// A connection as the UI and the copilot see it: never its value, only
+/// A connection as the UI sees it: never its value, only
 /// whether one is stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
