@@ -245,7 +245,7 @@ impl Registry {
     pub fn with_deps(deps: &crate::NodeDeps) -> Self {
         let mut registry = Self::new();
         for builtin in crate::nodes::builtins() {
-            let executor = builtin.build.map(|build| build(deps));
+            let executor = Some((builtin.build)(deps));
             registry.entries.insert(
                 builtin.descriptor.kind.clone(),
                 Entry {
@@ -263,6 +263,18 @@ impl Registry {
             Entry {
                 descriptor,
                 executor: Some(executor),
+            },
+        );
+    }
+
+    /// A kind shown in the palette that can't run yet: runs that use it
+    /// fail validation. Every built-in kind runs today.
+    pub fn register_planned(&mut self, descriptor: NodeDescriptor) {
+        self.entries.insert(
+            descriptor.kind.clone(),
+            Entry {
+                descriptor,
+                executor: None,
             },
         );
     }

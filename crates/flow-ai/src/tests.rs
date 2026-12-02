@@ -528,3 +528,65 @@ async fn openrouter_over_http_is_the_default_and_uses_bearer_auth() {
     assert!(lower.contains("x-title: minicoder"));
     assert!(request.contains(r#""model":"anthropic/claude-sonnet-5.5""#));
 }
+
+#[tokio::test]
+async fn openai_embeds_over_http() {
+    let body = r#"{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.25,-0.5,1]}],"model":"text-embedding-3-small","usage":{"prompt_tokens":3,"total_tokens":3}}"#;
+    let (base, server) = serve("200 OK", "application/json", body).await;
+    let ai = Ai::new(
+        Arc::new(MemoryKeys::with(ProviderKind::Openai, "sk-oa-test")),
+        AiSettings::default(),
+    )
+    .with_endpoints(Endpoints {
+        openrouter: base.clone(),
+        anthropic: base.clone(),
+        openai: base,
+    });
+    // Embedding model names pick OpenAI on their own.
+    let (provider, model) = ai.resolve(None, "text-embedding-3-small").unwrap();
+    assert_eq!(provider.kind(), ProviderKind::Openai);
+    let e = provider.embed(&model, "hello there").await.unwrap();
+    assert_eq!(e.vector, [0.25, -0.5, 1.0]);
+    assert_eq!(e.model, "text-embedding-3-small");
+    assert_eq!(e.usage.input_tokens, 3);
+    let request = server.await.unwrap();
+    let lower = request.to_ascii_lowercase();
+    assert!(lower.starts_with("post /v1/embeddings"), "{request}");
+    assert!(lower.contains("authorization: bearer sk-oa-test"));
+    assert!(request.contains(r#""input":"hello there""#), "{request}");
+}
+
+#[tokio::test]
+async fn ollama_embeds_over_http() {
+    let body = r#"{"model":"nomic-embed-text","embeddings":[[0.1,0.2]],"prompt_eval_count":2}"#;
+    let (base, server) = serve("200 OK", "application/json", body).await;
+    let e = Ollama::new(reqwest::Client::new(), base)
+        .embed("nomic-embed-text", "hi")
+        .await
+        .unwrap();
+    assert_eq!(e.vector, [0.1, 0.2]);
+    assert_eq!(e.usage.input_tokens, 2);
+    let request = server.await.unwrap();
+    assert!(request.starts_with("POST /api/embed "), "{request}");
+    assert!(request.contains(r#""model":"nomic-embed-text""#));
+
+    let (base, _server) = serve("200 OK", "application/json", r#"{"embeddings":[]}"#).await;
+    let err = Ollama::new(reqwest::Client::new(), base)
+        .embed("nomic-embed-text", "hi")
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Ollama sent no embedding");
+}
+
+#[tokio::test]
+async fn anthropic_says_it_has_no_embeddings() {
+    let ai = ai_against("http://127.0.0.1:9");
+    let (provider, model) = ai
+        .resolve(Some(ProviderKind::Anthropic), "voyage-3")
+        .unwrap();
+    let err = provider.embed(&model, "hi").await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Anthropic doesn't offer embeddings; pick OpenAI or Ollama as this node's provider"
+    );
+}

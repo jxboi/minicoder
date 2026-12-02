@@ -597,8 +597,10 @@ fn rejects_invalid_workflows_before_running() {
     let err = h.engine.check(&cyclic).unwrap_err();
     assert_eq!(err.0, ["these nodes form a cycle: “t.step”, “Fetch”"]);
 
-    let ai = workflow(vec![node("p", "ai.embed", json!({}))], vec![]);
-    let err = h.engine.check(&ai).unwrap_err();
+    let mut registry = Registry::builtin();
+    registry.register_planned(descriptor("t.later", vec![], vec![]));
+    let later = workflow(vec![node("p", "t.later", json!({}))], vec![]);
+    let err = Engine::new(Arc::new(registry)).check(&later).unwrap_err();
     assert!(err.0[0].contains("can't run yet"), "{err}");
 
     assert_eq!(

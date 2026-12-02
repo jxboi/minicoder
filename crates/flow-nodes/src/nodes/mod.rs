@@ -10,7 +10,7 @@ mod trigger;
 
 use serde_json::{Value, json};
 
-pub use ai::{Agent, Classify, Extract, Prompt, Summarize};
+pub use ai::{Agent, Classify, Embed, EmbedConfig, Extract, Prompt, Summarize};
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use http::Http;

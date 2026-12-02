@@ -714,28 +714,45 @@
     "outputs": [
       {
         "id": "out",
-        "label": "Vector",
-        "type": "list",
+        "label": "Embedding",
+        "type": "object",
         "multiple": false
       }
     ],
     "configSchema": {
       "properties": {
         "model": {
-          "default": "voyage-3",
-          "enum": [
-            "voyage-3",
-            "text-embedding-3-small",
-            "nomic-embed-text"
-          ],
+          "default": "text-embedding-3-small",
+          "description": "Outputs { vector, model, dims }.",
           "title": "Model",
+          "type": "string",
+          "x-suggestions": [
+            "text-embedding-3-small",
+            "text-embedding-3-large",
+            "nomic-embed-text",
+            "mxbai-embed-large"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name. OpenAI and Ollama offer embeddings; Anthropic doesn't.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
           "type": "string"
         }
       },
       "type": "object",
       "x-order": [
+        "provider",
         "model"
-      ]
+      ],
+      "x-summary": "model"
     }
   },
   {

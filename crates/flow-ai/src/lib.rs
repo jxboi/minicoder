@@ -35,6 +35,16 @@ pub trait Provider: Send + Sync {
     /// the future aborts the request.
     async fn chat(&self, req: &ChatRequest, on_delta: OnDelta<'_>)
     -> Result<ChatResponse, AiError>;
+
+    /// Embeds `input` with `model`. Providers without an embeddings API
+    /// say so and point to one that has it.
+    async fn embed(&self, model: &str, input: &str) -> Result<Embedding, AiError> {
+        let _ = (model, input);
+        Err(AiError::Protocol(format!(
+            "{} doesn't offer embeddings; pick OpenAI or Ollama as this node's provider",
+            self.kind().label()
+        )))
+    }
 }
 
 /// The user's AI preferences (keys are kept apart, in the keychain).

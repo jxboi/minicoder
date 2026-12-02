@@ -48,27 +48,18 @@ impl NodeDeps {
 
 type Build = fn(&NodeDeps) -> Arc<dyn NodeExecutor>;
 
-/// One built-in node type: its descriptor, and how to build its executor
-/// (none for types that are in the catalog but can't run yet).
+/// One built-in node type: its descriptor, and how to build its executor.
+/// (A kind that can't run yet goes in with [`crate::Registry::register_planned`].)
 pub(crate) struct Builtin {
     pub descriptor: NodeDescriptor,
-    pub build: Option<Build>,
+    pub build: Build,
 }
 
 impl Builtin {
     pub fn runs(spec: Spec, build: Build) -> Self {
         Self {
             descriptor: spec.build(),
-            build: Some(build),
-        }
-    }
-
-    /// Shown in the palette, but runs fail validation until it has an
-    /// executor.
-    pub fn planned(spec: Spec) -> Self {
-        Self {
-            descriptor: spec.build(),
-            build: None,
+            build,
         }
     }
 }
