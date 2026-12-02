@@ -6,6 +6,7 @@
 // the nodes on their tools port.
 import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
 import { PROVIDER_LABELS } from "./ipc";
+import { indexDocuments, parseDocument, retrieveChunks } from "./simulate-data";
 import type { JsonValue, RunEvent, RunOptions, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
@@ -273,6 +274,12 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       if (String(config.format) === "json" || (config.format !== "text" && /\.json$/i.test(path))) return { out: { path, simulated: true } };
       return { out: `(Simulated contents of ${path}: the browser preview can't read files. Run the desktop app for real output.)` };
     }
+    case "data.parse":
+      return parseDocument(config, input, asText(evalTemplate(String(config.path ?? ""), s)).trim());
+    case "data.index":
+      return indexDocuments(config, input, asText(evalTemplate(String(config.source ?? ""), s)).trim());
+    case "data.retrieve":
+      return retrieveChunks(config, asText(evalTemplate(String(config.query ?? "{{ input }}"), s)));
     case "output.write_file": {
       const path = asText(evalTemplate(String(config.path ?? ""), s));
       const full = /^(\/|~)/.test(path) ? path : `~/Minicoder/${path}`;
