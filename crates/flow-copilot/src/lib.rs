@@ -16,23 +16,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use flow_ai::{Ai, AiError, ChatRequest, Message, Output, ProviderKind, StopReason};
+pub use flow_core::Issue;
 use flow_core::{Edge, Node, NodeDescriptor, Workflow};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
 use crate::check::{Catalog, check_config, check_workflow};
-
-/// A problem that stops a workflow from running.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct Issue {
-    /// The node it's about, when there is one.
-    pub node: Option<String>,
-    /// Names nodes by label, for people.
-    pub message: String,
-}
 
 /// A new workflow from a description. Positions are left at zero: the
 /// editor lays the graph out.
@@ -215,50 +205,11 @@ impl Copilot {
     /// Everything that would stop `wf` from running: structure, ports and
     /// config. Messages name nodes by label.
     pub fn validate(&self, wf: &Workflow) -> Vec<Issue> {
-        let mut copy = wf.clone();
-        let report = check_workflow(&mut copy, &self.catalog, false, None);
-        report
-            .issues
-            .into_iter()
-            .map(|m| Issue {
-                node: wf
-                    .nodes
-                    .iter()
-                    .find(|n| m.contains(&format!("`{}`", n.id)))
-                    .map(|n| n.id.clone()),
-                message: self.humanize(wf, &m),
-            })
-            .collect()
-    }
-
-    fn name_of(&self, wf: &Workflow, id: &str) -> String {
-        wf.nodes
-            .iter()
-            .find(|n| n.id == id)
-            .map(|n| match &n.label {
-                Some(l) if !l.trim().is_empty() => l.clone(),
-                _ => self
-                    .catalog
-                    .get(&n.kind)
-                    .map(|d| d.label.clone())
-                    .unwrap_or_else(|| n.kind.clone()),
-            })
-            .unwrap_or_else(|| id.to_string())
+        flow_core::check::validate(wf, |k| self.catalog.get(k))
     }
 
     fn humanize(&self, wf: &Workflow, message: &str) -> String {
-        let mut out = message.to_string();
-        for n in &wf.nodes {
-            out = out.replace(
-                &format!("node `{}`", n.id),
-                &format!("“{}”", self.name_of(wf, &n.id)),
-            );
-            out = out.replace(
-                &format!("`{}`", n.id),
-                &format!("“{}”", self.name_of(wf, &n.id)),
-            );
-        }
-        out
+        flow_core::check::humanize(wf, |k| self.catalog.get(k), message)
     }
 
     /// Sends one request, returning the reply text.
@@ -508,7 +459,7 @@ impl Copilot {
         if d.outputs.is_empty() {
             return Err(bad(format!(
                 "“{}” has no outputs to connect to.",
-                self.name_of(wf, node_id)
+                flow_core::check::name_of(wf, |k| self.catalog.get(k), node_id)
             )));
         }
         let system = prompt::system(
