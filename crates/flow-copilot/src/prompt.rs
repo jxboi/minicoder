@@ -82,13 +82,23 @@ pub(crate) fn catalog_text(catalog: &Catalog) -> String {
 }
 
 fn describe_kind(d: &NodeDescriptor) -> String {
+    let mut outputs = ports(&d.outputs);
+    if let Some(from) = &d.outputs_from {
+        let ty = serde_json::to_value(from.ty).unwrap_or_default();
+        outputs = format!(
+            "one `{}<entry>` ({}) per entry of `{}`, then {outputs}",
+            from.prefix,
+            ty.as_str().unwrap_or("any"),
+            from.field
+        );
+    }
     let mut out = format!(
         "- {} — {}: {}\n    inputs: {} · outputs: {}\n",
         d.kind,
         d.label,
         d.description,
         ports(&d.inputs),
-        ports(&d.outputs)
+        outputs
     );
     let props = &d.config_schema["properties"];
     let order = d.config_schema["x-order"]

@@ -798,18 +798,17 @@
     ],
     "outputs": [
       {
-        "id": "match",
-        "label": "Match",
-        "type": "any",
-        "multiple": false
-      },
-      {
         "id": "default",
         "label": "Default",
         "type": "any",
         "multiple": false
       }
     ],
+    "outputsFrom": {
+      "field": "cases",
+      "prefix": "case:",
+      "type": "any"
+    },
     "configSchema": {
       "properties": {
         "cases": {
@@ -817,6 +816,7 @@
             "a",
             "b"
           ],
+          "description": "Each case gets its own output; anything else goes to Default.",
           "items": {
             "type": "string"
           },
@@ -825,6 +825,7 @@
         },
         "value": {
           "default": "{{ input.type }}",
+          "description": "Compared, as text, with each case in turn.",
           "title": "Value",
           "type": "string",
           "x-widget": "template"

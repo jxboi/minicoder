@@ -4,7 +4,7 @@
 // It lets the whole copilot UI be exercised and screenshotted in a plain
 // browser. The real validation, repair and prompting live in Rust.
 import { useAi } from "../store/ai";
-import { describe as describeKind, defaultConfig } from "../store/catalog";
+import { describe as describeKind, defaultConfig, outputsOf } from "../store/catalog";
 import {
   accepts,
   type ChangeItem,
@@ -283,9 +283,11 @@ export async function fix(wf: Workflow, onProgress: (p: Progress) => void): Prom
   const fed = new Set<string>();
   const next: WireEdge[] = [];
   for (const e of after.edges) {
-    const src = describeKind(after.nodes.find((n) => n.id === e.source)!.kind)!;
+    const srcNode = after.nodes.find((n) => n.id === e.source)!;
+    const src = describeKind(srcNode.kind)!;
+    const srcPorts = outputsOf(src, srcNode.config as Config);
     const dst = describeKind(after.nodes.find((n) => n.id === e.target)!.kind)!;
-    const out = src.outputs.find((p) => p.id === e.sourcePort) ?? src.outputs[0];
+    const out = srcPorts.find((p) => p.id === e.sourcePort) ?? srcPorts[0];
     const inp = dst.inputs.find((p) => p.id === e.targetPort) ?? dst.inputs[0];
     if (!out || !inp) continue;
     const key = `${e.target}.${inp.id}`;
@@ -440,7 +442,8 @@ function validateSync(wf: Workflow): Issue[] {
       issues.push({ node: null, message: `edge \`${e.id}\` references a missing node` });
       continue;
     }
-    const out = describeKind(s.kind)?.outputs.find((p) => p.id === e.sourcePort);
+    const sd = describeKind(s.kind);
+    const out = sd && outputsOf(sd, s.config as Config).find((p) => p.id === e.sourcePort);
     const inp = describeKind(t.kind)?.inputs.find((p) => p.id === e.targetPort);
     if (!out) issues.push({ node: s.id, message: `edge \`${e.id}\` uses missing port \`${e.sourcePort}\` on node ${name(s.id)}` });
     if (!inp) issues.push({ node: t.id, message: `edge \`${e.id}\` uses missing port \`${e.targetPort}\` on node ${name(t.id)}` });

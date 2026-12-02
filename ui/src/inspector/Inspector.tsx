@@ -5,7 +5,7 @@ import { nodeIcon } from "../lib/icons";
 import { PROVIDER_LABELS } from "../lib/ipc";
 import { CATEGORY_LABELS, PORT_TYPE_LABELS, type PortSpec } from "../lib/types";
 import { MODEL_KINDS, nodeModel, useAi, useMissingKey } from "../store/ai";
-import { useCatalog } from "../store/catalog";
+import { outputsOf, useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
 import { NodeAssist } from "./NodeAssist";
 import { TriggerPanel } from "../components/Triggers";
@@ -94,14 +94,14 @@ function NodeInspector({ id }: { id: string }) {
         />
       </section>
 
-      {(d.inputs.length > 0 || d.outputs.length > 0) && (
+      {(d.inputs.length > 0 || outputsOf(d, data.config).length > 0) && (
         <section className="p-3">
           <h4 className="section-title">Ports</h4>
           <div className="flex flex-col gap-1">
             {d.inputs.map((p) => (
               <PortLine key={`in-${p.id}`} port={p} dir="in" />
             ))}
-            {d.outputs.map((p) => (
+            {outputsOf(d, data.config).map((p) => (
               <PortLine key={`out-${p.id}`} port={p} dir="out" reference={`{{ nodes.${id}.output.${p.id} }}`} />
             ))}
           </div>

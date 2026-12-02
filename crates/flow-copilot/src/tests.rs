@@ -188,6 +188,33 @@ async fn small_mistakes_are_repaired_in_place() {
 }
 
 #[tokio::test]
+async fn switch_case_ports_come_from_its_config() {
+    let draft = json!({
+        "name": "Triage",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "route", "kind": "logic.switch", "label": null, "config": "{\"value\":\"{{ input.kind }}\",\"cases\":[\"bug\",\"idea\"]}" },
+            { "id": "bugs", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "rest", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "route", "targetPort": "in" },
+            { "source": "route", "sourcePort": "case:bug", "target": "bugs", "targetPort": "in" },
+            { "source": "route", "sourcePort": "default", "target": "rest", "targetPort": "in" }
+        ]
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(draft)));
+    let draft = c.describe("anything", &quiet()).await.unwrap();
+    assert_eq!(draft.edges[1].source_port, "case:bug");
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    let catalog = prompt::catalog_text(&Catalog::new(flow_nodes::catalog()));
+    assert!(
+        catalog.contains("one `case:<entry>` (any) per entry of `cases`"),
+        "{catalog}"
+    );
+}
+
+#[tokio::test]
 async fn invalid_replies_are_retried_once_with_the_problems() {
     let mut bad = summarize_draft();
     bad["nodes"][2]["config"] = json!("{\"length\":\"tiny\"}");

@@ -65,6 +65,7 @@ fn descriptor(kind: &str, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> Node
         icon: "box".into(),
         inputs,
         outputs,
+        outputs_from: None,
         config_schema: json!({ "type": "object", "properties": {} }),
     }
 }
@@ -410,6 +411,45 @@ async fn if_skips_the_branch_not_taken() {
         json!({ "status": 404 })
     );
     assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn switch_runs_only_the_matching_case() {
+    let h = harness();
+    let wf = |kind: &str| {
+        workflow(
+            vec![
+                step("src", json!({ "value": { "kind": kind } })),
+                node(
+                    "route",
+                    "logic.switch",
+                    json!({ "value": "{{ input.kind }}", "cases": ["bug", "idea"] }),
+                ),
+                step("bug", json!({})),
+                step("idea", json!({})),
+                step("other", json!({})),
+            ],
+            vec![
+                wire("src", "route"),
+                edge("route", "case:bug", "bug", "in"),
+                edge("route", "case:idea", "idea", "in"),
+                edge("route", "default", "other", "in"),
+            ],
+        )
+    };
+    let events = run(&h.engine, &wf("idea")).await;
+    assert_eq!(finished(&events, "bug").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "idea").1, NodeStatus::Done);
+    assert_eq!(finished(&events, "other").1, NodeStatus::Skipped);
+    let events = run(&h.engine, &wf("chat")).await;
+    assert_eq!(finished(&events, "other").1, NodeStatus::Done);
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+
+    // A wire from a case that's no longer configured is caught up front.
+    let mut stale = wf("bug");
+    stale.edges[1].source_port = "case:question".into();
+    let err = h.engine.check(&stale).unwrap_err();
+    assert!(err.0[0].contains("case:question"), "{err}");
 }
 
 #[tokio::test]

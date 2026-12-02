@@ -245,6 +245,13 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const yes = !(verdict === false || verdict === null || verdict === 0 || verdict === "" || /^(false|no|0)$/i.test(String(verdict)));
       return yes ? { true: input } : { false: input };
     }
+    case "logic.switch": {
+      const v = evalTemplate(String(config.value ?? ""), s);
+      const value = (v === null ? "" : typeof v === "string" ? v : JSON.stringify(v)).trim();
+      const cases = Array.isArray(config.cases) ? config.cases : [];
+      const hit = cases.find((c) => typeof c === "string" && c.trim() !== "" && c.trim() === value);
+      return hit !== undefined ? { [`case:${hit}`]: input } : { default: input };
+    }
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
