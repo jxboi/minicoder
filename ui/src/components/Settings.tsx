@@ -145,6 +145,7 @@ function AiSection() {
         />
         <p className="mt-2 text-[12px] text-subtle">
           Used by AI nodes set to “default” whose model name doesn't already name a provider.
+          The copilot also uses this provider and model. With Claude Sonnet 5.5 selected, next-node suggestions use Claude Haiku 5.5.
         </p>
       </div>
 

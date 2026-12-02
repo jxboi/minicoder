@@ -3,8 +3,9 @@
 //! anywhere, including inside a UTF-8 character.
 
 use futures::StreamExt;
+use serde_json::Value;
 
-use crate::AiError;
+use crate::{AiError, ProviderKind};
 
 /// Splits bytes into complete lines (without `\n` / `\r\n`).
 #[derive(Default)]
@@ -119,7 +120,7 @@ pub(crate) async fn post(
     Err(AiError::Http {
         provider,
         status: status.as_u16(),
-        message: error_message(&text),
+        message: error_message(provider, &text),
     })
 }
 
@@ -146,25 +147,42 @@ fn network(provider: &'static str, e: reqwest::Error) -> AiError {
     AiError::Network { provider, message }
 }
 
-/// The human part of a provider's error body: `error.message` (Anthropic,
-/// OpenAI), `error` (Ollama), else the raw text.
-pub(crate) fn error_message(body: &str) -> String {
-    let parsed: Option<serde_json::Value> = serde_json::from_str(body).ok();
-    let message = parsed.as_ref().and_then(|v| {
-        v["error"]["message"]
-            .as_str()
-            .or_else(|| v["error"].as_str())
-            .or_else(|| v["message"].as_str())
-            .map(str::to_string)
-    });
-    message.unwrap_or_else(|| {
-        let t = body.trim();
-        if t.is_empty() {
-            "no details".into()
-        } else {
-            t.chars().take(300).collect()
+fn json_error_message(value: &Value) -> Option<&str> {
+    value["error"]["message"]
+        .as_str()
+        .or_else(|| value["error"].as_str())
+        .or_else(|| value["message"].as_str())
+}
+
+fn openrouter_error_detail(raw: &Value) -> Option<String> {
+    let decoded = raw
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let detail = decoded.as_ref().unwrap_or(raw);
+    let message = json_error_message(detail)
+        .or_else(|| detail.as_str())?
+        .trim();
+    (!message.is_empty()).then(|| message.chars().take(300).collect())
+}
+
+fn error_message(provider: &str, body: &str) -> String {
+    if let Ok(value) = serde_json::from_str::<Value>(body)
+        && let Some(message) = json_error_message(&value)
+    {
+        if provider == ProviderKind::Openrouter.label()
+            && message == "Provider returned error"
+            && let Some(detail) = openrouter_error_detail(&value["error"]["metadata"]["raw"])
+        {
+            return detail;
         }
-    })
+        return message.into();
+    }
+    let body = body.trim();
+    if body.is_empty() {
+        "no details".into()
+    } else {
+        body.chars().take(300).collect()
+    }
 }
 
 #[cfg(test)]
@@ -215,14 +233,15 @@ mod tests {
     fn error_messages_come_from_the_body() {
         assert_eq!(
             error_message(
+                "Anthropic",
                 r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
             ),
             "invalid x-api-key"
         );
         assert_eq!(
-            error_message(r#"{"error":"model 'x' not found"}"#),
+            error_message("Ollama", r#"{"error":"model 'x' not found"}"#),
             "model 'x' not found"
         );
-        assert_eq!(error_message("Bad Gateway"), "Bad Gateway");
+        assert_eq!(error_message("OpenAI", "Bad Gateway"), "Bad Gateway");
     }
 }

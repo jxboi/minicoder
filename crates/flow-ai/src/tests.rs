@@ -393,6 +393,42 @@ async fn http_errors_carry_the_provider_message() {
     assert_eq!(err.to_string(), "Anthropic returned 401: invalid x-api-key");
 }
 
+#[tokio::test]
+async fn openrouter_http_errors_show_upstream_details_when_available() {
+    for (body, message) in [
+        (
+            r#"{"error":{"message":"Provider returned error","metadata":{"raw":"{\"error\":{\"message\":\"Schema is too complex for compilation\"}}"}}}"#,
+            "Schema is too complex for compilation",
+        ),
+        (
+            r#"{"error":{"message":"Provider returned error","metadata":{"raw":{"message":"Unsupported response format"}}}}"#,
+            "Unsupported response format",
+        ),
+        (
+            r#"{"error":{"message":"Provider returned error","metadata":{"raw":"The provider rejected this model"}}}"#,
+            "The provider rejected this model",
+        ),
+        (
+            r#"{"error":{"message":"Provider returned error","metadata":{"raw":{"code":"invalid_request"}}}}"#,
+            "Provider returned error",
+        ),
+        (
+            r#"{"error":{"message":"Invalid model","metadata":{"raw":"Internal provider detail"}}}"#,
+            "Invalid model",
+        ),
+    ] {
+        let (base, server) = serve("400 Bad Request", "application/json", body).await;
+        let provider = OpenAi::openrouter(reqwest::Client::new(), base, "sk-or-test");
+        let request = ChatRequest::new("test-model", vec![Message::user("add manual trigger")]);
+        let error = provider.chat(&request, &|_| {}).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("OpenRouter returned 400: {message}")
+        );
+        server.await.unwrap();
+    }
+}
+
 #[test]
 fn resolve_picks_provider_and_reports_missing_keys() {
     let ai = Ai::offline();

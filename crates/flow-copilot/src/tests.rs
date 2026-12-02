@@ -124,6 +124,7 @@ async fn describe_builds_a_valid_graph_with_defaults() {
     );
 
     let req = &scripted.requests()[0];
+    assert_eq!(req.model, "anthropic/claude-sonnet-5.5");
     let system = req.system.as_deref().unwrap();
     assert!(
         system.contains("- data.http — HTTP request"),
@@ -348,7 +349,9 @@ async fn edit_proposes_a_reviewable_diff() {
         Some("failOnError: true → false · retries: 0 → 3")
     );
 
-    let user = scripted.requests()[0].messages[0].text();
+    let requests = scripted.requests();
+    assert_eq!(requests[0].model, "anthropic/claude-sonnet-5.5");
+    let user = requests[0].messages[0].text();
     assert!(user.contains("\"id\": \"fetch\""), "{user}");
     assert!(user.ends_with("Change request: add a retry and send failures to a file"));
 }
@@ -471,8 +474,9 @@ async fn suggestions_get_ports_that_fit_and_full_configs() {
         { "kind": "logic.loop", "label": null, "config": "{}", "sourcePort": "out", "targetPort": "in", "reason": "object can't feed a list" },
         { "kind": "logic.if", "label": "OK?", "config": "{\"condition\": 5}", "sourcePort": "out", "targetPort": "x", "reason": "Check the status" }
     ]});
-    let (c, _) = copilot(Scripted::new().text(&reply(s)));
+    let (c, scripted) = copilot(Scripted::new().text(&reply(s)));
     let list = c.suggest(&fetch_flow(), "fetch").await.unwrap();
+    assert_eq!(scripted.requests()[0].model, "anthropic/claude-haiku-5.5");
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].kind, "ai.extract");
     assert_eq!(list[0].source_port, "out");
@@ -483,6 +487,42 @@ async fn suggestions_get_ports_that_fit_and_full_configs() {
 
     let err = c.suggest(&fetch_flow(), "show").await.unwrap_err();
     assert_eq!(err.to_string(), "“Display” has no outputs to connect to.");
+}
+
+#[tokio::test]
+async fn suggestions_use_haiku_on_anthropic_and_keep_custom_defaults() {
+    let suggestion = reply(json!({ "suggestions": [{
+        "kind": "output.display", "label": null, "config": "{}",
+        "sourcePort": "out", "targetPort": "in", "reason": "Show the response"
+    }]}));
+    let (c, scripted) = copilot(
+        Scripted::new()
+            .text(&suggestion)
+            .text(&suggestion)
+            .text(&suggestion),
+    );
+    let mut settings = c.ai.settings();
+    settings.default_provider = ProviderKind::Anthropic;
+    c.ai.set_settings(settings.clone());
+    c.suggest(&fetch_flow(), "fetch").await.unwrap();
+
+    settings.default_provider = ProviderKind::Openrouter;
+    settings.openrouter_model = "openai/gpt-5-mini".into();
+    c.ai.set_settings(settings.clone());
+    c.suggest(&fetch_flow(), "fetch").await.unwrap();
+
+    settings.default_provider = ProviderKind::Ollama;
+    c.ai.set_settings(settings);
+    c.suggest(&fetch_flow(), "fetch").await.unwrap();
+
+    assert_eq!(
+        scripted
+            .requests()
+            .into_iter()
+            .map(|r| r.model)
+            .collect::<Vec<_>>(),
+        ["claude-haiku-5-5", "openai/gpt-5-mini", "llama3.2"]
+    );
 }
 
 #[tokio::test]
