@@ -536,6 +536,179 @@ async fn a_failing_item_fails_the_loop() {
 }
 
 #[tokio::test]
+async fn an_error_output_catches_a_failure_and_the_run_goes_on() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": "payload" })),
+            step("flaky", json!({ "fail": true, "onError": true })),
+            step("next", json!({})),
+            step("handle", json!({})),
+        ],
+        vec![
+            wire("src", "flaky"),
+            wire("flaky", "next"),
+            edge("flaky", "error", "handle", "in"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events), (RunStatus::Succeeded, None));
+    assert_eq!(
+        outputs(&events, "flaky")["error"],
+        json!({ "error": "boom", "input": "payload" })
+    );
+    assert_eq!(finished(&events, "flaky").1, NodeStatus::Done);
+    assert_eq!(finished(&events, "next").1, NodeStatus::Skipped);
+    assert_eq!(
+        outputs(&events, "handle")["out"],
+        json!({ "error": "boom", "input": "payload" })
+    );
+
+    // The Recorder keeps the error and why the node still counts as done.
+    let mut recorder = Recorder::new(wf.clone(), Value::Null, None);
+    for e in &events {
+        recorder.apply(e);
+    }
+    let trace = &recorder.record().nodes["flaky"];
+    assert_eq!(trace.error.as_deref(), Some("boom"));
+    assert_eq!(
+        trace.reason.as_deref(),
+        Some("failed; sent to its error output")
+    );
+
+    // Without the flag there's no error output to connect.
+    let mut off = wf.clone();
+    off.nodes[1].config = json!({ "fail": true });
+    let err = h
+        .engine
+        .start(&off, Value::Null, Arc::new(|_| {}))
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("missing port `error`"), "{err}");
+}
+
+#[tokio::test]
+async fn a_successful_node_with_an_error_output_skips_the_error_branch() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("ok", json!({ "value": 1, "onError": true })),
+            step("next", json!({})),
+            step("handle", json!({})),
+        ],
+        vec![wire("ok", "next"), edge("ok", "error", "handle", "in")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(outputs(&events, "next")["out"], json!(1));
+    assert_eq!(finished(&events, "handle").1, NodeStatus::Skipped);
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+fn checking_loop(loop_config: Value) -> Workflow {
+    workflow(
+        vec![
+            step("src", json!({ "value": [1, 0, 3, 4, 5] })),
+            node("each", "logic.loop", loop_config),
+            node(
+                "check",
+                "logic.code",
+                json!({ "script": "if input == 0 || input == [3, 4] { throw \"zero\" } input" }),
+            ),
+            step("after", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "check", "in"),
+            edge("each", "done", "after", "in"),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn loops_can_continue_past_failed_items() {
+    let h = harness();
+    let wf = checking_loop(json!({ "continueOnError": true }));
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    let done = outputs(&events, "each")["done"].clone();
+    assert_eq!(done[0], json!(1));
+    assert_eq!(done[1]["item"], json!(0));
+    assert!(
+        done[1]["error"].as_str().unwrap().contains("zero"),
+        "{done}"
+    );
+    assert_eq!(
+        done.as_array().unwrap()[2..],
+        [json!(3), json!(4), json!(5)]
+    );
+    assert!(matches!(
+        &events[finished(&events, "check").0],
+        RunEvent::NodeFinished { status: NodeStatus::Done, reason: Some(r), .. } if r == "failed for 1 of 5 items"
+    ));
+    assert_eq!(finished(&events, "after").1, NodeStatus::Done);
+}
+
+#[tokio::test]
+async fn loops_run_batches_and_can_flatten_or_pass_items_through() {
+    let h = harness();
+    // Batches of two: [1, 2], [3, 4], [5]; the branch sees each list.
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": [1, 2, 3, 4, 5] })),
+            node(
+                "each",
+                "logic.loop",
+                json!({ "batchSize": 2, "collect": "flattened results" }),
+            ),
+            node(
+                "double",
+                "logic.code",
+                json!({ "script": "input.map(|x| x * 2)" }),
+            ),
+        ],
+        vec![wire("src", "each"), edge("each", "item", "double", "in")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(
+        outputs(&events, "double")["out"],
+        json!([[2, 4], [6, 8], [10]])
+    );
+    assert_eq!(outputs(&events, "each")["done"], json!([2, 4, 6, 8, 10]));
+
+    let mut items = wf.clone();
+    items.nodes[1].config = json!({ "batchSize": 2, "collect": "the input items" });
+    let events = run(&h.engine, &items).await;
+    assert_eq!(outputs(&events, "each")["done"], json!([1, 2, 3, 4, 5]));
+
+    // A failing batch names the batch.
+    let wf = checking_loop(json!({ "batchSize": 2 }));
+    let events = run(&h.engine, &wf).await;
+    let (status, error) = run_finished(&events);
+    assert_eq!(status, RunStatus::Failed);
+    assert!(error.unwrap().contains("batch 2 failed"));
+}
+
+#[tokio::test]
+async fn a_loop_with_an_error_output_routes_its_failure() {
+    let h = harness();
+    let mut wf = checking_loop(json!({ "onError": true }));
+    wf.nodes.push(step("handle", json!({})));
+    wf.edges.push(edge("each", "error", "handle", "in"));
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    let caught = outputs(&events, "handle")["out"].clone();
+    assert!(
+        caught["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("item 2 failed"),
+        "{caught}"
+    );
+    assert_eq!(caught["input"], json!([1, 0, 3, 4, 5]));
+    assert_eq!(finished(&events, "after").1, NodeStatus::Skipped);
+}
+
+#[tokio::test]
 async fn transform_reads_any_finished_node_by_id() {
     let h = harness();
     let wf = workflow(
@@ -826,6 +999,7 @@ async fn a_rerun_executes_only_the_node_and_its_downstream() {
             from: Some("b".into()),
             reuse,
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -854,6 +1028,7 @@ async fn a_rerun_skips_nodes_the_last_run_has_no_outputs_for() {
             from: Some("b".into()),
             reuse: HashMap::new(),
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -887,6 +1062,7 @@ async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
                     from: Some(from.into()),
                     reuse: HashMap::new(),
                     trigger: None,
+                    ..Default::default()
                 },
                 Arc::new(|_| {}),
             )
@@ -905,6 +1081,7 @@ async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
             from: Some("each".into()),
             reuse,
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -998,6 +1175,7 @@ async fn a_rerun_that_reaches_into_a_loop_branch_reruns_the_loop() {
             from: Some("x".into()),
             reuse,
             trigger: None,
+            ..Default::default()
         },
     )
     .await;

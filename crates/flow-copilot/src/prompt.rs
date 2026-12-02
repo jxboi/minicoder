@@ -119,17 +119,67 @@ How workflows work:
 - An input port takes one edge unless it says \"many edges\".
 - Start with a trigger (usually trigger.manual, whose `fields` become the run's input form) and end with an output node (usually output.display) so results show on the Preview page.
 - Template fields (prompt, url, condition, template, value, body…) use minijinja: `{{ input }}` is the value arriving on the node's input; `{{ nodes.<id>.output.<port> }}` reads an earlier node's output; inside a loop branch, `{{ item }}` and `{{ index }}`. After a manual trigger, form fields are `{{ input.<field> }}`.
-- logic.loop runs everything wired to its `item` port once per list item, then emits all results on `done`.
+- logic.loop runs everything wired to its `item` port once per list item (or per batch of `batchSize` items, as a list), then emits all results on `done`. `continueOnError` keeps going past failed items, whose result becomes `{ error, item }`.
+- Every node except triggers can set `\"onError\": true` in its config: it then has an extra `error` output, and a failure sends `{ error, input }` there instead of failing the run. Use it for steps that may fail (HTTP calls, files) when the workflow should carry on.
+- logic.call_workflow runs another saved workflow (set `workflow` to its exact name) with its input as that workflow's form, and outputs what the workflow displayed. Wired to an agent's `tools` port, the agent can call the workflow as a tool.
+- MCP servers (set up in Settings → MCP servers) give agents more tools: wire an ai.mcp_tools node (its `server` set to a server's exact name, `tools` empty for all or a list of tool names) to an agent's `tools` port. To call one MCP tool directly, use data.mcp_call with `server`, `tool` and JSON `arguments`.
+- Built-in tools for agents: data.fetch_page reads a public web page as text (`{ url, title, text }`), data.list_dir lists a folder, data.read_file reads a file. Wire them to an agent's `tools` port, or use them as steps.
+- Memory between runs: data.kv_get (Recall) reads a value stored under `key`, with `default` (e.g. `[]`) when nothing is stored yet; data.kv_set (Remember) stores its `value` under `key`. Both are scoped to the workflow unless `scope` is \"global\". A scheduled workflow uses them to \"only report new items\": Recall the seen ids, filter, then Remember the new list.
+- ai.prompt and ai.agent take `attachments`: file paths (templates, e.g. `{{ input.path }}` after a trigger.file_watch) of images, PDFs or text files sent with the prompt.
+- Agents have guardrails: `maxToolCalls`, `maxCost` (USD, 0 = none) and `askBefore` (tool names that need approval; until runs can pause, calls to them fail). Set `askBefore` for tools that change or delete things.
 - HTTP requests retry with their `retries` setting. Never put API keys, tokens or passwords in a config: set an HTTP node's `auth` to a connection's name, or write `{{ secrets.<connection name> }}` in its URL, headers or body. logic.if routes its input to `true` or `false`.
+- Documents: data.parse reads CSV (a table), PDF, DOCX or HTML (text) from its input or a `path`; a folder path gives a list of `{ source, text }`. To answer from documents, index them once with data.index (same `collection` and embedding `model` everywhere), then wire data.retrieve's `context` into an ai.prompt. A trigger.file_watch → data.parse → data.index branch keeps an index fresh. Show lists of rows with output.display `format` \"table\".
 - Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
 - Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
 
-pub(crate) fn system(catalog: &Catalog, connections: &[String], task: &str) -> String {
+/// Names the model may refer to.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Known {
+    pub connections: Vec<String>,
+    pub workflows: Vec<String>,
+    pub mcp_servers: Vec<String>,
+}
+
+pub(crate) fn system(catalog: &Catalog, known: &Known, task: &str) -> String {
     format!(
-        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n\nNode types (kind — label: description, then settings):\n{}",
-        connections_text(connections),
+        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n\nNode types (kind — label: description, then settings):\n{}",
+        connections_text(&known.connections),
+        workflows_text(&known.workflows),
+        mcp_text(&known.mcp_servers),
         catalog_text(catalog)
     )
+}
+
+/// Which saved workflows a Call workflow node can run, by name.
+pub(crate) fn workflows_text(names: &[String]) -> String {
+    if names.is_empty() {
+        "Saved workflows: none yet, so don't use logic.call_workflow.".into()
+    } else {
+        format!(
+            "Saved workflows logic.call_workflow can run, by name: {}.",
+            names
+                .iter()
+                .map(|n| format!("“{n}”"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+/// Which MCP servers ai.mcp_tools and data.mcp_call can use, by name.
+pub(crate) fn mcp_text(names: &[String]) -> String {
+    if names.is_empty() {
+        "MCP servers: none yet. If a task needs one, use ai.mcp_tools with a short `server` name and say that the user should add that server in Settings → MCP servers.".into()
+    } else {
+        format!(
+            "MCP servers ai.mcp_tools and data.mcp_call can use, by name: {}.",
+            names
+                .iter()
+                .map(|n| format!("“{n}”"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
 }
 
 /// Which connections exist, by name. Their values never reach the model.

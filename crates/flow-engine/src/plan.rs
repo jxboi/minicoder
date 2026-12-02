@@ -87,11 +87,19 @@ impl Plan {
                 continue;
             };
             let config = n.config.clone();
+            // The error output is the same for every node, whatever its
+            // executor says about timeouts and retries.
+            let policy = RunPolicy {
+                on_error: descriptor
+                    .output_for(&config, flow_core::ERROR_PORT)
+                    .is_some(),
+                ..executor.policy(&config)
+            };
             nodes.push(PlanNode {
                 id: n.id.clone(),
                 kind: n.kind.clone(),
                 name: name_of(&n.id),
-                policy: executor.policy(&config),
+                policy,
                 join: executor.join(&config),
                 map: executor.map(&config),
                 multiple: descriptor

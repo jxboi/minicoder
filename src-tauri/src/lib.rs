@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use flow_copilot::Copilot;
 use flow_engine::Engine;
+use flow_mcp::McpHub;
 use flow_nodes::{FsPolicy, NodeDeps, Registry};
-use flow_runtime::Runtime;
+use flow_runtime::{Runtime, SubRuns};
 use flow_store::Store;
 use tauri::Manager;
 
@@ -20,7 +21,7 @@ use crate::commands::ai::AiState;
 use crate::commands::connection::Vault;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::Triggers;
-use crate::commands::{ai, connection, copilot, run, trigger, workflow};
+use crate::commands::{ai, connection, copilot, mcp, run, trigger, workflow};
 use crate::db::Db;
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
@@ -38,25 +39,60 @@ fn manage_services<R: tauri::Runtime>(
     dir: Option<PathBuf>,
 ) -> (Db, Triggers) {
     let db = Db::new(store);
-    let mut deps = NodeDeps::new(ai.ai.clone()).with_secrets(connection::secrets(&db, &vault));
+    // Call workflow nodes run saved workflows on the runtime built below.
+    let calls = SubRuns::new(Arc::new(db.clone()));
+    let secrets = connection::secrets(&db, &vault);
+    let home = dir.as_ref().and_then(|_| app.path().home_dir().ok());
+    // MCP servers start lazily, in ~/Minicoder so relative paths in their
+    // arguments land there.
+    let hub = match &home {
+        Some(home) => {
+            let cwd = home.join("Minicoder");
+            let _ = std::fs::create_dir_all(&cwd);
+            McpHub::with_cwd(secrets.clone(), cwd)
+        }
+        None => McpHub::new(secrets.clone()),
+    }
+    .with_servers(db.with(|s| s.mcp_servers()).unwrap_or_default());
+    let mut deps = NodeDeps::new(ai.ai.clone())
+        .with_secrets(secrets)
+        .with_workflows(calls.clone())
+        .with_vectors(Arc::new(db.clone()))
+        .with_kv(Arc::new(db.clone()))
+        .with_mcp(Arc::new(hub.clone()));
     if dir.is_some() {
-        if let Ok(home) = app.path().home_dir() {
-            deps = deps.with_fs(FsPolicy::home(&home));
+        if let Some(home) = &home {
+            deps = deps.with_fs(FsPolicy::home(home));
         }
         deps = deps.with_notifier(Arc::new(notify::DesktopNotifier(app.clone())));
     }
     let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
     let runtime = Runtime::new(engine, Arc::new(db.clone()));
+    calls.attach(&runtime);
     let triggers = Triggers::new(app.clone(), runtime.clone(), dir);
-    let copilot = Copilot::new(ai.ai.clone()).with_connections({
-        let db = db.clone();
-        Arc::new(move || connection::names(&db))
-    });
+    let copilot = Copilot::new(ai.ai.clone())
+        .with_connections({
+            let db = db.clone();
+            Arc::new(move || connection::names(&db))
+        })
+        .with_workflows({
+            let db = db.clone();
+            Arc::new(move || {
+                db.with(|s| s.list())
+                    .map(|list| list.into_iter().map(|w| w.name).collect())
+                    .unwrap_or_default()
+            })
+        })
+        .with_mcp_servers({
+            let hub = hub.clone();
+            Arc::new(move || mcp::names(&hub))
+        });
     app.manage(db.clone());
     app.manage(runtime);
     app.manage(CopilotState(copilot));
     app.manage(ai);
     app.manage(vault);
+    app.manage(hub);
     (db, triggers)
 }
 
@@ -84,6 +120,10 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         connection::connection_create,
         connection::connection_update,
         connection::connection_delete,
+        mcp::mcp_list,
+        mcp::mcp_save,
+        mcp::mcp_delete,
+        mcp::mcp_tools,
         copilot::copilot_validate,
         copilot::copilot_describe,
         copilot::copilot_edit,
@@ -130,8 +170,15 @@ pub fn run() {
             app.manage(triggers);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Minicoder");
+        .build(tauri::generate_context!())
+        .expect("error while building Minicoder")
+        .run(|app, event| {
+            // The app owns MCP server processes: stop them on the way out.
+            if let tauri::RunEvent::Exit = event {
+                let hub = app.state::<McpHub>().inner().clone();
+                tauri::async_runtime::block_on(hub.shutdown());
+            }
+        });
 }
 
 #[cfg(test)]

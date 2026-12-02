@@ -23,8 +23,12 @@ flow-ai.workspace = true
 flow-copilot.workspace = true
 flow-runtime.workspace = true
 flow-trigger.workspace = true
+flow-mcp.workspace = true
+async-trait.workspace = true
 uuid.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+ts-rs.workspace = true
 tauri-plugin-notification = "2"
 
 [lints]

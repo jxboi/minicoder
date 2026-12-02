@@ -676,6 +676,7 @@ select.field {
 .provider-mark[data-provider="anthropic"] { background: #c96442; }
 .provider-mark[data-provider="openai"] { background: #10a37f; }
 .provider-mark[data-provider="ollama"] { background: var(--text); color: var(--surface); }
+.provider-mark:not([data-provider]) { background: var(--hover); color: var(--muted); }
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -843,6 +844,74 @@ select.field {
   user-select: text;
   -webkit-user-select: text;
 }
+.table-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  width: min(220px, 100%);
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.table-filter input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.table-filter:focus-within { border-color: var(--accent); }
+.data-table-wrap {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0;
+  background: var(--hover);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+}
+.data-table th button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 260px;
+  padding: 6px 10px;
+  text-align: left;
+}
+.data-table th button:hover { color: var(--text); }
+.data-table td {
+  max-width: 320px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.data-table td[data-num] { text-align: right; }
+.data-table tbody tr:last-child td { border-bottom: 0; }
+.data-table tbody tr:hover td { background: var(--hover); }
 .skeleton {
   display: block;
   height: 10px;

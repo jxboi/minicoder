@@ -685,6 +685,7 @@ impl Inner {
                 kind,
                 node: node.into(),
                 detail,
+                parent: None,
             });
         let started = match self.runtime.start(request, Arc::new(|_| {})) {
             Ok(s) => s,

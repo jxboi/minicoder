@@ -4,6 +4,7 @@
 pub mod ai;
 pub mod connection;
 pub mod copilot;
+pub mod mcp;
 pub mod run;
 pub mod trigger;
 pub mod workflow;

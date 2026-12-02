@@ -50,6 +50,11 @@ pub struct RunOptions {
     #[serde(default)]
     #[ts(optional)]
     pub trigger: Option<String>,
+    /// For a sub-workflow run: the run and node that called it. Set by the
+    /// runtime, never by the UI.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub parent: Option<flow_core::RunParent>,
 }
 
 /// Whether a node kind starts runs (and so takes no inputs).
@@ -240,8 +245,10 @@ impl Engine {
 
         let run = Arc::new(Run {
             id: run_id.clone(),
+            workflow_id: workflow.id.clone(),
             plan,
             input,
+            parent: options.parent.clone(),
             cancel: cancel.clone(),
             sink,
             redactor,

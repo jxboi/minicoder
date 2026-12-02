@@ -107,9 +107,13 @@ impl Runtime {
         let RunRequest {
             workflow,
             input,
-            options,
+            mut options,
             trigger,
         } = request;
+        // A sub-workflow run: the engine needs the link for the call depth.
+        if let Some(parent) = trigger.as_ref().and_then(|t| t.parent.clone()) {
+            options.parent = Some(parent);
+        }
         let mut recorder = Recorder::new(workflow.clone(), input.clone(), options.from.clone());
         if let Some(trigger) = trigger {
             recorder = recorder.triggered_by(trigger);
@@ -179,6 +183,89 @@ impl Runtime {
         // A panic while holding this lock can't leave the map inconsistent.
         self.0.active.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// Where [`SubRuns`] finds saved workflows: the app's store.
+#[async_trait::async_trait]
+pub trait WorkflowSource: Send + Sync + 'static {
+    /// The workflow with this id, else the one with this exact name.
+    async fn load(&self, workflow: &str) -> Result<Workflow, String>;
+}
+
+/// Runs Call workflow nodes' sub-workflows through a [`Runtime`], so each
+/// child run is recorded, saved with its parent link, and cancellable like
+/// any other.
+///
+/// The runtime's engine is built from node deps that hold this caller, so
+/// it is created first and [attached](SubRuns::attach) to the runtime
+/// once that exists. It holds the runtime weakly: no reference cycle.
+pub struct SubRuns {
+    source: Arc<dyn WorkflowSource>,
+    runtime: std::sync::OnceLock<std::sync::Weak<Inner>>,
+}
+
+impl SubRuns {
+    pub fn new(source: Arc<dyn WorkflowSource>) -> Arc<Self> {
+        Arc::new(Self {
+            source,
+            runtime: std::sync::OnceLock::new(),
+        })
+    }
+
+    /// Sets the runtime child runs start on. Later calls are ignored.
+    pub fn attach(&self, runtime: &Runtime) {
+        let _ = self.runtime.set(Arc::downgrade(&runtime.0));
+    }
+}
+
+#[async_trait::async_trait]
+impl flow_nodes::WorkflowCaller for SubRuns {
+    async fn load(&self, workflow: &str) -> Result<Workflow, String> {
+        self.source.load(workflow).await
+    }
+
+    async fn run(&self, call: flow_nodes::ChildRun) -> Result<RunRecord, String> {
+        let runtime = self
+            .runtime
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .map(Runtime)
+            .ok_or("the app is shutting down")?;
+        let flow_nodes::ChildRun {
+            workflow,
+            input,
+            parent,
+            cancel,
+        } = call;
+        let trigger = RunTrigger {
+            kind: flow_nodes::kinds::CALL_WORKFLOW.into(),
+            node: parent.node_id.clone(),
+            detail: format!("called by run {}", short_id(&parent.run_id)),
+            parent: Some(parent),
+        };
+        let started = runtime
+            .start(
+                RunRequest::new(workflow, input).triggered_by(trigger),
+                Arc::new(|_| {}),
+            )
+            .map_err(|e| e.to_string())?;
+        let id = started.run_id.clone();
+        let stop = {
+            let runtime = runtime.clone();
+            let cancel = cancel.clone();
+            tokio::spawn(async move {
+                cancel.cancelled().await;
+                runtime.cancel(&id);
+            })
+        };
+        let record = started.wait().await;
+        stop.abort();
+        record.ok_or_else(|| "the sub-workflow stopped without finishing".into())
+    }
+}
+
+fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
 }
 
 /// A runtime that keeps no history.

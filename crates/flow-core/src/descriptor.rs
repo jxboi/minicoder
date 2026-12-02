@@ -120,6 +120,19 @@ pub struct NodeDescriptor {
     pub config_schema: Value,
 }
 
+/// The output a node grows when its config sets [`ON_ERROR`]: a failure
+/// goes there as `{ error, input }` instead of failing the run.
+pub const ERROR_PORT: &str = "error";
+
+/// The config flag, available on every node but triggers, that adds the
+/// [`ERROR_PORT`] output.
+pub const ON_ERROR: &str = "onError";
+
+/// Whether `config` turns on the error output.
+pub fn routes_errors(config: &Value) -> bool {
+    config[ON_ERROR].as_bool() == Some(true)
+}
+
 impl NodeDescriptor {
     pub fn input(&self, id: &str) -> Option<&PortSpec> {
         self.inputs.iter().find(|p| p.id == id)
@@ -141,13 +154,25 @@ impl NodeDescriptor {
             .unwrap_or_default();
         ports.retain(|p| self.output(&p.id).is_none());
         ports.extend(self.outputs.iter().cloned());
+        if let Some(error) = self.error_output(config) {
+            ports.push(error);
+        }
         ports
+    }
+
+    /// The error output, when `config` asks for one.
+    fn error_output(&self, config: &Value) -> Option<PortSpec> {
+        (self.category != NodeCategory::Trigger && routes_errors(config))
+            .then(|| PortSpec::new(ERROR_PORT, "Error", PortType::Object))
     }
 
     /// The output port `id` of a node with this `config`.
     pub fn output_for(&self, config: &Value, id: &str) -> Option<PortSpec> {
         if let Some(p) = self.output(id) {
             return Some(p.clone());
+        }
+        if id == ERROR_PORT {
+            return self.error_output(config);
         }
         let from = self.outputs_from.as_ref()?;
         id.strip_prefix(from.prefix.as_str())?;
@@ -236,6 +261,32 @@ mod tests {
         assert!(d.output_for(&config, "case:c").is_none());
         assert!(d.output_for(&json!({}), "default").is_some());
         assert_eq!(d.outputs_for(&json!(null)).len(), 1);
+    }
+
+    #[test]
+    fn on_error_adds_an_error_output() {
+        let mut d = NodeDescriptor {
+            kind: "data.http".into(),
+            label: "HTTP".into(),
+            category: NodeCategory::Data,
+            description: String::new(),
+            icon: "globe".into(),
+            inputs: vec![],
+            outputs: vec![PortSpec::new("out", "Out", PortType::Any)],
+            outputs_from: None,
+            config_schema: json!({}),
+        };
+        let on = json!({ "onError": true });
+        let ids: Vec<_> = d.outputs_for(&on).into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["out", "error"]);
+        assert_eq!(d.output_for(&on, "error").unwrap().ty, PortType::Object);
+        assert!(d.output_for(&json!({}), "error").is_none());
+        assert!(
+            d.output_for(&json!({ "onError": "yes" }), "error")
+                .is_none()
+        );
+        d.category = NodeCategory::Trigger;
+        assert!(d.output_for(&on, "error").is_none(), "triggers can't fail");
     }
 
     #[test]

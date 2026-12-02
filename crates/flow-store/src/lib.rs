@@ -1,7 +1,9 @@
 //! SQLite persistence for workflows, their run history and connection
-//! metadata (never secret values; those live in the OS keychain). One row per
+//! metadata (never secret values; those live in the OS keychain), the
+//! values workflows remember between runs, and MCP server settings. One row per
 //! workflow and per run; graphs and traces are stored as JSON so the
-//! schema doesn't churn as node types evolve.
+//! schema doesn't churn as node types evolve. Embedded chunks for the
+//! retrieval nodes live here too (see `vectors.rs`).
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +13,9 @@ use flow_core::{Edge, Frame, Node, Workflow};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+mod memory;
+mod vectors;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -26,6 +31,10 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("stored graph is corrupt: {0}")]
     Corrupt(#[from] serde_json::Error),
+    #[error("{0}")]
+    Vector(String),
+    #[error("{0}")]
+    Invalid(String),
     #[error("workflow `{0}` was saved by a newer version of the app (graph format {1})")]
     TooNew(String, u32),
 }
@@ -105,6 +114,32 @@ const MIGRATIONS: &[&str] = &[
         host_allowlist  TEXT NOT NULL,
         created_at      INTEGER NOT NULL,
         updated_at      INTEGER NOT NULL
+    );",
+    // Embedded chunks for data.index / data.retrieve (see vectors.rs).
+    "CREATE TABLE vector_chunks (
+        collection  TEXT NOT NULL,
+        source      TEXT NOT NULL,
+        seq         INTEGER NOT NULL,
+        text        TEXT NOT NULL,
+        model       TEXT NOT NULL,
+        dims        INTEGER NOT NULL,
+        vector      BLOB NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        PRIMARY KEY (collection, source, seq)
+    );",
+    // Memory for data.kv_get / data.kv_set (`scope` is `workflow:<id>` or
+    // `global`), and the MCP servers Settings lists (see memory.rs).
+    "CREATE TABLE kv (
+        scope       TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        PRIMARY KEY (scope, key)
+    );
+    CREATE TABLE mcp_servers (
+        name        TEXT PRIMARY KEY,
+        transport   TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
     );",
 ];
 
@@ -670,6 +705,7 @@ mod tests {
             kind: "trigger.webhook".into(),
             node: "a".into(),
             detail: "POST /hooks/x".into(),
+            parent: None,
         });
         store.save_run(&hooked).unwrap();
         assert_eq!(store.list_runs(&wf.id).unwrap()[2].trigger, hooked.trigger);

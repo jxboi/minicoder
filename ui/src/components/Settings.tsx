@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Link2, Monitor, Moon, Plus, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, KeyRound, Link2, Monitor, Moon, Plug, Plus, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, inTauri, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
-import type { AiSettings, ConnectionKind, ConnectionStatus, ProviderKind, ProviderStatus } from "../lib/types";
+import type { AiSettings, ConnectionKind, ConnectionStatus, McpServerStatus, McpTransport, ProviderKind, ProviderStatus } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
+import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
 
-type Section = "ai" | "connections" | "triggers" | "appearance";
+type Section = "ai" | "connections" | "mcp" | "triggers" | "appearance";
 const TITLES: Record<Section, string> = {
   ai: "AI providers",
   connections: "Connections",
+  mcp: "MCP servers",
   triggers: "Triggers",
   appearance: "Appearance",
 };
@@ -88,6 +90,9 @@ export function Settings() {
           <NavItem active={section === "connections"} onClick={() => setSection("connections")} icon={<Link2 size={14} />}>
             Connections
           </NavItem>
+          <NavItem active={section === "mcp"} onClick={() => setSection("mcp")} icon={<Plug size={14} />}>
+            MCP servers
+          </NavItem>
           <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
             Triggers
           </NavItem>
@@ -111,6 +116,8 @@ export function Settings() {
               <AiSection />
             ) : section === "connections" ? (
               <ConnectionsSection />
+            ) : section === "mcp" ? (
+              <McpSection />
             ) : section === "triggers" ? (
               <TriggersSection />
             ) : (
@@ -472,6 +479,206 @@ function ConnectionCard({ status, onDone }: { status?: ConnectionStatus; onDone?
             disabled={!dirty || !name.trim() || !hostList.length || (!status && !value)}
             className="btn-primary disabled:opacity-50"
           >
+            {status ? "Save" : "Add"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function McpSection() {
+  const list = useMcp((s) => s.list);
+  const loaded = useMcp((s) => s.loaded);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    void useMcp.getState().load();
+    void useConnections.getState().load();
+  }, []);
+  if (!loaded) return <div className="h-40" />;
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        {inTauri
+          ? "Servers that give agents more tools. Minicoder starts each one the first time a run needs it, shares it across runs, and stops it when you quit. Wire an MCP tools node to an agent's Tools port, or call one tool with an MCP call node. Environment values may use {{ secrets.name }}; an HTTP server authenticates with a connection."
+          : "Browser preview: servers are saved here but never started. Each offers sample tools so you can wire workflows; use the desktop app to run real servers."}
+      </p>
+      <div className="flex flex-col gap-3">
+        {list.map((s) => (
+          <McpServerCard key={s.name} status={s} />
+        ))}
+        {adding ? (
+          <McpServerCard onDone={() => setAdding(false)} />
+        ) : (
+          <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
+            <Plus size={14} /> Add MCP server
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+
+/** One MCP server, or (without `status`) the form for a new one. */
+function McpServerCard({ status, onDone }: { status?: McpServerStatus; onDone?: () => void }) {
+  const { save, remove, loadTools } = useMcp.getState();
+  const tools = useMcp((s) => (status ? s.tools[status.name] : undefined));
+  const connections = useConnections((s) => s.list);
+  const t = status?.transport;
+  const [name, setName] = useState(status?.name ?? "");
+  const [type, setType] = useState<McpTransport["type"]>(t?.type ?? "stdio");
+  const [command, setCommand] = useState(t?.type === "stdio" ? t.command : "");
+  const [args, setArgs] = useState(t?.type === "stdio" ? t.args.join("\n") : "");
+  const [env, setEnv] = useState(t?.type === "stdio" ? Object.entries(t.env).map(([k, v]) => `${k}=${v}`).join("\n") : "");
+  const [url, setUrl] = useState(t?.type === "http" ? t.url : "");
+  const [connection, setConnection] = useState(t?.type === "http" ? (t.connection ?? "") : "");
+  const [confirming, setConfirming] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  const transport: McpTransport =
+    type === "stdio"
+      ? {
+          type: "stdio",
+          command: command.trim(),
+          args: lines(args),
+          env: Object.fromEntries(
+            lines(env).map((l) => {
+              const i = l.indexOf("=");
+              return i < 0 ? [l, ""] : [l.slice(0, i).trim(), l.slice(i + 1).trim()];
+            }),
+          ),
+        }
+      : { type: "http", url: url.trim(), ...(connection ? { connection } : {}) };
+  const server = { name: name.trim(), transport };
+  const dirty = !status || JSON.stringify(server) !== JSON.stringify({ name: status.name, transport: status.transport });
+  const ready = !!server.name && (type === "stdio" ? !!command.trim() : !!url.trim());
+
+  const submit = async () => {
+    if ((await save(server, status?.name ?? null)) && !status) onDone?.();
+  };
+  const test = async () => {
+    setTesting(true);
+    await loadTools(status!.name, true);
+    setTesting(false);
+  };
+
+  return (
+    <section className="rounded-lg border border-line" data-mcp-server={status?.name ?? "new"}>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <span className="provider-mark">
+          <Plug size={13} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13px] font-medium">{status?.name ?? "New MCP server"}</div>
+          <div className="truncate text-[12px] text-muted">
+            {type === "stdio" ? "Runs a local command and talks over stdin/stdout" : "Connects to a streamable HTTP endpoint"}
+          </div>
+        </div>
+        {status && (
+          <span className="key-status" data-ready={status.running}>
+            <span className="key-status-dot" />
+            {status.running ? "Running" : "Starts when used"}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        <Row label="Name">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="github" spellCheck={false} className="field font-mono text-[12px]" />
+        </Row>
+        <Row label="Transport">
+          <Segmented
+            value={type}
+            onChange={(v) => setType(v as McpTransport["type"])}
+            options={[
+              { value: "stdio", label: "Command" },
+              { value: "http", label: "URL" },
+            ]}
+          />
+        </Row>
+        {type === "stdio" ? (
+          <>
+            <Row label="Command">
+              <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" spellCheck={false} className="field font-mono text-[12px]" />
+            </Row>
+            <Row label="Arguments">
+              <textarea
+                value={args}
+                onChange={(e) => setArgs(e.target.value)}
+                placeholder={"One per line, e.g.\n-y\n@modelcontextprotocol/server-filesystem"}
+                rows={2}
+                spellCheck={false}
+                className="field resize-y py-1.5 font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+              />
+            </Row>
+            <Row label="Environment">
+              <textarea
+                value={env}
+                onChange={(e) => setEnv(e.target.value)}
+                placeholder={"NAME=value, one per line; values may use {{ secrets.name }}"}
+                rows={2}
+                spellCheck={false}
+                className="field resize-y py-1.5 font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+              />
+            </Row>
+          </>
+        ) : (
+          <>
+            <Row label="URL">
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" spellCheck={false} className="field font-mono text-[12px]" />
+            </Row>
+            <Row label="Auth">
+              <select value={connection} onChange={(e) => setConnection(e.target.value)} className="field">
+                <option value="">None</option>
+                {connections.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name} — {c.hostAllowlist.join(", ")}
+                  </option>
+                ))}
+                {connection && !connections.some((c) => c.name === connection) && <option value={connection}>{connection} (missing)</option>}
+              </select>
+            </Row>
+          </>
+        )}
+        {tools && (
+          <div className="rounded-md bg-hover px-3 py-2 text-[12px]" data-mcp-tools>
+            {"error" in tools ? (
+              <span className="text-[var(--danger)]">{tools.error}</span>
+            ) : tools.length ? (
+              <ul className="flex flex-col gap-1">
+                {tools.map((tool) => (
+                  <li key={tool.name}>
+                    <span className="font-mono">{tool.name}</span>
+                    {tool.description && <span className="text-muted"> — {tool.description}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="text-muted">The server offers no tools.</span>
+            )}
+          </div>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          {status ? (
+            <>
+              <button
+                onClick={() => (confirming ? void remove(status.name) : setConfirming(true))}
+                onBlur={() => setConfirming(false)}
+                className={clsx("btn h-[30px]", confirming ? "text-[var(--danger)]" : "text-muted")}
+              >
+                {confirming ? "Click again to delete" : "Delete"}
+              </button>
+              <button onClick={() => void test()} disabled={dirty || testing} className="btn h-[30px] disabled:opacity-50" title={dirty ? "Save first" : "Start it and list its tools"}>
+                {testing ? "Starting…" : "Test"}
+              </button>
+            </>
+          ) : (
+            <button onClick={onDone} className="btn h-[30px] text-muted">
+              Cancel
+            </button>
+          )}
+          <button onClick={() => void submit()} disabled={!dirty || !ready} className="btn-primary disabled:opacity-50">
             {status ? "Save" : "Add"}
           </button>
         </div>

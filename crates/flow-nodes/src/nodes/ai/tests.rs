@@ -60,7 +60,7 @@ async fn prompt_renders_templates_and_streams_tokens() {
         "temperature": 0.3,
         "maxTokens": 300,
     });
-    let ports = Prompt(ai)
+    let ports = Prompt::new(ai)
         .execute(
             out("in", json!({ "country": "France", "lang": "English" })),
             &config,
@@ -80,7 +80,7 @@ async fn prompt_renders_templates_and_streams_tokens() {
 #[tokio::test]
 async fn a_missing_key_is_a_clear_error() {
     let ai = Arc::new(Ai::offline());
-    let err = Prompt(ai)
+    let err = Prompt::new(ai)
         .execute(out("in", json!("hi")), &json!({}), &ctx(Arc::default()))
         .await
         .unwrap_err();
@@ -171,6 +171,7 @@ fn tool(
     NodeTool {
         name: name.into(),
         description: format!("{name} tool"),
+        input_schema: None,
         call: Arc::new(move |input| {
             let f = f.clone();
             async move { f(input) }.boxed()
@@ -204,7 +205,7 @@ async fn agent_calls_tools_until_it_has_an_answer() {
         seen_by_tool.lock().unwrap().push(input.clone());
         Ok(json!({ "tempC": 4 }))
     })]);
-    let ports = Agent(ai)
+    let ports = Agent::new(ai)
         .execute(
             out("in", json!("Weather in Oslo?")),
             &json!({ "instructions": "Be brief." }),
@@ -238,6 +239,33 @@ async fn agent_calls_tools_until_it_has_an_answer() {
 }
 
 #[tokio::test]
+async fn agent_passes_arguments_whole_to_tools_with_a_schema() {
+    let (model, ai) = scripted(
+        Scripted::new()
+            .tool_call("t1", "lookup", json!({ "city": "Oslo", "days": 2 }))
+            .text("Done."),
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_by_tool = seen.clone();
+    let schema = json!({ "type": "object", "properties": { "city": { "type": "string" } } });
+    let mut lookup = tool("lookup", move |input| {
+        seen_by_tool.lock().unwrap().push(input.clone());
+        Ok(json!("sunny"))
+    });
+    lookup.input_schema = Some(schema.clone());
+    let ctx = ctx(Arc::default()).with_tools(vec![lookup]);
+    Agent::new(ai)
+        .execute(out("in", json!("go")), &json!({}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(model.requests()[0].tools[0].input_schema, schema);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![json!({ "city": "Oslo", "days": 2 })]
+    );
+}
+
+#[tokio::test]
 async fn agent_gives_up_after_max_steps() {
     let (_, ai) = scripted(
         Scripted::new()
@@ -245,7 +273,7 @@ async fn agent_gives_up_after_max_steps() {
             .tool_call("b", "loop", json!({ "input": 2 })),
     );
     let ctx = ctx(Arc::default()).with_tools(vec![tool("loop", Ok)]);
-    let err = Agent(ai)
+    let err = Agent::new(ai)
         .execute(out("in", json!("go")), &json!({ "maxSteps": 2 }), &ctx)
         .await
         .unwrap_err();
@@ -356,4 +384,188 @@ async fn embed_with_anthropic_explains_what_to_pick() {
         .await
         .unwrap_err();
     assert!(err.0.contains("pick OpenAI or Ollama"), "{err}");
+}
+
+#[tokio::test]
+async fn agent_stops_past_its_tool_call_limit() {
+    let (_, ai) = scripted(
+        Scripted::new()
+            .tool_call("a", "ping", json!({ "input": 1 }))
+            .tool_call("b", "ping", json!({ "input": 2 }))
+            .text("never reached"),
+    );
+    let calls = Arc::new(Mutex::new(0));
+    let counted = calls.clone();
+    let ctx = ctx(Arc::default()).with_tools(vec![tool("ping", move |v| {
+        *counted.lock().unwrap() += 1;
+        Ok(v)
+    })]);
+    let err = Agent::new(ai)
+        .execute(out("in", json!("go")), &json!({ "maxToolCalls": 1 }), &ctx)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.0,
+        "stopped at 2 tool calls, over this agent's limit of 1 (Max tool calls)"
+    );
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn agent_stops_past_its_cost_limit() {
+    // The scripted provider reports 10 tokens in and the reply's words out.
+    let (_, ai) = scripted(
+        Scripted::new()
+            .tool_call("a", "ping", json!({ "input": 1 }))
+            .text("done"),
+    );
+    let ctx = ctx(Arc::default()).with_tools(vec![tool("ping", Ok)]);
+    let config = json!({ "model": "claude-opus-5-5", "maxCost": 0.0000001 });
+    let err = Agent::new(ai.clone())
+        .execute(out("in", json!("go")), &config, &ctx)
+        .await
+        .unwrap_err();
+    assert!(err.0.starts_with("stopped after spending about $"), "{err}");
+    assert!(err.0.ends_with("(Max cost)"), "{err}");
+
+    let config = json!({ "model": "mystery-1", "maxCost": 1.0 });
+    let err = Agent::new(ai)
+        .execute(out("in", json!("go")), &config, &ctx)
+        .await
+        .unwrap_err();
+    assert!(err.0.contains("price of “mystery-1” isn't known"), "{err}");
+}
+
+#[tokio::test]
+async fn tools_on_the_ask_before_list_fail_instead_of_running() {
+    let (model, ai) = scripted(
+        Scripted::new()
+            .reply(vec![
+                Part::ToolUse {
+                    id: "a".into(),
+                    name: "delete_files".into(),
+                    input: json!({ "input": "/" }),
+                },
+                Part::ToolUse {
+                    id: "b".into(),
+                    name: "weather".into(),
+                    input: json!({ "input": "Oslo" }),
+                },
+            ])
+            .text("I couldn't delete anything without approval."),
+    );
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let (r1, r2) = (ran.clone(), ran.clone());
+    let ctx = ctx(Arc::default()).with_tools(vec![
+        tool("delete_files", move |_| {
+            r1.lock().unwrap().push("delete");
+            Ok(json!("deleted"))
+        }),
+        tool("weather", move |_| {
+            r2.lock().unwrap().push("weather");
+            Ok(json!("sunny"))
+        }),
+    ]);
+    let config = json!({ "askBefore": ["Delete files"] });
+    let ports = Agent::new(ai)
+        .execute(out("in", json!("tidy up")), &config, &ctx)
+        .await
+        .unwrap();
+    assert_eq!(ports["out"], "I couldn't delete anything without approval.");
+    assert_eq!(*ran.lock().unwrap(), ["weather"]);
+    let results = &model.requests()[1].messages[2].parts;
+    assert!(
+        matches!(&results[0], Part::ToolResult { is_error: true, content, .. }
+            if content.contains("needs approval") && content.contains("Ask before calling")),
+        "{results:?}"
+    );
+    assert!(matches!(
+        &results[1],
+        Part::ToolResult {
+            is_error: false,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn prompt_and_agent_send_attached_files() {
+    use crate::fs::tests::TempDir;
+    let tmp = TempDir::new("attach");
+    std::fs::write(tmp.0.join("shot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    std::fs::write(tmp.0.join("report.pdf"), b"%PDF-1.7").unwrap();
+    std::fs::write(tmp.0.join("notes.md"), "# Notes\nbuy milk").unwrap();
+    std::fs::write(tmp.0.join("blob.bin"), [0xff, 0xfe, 0x00]).unwrap();
+    let fs = crate::FsPolicy::sandbox(&tmp.0);
+
+    let (model, ai) = scripted(Scripted::new().text("A screenshot and a report."));
+    let config = json!({
+        "prompt": "What are these?",
+        "attachments": ["{{ input.file }}", "report.pdf", "notes.md", ""],
+    });
+    Prompt::new(ai)
+        .with_fs(fs.clone())
+        .execute(
+            out("in", json!({ "file": "shot.png" })),
+            &config,
+            &ctx(Arc::default()),
+        )
+        .await
+        .unwrap();
+    let parts = &model.requests()[0].messages[0].parts;
+    assert_eq!(parts.len(), 3, "{parts:?}");
+    let Part::Text(text) = &parts[0] else {
+        panic!("{parts:?}")
+    };
+    assert!(text.starts_with("What are these?"), "{text}");
+    assert!(
+        text.contains("<file name=\"notes.md\">\n# Notes\nbuy milk\n</file>"),
+        "{text}"
+    );
+    assert_eq!(
+        parts[1],
+        Part::Image {
+            media_type: "image/png".into(),
+            data: "iVBORw==".into()
+        }
+    );
+    assert!(matches!(&parts[2], Part::Document { name, media_type, .. }
+        if name == "report.pdf" && media_type == "application/pdf"));
+
+    let (model, ai) = scripted(Scripted::new().text("ok"));
+    Agent::new(ai.clone())
+        .with_fs(fs.clone())
+        .execute(
+            out("in", json!("Describe it")),
+            &json!({ "attachments": ["shot.png"] }),
+            &ctx(Arc::default()),
+        )
+        .await
+        .unwrap();
+    assert!(model.requests()[0].messages[0].parts[1].is_attachment());
+
+    let err = Agent::new(ai.clone())
+        .with_fs(fs.clone())
+        .execute(
+            out("in", json!("x")),
+            &json!({ "attachments": ["blob.bin"] }),
+            &ctx(Arc::default()),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.0
+            .contains("attach images (PNG, JPEG, GIF, WebP), PDFs or text files"),
+        "{err}"
+    );
+    let err = Agent::new(ai)
+        .with_fs(fs)
+        .execute(
+            out("in", json!("x")),
+            &json!({ "attachments": ["../etc/passwd"] }),
+            &ctx(Arc::default()),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.0.contains(".."), "{err}");
 }

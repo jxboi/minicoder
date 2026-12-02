@@ -93,6 +93,31 @@ pub enum Part {
     /// A provider-specific block (e.g. Claude's thinking blocks) that must
     /// be sent back unchanged on the next turn. Other providers skip it.
     Opaque(Value),
+    /// A picture for the model to look at, in a user message.
+    Image {
+        /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+        media_type: String,
+        /// The file's bytes, base64-encoded.
+        data: String,
+    },
+    /// A document for the model to read, in a user message: a PDF.
+    Document {
+        media_type: String,
+        /// The file's bytes, base64-encoded.
+        data: String,
+        /// The file name, shown to the model.
+        name: String,
+    },
+}
+
+/// Image types every provider that takes images accepts.
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+impl Part {
+    /// Whether this is an attached file (an image or a document).
+    pub fn is_attachment(&self) -> bool {
+        matches!(self, Part::Image { .. } | Part::Document { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +127,16 @@ pub struct Message {
 }
 
 impl Message {
+    /// A user message with `text` followed by `attachments`.
+    pub fn user_with(text: impl Into<String>, attachments: Vec<Part>) -> Self {
+        let mut parts = vec![Part::Text(text.into())];
+        parts.extend(attachments);
+        Self {
+            role: Role::User,
+            parts,
+        }
+    }
+
     pub fn user(text: impl Into<String>) -> Self {
         Self {
             role: Role::User,
@@ -174,6 +209,38 @@ impl ChatRequest {
             temperature: None,
             output: Output::Text,
         }
+    }
+}
+
+impl ChatRequest {
+    /// Refuses attachments `provider` can't take, with a message that says
+    /// what would work. Providers call this before sending.
+    pub fn check_attachments(&self, provider: ProviderKind) -> Result<(), AiError> {
+        for part in self.messages.iter().flat_map(|m| &m.parts) {
+            match part {
+                Part::Image { media_type, .. } if !IMAGE_TYPES.contains(&media_type.as_str()) => {
+                    return Err(AiError::Protocol(format!(
+                        "models can't read {media_type} images; use PNG, JPEG, GIF or WebP"
+                    )));
+                }
+                Part::Document {
+                    media_type, name, ..
+                } => {
+                    if provider == ProviderKind::Ollama {
+                        return Err(AiError::Protocol(format!(
+                            "Ollama can't read documents like {name}; pick Anthropic, OpenAI or OpenRouter for this node, or turn the file into text with a Parse node first"
+                        )));
+                    }
+                    if media_type != "application/pdf" {
+                        return Err(AiError::Protocol(format!(
+                            "{name} is {media_type}; models read PDF documents only, so turn it into text with a Parse node first"
+                        )));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }
 

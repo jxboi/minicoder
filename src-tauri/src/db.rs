@@ -2,8 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use flow_core::Workflow;
 use flow_core::run::RunRecord;
-use flow_runtime::RunHistory;
+use flow_runtime::{RunHistory, WorkflowSource};
 use flow_store::Store;
 
 use crate::CmdResult;
@@ -44,5 +45,194 @@ impl RunHistory for Db {
         if let Err(e) = self.with(|s| s.save_run(record)) {
             eprintln!("couldn't save run {}: {e}", record.id);
         }
+    }
+}
+
+/// Call workflow nodes load saved workflows from here: by id, else by
+/// exact name.
+#[async_trait::async_trait]
+impl WorkflowSource for Db {
+    async fn load(&self, workflow: &str) -> Result<Workflow, String> {
+        let key = workflow.to_string();
+        self.call(move |s| {
+            if let Ok(wf) = s.load(&key) {
+                return Ok(Some(wf));
+            }
+            match s.list()?.into_iter().find(|w| w.name == key) {
+                Some(found) => s.load(&found.id).map(Some),
+                None => Ok(None),
+            }
+        })
+        .await?
+        .ok_or_else(|| format!("there's no saved workflow “{workflow}”"))
+    }
+}
+
+/// The retrieval nodes keep their collections in the store.
+impl flow_nodes::VectorStore for Db {
+    fn replace(
+        &self,
+        collection: &str,
+        source: &str,
+        model: &str,
+        chunks: Vec<flow_core::vector::VectorChunk>,
+    ) -> Result<(), String> {
+        self.with(|s| s.vectors_replace(collection, source, model, &chunks))
+    }
+
+    fn remove(&self, collection: &str, source: &str) -> Result<usize, String> {
+        self.with(|s| s.vectors_remove(collection, source))
+    }
+
+    fn search(
+        &self,
+        collection: &str,
+        query: &[f32],
+        k: usize,
+    ) -> Result<Vec<flow_core::vector::VectorHit>, String> {
+        self.with(|s| s.vectors_search(collection, query, k))
+    }
+}
+
+/// Memory nodes keep their values in the store.
+impl flow_nodes::KvStore for Db {
+    fn get(&self, scope: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
+        self.with(|s| s.kv_get(scope, key))
+    }
+
+    fn set(&self, scope: &str, key: &str, value: &serde_json::Value) -> Result<(), String> {
+        self.with(|s| s.kv_set(scope, key, value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use flow_ai::testing::HashEmbedder;
+    use flow_core::Workflow;
+    use flow_engine::{Engine, RunEvent};
+    use flow_nodes::{FsPolicy, NodeDeps, Registry};
+    use flow_store::Store;
+    use serde_json::{Value, json};
+
+    use super::Db;
+
+    fn graph(nodes: Value, edges: &[(&str, &str, &str)]) -> Workflow {
+        let nodes: Vec<Value> = nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                json!({ "id": n[0], "kind": n[1], "position": { "x": 0.0, "y": 0.0 }, "config": n[2] })
+            })
+            .collect();
+        let edges: Vec<Value> = edges
+            .iter()
+            .map(|(s, port, t)| {
+                json!({ "id": format!("{s}-{t}"), "source": s, "sourcePort": port, "target": t, "targetPort": "in" })
+            })
+            .collect();
+        serde_json::from_value(json!({ "id": "w", "name": "w", "nodes": nodes, "edges": edges }))
+            .unwrap()
+    }
+
+    async fn run(engine: &Engine, wf: &Workflow) -> Vec<RunEvent> {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let handle = engine
+            .start(
+                wf,
+                json!({}),
+                Arc::new(move |e| sink.lock().unwrap().push(e)),
+            )
+            .unwrap();
+        handle.wait().await;
+        events.lock().unwrap().clone()
+    }
+
+    fn output(events: &[RunEvent], id: &str, port: &str) -> Value {
+        events
+            .iter()
+            .find_map(|e| match e {
+                RunEvent::NodeOutput { node, outputs, .. } if node == id => {
+                    outputs.get(port).cloned()
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{id} gave no `{port}`: {events:?}"))
+    }
+
+    /// A folder of notes indexed into SQLite by the real nodes, then
+    /// searched: the right note comes back, and survives a reopen.
+    #[test]
+    fn retrieval_nodes_keep_collections_in_the_database() {
+        let dir = std::env::temp_dir().join(format!("minicoder-db-vectors-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        std::fs::write(
+            dir.join("notes/tea.md"),
+            "Brew green tea at 80 degrees for two minutes.",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("notes/car.md"),
+            "The car needs new brake pads before winter.",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("notes/plants.txt"),
+            "Water the fern every Sunday; the cactus monthly.",
+        )
+        .unwrap();
+
+        let db = Db::new(Store::open(dir.join("app.db")).unwrap());
+        let deps = NodeDeps::new(Arc::new(flow_ai::Ai::with_provider(Arc::new(HashEmbedder))))
+            .with_fs(FsPolicy::sandbox(&dir))
+            .with_vectors(Arc::new(db.clone()));
+        let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
+        let model = json!("nomic-embed-text");
+
+        let index = graph(
+            json!([
+                ["start", "trigger.manual", {}],
+                ["parse", "data.parse", { "path": "notes" }],
+                ["index", "data.index", { "collection": "notes", "model": model }],
+            ]),
+            &[("start", "out", "parse"), ("parse", "out", "index")],
+        );
+        let ask = graph(
+            json!([
+                ["start", "trigger.manual", {}],
+                ["find", "data.retrieve", { "collection": "notes", "model": model, "query": "when do I water the fern?", "topK": 1 }],
+            ]),
+            &[("start", "out", "find")],
+        );
+
+        tauri::async_runtime::block_on(async {
+            let events = run(&engine, &index).await;
+            assert_eq!(output(&events, "index", "out")["chunks"], json!(3));
+            let events = run(&engine, &ask).await;
+            let hits = output(&events, "find", "out");
+            assert!(
+                hits[0]["source"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("notes/plants.txt"),
+                "{hits}"
+            );
+        });
+
+        drop(engine);
+        drop(deps);
+        drop(db);
+        let reopened = Store::open(dir.join("app.db")).unwrap();
+        let query: Vec<f32> = HashEmbedder::vector("brake pads")
+            .into_iter()
+            .map(|x| x as f32)
+            .collect();
+        let hits = reopened.vectors_search("notes", &query, 3).unwrap();
+        assert_eq!(hits.len(), 3);
+        assert!(hits[0].source.ends_with("notes/car.md"), "{hits:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

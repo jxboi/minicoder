@@ -13,8 +13,8 @@ pub struct Display;
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplayConfig {
     pub title: String,
-    /// `auto`, `markdown`, `json` or `text`; `auto` picks text for strings
-    /// and JSON for everything else.
+    /// `auto`, `markdown`, `json`, `text` or `table` (a list of rows);
+    /// `auto` picks text for strings and JSON for everything else.
     pub format: String,
 }
 
@@ -220,7 +220,14 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     ("title", text("Title", "Result", None)),
                     (
                         "format",
-                        choice("Format", &["auto", "markdown", "json", "text"], "auto"),
+                        about(
+                            choice(
+                                "Format",
+                                &["auto", "markdown", "json", "text", "table"],
+                                "auto",
+                            ),
+                            "“table” shows a list of rows (objects or lists) as a table you can sort, filter and export as CSV.",
+                        ),
                     ),
                 ],
             ),

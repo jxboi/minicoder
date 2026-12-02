@@ -653,3 +653,84 @@ async fn connections_are_offered_by_name() {
     assert!(system.contains("by name: `github`."), "{system}");
     assert!(system.contains("set an HTTP node's `auth` to a connection's name"));
 }
+
+/// The copilot can call saved workflows by name and keeps error outputs.
+#[tokio::test]
+async fn saved_workflows_are_offered_and_error_outputs_survive_repair() {
+    let draft = json!({
+        "name": "Resilient",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "fetch", "kind": "data.http", "label": null, "config": "{\"url\":\"https://example.com\",\"onError\":\"true\"}" },
+            { "id": "summary", "kind": "logic.call_workflow", "label": null, "config": "{\"workflow\":\"Summarize page\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "oops", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "fetch", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "out", "target": "summary", "targetPort": "in" },
+            { "source": "summary", "sourcePort": "out", "target": "show", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "error", "target": "oops", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_workflows(Arc::new(|| vec!["Summarize page".to_string()]));
+    let draft = c.describe("Fetch and summarize", &quiet()).await.unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.nodes[1].config["onError"], json!(true));
+    assert_eq!(draft.edges[3].source_port, "error");
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("by name: “Summarize page”."), "{system}");
+    assert!(system.contains("`\"onError\": true`"), "{system}");
+}
+
+/// The copilot knows the MCP servers by name and the Phase 4 nodes: an
+/// agent with an MCP server's tools and a web page reader, whose answer
+/// is remembered for the next run.
+#[tokio::test]
+async fn mcp_servers_are_offered_and_agent_reach_nodes_validate() {
+    let draft = json!({
+        "name": "Researcher",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "agent", "kind": "ai.agent", "label": null, "config": "{\"maxToolCalls\":10,\"askBefore\":[\"delete_issue\"],\"attachments\":[\"{{ input.path }}\"]}" },
+            { "id": "github", "kind": "ai.mcp_tools", "label": "GitHub", "config": "{\"server\":\"github\",\"tools\":[\"search_issues\"]}" },
+            { "id": "page", "kind": "data.fetch_page", "label": null, "config": "{}" },
+            { "id": "seen", "kind": "data.kv_get", "label": null, "config": "{\"key\":\"seen\",\"default\":\"[]\"}" },
+            { "id": "save", "kind": "data.kv_set", "label": null, "config": "{\"key\":\"seen\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "seen", "targetPort": "in" },
+            { "source": "seen", "sourcePort": "out", "target": "agent", "targetPort": "in" },
+            { "source": "agent", "sourcePort": "tools", "target": "github", "targetPort": "in" },
+            { "source": "agent", "sourcePort": "tools", "target": "page", "targetPort": "in" },
+            { "source": "agent", "sourcePort": "out", "target": "save", "targetPort": "in" },
+            { "source": "save", "sourcePort": "out", "target": "show", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_mcp_servers(Arc::new(|| vec!["github".to_string()]));
+    let draft = c.describe("Research new issues", &quiet()).await.unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.nodes[1].config["askBefore"], json!(["delete_issue"]));
+    assert_eq!(draft.nodes[2].config["tools"], json!(["search_issues"]));
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("can use, by name: “github”."), "{system}");
+    for kind in [
+        "ai.mcp_tools",
+        "data.mcp_call",
+        "data.fetch_page",
+        "data.list_dir",
+        "data.kv_get",
+        "data.kv_set",
+    ] {
+        assert!(
+            system.contains(&format!("- {kind} — ")),
+            "{kind} missing from the catalog"
+        );
+    }
+    assert!(system.contains("`askBefore`"), "{system}");
+}

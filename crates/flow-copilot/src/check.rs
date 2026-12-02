@@ -95,6 +95,18 @@ pub(crate) fn check_workflow(
     repair: bool,
     touched: Option<&HashSet<String>>,
 ) -> Report {
+    // Configs first: which output ports a node has can depend on them
+    // (Switch cases, the error output).
+    let mut configs = Report::default();
+    for node in &mut wf.nodes {
+        if touched.is_some_and(|t| !t.contains(&node.id)) {
+            continue;
+        }
+        if let Some(d) = catalog.get(&node.kind) {
+            let who = format!("node `{}`", node.id);
+            configs.merge(check_config(d, &mut node.config, &who, repair));
+        }
+    }
     let mut report = Report::default();
     if repair {
         repair_ports(wf, catalog, &mut report);
@@ -105,14 +117,6 @@ pub(crate) fn check_workflow(
             .chain(wf.validate_ports(|k| catalog.get(k)))
             .map(|e| e.to_string()),
     );
-    for node in &mut wf.nodes {
-        if touched.is_some_and(|t| !t.contains(&node.id)) {
-            continue;
-        }
-        if let Some(d) = catalog.get(&node.kind) {
-            let who = format!("node `{}`", node.id);
-            report.merge(check_config(d, &mut node.config, &who, repair));
-        }
-    }
+    report.merge(configs);
     report
 }

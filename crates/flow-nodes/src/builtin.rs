@@ -21,6 +21,20 @@ pub struct NodeDeps {
     pub notifier: Arc<dyn crate::Notifier>,
     /// Connections and their values, for HTTP auth and `{{ secrets.* }}`.
     pub secrets: crate::Secrets,
+    /// Loads and runs saved workflows for Call workflow nodes; none by
+    /// default.
+    pub workflows: Arc<dyn crate::WorkflowCaller>,
+    /// Where `data.index` and `data.retrieve` keep embedded chunks; in
+    /// memory by default.
+    pub vectors: Arc<dyn crate::VectorStore>,
+    /// Where `data.kv_get` and `data.kv_set` keep values between runs; in
+    /// memory by default.
+    pub kv: Arc<dyn crate::KvStore>,
+    /// The MCP servers `ai.mcp_tools` and `data.mcp_call` use; none by
+    /// default.
+    pub mcp: Arc<dyn crate::McpServers>,
+    /// Limits for `data.fetch_page`.
+    pub fetch: crate::nodes::FetchLimits,
 }
 
 impl NodeDeps {
@@ -30,7 +44,27 @@ impl NodeDeps {
             fs: crate::FsPolicy::default(),
             notifier: Arc::new(crate::NoNotifier),
             secrets: crate::Secrets::none(),
+            workflows: Arc::new(crate::NoWorkflows),
+            vectors: Arc::new(crate::MemoryVectors::default()),
+            kv: Arc::new(crate::MemoryKv::default()),
+            mcp: Arc::new(crate::NoMcp),
+            fetch: crate::nodes::FetchLimits::default(),
         }
+    }
+
+    pub fn with_kv(mut self, kv: Arc<dyn crate::KvStore>) -> Self {
+        self.kv = kv;
+        self
+    }
+
+    pub fn with_mcp(mut self, mcp: Arc<dyn crate::McpServers>) -> Self {
+        self.mcp = mcp;
+        self
+    }
+
+    pub fn with_fetch(mut self, fetch: crate::nodes::FetchLimits) -> Self {
+        self.fetch = fetch;
+        self
     }
 
     pub fn with_fs(mut self, fs: crate::FsPolicy) -> Self {
@@ -45,6 +79,16 @@ impl NodeDeps {
 
     pub fn with_secrets(mut self, secrets: crate::Secrets) -> Self {
         self.secrets = secrets;
+        self
+    }
+
+    pub fn with_workflows(mut self, workflows: Arc<dyn crate::WorkflowCaller>) -> Self {
+        self.workflows = workflows;
+        self
+    }
+
+    pub fn with_vectors(mut self, vectors: Arc<dyn crate::VectorStore>) -> Self {
+        self.vectors = vectors;
         self
     }
 

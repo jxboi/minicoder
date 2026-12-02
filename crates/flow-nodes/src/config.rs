@@ -46,6 +46,36 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
     ("data.http", same_defaults::<crate::nodes::HttpConfig>),
     ("output.notify", same_defaults::<crate::nodes::NotifyConfig>),
     ("ai.embed", same_defaults::<crate::nodes::EmbedConfig>),
+    ("logic.loop", same_defaults::<crate::nodes::LoopConfig>),
+    (
+        "logic.call_workflow",
+        same_defaults::<crate::nodes::CallWorkflowConfig>,
+    ),
+    ("data.parse", same_defaults::<crate::nodes::ParseConfig>),
+    ("data.index", same_defaults::<crate::nodes::IndexConfig>),
+    (
+        "data.retrieve",
+        same_defaults::<crate::nodes::RetrieveConfig>,
+    ),
+    ("ai.agent", same_defaults::<crate::nodes::AgentConfig>),
+    (
+        "ai.mcp_tools",
+        same_defaults::<crate::nodes::McpToolsConfig>,
+    ),
+    (
+        "data.mcp_call",
+        same_defaults::<crate::nodes::McpCallConfig>,
+    ),
+    (
+        "data.fetch_page",
+        same_defaults::<crate::nodes::FetchPageConfig>,
+    ),
+    (
+        "data.list_dir",
+        same_defaults::<crate::nodes::ListDirConfig>,
+    ),
+    ("data.kv_get", same_defaults::<crate::nodes::KvGetConfig>),
+    ("data.kv_set", same_defaults::<crate::nodes::KvSetConfig>),
 ];
 
 #[cfg(test)]

@@ -188,10 +188,18 @@ enum ModelUse {
 /// request. Only names: the copilot never sees a connection's value.
 pub type ConnectionNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
+/// The names of the saved workflows, which Call workflow nodes can run.
+pub type WorkflowNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The names of the MCP servers set up in Settings.
+pub type McpServerNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 pub struct Copilot {
     ai: Arc<Ai>,
     catalog: Catalog,
     connections: ConnectionNames,
+    workflows: WorkflowNames,
+    mcp_servers: McpServerNames,
 }
 
 impl Copilot {
@@ -205,6 +213,8 @@ impl Copilot {
             ai,
             catalog: Catalog::new(catalog),
             connections: Arc::new(Vec::new),
+            workflows: Arc::new(Vec::new),
+            mcp_servers: Arc::new(Vec::new),
         }
     }
 
@@ -212,6 +222,28 @@ impl Copilot {
     pub fn with_connections(mut self, names: ConnectionNames) -> Self {
         self.connections = names;
         self
+    }
+
+    /// Lets the copilot point Call workflow nodes at the workflows `names`
+    /// lists.
+    pub fn with_workflows(mut self, names: WorkflowNames) -> Self {
+        self.workflows = names;
+        self
+    }
+
+    /// Lets the copilot point MCP nodes at the servers `names` lists.
+    pub fn with_mcp_servers(mut self, names: McpServerNames) -> Self {
+        self.mcp_servers = names;
+        self
+    }
+
+    /// The names the model may use, read fresh.
+    fn known(&self) -> prompt::Known {
+        prompt::Known {
+            connections: (self.connections)(),
+            workflows: (self.workflows)(),
+            mcp_servers: (self.mcp_servers)(),
+        }
     }
 
     /// Everything that would stop `wf` from running: structure, ports and
@@ -341,7 +373,7 @@ impl Copilot {
         }
         let system = prompt::system(
             &self.catalog,
-            &(self.connections)(),
+            &self.known(),
             "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can.",
         );
         let ((name, wf, report), attempts) = self
@@ -371,7 +403,7 @@ impl Copilot {
         only_new: bool,
         progress: OnProgress<'_>,
     ) -> Result<Proposal, CopilotError> {
-        let system = prompt::system(&self.catalog, &(self.connections)(), task);
+        let system = prompt::system(&self.catalog, &self.known(), task);
         let user = format!(
             "Current workflow:\n```json\n{}\n```\n\n{request}",
             prompt::workflow_text(wf)
@@ -477,7 +509,7 @@ impl Copilot {
         }
         let system = prompt::system(
             &self.catalog,
-            &(self.connections)(),
+            &self.known(),
             "Suggest the three most likely next nodes after the selected node, each with settings that fit this workflow. Prefer different kinds.",
         );
         let user = format!(
@@ -559,7 +591,7 @@ impl Copilot {
         let (node, _) = self.node(wf, node_id)?;
         let system = prompt::system(
             &self.catalog,
-            &(self.connections)(),
+            &self.known(),
             "Explain what one node does in the user's workflow: what it receives, what it does with its settings, and what it passes on. Be concrete and brief: at most 4 short sentences or bullets, Markdown, no heading. Mention a likely problem only if there is one.",
         );
         let user = format!(
@@ -614,7 +646,7 @@ impl Copilot {
             .join("\n");
         let system = prompt::system(
             &self.catalog,
-            &(self.connections)(),
+            &self.known(),
             "Write test inputs for the workflow's input form: three sets that exercise it well — a typical case, an edge case, and a tricky or adversarial one. Values are text; numbers as digits, booleans as true or false.",
         );
         let user = format!(

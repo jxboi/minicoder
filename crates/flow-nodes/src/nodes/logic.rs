@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{input, out, scope_with_input, text};
 use crate::template;
-use crate::{Join, MapSpec, NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
+use crate::{Collect, Join, MapSpec, NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
 
 /// Sends its input to `true` or `false`. Only the taken port gets a value,
 /// so the other branch is skipped.
@@ -80,8 +80,32 @@ impl NodeExecutor for Switch {
 }
 
 /// Emits each item of a list on `item`; the engine runs that branch once per
-/// item and collects the results on `done`.
+/// item (or batch) and collects the results on `done`.
 pub struct Loop;
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LoopConfig {
+    pub concurrency: i64,
+    pub batch_size: i64,
+    pub collect: String,
+    pub continue_on_error: bool,
+}
+
+impl Default for LoopConfig {
+    fn default() -> Self {
+        Self {
+            concurrency: 4,
+            batch_size: 1,
+            collect: COLLECT_RESULTS.into(),
+            continue_on_error: false,
+        }
+    }
+}
+
+const COLLECT_RESULTS: &str = "each result";
+const COLLECT_FLAT: &str = "flattened results";
+const COLLECT_ITEMS: &str = "the input items";
 
 #[async_trait]
 impl NodeExecutor for Loop {
@@ -102,11 +126,18 @@ impl NodeExecutor for Loop {
     }
 
     fn map(&self, config: &Value) -> Option<MapSpec> {
-        let concurrency = config["concurrency"].as_u64().unwrap_or(4).clamp(1, 32) as usize;
+        // Bad settings fall back to the defaults; the checker reports them.
+        let c: LoopConfig = crate::config::parse(config).unwrap_or_default();
         Some(MapSpec {
-            each: "item",
-            done: "done",
-            concurrency,
+            concurrency: c.concurrency.clamp(1, 32) as usize,
+            batch_size: c.batch_size.clamp(1, 1000) as usize,
+            collect: match c.collect.as_str() {
+                COLLECT_FLAT => Collect::Flattened,
+                COLLECT_ITEMS => Collect::Items,
+                _ => Collect::Results,
+            },
+            keep_going: c.continue_on_error,
+            ..MapSpec::new("item", "done", 4)
         })
     }
 }
@@ -278,7 +309,34 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     vec![port("in", "Items", List)],
                     vec![port("item", "Each item", Any), port("done", "Done", List)],
                 ),
-                vec![("concurrency", integer("Concurrency", 1, 32, 4))],
+                vec![
+                    ("concurrency", integer("Concurrency", 1, 32, 4)),
+                    (
+                        "batchSize",
+                        about(
+                            integer("Batch size", 1, 1000, 1),
+                            "Items per run of the branch. Above 1, `item` is a list of up to this many items.",
+                        ),
+                    ),
+                    (
+                        "collect",
+                        about(
+                            choice(
+                                "Done emits",
+                                &[COLLECT_RESULTS, COLLECT_FLAT, COLLECT_ITEMS],
+                                COLLECT_RESULTS,
+                            ),
+                            "Flattened splices list results into one list, e.g. per-batch results.",
+                        ),
+                    ),
+                    (
+                        "continueOnError",
+                        about(
+                            boolean("Continue on item failure", false),
+                            "A failed item's result becomes { error, item } and the loop goes on.",
+                        ),
+                    ),
+                ],
             ),
             |_| Arc::new(Loop),
         ),
@@ -415,13 +473,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ports["item"], json!([1, 2]));
+        assert_eq!(Loop.map(&config), Some(MapSpec::new("item", "done", 2)));
+        let tuned =
+            json!({ "batchSize": 10, "collect": "flattened results", "continueOnError": true });
+        let spec = Loop.map(&tuned).unwrap();
         assert_eq!(
-            Loop.map(&config),
-            Some(MapSpec {
-                each: "item",
-                done: "done",
-                concurrency: 2
-            })
+            (
+                spec.batch_size,
+                spec.collect,
+                spec.keep_going,
+                spec.concurrency
+            ),
+            (10, Collect::Flattened, true, 4)
         );
         let err = Loop
             .execute(out("in", json!({ "a": 1 })), &config, &ctx)
