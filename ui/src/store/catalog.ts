@@ -25,12 +25,27 @@ export const useCatalog = create<CatalogState>()((set) => ({
 
 export const describe = (kind: string): NodeDescriptor | undefined => useCatalog.getState().byKind[kind];
 
+/** Mirrors `flow_core::ERROR_PORT` / `ON_ERROR`. */
+export const ERROR_PORT = "error";
+export const ON_ERROR = "onError";
+
+/** Whether a node of this type can have an error output (not triggers). */
+export const canRouteErrors = (d: NodeDescriptor): boolean => d.category !== "trigger";
+
 /**
  * Mirrors `NodeDescriptor::outputs_for`: the ports a node grows from its
- * config (a Switch's cases), then the fixed ones. Without a config, the
- * defaults.
+ * config (a Switch's cases), then the fixed ones, then the error output
+ * when `onError` is on. Without a config, the defaults.
  */
 export function outputsOf(d: NodeDescriptor, config?: Record<string, JsonValue> | null): PortSpec[] {
+  const ports = configOutputs(d, config);
+  if (canRouteErrors(d) && config?.[ON_ERROR] === true) {
+    return [...ports, { id: ERROR_PORT, label: "Error", type: "object", multiple: false }];
+  }
+  return ports;
+}
+
+function configOutputs(d: NodeDescriptor, config?: Record<string, JsonValue> | null): PortSpec[] {
   const from = d.outputsFrom;
   if (!from) return d.outputs;
   const list = (config ?? defaultConfig(d))[from.field];

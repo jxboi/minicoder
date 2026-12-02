@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { ArrowLeft, Play } from "lucide-react";
+import { ArrowLeft, CornerLeftUp, Play } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
-import { replay, usePreview } from "../store/preview";
+import { openRun, replay, usePreview } from "../store/preview";
 import { useGraph } from "../store/graph";
 import { Compare } from "./Compare";
 import { ExecutionMap } from "./ExecutionMap";
@@ -118,6 +118,15 @@ function RunBar() {
         </span>
       )}
       <span className="flex-1" />
+      {opened?.record.trigger?.parent && (
+        <button
+          className="btn h-7"
+          onClick={() => void openRun(opened.record.trigger!.parent!.runId)}
+          title="Open the run whose Call workflow node started this one"
+        >
+          <CornerLeftUp size={11} /> Parent run
+        </button>
+      )}
       {opened && (
         <button className="btn h-7" onClick={() => void replay(opened.record.id)} title="Run again with this run's input">
           <Play size={11} /> Replay

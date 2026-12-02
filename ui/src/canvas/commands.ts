@@ -1,7 +1,7 @@
 // Editing operations. Each builds a diff against the current graph and runs
 // it through `exec`, so every one of them is a single undo step.
 import type { Connection, XYPosition } from "@xyflow/react";
-import { defaultConfig, describe, outputsOf } from "../store/catalog";
+import { defaultConfig, describe, ERROR_PORT, ON_ERROR, outputsOf } from "../store/catalog";
 import {
   emptyDiff,
   mergeDiffs,
@@ -230,6 +230,24 @@ export function updateConfig(nodeId: string, key: string, value: JsonValue) {
   const diff = emptyDiff();
   diff.nodes[nodeId] = [node, next];
   g().exec("Edit config", diff, { coalesceKey: `${nodeId}.${key}` });
+}
+
+/** Turns a node's error output on or off. Off also removes the
+ * connections that left from it. */
+export function setErrorOutput(nodeId: string, on: boolean) {
+  const node = g().nodes.find((n) => n.id === nodeId);
+  if (!node) return;
+  const config = { ...node.data.config };
+  if (on) config[ON_ERROR] = true;
+  else delete config[ON_ERROR];
+  const diff = emptyDiff();
+  diff.nodes[nodeId] = [node, { ...node, data: { ...node.data, config } }];
+  if (!on) {
+    for (const e of g().edges) {
+      if (e.source === nodeId && e.sourceHandle === ERROR_PORT) diff.edges[e.id] = [e, null];
+    }
+  }
+  g().exec(on ? "Add error output" : "Remove error output", diff);
 }
 
 export function renameNode(nodeId: string, label: string) {

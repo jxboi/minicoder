@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
-import { Block, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
+import { Block, ChildRunLink, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
 import { nodeIcon } from "../lib/icons";
 import { estimateCost, formatCost, formatTokens } from "../lib/pricing";
 import type { JsonValue, TokenUsage } from "../lib/types";
@@ -80,6 +80,7 @@ function NodeTrace({ id }: { id: string }) {
               </p>
             )}
             {run.error && <RunError message={run.error} />}
+            <ChildRunLink outputs={run.outputs} />
             {run.tokens && <StreamBlock text={run.tokens} live={run.status === "running"} />}
             {run.inputs && Object.keys(run.inputs).length > 0 && <PortsBlock title="Inputs" ports={run.inputs} open />}
             {display ? (

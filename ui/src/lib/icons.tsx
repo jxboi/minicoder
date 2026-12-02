@@ -23,6 +23,7 @@ import {
   Timer,
   Variable,
   Webhook,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -51,6 +52,7 @@ const ICONS: Record<string, LucideIcon> = {
   timer: Timer,
   variable: Variable,
   webhook: Webhook,
+  workflow: Workflow,
 };
 
 export function nodeIcon(name: string): LucideIcon {

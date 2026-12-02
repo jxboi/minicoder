@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronRight, Copy, KeyRound } from "lucide-react";
+import { Check, ChevronRight, Copy, ExternalLink, KeyRound } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
+import { childRunOf, openRun } from "../store/preview";
 import { useRun, type NodeRun, type Ports } from "../store/run";
 
 const STATUS_TEXT: Record<NodeRun["status"], string> = {
@@ -42,12 +43,24 @@ export function RunPanel({ id }: { id: string }) {
         {run.reason && <Meta label="Reason">{run.reason}</Meta>}
       </dl>
       {run.error && <RunError message={run.error} />}
+      <ChildRunLink outputs={run.outputs} />
       {run.tokens && <StreamBlock text={run.tokens} live={run.status === "running"} />}
       {display && <JsonBlock title={String(display.title ?? "Result")} value={display.value ?? null} open />}
       {run.inputs && Object.keys(run.inputs).length > 0 && <PortsBlock title="Inputs" ports={run.inputs} />}
       {outputs && Object.keys(outputs).length > 0 && <PortsBlock title="Outputs" ports={outputs} open />}
       {run.logs.length > 0 && <Block title="Log">{run.logs.join("\n")}</Block>}
     </section>
+  );
+}
+
+/** A Call workflow node's run links to the child run it started. */
+export function ChildRunLink({ outputs }: { outputs?: Ports | null }) {
+  const runId = childRunOf(outputs);
+  if (!runId) return null;
+  return (
+    <button className="btn h-7 self-start" onClick={() => void openRun(runId)} title="Open the sub-workflow's run">
+      <ExternalLink size={12} /> Open child run
+    </button>
   );
 }
 
