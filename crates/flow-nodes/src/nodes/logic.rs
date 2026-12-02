@@ -30,6 +30,55 @@ impl NodeExecutor for If {
     }
 }
 
+/// Sends its input to the port of the first case equal to the templated
+/// `value`, or to `default`. Case ports are `case:<case>`, one per entry of
+/// `cases` (see [`SWITCH_PORT_PREFIX`]).
+pub struct Switch;
+
+/// Prefix of Switch's per-case output ports.
+pub const SWITCH_PORT_PREFIX: &str = "case:";
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SwitchConfig {
+    pub value: String,
+    pub cases: Vec<String>,
+}
+
+impl Default for SwitchConfig {
+    fn default() -> Self {
+        Self {
+            value: "{{ input.type }}".into(),
+            cases: vec!["a".into(), "b".into()],
+        }
+    }
+}
+
+#[async_trait]
+impl NodeExecutor for Switch {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let SwitchConfig { value, cases } = crate::config::parse(config)?;
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let value = match template::eval(&value, &scope)? {
+            Value::String(s) => s,
+            Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        let value = value.trim();
+        let port = cases
+            .iter()
+            .find(|c| !c.trim().is_empty() && c.trim() == value)
+            .map(|c| format!("{SWITCH_PORT_PREFIX}{c}"))
+            .unwrap_or_else(|| "default".into());
+        Ok(out(&port, input(&inputs)))
+    }
+}
+
 /// Emits each item of a list on `item`; the engine runs that branch once per
 /// item and collects the results on `done`.
 pub struct Loop;
@@ -183,23 +232,39 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
             ),
             |_| Arc::new(If),
         ),
-        Builtin::planned(cfg(
-            io(
-                def(
-                    "logic.switch",
-                    "Switch",
-                    Logic,
-                    "Route to one of many branches",
-                    "split",
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        "logic.switch",
+                        "Switch",
+                        Logic,
+                        "Route to one of many branches",
+                        "split",
+                    ),
+                    vec![port("in", "Input", Any)],
+                    vec![port("default", "Default", Any)],
                 ),
-                vec![port("in", "Input", Any)],
-                vec![port("match", "Match", Any), port("default", "Default", Any)],
-            ),
-            vec![
-                ("value", text("Value", "{{ input.type }}", Some("template"))),
-                ("cases", string_list("Cases", &["a", "b"])),
-            ],
-        )),
+                vec![
+                    (
+                        "value",
+                        about(
+                            text("Value", "{{ input.type }}", Some("template")),
+                            "Compared, as text, with each case in turn.",
+                        ),
+                    ),
+                    (
+                        "cases",
+                        about(
+                            string_list("Cases", &["a", "b"]),
+                            "Each case gets its own output; anything else goes to Default.",
+                        ),
+                    ),
+                ],
+            )
+            .outputs_from("cases", SWITCH_PORT_PREFIX, Any),
+            |_| Arc::new(Switch),
+        ),
         Builtin::runs(
             cfg(
                 io(
@@ -304,6 +369,41 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.0.starts_with("template:"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn switch_routes_to_the_matching_case_or_default() {
+        let config = json!({ "value": "{{ input.kind }}", "cases": ["bug", "feature", " 42 "] });
+        let ctx = NodeContext::detached(json!({}));
+        let run = |v: Value| Switch.execute(out("in", v), &config, &ctx);
+        let got = run(json!({ "kind": "feature" })).await.unwrap();
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["case:feature"]);
+        assert_eq!(got["case:feature"], json!({ "kind": "feature" }));
+        // Non-string values compare as text; cases are trimmed.
+        let got = run(json!({ "kind": 42 })).await.unwrap();
+        assert!(got.contains_key("case: 42 "), "{got:?}");
+        let got = run(json!({ "kind": "question" })).await.unwrap();
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["default"]);
+        let got = run(json!({ "kind": null })).await.unwrap();
+        assert!(got.contains_key("default"));
+
+        let bad = json!({ "cases": "a" });
+        let err = Switch.execute(Ports::new(), &bad, &ctx).await.unwrap_err();
+        assert!(err.0.starts_with("invalid settings"), "{err}");
+    }
+
+    #[test]
+    fn switch_ports_follow_its_cases() {
+        let d = crate::catalog()
+            .into_iter()
+            .find(|d| d.kind == "logic.switch")
+            .unwrap();
+        let ids: Vec<_> = d
+            .outputs_for(&d.default_config())
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(ids, ["case:a", "case:b", "default"]);
     }
 
     #[tokio::test]

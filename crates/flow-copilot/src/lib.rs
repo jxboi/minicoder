@@ -456,7 +456,7 @@ impl Copilot {
         node_id: &str,
     ) -> Result<Vec<Suggestion>, CopilotError> {
         let (node, d) = self.node(wf, node_id)?;
-        if d.outputs.is_empty() {
+        if d.outputs_for(&node.config).is_empty() {
             return Err(bad(format!(
                 "“{}” has no outputs to connect to.",
                 flow_core::check::name_of(wf, |k| self.catalog.get(k), node_id)
@@ -484,7 +484,7 @@ impl Copilot {
                     let items = value["suggestions"].as_array().cloned().unwrap_or_default();
                     let list: Vec<Suggestion> = items
                         .into_iter()
-                        .filter_map(|s| self.suggestion(d, s))
+                        .filter_map(|s| self.suggestion(d, &node.config, s))
                         .take(3)
                         .collect();
                     if list.is_empty() {
@@ -502,12 +502,17 @@ impl Copilot {
     }
 
     /// A suggestion with ports that fit and a complete config, or `None`.
-    fn suggestion(&self, from: &NodeDescriptor, s: Value) -> Option<Suggestion> {
+    fn suggestion(
+        &self,
+        from: &NodeDescriptor,
+        from_config: &Value,
+        s: Value,
+    ) -> Option<Suggestion> {
         let kind = s["kind"].as_str()?.to_string();
         let d = self.catalog.get(&kind)?;
         let source = from
-            .output(s["sourcePort"].as_str().unwrap_or_default())
-            .or_else(|| from.outputs.first())?;
+            .output_for(from_config, s["sourcePort"].as_str().unwrap_or_default())
+            .or_else(|| from.outputs_for(from_config).into_iter().next())?;
         let target = d
             .input(s["targetPort"].as_str().unwrap_or_default())
             .filter(|p| p.ty.accepts(source.ty))

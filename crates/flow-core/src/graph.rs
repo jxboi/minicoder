@@ -207,7 +207,7 @@ impl Workflow {
         for node in &self.nodes {
             match describe(&node.kind) {
                 Some(d) => {
-                    kinds.insert(node.id.as_str(), d);
+                    kinds.insert(node.id.as_str(), (d, &node.config));
                 }
                 None => errors.push(ValidationError::UnknownKind {
                     node: node.id.clone(),
@@ -223,8 +223,8 @@ impl Workflow {
             ) else {
                 continue; // reported by `validate` or as an unknown kind
             };
-            let out = src.output(&edge.source_port);
-            let inp = dst.input(&edge.target_port);
+            let out = src.0.output_for(src.1, &edge.source_port);
+            let inp = dst.0.input(&edge.target_port);
             if out.is_none() {
                 errors.push(ValidationError::MissingPort {
                     edge: edge.id.clone(),
@@ -298,6 +298,7 @@ mod tests {
             icon: "box".into(),
             inputs,
             outputs,
+            outputs_from: None,
             config_schema: json!({ "type": "object", "properties": {} }),
         };
         vec![

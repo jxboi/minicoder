@@ -4,13 +4,14 @@
 
 mod commands;
 mod db;
+mod notify;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use flow_copilot::Copilot;
 use flow_engine::Engine;
-use flow_nodes::Registry;
+use flow_nodes::{FsPolicy, NodeDeps, Registry};
 use flow_runtime::Runtime;
 use flow_store::Store;
 use tauri::Manager;
@@ -25,7 +26,8 @@ use crate::db::Db;
 type CmdResult<T> = Result<T, String>;
 
 /// Builds every service and puts it in Tauri's state. `dir` holds the
-/// settings files (none in tests). Returns what startup needs next.
+/// settings files; tests pass none, and then file nodes have no folders
+/// and notifications are dropped. Returns what startup needs next.
 fn manage_services<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     store: Store,
@@ -33,7 +35,14 @@ fn manage_services<R: tauri::Runtime>(
     dir: Option<PathBuf>,
 ) -> (Db, Triggers) {
     let db = Db::new(store);
-    let engine = Engine::new(Arc::new(Registry::builtin_with(ai.ai.clone())));
+    let mut deps = NodeDeps::new(ai.ai.clone());
+    if dir.is_some() {
+        if let Ok(home) = app.path().home_dir() {
+            deps = deps.with_fs(FsPolicy::home(&home));
+        }
+        deps = deps.with_notifier(Arc::new(notify::DesktopNotifier(app.clone())));
+    }
+    let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
     let runtime = Runtime::new(engine, Arc::new(db.clone()));
     let triggers = Triggers::new(app.clone(), runtime.clone(), dir);
     app.manage(db.clone());
@@ -81,6 +90,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
 
 pub fn run() {
     with_commands(tauri::Builder::default())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;

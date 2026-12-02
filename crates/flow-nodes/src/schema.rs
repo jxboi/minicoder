@@ -128,6 +128,7 @@ pub struct Spec {
     outputs: Vec<PortSpec>,
     config: Vec<(&'static str, Value)>,
     summary: Option<&'static str>,
+    outputs_from: Option<flow_core::PortsFrom>,
 }
 
 pub fn def(
@@ -147,6 +148,7 @@ pub fn def(
         outputs: vec![],
         config: vec![],
         summary: None,
+        outputs_from: None,
     }
 }
 
@@ -172,6 +174,17 @@ impl Spec {
         self
     }
 
+    /// Adds one output port per entry of the config list `field`, with id
+    /// `prefix` + the entry, before the fixed outputs.
+    pub fn outputs_from(mut self, field: &str, prefix: &str, ty: PortType) -> Self {
+        self.outputs_from = Some(flow_core::PortsFrom {
+            field: field.into(),
+            prefix: prefix.into(),
+            ty,
+        });
+        self
+    }
+
     pub fn build(self) -> NodeDescriptor {
         let mut config_schema = schema(self.config);
         if let Some(field) = self.summary {
@@ -185,6 +198,7 @@ impl Spec {
             icon: self.icon.into(),
             inputs: self.inputs,
             outputs: self.outputs,
+            outputs_from: self.outputs_from,
             config_schema,
         }
     }

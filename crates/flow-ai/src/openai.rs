@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::stream::{SseDecoder, SseEvent, post, read_body};
 use crate::{
-    AiError, ChatRequest, ChatResponse, Delta, Message, OnDelta, Output, Part, Provider,
+    AiError, ChatRequest, ChatResponse, Delta, Embedding, Message, OnDelta, Output, Part, Provider,
     ProviderKind, Role, StopReason, Usage,
 };
 
@@ -261,6 +261,33 @@ impl Decoder {
 impl Provider for OpenAi {
     fn kind(&self) -> ProviderKind {
         self.kind
+    }
+
+    /// `POST /v1/embeddings`, one input.
+    async fn embed(&self, model: &str, input: &str) -> Result<Embedding, AiError> {
+        let name = self.kind.label();
+        let request = self
+            .http
+            .post(format!(
+                "{}/v1/embeddings",
+                self.base_url.trim_end_matches('/')
+            ))
+            .bearer_auth(&self.key);
+        let body = json!({ "model": model, "input": input });
+        let response = post(name, request, &body).await?;
+        let reply: Value = response
+            .json()
+            .await
+            .map_err(|e| AiError::Protocol(format!("{name} sent bad JSON: {e}")))?;
+        Embedding::parse(
+            name,
+            &reply["data"][0]["embedding"],
+            reply["model"].as_str().unwrap_or(model),
+            Usage {
+                input_tokens: reply["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+                output_tokens: 0,
+            },
+        )
     }
 
     async fn chat(

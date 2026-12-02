@@ -271,3 +271,89 @@ fn strict_schema_closes_nested_objects() {
             .is_none()
     );
 }
+
+/// Embeds every text as `[len, 1]` and records what it was asked.
+#[derive(Default)]
+struct FakeEmbedder(Mutex<Vec<(String, String)>>);
+
+#[async_trait::async_trait]
+impl flow_ai::Provider for FakeEmbedder {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Openai
+    }
+
+    async fn chat(
+        &self,
+        _req: &ChatRequest,
+        _on_delta: flow_ai::OnDelta<'_>,
+    ) -> Result<ChatResponse, AiError> {
+        Err(AiError::Protocol("chat isn't scripted".into()))
+    }
+
+    async fn embed(&self, model: &str, input: &str) -> Result<flow_ai::Embedding, AiError> {
+        self.0.lock().unwrap().push((model.into(), input.into()));
+        Ok(flow_ai::Embedding {
+            vector: vec![input.len() as f64, 1.0],
+            model: model.into(),
+            usage: flow_ai::Usage {
+                input_tokens: 4,
+                output_tokens: 0,
+            },
+        })
+    }
+}
+
+#[tokio::test]
+async fn embed_outputs_vector_model_and_dims() {
+    let fake = Arc::new(FakeEmbedder::default());
+    let node = Embed(Arc::new(Ai::with_provider(fake.clone())));
+    let signals = Arc::new(Mutex::new(Vec::new()));
+    let got = node
+        .execute(out("in", json!("hello")), &json!({}), &ctx(signals.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        got["out"],
+        json!({ "vector": [5.0, 1.0], "model": "text-embedding-3-small", "dims": 2 })
+    );
+    assert_eq!(
+        fake.0.lock().unwrap()[0],
+        ("text-embedding-3-small".into(), "hello".into())
+    );
+    assert!(signals.lock().unwrap().iter().any(|s| matches!(
+        s,
+        NodeSignal::Usage {
+            input_tokens: 4,
+            ..
+        }
+    )));
+
+    let quiet = || ctx(Arc::new(Mutex::new(Vec::new())));
+    let err = node
+        .execute(out("in", json!("  ")), &json!({}), &quiet())
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "nothing to embed: the input is empty");
+    let err = node
+        .execute(out("in", json!("x")), &json!({ "model": "" }), &quiet())
+        .await
+        .unwrap_err();
+    assert!(err.0.starts_with("pick an embedding model"), "{err}");
+}
+
+#[tokio::test]
+async fn embed_with_anthropic_explains_what_to_pick() {
+    let ai = Ai::new(
+        Arc::new(flow_ai::MemoryKeys::with(ProviderKind::Anthropic, "k")),
+        flow_ai::AiSettings::default(),
+    );
+    let err = Embed(Arc::new(ai))
+        .execute(
+            out("in", json!("hi")),
+            &json!({ "provider": "anthropic", "model": "voyage-3" }),
+            &ctx(Arc::new(Mutex::new(Vec::new()))),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.0.contains("pick OpenAI or Ollama"), "{err}");
+}

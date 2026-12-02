@@ -18,7 +18,7 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn named_kinds_exist_and_planned_ones_are_explicit() {
+    fn named_kinds_exist_and_every_kind_runs() {
         let catalog: HashSet<_> = catalog().into_iter().map(|n| n.kind).collect();
         for kind in crate::kinds::ALL {
             assert!(catalog.contains(*kind), "{kind} is not in the catalog");
@@ -31,15 +31,9 @@ mod tests {
             .filter(|k| !runnable.contains(k))
             .collect();
         planned.sort_unstable();
-        assert_eq!(
-            planned,
-            [
-                "ai.embed",
-                "logic.switch",
-                "output.notify",
-                "output.write_file"
-            ],
-            "a node type gained or lost its executor; update this list on purpose"
+        assert!(
+            planned.is_empty(),
+            "every built-in kind should run; these have no executor: {planned:?}"
         );
     }
 
