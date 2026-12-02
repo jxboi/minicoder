@@ -507,6 +507,24 @@ impl Run {
         scope["input"] = inputs["in"].clone();
         let ctx = self.context(t, iteration, scope);
         let outcome = self.attempts(t, &inputs, &ctx, iteration).await;
+        // A tool node runs once per call, and its trace keeps the last
+        // call's inputs and outputs; its log keeps every call.
+        let line = match &outcome {
+            Ok(outputs) => format!(
+                "tool call: {} → {}",
+                brief(&inputs["in"]),
+                brief(&Value::Object(outputs.clone()))
+            ),
+            Err(Stop::Failed(message)) => {
+                format!("tool call: {} failed: {message}", brief(&inputs["in"]))
+            }
+            Err(Stop::Cancelled) => format!("tool call: {} cancelled", brief(&inputs["in"])),
+        };
+        self.emit(RunEvent::NodeLog {
+            node: node.id.clone(),
+            iteration,
+            line,
+        });
         let (status, result) = match outcome {
             Ok(outputs) => {
                 self.emit(RunEvent::NodeOutput {
@@ -874,6 +892,19 @@ fn tool_description(node: &crate::plan::PlanNode) -> String {
         text.push_str(&uses.join("; "));
     }
     text
+}
+
+/// A value on one line, cut to 160 characters.
+fn brief(v: &Value) -> String {
+    let s = match v {
+        Value::String(s) => s.replace('\n', " "),
+        other => other.to_string(),
+    };
+    if s.chars().count() > 160 {
+        format!("{}…", s.chars().take(160).collect::<String>())
+    } else {
+        s
+    }
 }
 
 fn human(d: Duration) -> String {

@@ -5,7 +5,7 @@ mod call;
 mod code;
 mod data;
 mod dir;
-mod http;
+pub(crate) mod http;
 mod logic;
 mod mcp;
 mod memory;

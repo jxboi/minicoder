@@ -12,6 +12,8 @@ const ALLOWED = {
   "flow-copilot": ["flow-core", "flow-nodes", "flow-ai"],
   "flow-runtime": ["flow-core", "flow-nodes", "flow-engine"],
   "flow-trigger": ["flow-core", "flow-nodes", "flow-engine", "flow-runtime"],
+  // The MCP client implements flow-nodes' McpServers for the app.
+  "flow-mcp": ["flow-core", "flow-nodes"],
   // The app is the composition root and may use everything.
   minicoder: null,
 };

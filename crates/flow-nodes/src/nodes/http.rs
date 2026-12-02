@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use flow_core::{Connection, ConnectionKind};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use flow_core::Connection;
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -125,21 +125,11 @@ fn auth_header(
     value: &str,
     ctx: &NodeContext,
 ) -> Result<(HeaderName, HeaderValue), NodeError> {
-    match connection.kind {
-        ConnectionKind::Bearer => header(AUTHORIZATION.as_str(), &format!("Bearer {value}")),
-        ConnectionKind::Basic => {
-            let encoded = base64(value.as_bytes());
-            ctx.redactor.add(&encoded);
-            header(AUTHORIZATION.as_str(), &format!("Basic {encoded}"))
-        }
-        ConnectionKind::Header => {
-            let name = connection.header.as_deref().unwrap_or_default();
-            header(name, value)
-        }
-    }
+    let (name, value) = crate::secrets::auth_header(connection, value, &ctx.redactor);
+    header(&name, &value)
 }
 
-pub(super) fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

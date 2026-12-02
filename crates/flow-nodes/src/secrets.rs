@@ -325,3 +325,20 @@ mod tests {
         );
     }
 }
+
+/// The HTTP header that sends `value` for `connection`: its name and value.
+/// For a Basic connection the encoded value is masked by `redactor` too.
+pub fn auth_header(connection: &Connection, value: &str, redactor: &Redactor) -> (String, String) {
+    match connection.kind {
+        flow_core::ConnectionKind::Bearer => ("Authorization".into(), format!("Bearer {value}")),
+        flow_core::ConnectionKind::Basic => {
+            let encoded = crate::nodes::http::base64(value.as_bytes());
+            redactor.add(&encoded);
+            ("Authorization".into(), format!("Basic {encoded}"))
+        }
+        flow_core::ConnectionKind::Header => (
+            connection.header.clone().unwrap_or_default(),
+            value.to_string(),
+        ),
+    }
+}
