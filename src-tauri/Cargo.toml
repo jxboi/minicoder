@@ -24,6 +24,7 @@ flow-copilot.workspace = true
 flow-runtime.workspace = true
 flow-trigger.workspace = true
 serde_json.workspace = true
+tauri-plugin-notification = "2"
 
 [lints]
 workspace = true
