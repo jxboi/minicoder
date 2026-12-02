@@ -132,6 +132,7 @@ async fn describe_builds_a_valid_graph_with_defaults() {
     );
     assert!(system.contains("retries (integer 0–10) default 0"));
     assert!(system.contains("{{ nodes.<id>.output.<port> }}"));
+    assert!(system.contains("Connections (saved credentials): none yet."));
     assert_eq!(req.messages[0].text(), "Summarize a web page");
     let Output::Json(schema) = &req.output else {
         panic!("structured output expected")
@@ -608,4 +609,20 @@ fn reply_schemas_suit_strict_mode() {
             { "type": "null" }
         ] })
     );
+}
+
+/// The copilot learns connection names (never values) for each request.
+#[tokio::test]
+async fn connections_are_offered_by_name() {
+    let scripted = Arc::new(Scripted::new().text(&reply(summarize_draft())));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let names = Arc::new(Mutex::new(vec!["github".to_string()]));
+    let c = Copilot::new(ai).with_connections({
+        let names = names.clone();
+        Arc::new(move || names.lock().unwrap().clone())
+    });
+    c.describe("Star counts", &quiet()).await.unwrap();
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("by name: `github`."), "{system}");
+    assert!(system.contains("set an HTTP node's `auth` to a connection's name"));
 }
