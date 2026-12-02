@@ -1,7 +1,7 @@
 // Renders a form from a node's JSON Schema config (the subset our node
 // descriptors use: string / enum / number / integer / boolean / arrays of
 // strings or flat objects, plus `x-widget` and `x-order` hints).
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
@@ -16,7 +16,7 @@ export interface FieldSchema {
   maximum?: number;
   items?: FieldSchema;
   properties?: Record<string, FieldSchema>;
-  "x-widget"?: "textarea" | "code" | "template";
+  "x-widget"?: "textarea" | "code" | "template" | "secret";
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -149,12 +149,14 @@ function Control({
         );
       }
       const widget = schema["x-widget"];
+      if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
       if (widget) {
         return (
           <textarea
             id={id}
             value={text}
             onChange={(e) => onChange(e.target.value)}
+            placeholder={schema["x-placeholder"]}
             spellCheck={widget === "textarea"}
             rows={widget === "code" ? 6 : widget === "textarea" ? 4 : 2}
             className={clsx("field resize-y py-1.5", widget !== "textarea" && "font-mono text-[12px]")}
@@ -186,6 +188,34 @@ function Control({
       );
     }
   }
+}
+
+/** A masked text field with a show/hide toggle. */
+function SecretInput({ id, value, onChange, placeholder }: { id: string; value: string; onChange: (v: JsonValue) => void; placeholder?: string }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type={shown ? "text" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        className="field pr-12 font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => setShown((v) => !v)}
+          className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[11px] text-subtle hover:bg-hover hover:text-text"
+        >
+          {shown ? "Hide" : "Show"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function NumberControl({

@@ -1,0 +1,31 @@
+[package]
+name = "flow-trigger"
+description = "Starts workflow runs on a schedule, from a local webhook, or when files change."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+flow-core.workspace = true
+flow-engine.workspace = true
+flow-nodes.workspace = true
+chrono.workspace = true
+chrono-tz = "0.10"
+croner = "3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+globset = { version = "0.4", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-util.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+flow-store.workspace = true
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread", "net", "io-util", "signal"] }
+
+[lints]
+workspace = true

@@ -90,6 +90,19 @@ impl NodeTrace {
     }
 }
 
+/// What started a run that no one started by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunTrigger {
+    /// The trigger node's kind, e.g. `trigger.webhook`.
+    pub kind: String,
+    /// The trigger node's id.
+    pub node: String,
+    /// A one-line description for the history, e.g. `POST /hooks/digest`.
+    pub detail: String,
+}
+
 /// A finished run: what went in, the graph it ran, and every node's trace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -112,6 +125,10 @@ pub struct RunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub from_node: Option<String>,
+    /// Set when a schedule, webhook or file watcher started the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trigger: Option<RunTrigger>,
     /// The workflow as it was when the run started.
     pub workflow: Workflow,
     pub nodes: BTreeMap<String, NodeTrace>,
@@ -138,6 +155,7 @@ impl RunRecord {
             input: self.input.clone(),
             from_node: self.from_node.clone(),
             tokens: self.total_tokens(),
+            trigger: self.trigger.clone(),
         }
     }
 }
@@ -163,6 +181,9 @@ pub struct RunSummary {
     pub from_node: Option<String>,
     #[ts(type = "number")]
     pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trigger: Option<RunTrigger>,
 }
 
 /// Builds a [`RunRecord`] from a run's events, in order. Events inside a
@@ -191,11 +212,18 @@ impl Recorder {
                 error: None,
                 input,
                 from_node,
+                trigger: None,
                 workflow,
                 nodes: BTreeMap::new(),
             },
             clock: Instant::now(),
         }
+    }
+
+    /// Marks the run as started by a trigger rather than by hand.
+    pub fn triggered_by(mut self, trigger: RunTrigger) -> Self {
+        self.record.trigger = Some(trigger);
+        self
     }
 
     fn node(&mut self, id: &str) -> &mut NodeTrace {

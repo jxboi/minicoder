@@ -25,6 +25,7 @@ fn workflow(amount: f64) -> Workflow {
     Workflow {
         id: "expense-triage".into(),
         name: "Expense Triage".into(),
+        frames: Vec::new(),
         nodes: vec![
             node(
                 "expense",

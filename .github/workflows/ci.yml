@@ -37,6 +37,10 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Benches only need to keep compiling here; run them locally with
+      # `cargo bench -p flow-engine -p flow-store` (and `pnpm bench:ui`).
+      - name: Benches compile
+        run: cargo bench -p flow-engine -p flow-store --no-run
       # `cargo test` regenerates the TypeScript bindings (ts-rs) and the
       # catalog snapshot; fail if the committed copies are stale.
       - name: Generated bindings are up to date

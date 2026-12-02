@@ -34,6 +34,16 @@ export type { NodeChange } from "./bindings/NodeChange";
 export type { Progress } from "./bindings/Progress";
 export type { Proposal } from "./bindings/Proposal";
 export type { Suggestion } from "./bindings/Suggestion";
+export type { Frame as WireFrame } from "./bindings/Frame";
+export type { RunTrigger } from "./bindings/RunTrigger";
+export type { TriggerPreview } from "./bindings/TriggerPreview";
+export type { TriggerSettings } from "./bindings/TriggerSettings";
+export type { TriggerState } from "./bindings/TriggerState";
+export type { TriggerStatus } from "./bindings/TriggerStatus";
+export type { WorkflowTriggers } from "./bindings/WorkflowTriggers";
+
+/** Trigger kinds that run in the background once a workflow is enabled. */
+export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);
 
 export const CATEGORY_LABELS: Record<NodeCategory, string> = {
   trigger: "Triggers",

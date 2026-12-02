@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use flow_core::Workflow;
-use flow_nodes::Registry;
+use flow_nodes::{Ports, Registry};
 use serde_json::{Map, Value};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 pub use events::{NodeStatus, Origin, RunEvent, RunStatus};
 pub use plan::Invalid;
 pub use run::EventSink;
-pub use trace::{NodeTrace, Recorder, RunRecord, RunSummary, TokenUsage};
+pub use trace::{NodeTrace, Recorder, RunRecord, RunSummary, RunTrigger, TokenUsage};
 
 use crate::plan::Plan;
 use crate::run::{NodeResult, Results, Run};
@@ -41,6 +41,17 @@ pub struct RunOptions {
     /// Outputs by node id, from the run being repeated.
     #[serde(default)]
     pub reuse: HashMap<String, flow_nodes::Ports>,
+    /// The trigger node that started this run (a schedule, webhook or file
+    /// watcher). It emits the run's input; the workflow's other trigger
+    /// nodes, and what only they feed, are skipped.
+    #[serde(default)]
+    #[ts(optional)]
+    pub trigger: Option<String>,
+}
+
+/// Whether a node kind starts runs (and so takes no inputs).
+pub fn is_trigger(kind: &str) -> bool {
+    kind.starts_with("trigger.")
 }
 
 #[derive(Clone)]
@@ -108,6 +119,12 @@ impl Engine {
         sink: EventSink,
     ) -> Result<RunHandle, Invalid> {
         let plan = Plan::build(workflow, &self.registry)?;
+        if let Some(id) = &options.trigger {
+            match plan.index_of(id) {
+                Some(i) if is_trigger(&plan.nodes[i].kind) => {}
+                _ => return Err(Invalid(vec![format!("there's no trigger `{id}`")])),
+            }
+        }
         let set: Vec<usize> = match &options.from {
             None => (0..plan.nodes.len()).collect(),
             Some(id) => {
@@ -162,6 +179,50 @@ impl Engine {
                     }
                 }
             }
+        }
+
+        // Started by a trigger: its output is the run's input (the event it
+        // saw), and the workflow's other triggers don't fire.
+        let mut set = set;
+        if let Some(fired) = &options.trigger {
+            set.retain(|&i| {
+                let node = &plan.nodes[i];
+                if !is_trigger(&node.kind) {
+                    return true;
+                }
+                let finished = |status, reason: Option<&str>| RunEvent::NodeFinished {
+                    node: node.id.clone(),
+                    iteration: None,
+                    status,
+                    duration_ms: 0,
+                    reason: reason.map(Into::into),
+                    iterations: None,
+                    origin: None,
+                };
+                if &node.id == fired {
+                    let port = node.first_output.clone().unwrap_or_else(|| "out".into());
+                    let outputs = Ports::from_iter([(port, input.clone())]);
+                    sink(RunEvent::NodeStarted {
+                        node: node.id.clone(),
+                        iteration: None,
+                        inputs: Ports::new(),
+                    });
+                    sink(RunEvent::NodeOutput {
+                        node: node.id.clone(),
+                        iteration: None,
+                        outputs: outputs.clone(),
+                    });
+                    sink(finished(NodeStatus::Done, None));
+                    base.insert(i, NodeResult::reused(outputs));
+                } else {
+                    sink(finished(
+                        NodeStatus::Skipped,
+                        Some("another trigger started this run"),
+                    ));
+                    base.insert(i, NodeResult::skipped());
+                }
+                false
+            });
         }
 
         let run = Arc::new(Run {

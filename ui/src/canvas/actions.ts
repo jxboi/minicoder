@@ -11,7 +11,7 @@ type RF = ReactFlowInstance<FlowNode, FlowEdge>;
 
 const canvasEl = () => document.querySelector<HTMLElement>(".react-flow");
 
-export function viewportCenter(rf: RF): XYPosition | null {
+export function viewportCenter(rf: Pick<RF, "screenToFlowPosition">): XYPosition | null {
   const r = canvasEl()?.getBoundingClientRect();
   return r ? rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : null;
 }

@@ -14,4 +14,10 @@ from?: string,
 /**
  * Outputs by node id, from the run being repeated.
  */
-reuse: { [key in string]: { [key in string]: JsonValue } }, };
+reuse: { [key in string]: { [key in string]: JsonValue } }, 
+/**
+ * The trigger node that started this run (a schedule, webhook or file
+ * watcher). It emits the run's input; the workflow's other trigger
+ * nodes, and what only they feed, are skipped.
+ */
+trigger?: string, };

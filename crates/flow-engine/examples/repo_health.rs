@@ -49,6 +49,7 @@ fn workflow(repo: &str, question: &str) -> Workflow {
     Workflow {
         id: "repo-health".into(),
         name: "Repo Health Check".into(),
+        frames: Vec::new(),
         nodes: vec![
             node(
                 "start",

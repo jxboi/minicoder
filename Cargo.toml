@@ -15,6 +15,7 @@ flow-store = { path = "crates/flow-store" }
 flow-engine = { path = "crates/flow-engine" }
 flow-ai = { path = "crates/flow-ai" }
 flow-copilot = { path = "crates/flow-copilot" }
+flow-trigger = { path = "crates/flow-trigger" }
 async-trait = "0.1"
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
@@ -25,6 +26,8 @@ uuid = { version = "1", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+divan = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -37,6 +40,13 @@ all = { level = "warn", priority = -1 }
 opt-level = 0
 [profile.dev.package."*"]
 opt-level = 2
+
+# Benches build like release, minus the slow whole-program LTO, so
+# `cargo bench --no-run` stays quick in CI.
+[profile.bench]
+lto = false
+codegen-units = 16
+strip = false
 
 [profile.release]
 lto = true

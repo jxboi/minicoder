@@ -30,6 +30,7 @@ fn workflow(count: u32) -> Workflow {
     Workflow {
         id: "hn-brief".into(),
         name: "HN Morning Brief".into(),
+        frames: Vec::new(),
         nodes: vec![
             node(
                 "start",

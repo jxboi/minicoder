@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useApp, type ThemePref } from "../store/app";
 import { useWorkflows } from "../store/workflows";
+import { healthOf, useTriggers } from "../store/triggers";
 import { InlineName } from "./InlineName";
 
 const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
@@ -11,6 +12,14 @@ const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
   { value: "dark", icon: Moon, label: "Dark" },
   { value: "system", icon: Monitor, label: "System" },
 ];
+
+/** A workflow whose triggers are on: green, pulsing while a run goes. */
+function SidebarTriggerDot({ id }: { id: string }) {
+  const health = useTriggers((s) => healthOf(s.byWorkflow[id]));
+  const pulse = useTriggers((s) => s.pulse[id]);
+  const label = { off: "Triggers starting", active: "Triggers on", running: "A trigger run is going", error: "A trigger needs attention" }[health];
+  return <span className="trigger-dot" data-health={health === "off" ? "active" : health} key={pulse} data-pulse={pulse ? true : undefined} title={label} />;
+}
 
 export function Sidebar() {
   const theme = useApp((s) => s.theme);
@@ -56,6 +65,7 @@ export function Sidebar() {
           >
             <Workflow size={14} className="shrink-0 text-subtle" />
             <InlineName value={w.name} onCommit={(name) => void rename(w.id, name)} className="flex-1" />
+            {w.triggersEnabled && <SidebarTriggerDot id={w.id} />}
             {confirming === w.id ? (
               <button
                 onClick={(e) => {

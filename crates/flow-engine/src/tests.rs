@@ -129,6 +129,7 @@ fn workflow(nodes: Vec<Node>, edges: Vec<Edge>) -> Workflow {
     Workflow {
         id: "wf".into(),
         name: "test".into(),
+        frames: Vec::new(),
         nodes,
         edges,
     }
@@ -782,6 +783,7 @@ async fn a_rerun_executes_only_the_node_and_its_downstream() {
         RunOptions {
             from: Some("b".into()),
             reuse,
+            trigger: None,
         },
     )
     .await;
@@ -809,6 +811,7 @@ async fn a_rerun_skips_nodes_the_last_run_has_no_outputs_for() {
         RunOptions {
             from: Some("b".into()),
             reuse: HashMap::new(),
+            trigger: None,
         },
     )
     .await;
@@ -841,6 +844,7 @@ async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
                 RunOptions {
                     from: Some(from.into()),
                     reuse: HashMap::new(),
+                    trigger: None,
                 },
                 Arc::new(|_| {}),
             )
@@ -858,6 +862,7 @@ async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
         RunOptions {
             from: Some("each".into()),
             reuse,
+            trigger: None,
         },
     )
     .await;
@@ -950,6 +955,7 @@ async fn a_rerun_that_reaches_into_a_loop_branch_reruns_the_loop() {
         RunOptions {
             from: Some("x".into()),
             reuse,
+            trigger: None,
         },
     )
     .await;
@@ -957,4 +963,66 @@ async fn a_rerun_that_reaches_into_a_loop_branch_reruns_the_loop() {
     assert_eq!(*h.log.lock().unwrap(), ["x", "j", "j"]);
     assert_eq!(origin(&events, "src"), Some(Origin::Reused));
     assert_eq!(outputs(&events, "j")["out"], json!([[1, "x"], [2, "x"]]));
+}
+
+/// A trigger-fired run: the firing node emits the event as its output, the
+/// workflow's other triggers (and what only they feed) are skipped.
+#[tokio::test]
+async fn a_fired_trigger_emits_the_event_and_other_triggers_skip() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            node("hook", "trigger.webhook", json!({})),
+            node("form", "trigger.manual", json!({})),
+            step("from_hook", json!({})),
+            step("from_form", json!({})),
+        ],
+        vec![wire("hook", "from_hook"), wire("form", "from_form")],
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = h
+        .engine
+        .start_with(
+            &wf,
+            json!({ "body": { "n": 1 } }),
+            RunOptions {
+                trigger: Some("hook".into()),
+                ..Default::default()
+            },
+            Arc::new(move |e| drop(tx.send(e))),
+        )
+        .unwrap();
+    assert_eq!(handle.wait().await, RunStatus::Succeeded);
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    assert_eq!(
+        outputs(&events, "hook")["out"],
+        json!({ "body": { "n": 1 } })
+    );
+    assert_eq!(
+        outputs(&events, "from_hook")["out"],
+        json!({ "body": { "n": 1 } })
+    );
+    assert_eq!(finished(&events, "form").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "from_form").1, NodeStatus::Skipped);
+    assert_eq!(*h.log.lock().unwrap(), ["from_hook"]);
+
+    let bad = |id: &str| {
+        h.engine
+            .start_with(
+                &wf,
+                Value::Null,
+                RunOptions {
+                    trigger: Some(id.into()),
+                    ..Default::default()
+                },
+                Arc::new(|_| {}),
+            )
+            .err()
+            .unwrap()
+    };
+    assert!(bad("from_hook").0[0].contains("no trigger"));
+    assert!(bad("ghost").0[0].contains("no trigger"));
 }

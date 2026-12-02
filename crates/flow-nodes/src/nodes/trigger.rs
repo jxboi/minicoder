@@ -1,7 +1,14 @@
-use async_trait::async_trait;
-use serde_json::{Map, Value};
+//! Trigger nodes. A Manual trigger emits its form. Schedule, Webhook and
+//! File watcher nodes are fired by `flow-trigger`, and then the engine
+//! hands the event straight to their output; they only execute on a run
+//! started by hand, where they emit a sample event of the same shape so
+//! the rest of the workflow can be tried out.
 
-use super::out;
+use async_trait::async_trait;
+use chrono::{DateTime, SecondsFormat, TimeZone};
+use serde_json::{Map, Value, json};
+
+use super::{out, text};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports};
 
 /// Emits its form: each field's test value (typed), overridden by the
@@ -57,12 +64,165 @@ impl NodeExecutor for Manual {
     }
 }
 
+fn iso<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    t.to_rfc3339_opts(SecondsFormat::Secs, false)
+}
+
+/// What a Schedule node emits when it fires at `time` (in the schedule's
+/// time zone).
+pub fn schedule_event<Tz: TimeZone>(time: &DateTime<Tz>, cron: &str, timezone: &str) -> Value
+where
+    Tz::Offset: std::fmt::Display,
+{
+    json!({
+        "time": iso(time),
+        "timestamp": time.timestamp_millis(),
+        "cron": cron,
+        "timezone": timezone,
+    })
+}
+
+/// What a Webhook node emits for one request. `body` is parsed JSON when
+/// it is JSON, else text (null when empty).
+pub fn webhook_event(
+    method: &str,
+    path: &str,
+    headers: Map<String, Value>,
+    query: Map<String, Value>,
+    body: Value,
+) -> Value {
+    json!({
+        "method": method,
+        "path": path,
+        "headers": headers,
+        "query": query,
+        "body": body,
+        "receivedAt": iso(&chrono::Local::now()),
+    })
+}
+
+/// One changed file, as a File watcher reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub name: String,
+    /// `create`, `modify` or `delete`.
+    pub kind: &'static str,
+}
+
+/// What a File watcher emits for one (debounced) batch of changes. The
+/// first change is repeated at the top level for the common one-file case.
+pub fn file_event(folder: &str, changes: &[FileChange]) -> Value {
+    let events: Vec<Value> = changes
+        .iter()
+        .map(|c| json!({ "path": c.path, "name": c.name, "kind": c.kind }))
+        .collect();
+    let first = changes.first();
+    json!({
+        "folder": folder,
+        "path": first.map(|c| c.path.as_str()),
+        "name": first.map(|c| c.name.as_str()),
+        "kind": first.map(|c| c.kind),
+        "count": changes.len(),
+        "events": events,
+    })
+}
+
+/// A schedule run by hand: the event it would emit right now.
+pub struct Schedule;
+
+#[async_trait]
+impl NodeExecutor for Schedule {
+    async fn execute(
+        &self,
+        _inputs: Ports,
+        config: &Value,
+        _ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let event = schedule_event(
+            &chrono::Local::now(),
+            text(config, "cron", ""),
+            text(config, "timezone", "local"),
+        );
+        Ok(out("out", event))
+    }
+}
+
+/// A webhook run by hand: a sample request carrying the node's test body.
+pub struct Webhook;
+
+#[async_trait]
+impl NodeExecutor for Webhook {
+    async fn execute(
+        &self,
+        _inputs: Ports,
+        config: &Value,
+        _ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let raw = text(config, "testBody", "");
+        let body = match raw.trim() {
+            "" => Value::Null,
+            t => serde_json::from_str(t).unwrap_or_else(|_| Value::String(raw.into())),
+        };
+        let method = match text(config, "method", "POST") {
+            "ANY" => "POST",
+            m => m,
+        };
+        let path = format!("/hooks/{}", text(config, "path", "").trim_matches('/'));
+        let headers = Map::from_iter([("content-type".into(), json!("application/json"))]);
+        let event = webhook_event(method, &path, headers, Map::new(), body);
+        Ok(out("out", event))
+    }
+}
+
+/// A file watcher run by hand: one sample file created in its folder.
+pub struct FileWatch;
+
+#[async_trait]
+impl NodeExecutor for FileWatch {
+    async fn execute(
+        &self,
+        _inputs: Ports,
+        config: &Value,
+        _ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let folder = text(config, "folder", "~").trim_end_matches('/');
+        let pattern = text(config, "pattern", "");
+        let name = match pattern.rsplit('/').next().unwrap_or("") {
+            "" | "*" => "example.txt".to_string(),
+            p => p
+                .replace("**", "")
+                .replace('*', "example")
+                .replace('?', "x"),
+        };
+        let change = FileChange {
+            path: format!("{folder}/{name}"),
+            name,
+            kind: "create",
+        };
+        Ok(out("out", file_event(folder, &[change])))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
+
+    fn ctx(input: Value) -> NodeContext {
+        NodeContext::new(
+            "r",
+            "n",
+            input,
+            json!({}),
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+    }
 
     #[tokio::test]
     async fn emits_typed_test_values_overridden_by_run_input() {
@@ -72,18 +232,59 @@ mod tests {
             { "name": "deep", "type": "boolean", "value": "yes" },
             { "name": "", "type": "text", "value": "ignored" }
         ]});
-        let ctx = NodeContext::new(
-            "r",
-            "n",
-            json!({ "topic": "tokio" }),
-            json!({}),
-            CancellationToken::new(),
-            Arc::new(|_| {}),
-        );
+        let ctx = ctx(json!({ "topic": "tokio" }));
         let out = Manual.execute(Ports::new(), &config, &ctx).await.unwrap();
         assert_eq!(
             out["out"],
             json!({ "topic": "tokio", "count": 3, "deep": true })
         );
+    }
+
+    #[tokio::test]
+    async fn triggers_run_by_hand_emit_sample_events() {
+        let hook = Webhook
+            .execute(
+                Ports::new(),
+                &json!({ "method": "ANY", "path": "/digest/", "testBody": "{\"a\": 1}" }),
+                &ctx(Value::Null),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hook["out"]["method"], "POST");
+        assert_eq!(hook["out"]["path"], "/hooks/digest");
+        assert_eq!(hook["out"]["body"], json!({ "a": 1 }));
+
+        let text_body = Webhook
+            .execute(
+                Ports::new(),
+                &json!({ "testBody": "plain" }),
+                &ctx(Value::Null),
+            )
+            .await
+            .unwrap();
+        assert_eq!(text_body["out"]["body"], "plain");
+
+        let tick = Schedule
+            .execute(
+                Ports::new(),
+                &json!({ "cron": "0 9 * * *", "timezone": "UTC" }),
+                &ctx(Value::Null),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tick["out"]["cron"], "0 9 * * *");
+        assert!(tick["out"]["timestamp"].as_i64().unwrap() > 0);
+
+        let file = FileWatch
+            .execute(
+                Ports::new(),
+                &json!({ "folder": "/tmp/in/", "pattern": "*.pdf" }),
+                &ctx(Value::Null),
+            )
+            .await
+            .unwrap();
+        assert_eq!(file["out"]["path"], "/tmp/in/example.pdf");
+        assert_eq!(file["out"]["count"], 1);
+        assert_eq!(file["out"]["events"][0]["kind"], "create");
     }
 }

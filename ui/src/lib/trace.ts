@@ -1,6 +1,6 @@
 // Mirrors `flow_engine::Recorder`: folds a run's events into a RunRecord.
 // The desktop app records in Rust; the browser dev build uses this.
-import type { JsonValue, NodeTrace, RunEvent, RunRecord, RunSummary, Workflow } from "./types";
+import type { JsonValue, NodeTrace, RunEvent, RunRecord, RunSummary, RunTrigger, Workflow } from "./types";
 
 const blank = (): NodeTrace => ({ status: "skipped", retries: 0, logs: [], tokens: "" });
 
@@ -8,7 +8,7 @@ export class Recorder {
   private record: RunRecord;
   private t0 = performance.now();
 
-  constructor(workflow: Workflow, input: JsonValue, fromNode: string | null) {
+  constructor(workflow: Workflow, input: JsonValue, fromNode: string | null, trigger?: RunTrigger) {
     this.record = {
       id: "",
       workflowId: workflow.id,
@@ -20,6 +20,7 @@ export class Recorder {
       nodes: {},
     };
     if (fromNode) this.record.fromNode = fromNode;
+    if (trigger) this.record.trigger = trigger;
   }
 
   private node(id: string): NodeTrace {
@@ -105,5 +106,6 @@ export function summarize(r: RunRecord): RunSummary {
     input: r.input,
     fromNode: r.fromNode,
     tokens: totalTokens(r.nodes),
+    ...(r.trigger ? { trigger: r.trigger } : {}),
   };
 }

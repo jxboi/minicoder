@@ -105,7 +105,7 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
     create: async (name) => {
       try {
         const wf = await api.createWorkflow(name ?? uniqueName(DEFAULT_NAME, get().list));
-        set((s) => ({ list: [{ id: wf.id, name: wf.name, updatedAt: Date.now(), nodeCount: 0 }, ...s.list] }));
+        set((s) => ({ list: [{ id: wf.id, name: wf.name, updatedAt: Date.now(), nodeCount: 0, triggersEnabled: false }, ...s.list] }));
         await get().open(wf.id);
         return wf.id;
       } catch (e) {

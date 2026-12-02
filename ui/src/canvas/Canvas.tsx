@@ -7,6 +7,7 @@ import {
   SelectionMode,
   ViewportPortal,
   useReactFlow,
+  useStore,
   useStoreApi,
   type FinalConnectionState,
   type NodeChange,
@@ -16,7 +17,7 @@ import {
 import { MousePointerClick, Sparkles } from "lucide-react";
 import { useResolvedTheme } from "../lib/theme";
 import { useEditor } from "../store/editor";
-import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
+import { useGraph, type FlowEdge, type FlowNode, type FrameNode } from "../store/graph";
 import { useWorkflows } from "../store/workflows";
 import {
   addNode,
@@ -30,6 +31,9 @@ import {
   setEdgeHitTest,
 } from "./commands";
 import { FlowNodeView } from "./FlowNode";
+import { FrameView } from "./FrameView";
+import { nodesInFrame } from "./frames";
+import { CanvasToolbar } from "./Toolbar";
 import { RunEdge } from "./RunEdge";
 import { FpsMeter } from "./FpsMeter";
 import { snapBox, type Box } from "./guides";
@@ -40,7 +44,11 @@ import { draggedKind } from "../components/Palette";
 import { CopilotComposer, CopilotLauncher, DiffReview, IssuesPill } from "../components/Copilot";
 import { reviewGraph, useCopilot } from "../store/copilot";
 
-const nodeTypes = { flow: FlowNodeView };
+const nodeTypes = { flow: FlowNodeView, frame: FrameView };
+/** What React Flow renders: frames (behind) and workflow nodes. */
+type AnyNode = FlowNode | FrameNode;
+const isFrame = (n: { type?: string }) => n.type === "frame";
+const minimapColor = (n: AnyNode) => (isFrame(n) ? "var(--minimap-frame)" : "var(--minimap-node)");
 const edgeTypes = { default: RunEdge };
 
 /** Last pointer position over the canvas, in flow space (for paste and `/`). */
@@ -79,19 +87,34 @@ function boxOf(n: FlowNode): Box {
   };
 }
 
+/** Below this zoom, cards drop their text and shadows (same size, so
+ * nothing re-measures): far cheaper to paint with hundreds on screen. */
+const LOD_ZOOM = 0.35;
+
+/** Sets `data-lod` on the canvas; re-renders only when the zoom crosses the threshold. */
+function LodFlag({ target }: { target: React.RefObject<HTMLDivElement | null> }) {
+  const low = useStore((s) => s.transform[2] < LOD_ZOOM);
+  useEffect(() => {
+    if (low) target.current?.setAttribute("data-lod", "low");
+    else target.current?.removeAttribute("data-lod");
+  }, [low, target]);
+  return null;
+}
+
 export function Canvas() {
   const theme = useResolvedTheme();
   const workflowId = useWorkflows((s) => s.currentId);
   const graphNodes = useGraph((s) => s.nodes);
   const graphEdges = useGraph((s) => s.edges);
+  const graphFrames = useGraph((s) => s.frames);
   const review = useCopilot((s) => s.review);
   const composing = useCopilot((s) => s.open);
   const fitRequest = useCopilot((s) => s.fitRequest);
   // While a proposal is under review the canvas shows it, read-only.
-  const { nodes, edges } = useMemo(
-    () => (review ? reviewGraph(review, graphNodes, graphEdges) : { nodes: graphNodes, edges: graphEdges }),
-    [review, graphNodes, graphEdges],
-  );
+  const { nodes, edges } = useMemo(() => {
+    const g = review ? reviewGraph(review, graphNodes, graphEdges) : { nodes: graphNodes, edges: graphEdges };
+    return { nodes: graphFrames.length ? [...graphFrames, ...g.nodes] : (g.nodes as AnyNode[]), edges: g.edges };
+  }, [review, graphNodes, graphEdges, graphFrames]);
   const isEmpty = graphNodes.length === 0;
   // Fit only workflows that open with nodes: on an empty canvas React Flow
   // would otherwise fit (and pan away) as soon as the first node is dropped.
@@ -99,8 +122,8 @@ export function Canvas() {
   const fitOnOpen = useMemo(() => !isEmpty, [workflowId]);
   const guides = useEditor((s) => s.guides);
   const showFps = useEditor((s) => s.showFps);
-  const rf = useReactFlow<FlowNode, FlowEdge>();
-  const rfStore = useStoreApi<FlowNode, FlowEdge>();
+  const rf = useReactFlow<AnyNode, FlowEdge>();
+  const rfStore = useStoreApi<AnyNode, FlowEdge>();
   const wrapper = useRef<HTMLDivElement>(null);
 
   // Drag bookkeeping lives in refs so a drag never re-renders anything but
@@ -110,6 +133,8 @@ export function Canvas() {
     anchor: string;
     others: Box[];
     insertEdge: FlowEdge | null;
+    /** Nodes inside a dragged frame, which move along with it. */
+    carried: Map<string, string[]>;
   } | null>(null);
   const altDown = useRef(false);
 
@@ -132,7 +157,7 @@ export function Canvas() {
   }, []);
 
   const onNodesChange = useCallback(
-    (changes: NodeChange<FlowNode>[]) => {
+    (changes: NodeChange<AnyNode>[]) => {
       const d = drag.current;
       if (d) {
         // Snap the node under the pointer (to the grid or to alignment
@@ -157,35 +182,71 @@ export function Canvas() {
           }
         }
       }
-      useGraph.getState().onNodesChange(changes);
+      // Frames and workflow nodes live in separate lists.
+      const frames = useGraph.getState().frames;
+      const nodeChanges: NodeChange<FlowNode>[] = [];
+      const frameChanges: NodeChange<FrameNode>[] = [];
+      for (const c of changes) {
+        const frame = "id" in c ? frames.some((f) => f.id === c.id) : "item" in c && isFrame(c.item);
+        if (frame) frameChanges.push(c as NodeChange<FrameNode>);
+        else nodeChanges.push(c as NodeChange<FlowNode>);
+      }
+      // Nodes inside a dragged frame follow it.
+      if (d?.carried.size) {
+        for (const c of frameChanges) {
+          if (c.type !== "position" || !c.position) continue;
+          const from = d.start.get(c.id);
+          const inside = d.carried.get(c.id);
+          if (!from || !inside) continue;
+          const dx = c.position.x - from.x;
+          const dy = c.position.y - from.y;
+          for (const id of inside) {
+            const p = d.start.get(id)!;
+            nodeChanges.push({ type: "position", id, position: { x: p.x + dx, y: p.y + dy }, dragging: c.dragging });
+          }
+        }
+      }
+      if (nodeChanges.length) useGraph.getState().onNodesChange(nodeChanges);
+      if (frameChanges.length) useGraph.getState().onFramesChange(frameChanges);
     },
     [rfStore],
   );
 
-  const onNodeDragStart = useCallback((_: MouseEvent | TouchEvent, node: FlowNode, dragged: FlowNode[]) => {
+  const onNodeDragStart = useCallback((_: MouseEvent | TouchEvent, node: AnyNode, dragged: AnyNode[]) => {
     const ids = new Set(dragged.map((n) => n.id));
-    const all = useGraph.getState().nodes;
+    const { nodes: all, frames } = useGraph.getState();
+    // A dragged frame takes the nodes inside it along (unless they're
+    // being dragged themselves).
+    const carried = new Map<string, string[]>();
+    const start = new Map(dragged.map((n) => [n.id, { ...n.position }]));
+    for (const f of frames) {
+      if (!ids.has(f.id)) continue;
+      const inside = nodesInFrame(f, all).filter((n) => !ids.has(n.id));
+      carried.set(f.id, inside.map((n) => n.id));
+      for (const n of inside) start.set(n.id, { ...n.position });
+    }
     // Only nodes near the viewport can be alignment targets; this keeps a
     // drag cheap on very large graphs.
     const { x, y, zoom } = rf.getViewport();
     const rect = wrapper.current?.getBoundingClientRect();
     const view = rect && { x: -x / zoom, y: -y / zoom, w: rect.width / zoom, h: rect.height / zoom };
     const others = all
-      .filter((n) => !ids.has(n.id))
+      .filter((n) => !ids.has(n.id) && !start.has(n.id))
       .map(boxOf)
       .filter((b) => !view || (b.x < view.x + view.w && b.x + b.w > view.x && b.y < view.y + view.h && b.y + b.h > view.y));
     drag.current = {
-      start: new Map(dragged.map((n) => [n.id, { ...n.position }])),
+      start,
       anchor: node.id,
       others,
       insertEdge: null,
+      carried,
     };
   }, [rf]);
 
   const onNodeDrag = useCallback(
-    (e: MouseEvent | TouchEvent, node: FlowNode, dragged: FlowNode[]) => {
+    (e: MouseEvent | TouchEvent, node: AnyNode, dragged: AnyNode[]) => {
       const d = drag.current;
-      if (!d || dragged.length !== 1) return;
+      if (!d || dragged.length !== 1 || isFrame(node)) return;
       const { clientX, clientY } = "touches" in e ? e.touches[0] : e;
       const p = rf.screenToFlowPosition({ x: clientX, y: clientY });
       const hit = edgeAt(p, wrapper.current);
@@ -205,6 +266,13 @@ export function Canvas() {
     markInsertTarget(wrapper.current, null);
     if (!d) return;
     let diff = moveNodes(d.start);
+    const frames = useGraph.getState().frames;
+    for (const f of frames) {
+      const from = d.start.get(f.id);
+      if (from && (from.x !== f.position.x || from.y !== f.position.y)) {
+        diff.frames = { ...diff.frames, [f.id]: [{ ...f, position: from }, f] };
+      }
+    }
     let label = "Move";
     if (d.insertEdge) {
       const node = useGraph.getState().nodes.find((n) => n.id === d.anchor);
@@ -274,7 +342,7 @@ export function Canvas() {
       onMouseMove={onMouseMove}
       onMouseLeave={() => (pointer.flow = null)}
     >
-      <ReactFlow<FlowNode, FlowEdge>
+      <ReactFlow<AnyNode, FlowEdge>
         key={workflowId ?? "none"}
         nodes={nodes}
         edges={edges}
@@ -311,13 +379,14 @@ export function Canvas() {
         className={review ? "is-reviewing" : undefined}
         proOptions={{ hideAttribution: true }}
       >
+        <LodFlag target={wrapper} />
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.2} color="var(--canvas-dot)" />
         {!isEmpty && <MiniMap
           pannable
           zoomable
           className="flow-minimap"
           maskColor="var(--minimap-mask)"
-          nodeColor="var(--minimap-node)"
+          nodeColor={minimapColor}
           nodeBorderRadius={3}
         />}
         <ViewportPortal>
@@ -337,6 +406,7 @@ export function Canvas() {
       </ReactFlow>
 
       <QuickAdd />
+      {!review && !isEmpty && <CanvasToolbar />}
       {showFps && <FpsMeter />}
 
       {isEmpty && !composing && (
