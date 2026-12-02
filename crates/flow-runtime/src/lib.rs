@@ -116,6 +116,11 @@ impl Runtime {
         &self.0.engine
     }
 
+    /// A saved run from the history.
+    pub fn history_run(&self, id: &str) -> Option<RunRecord> {
+        self.0.history.load_run(id)
+    }
+
     /// Where this runtime's runs open their waits.
     pub fn waits(&self) -> &Waits {
         self.0.engine.waits()

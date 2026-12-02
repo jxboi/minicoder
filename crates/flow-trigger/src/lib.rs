@@ -7,11 +7,13 @@
 
 pub mod schedule;
 pub mod testing;
+mod waits;
 mod watch;
 mod webhook;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::Utc;
 use flow_core::Workflow;
@@ -206,6 +208,11 @@ pub(crate) struct Inner {
     /// Serializes enable / update / disable.
     ops: tokio::sync::Mutex<()>,
     pub(crate) web: webhook::Server,
+    /// Signs approval links; see [`TriggerHub::set_link_secret`].
+    link_secret: Mutex<Vec<u8>>,
+    /// How long the server stays up after the last wait closes, so a link
+    /// opened twice, or the next wait of the same run, still finds it.
+    linger: Mutex<Duration>,
 }
 
 /// Every enabled workflow's triggers. Cheap to clone.
@@ -237,7 +244,7 @@ impl TriggerHub {
             .into_iter()
             .map(|d| (d.kind, d.label))
             .collect();
-        Self(Arc::new(Inner {
+        let hub = Self(Arc::new(Inner {
             runtime: runtime.into(),
             host,
             clock,
@@ -246,7 +253,48 @@ impl TriggerHub {
             active: Mutex::default(),
             ops: tokio::sync::Mutex::new(()),
             web: webhook::Server::default(),
-        }))
+            link_secret: Mutex::new(Vec::new()),
+            linger: Mutex::new(Duration::from_secs(60)),
+        }));
+        // The server listens while any run waits, for approval links and
+        // Wait for webhook nodes.
+        let weak = Arc::downgrade(&hub.0);
+        hub.0.runtime.waits().subscribe(move |_| {
+            if let (Some(inner), Ok(rt)) = (weak.upgrade(), tokio::runtime::Handle::try_current()) {
+                rt.spawn(async move { inner.serve_waits().await });
+            }
+        });
+        hub
+    }
+
+    /// The key approval links are signed with. Keep it across restarts
+    /// (the app keeps it in the keychain) so links stay valid; until it is
+    /// set, links are signed with a key made up at startup.
+    pub fn set_link_secret(&self, secret: &[u8]) {
+        *self.0.link_secret.lock().expect("link secret") = secret.to_vec();
+    }
+
+    /// How long the server stays up once nothing waits (a minute by
+    /// default).
+    pub fn set_wait_linger(&self, linger: Duration) {
+        *self.0.linger.lock().expect("linger") = linger;
+    }
+
+    /// The approval link for wait `key` of `run_id`, while the server is
+    /// listening.
+    pub async fn approval_url(&self, run_id: &str, key: &str) -> Option<String> {
+        let port = self.0.web.port().await?;
+        Some(format!(
+            "http://127.0.0.1:{port}{}",
+            waits::approval_path(&self.0.link_secret(), run_id, key)
+        ))
+    }
+
+    /// Where a Wait for webhook node waiting for `correlation` takes its
+    /// request, while the server is listening.
+    pub async fn wait_url(&self, correlation: &str) -> Option<String> {
+        let port = self.0.web.port().await?;
+        Some(format!("http://127.0.0.1:{port}/wait/{correlation}"))
     }
 
     pub fn settings(&self) -> TriggerSettings {
@@ -350,6 +398,13 @@ impl TriggerHub {
             return;
         }
         self.0.web.stop().await;
+        if !self.0.runtime.waits().open().is_empty() {
+            let _ = self
+                .0
+                .web
+                .ensure(Arc::downgrade(&self.0), settings_port(&self.0))
+                .await;
+        }
         let with_hooks: Vec<Arc<Active>> = self
             .0
             .active
@@ -426,6 +481,10 @@ impl TriggerHub {
     }
 }
 
+fn settings_port(inner: &Inner) -> u16 {
+    inner.settings.lock().expect("settings").webhook_port
+}
+
 fn cron_of(config: &Value) -> Result<CronSpec, String> {
     CronSpec::parse(
         config["cron"].as_str().unwrap_or(""),
@@ -468,7 +527,38 @@ impl Inner {
             a.cancel.cancel();
         }
         self.web.remove_workflow(workflow_id);
-        if self.web.is_empty() {
+        if self.web.is_empty() && self.runtime.waits().open().is_empty() {
+            self.web.stop().await;
+        }
+    }
+
+    pub(crate) fn link_secret(&self) -> Vec<u8> {
+        let mut secret = self.link_secret.lock().expect("link secret");
+        if secret.is_empty() {
+            *secret = uuid::Uuid::new_v4()
+                .as_bytes()
+                .iter()
+                .chain(uuid::Uuid::new_v4().as_bytes())
+                .copied()
+                .collect();
+        }
+        secret.clone()
+    }
+
+    /// Listens while a wait is open; stops once none is and no workflow
+    /// has a webhook.
+    async fn serve_waits(self: Arc<Self>) {
+        if self.runtime.waits().open().is_empty() {
+            let linger = *self.linger.lock().expect("linger");
+            tokio::time::sleep(linger).await;
+        }
+        let _op = self.ops.lock().await;
+        if !self.runtime.waits().open().is_empty() {
+            let port = self.settings.lock().expect("settings").webhook_port;
+            if let Err(e) = self.web.ensure(Arc::downgrade(&self), port).await {
+                eprintln!("approval links and webhook waits are unavailable: {e}");
+            }
+        } else if self.web.is_empty() {
             self.web.stop().await;
         }
     }
