@@ -44,6 +44,8 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
         same_defaults::<crate::nodes::ReadFileConfig>,
     ),
     ("data.http", same_defaults::<crate::nodes::HttpConfig>),
+    ("output.notify", same_defaults::<crate::nodes::NotifyConfig>),
+    ("ai.embed", same_defaults::<crate::nodes::EmbedConfig>),
 ];
 
 #[cfg(test)]
