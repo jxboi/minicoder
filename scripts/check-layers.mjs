@@ -14,8 +14,21 @@ const ALLOWED = {
   "flow-trigger": ["flow-core", "flow-nodes", "flow-engine", "flow-runtime"],
   // The MCP client implements flow-nodes' McpServers for the app.
   "flow-mcp": ["flow-core", "flow-nodes"],
-  // The app is the composition root and may use everything.
+  // The composition root: builds the services every adapter runs on.
+  "flow-app": [
+    "flow-core",
+    "flow-ai",
+    "flow-nodes",
+    "flow-engine",
+    "flow-store",
+    "flow-copilot",
+    "flow-runtime",
+    "flow-trigger",
+    "flow-mcp",
+  ],
+  // Adapters (the desktop app, the CLI) sit on top and may use everything.
   minicoder: null,
+  "minicoder-cli": null,
 };
 
 const meta = JSON.parse(

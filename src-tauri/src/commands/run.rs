@@ -11,7 +11,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 
 use crate::CmdResult;
-use crate::db::Db;
+use flow_app::Db;
 
 /// Validates and starts a run (or, with `options.from`, a re-run from one
 /// node); returns its id. Events stream over `on_event` until

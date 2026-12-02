@@ -6,7 +6,7 @@ use tauri::State;
 
 use crate::CmdResult;
 use crate::commands::trigger::Triggers;
-use crate::db::Db;
+use flow_app::Db;
 
 /// Node types the palette can offer.
 #[tauri::command]
@@ -37,17 +37,7 @@ pub async fn workflow_save(
     triggers: State<'_, Triggers>,
     workflow: Workflow,
 ) -> CmdResult<()> {
-    let saved = workflow.clone();
-    db.call(move |s| s.save(&saved)).await?;
-    let hub = &triggers.hub;
-    if hub.status(&workflow.id).enabled {
-        hub.update(&workflow).await;
-        if !hub.status(&workflow.id).enabled {
-            let id = workflow.id.clone();
-            db.call(move |s| s.set_triggers_enabled(&id, false)).await?;
-        }
-    }
-    Ok(())
+    flow_app::triggers::save_workflow(&db, &triggers.hub, workflow).await
 }
 
 #[tauri::command]

@@ -343,16 +343,7 @@ async fn handle(
 
 /// The reply for "after run": the run's status and its Display outputs.
 fn after_run(record: &RunRecord) -> Response {
-    let outputs: Vec<Value> = record
-        .workflow
-        .nodes
-        .iter()
-        .filter(|n| n.kind == flow_nodes::kinds::DISPLAY)
-        .filter_map(|n| {
-            let shown = record.nodes.get(&n.id)?.outputs.as_ref()?.get("display")?;
-            Some(json!({ "node": n.id, "title": shown["title"], "value": shown["value"] }))
-        })
-        .collect();
+    let outputs = flow_runtime::shown(record);
     let ok = record.status == RunStatus::Succeeded;
     let status = if ok {
         StatusCode::OK

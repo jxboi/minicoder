@@ -267,7 +267,7 @@ fn ai_commands_never_return_keys() {
 fn copilot_commands_over_ipc() {
     let build = |ai: Arc<Ai>| {
         let app = with_commands(mock_builder())
-            .manage(CopilotState(Copilot::new(ai)))
+            .manage(CopilotState(flow_copilot::Copilot::new(ai)))
             .build(mock_context(noop_assets()))
             .unwrap();
         tauri::WebviewWindowBuilder::new(&app, "main", Default::default())

@@ -1,0 +1,97 @@
+# Phase 7.1: the headless CLI
+
+`minicoder-cli` runs workflows, and serves their triggers, without the desktop window. It is built on `flow-app`, the services crate the desktop app now uses too, so it adds no workflow logic of its own: the same runtime, engine, nodes, MCP hub and trigger hub, over the same database and keychain.
+
+```bash
+cargo build --release -p minicoder-cli
+```
+
+The binary is `target/release/minicoder-cli`. (The desktop app's binary is already named `minicoder`, so this one can't share the name in one Cargo workspace.)
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `minicoder-cli run <workflow>` | Runs once. `<workflow>` is a JSON file, or a saved workflow's id or exact name. Progress goes to stderr, and what the Display nodes showed goes to stdout. |
+| `minicoder-cli serve [workflow…]` | Turns on schedule, webhook and file triggers and keeps running until Ctrl-C. With no workflows named, it turns on the ones whose triggers are on in the app. |
+| `minicoder-cli list` | Lists saved workflows, with whether their triggers are on. |
+
+### `run`
+
+| Option | |
+|---|---|
+| `-i, --input <JSON>` | The run's input (what the Manual trigger emits). Also `@file.json`, or `-` for stdin. |
+| `-s, --set key=value` | Sets one input field. Repeatable. A value that parses as JSON is used as JSON, otherwise as text. |
+| `--with <file>` | Saves a workflow file first, so that Call workflow nodes can find it by id or name. Repeatable. |
+| `--json` | Prints `{ ok, runId, workflowId, status, error, durationMs, tokens, outputs }`. `outputs` has the same shape as the webhook's "after run" reply. |
+| `-q, --quiet` / `-v, --verbose` | `--quiet` hides progress, but a failure is still reported. `--verbose` adds node logs and skipped nodes. |
+
+Exit codes: `0` the run succeeded, `1` it failed, `2` it couldn't start (bad arguments, an unknown workflow, a graph that doesn't validate), `130` Ctrl-C cancelled it.
+
+### `serve`
+
+`--port <n>` sets the webhook port for this session only, and `0` picks a free one. Each trigger prints where it listens or when it fires next, and each run prints a line as it finishes. Workflows named on the command line run for this session only: `serve` never changes a workflow's saved on/off switch.
+
+Don't `serve` the same workflows while the desktop app has their triggers on. Both would fire, and the second webhook server can't bind the port.
+
+## Where data comes from
+
+| | Default | Override |
+|---|---|---|
+| Database and settings | The desktop app's data folder (`~/Library/Application Support/dev.minicoder.desktop` on macOS) | `--data-dir <dir>` or `MINICODER_DATA_DIR` |
+| Model keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, then the OS keychain | |
+| Connection values | The OS keychain, as set in the app | |
+| File nodes | Under your home folder, as in the app | |
+| `output.notify` | A `notify:` line on stderr | |
+
+`--memory` uses an empty in-memory database and no keychain, so nothing is read from or written to disk. This mode is for CI and one-off runs. Both commands share the database safely: SQLite waits up to 5 s for the other's writes.
+
+## Example: two workflows, one calling the other
+
+`docs/examples/cli/greet.json` builds a greeting from its `name` field and passes it to `shout.json` through a Call workflow node. `shout.json` upper-cases its `text` field.
+
+```bash
+minicoder-cli --memory run docs/examples/cli/greet.json --with docs/examples/cli/shout.json --set name=CI
+```
+
+```
+Running “Greet” (run b10a381b)
+  ✓ Manual trigger  0 ms
+  ✓ Greeting  2 ms
+  ✓ Shout it  2 ms
+  ✓ Show  0 ms
+succeeded in 4 ms (run b10a381b)
+HELLO, CI!
+```
+
+Only the last line is on stdout. `crates/minicoder-cli/tests/cli.rs` runs this example with the built binary, so `cargo test` covers it in CI. Those tests also cover `--json`, the exit codes, and a data folder whose history and saved workflows carry over between runs.
+
+## A webhook served headless
+
+A workflow with a Webhook trigger (path `echo`, respond "after run") → Code (`"got " + input.body.msg`) → Display:
+
+```bash
+minicoder-cli serve hook.json --port 0
+```
+
+```
+Echo hook
+  Webhook: http://127.0.0.1:51919/hooks/echo
+Serving 1 workflow(s). Ctrl-C to stop.
+23:57:00  Echo hook (POST /hooks/echo): succeeded in 3 ms (run d66cd9ad)
+```
+
+```bash
+curl -X POST -d '{"msg":"hi"}' http://127.0.0.1:51919/hooks/echo
+```
+
+```
+{"ok":true,"outputs":[{"node":"show","title":"Reply","value":"got hi"}],"runId":"d66cd9ad-…","status":"succeeded","error":null}
+```
+
+## What moved
+
+- **`crates/flow-app`** holds `AppServices::build(AppConfig)`, which builds the store, AI settings, connections vault, MCP hub, runtime, copilot and trigger hub. It also holds `Db` (moved from `src-tauri/src/db.rs`), the settings files, and `triggers::{enable, disable, restore, save_workflow}`. The desktop app's `lib.rs` and its trigger, workflow and AI commands now call these.
+- **`flow_runtime::shown(record)`** returns what each Display node showed. The webhook's "after run" reply and the CLI share it.
+- **`Store::import(&workflow)`** saves a workflow under its own id, adding it if it is new. Phase 7.3 import will need it too.
+- **`Store::open`** sets a 5 s busy timeout.

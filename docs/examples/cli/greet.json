@@ -1,0 +1,38 @@
+{
+  "id": "cli-greet",
+  "name": "Greet",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger.manual",
+      "position": { "x": 0, "y": 0 },
+      "config": { "fields": [{ "name": "name", "type": "text", "value": "world" }] }
+    },
+    {
+      "id": "greeting",
+      "kind": "logic.code",
+      "label": "Greeting",
+      "position": { "x": 260, "y": 0 },
+      "config": { "script": "\"Hello, \" + input.name" }
+    },
+    {
+      "id": "shout",
+      "kind": "logic.call_workflow",
+      "label": "Shout it",
+      "position": { "x": 520, "y": 0 },
+      "config": { "workflow": "Shout" }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Show",
+      "position": { "x": 780, "y": 0 },
+      "config": { "title": "Greeting" }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start", "sourcePort": "out", "target": "greeting", "targetPort": "in" },
+    { "id": "e2", "source": "greeting", "sourcePort": "out", "target": "shout", "targetPort": "in" },
+    { "id": "e3", "source": "shout", "sourcePort": "out", "target": "show", "targetPort": "in" }
+  ]
+}
