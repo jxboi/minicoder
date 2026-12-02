@@ -207,6 +207,199 @@ impl NodeExecutor for FileWatch {
     }
 }
 
+/// This module's node types, in palette order.
+pub(super) fn builtins() -> Vec<crate::Builtin> {
+    use std::sync::Arc;
+
+    use crate::Builtin;
+    use crate::schema::*;
+    use flow_core::NodeCategory::*;
+    use flow_core::PortType::*;
+    vec![
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "trigger.manual",
+                    "Manual trigger",
+                    Trigger,
+                    "Start a run by hand, with an input form",
+                    "play",
+                ),
+                vec![],
+                vec![port("out", "Input", Object)],
+            ),
+            vec![(
+                "fields",
+                about(
+                    json!({
+                        "type": "array",
+                        "title": "Input fields",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "title": "Name" },
+                                "type": { "type": "string", "title": "Type", "enum": ["text", "number", "boolean", "file"], "default": "text" },
+                                "value": { "type": "string", "title": "Test value" }
+                            }
+                        },
+                        "default": [{ "name": "input", "type": "text", "value": "" }]
+                    }),
+                    "The form shown on the Preview page. Test values are used when you press Run.",
+                ),
+            )],
+        ),
+|_| Arc::new(Manual),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "trigger.schedule",
+                    "Schedule",
+                    Trigger,
+                    "Run on a cron schedule while the app is open",
+                    "clock",
+                ),
+                vec![],
+                vec![port("out", "Tick", Object)],
+            ),
+            vec![
+                (
+                    "cron",
+                    about(
+                        text("Cron expression", "0 9 * * 1-5", None),
+                        "Minute, hour, day of month, month, weekday. `*/15 * * * *` is every 15 minutes; `0 9 * * 1-5` is 9:00 on weekdays.",
+                    ),
+                ),
+                (
+                    "timezone",
+                    about(
+                        suggest(
+                            text("Time zone", "local", None),
+                            &[
+                                "local",
+                                "UTC",
+                                "America/New_York",
+                                "America/Los_Angeles",
+                                "Europe/London",
+                                "Europe/Berlin",
+                                "Asia/Tokyo",
+                                "Asia/Singapore",
+                                "Australia/Sydney",
+                            ],
+                        ),
+                        "“local” follows this computer. A time missed while the computer slept runs once on waking, never once per missed time.",
+                    ),
+                ),
+            ],
+        )
+.summary("cron"),
+|_| Arc::new(Schedule),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "trigger.webhook",
+                    "Webhook",
+                    Trigger,
+                    "Run when a local HTTP endpoint is called",
+                    "webhook",
+                ),
+                vec![],
+                vec![port("out", "Request", Object)],
+            ),
+            vec![
+                (
+                    "method",
+                    choice("Method", &["POST", "GET", "PUT", "ANY"], "POST"),
+                ),
+                (
+                    "path",
+                    about(
+                        placeholder(text("Path", "", None), "Workflow id"),
+                        "Served at http://127.0.0.1:<port>/hooks/<path>. Empty uses the workflow's id.",
+                    ),
+                ),
+                (
+                    "secret",
+                    about(
+                        placeholder(text("Shared secret", "", Some("secret")), "None"),
+                        "If set, callers must send it in the X-Webhook-Secret header.",
+                    ),
+                ),
+                (
+                    "respond",
+                    about(
+                        choice("Respond", &["immediately", "after run"], "immediately"),
+                        "“after run” waits up to 30 s and replies with the run's Display outputs.",
+                    ),
+                ),
+                ("responseStatus", integer("Response status", 200, 299, 202)),
+                (
+                    "responseBody",
+                    about(
+                        placeholder(
+                            text("Response body", "", Some("code")),
+                            "{\"ok\": true, \"runId\": \"…\"}",
+                        ),
+                        "Sent when responding immediately. `{{ runId }}` is replaced with the run's id.",
+                    ),
+                ),
+                (
+                    "testBody",
+                    about(
+                        text("Test body", "{\n  \"hello\": \"world\"\n}", Some("code")),
+                        "The request body used when you press Run.",
+                    ),
+                ),
+            ],
+        )
+.summary("path"),
+|_| Arc::new(Webhook),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "trigger.file_watch",
+                    "File watcher",
+                    Trigger,
+                    "Run when files in a folder change",
+                    "folder-open",
+                ),
+                vec![],
+                vec![port("out", "Event", Object)],
+            ),
+            vec![
+                ("folder", text("Folder", "~/Downloads", None)),
+                (
+                    "pattern",
+                    about(
+                        text("Pattern", "*.pdf", None),
+                        "A glob matched against file names, or against paths inside the folder when it has a `/`. Empty matches every file.",
+                    ),
+                ),
+                ("recursive", boolean("Include subfolders", false)),
+                ("onCreate", boolean("When a file is added", true)),
+                ("onModify", boolean("When a file changes", false)),
+                ("onDelete", boolean("When a file is removed", false)),
+                (
+                    "debounceMs",
+                    about(
+                        integer("Debounce (ms)", 50, 60_000, 500),
+                        "Changes that arrive within this window start one run together.",
+                    ),
+                ),
+            ],
+        )
+.summary("folder"),
+|_| Arc::new(FileWatch),
+),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

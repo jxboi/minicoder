@@ -109,6 +109,43 @@ impl NodeExecutor for Code {
     }
 }
 
+/// This module's node types, in palette order.
+pub(super) fn builtins() -> Vec<crate::Builtin> {
+    use std::sync::Arc;
+
+    use crate::Builtin;
+    use crate::schema::*;
+    use flow_core::NodeCategory::*;
+    use flow_core::PortType::*;
+    vec![Builtin::runs(
+        cfg(
+            io(
+                def(
+                    "logic.code",
+                    "Code",
+                    Logic,
+                    "Run a sandboxed Rhai script",
+                    "code",
+                ),
+                vec![port("in", "Input", Any)],
+                vec![port("out", "Output", Any)],
+            ),
+            vec![(
+                "script",
+                about(
+                    text(
+                        "Script",
+                        "// `input` holds the incoming value\ninput",
+                        Some("code"),
+                    ),
+                    "Rhai. The last expression is the output; `input` and `nodes` are in scope.",
+                ),
+            )],
+        ),
+        |_| Arc::new(Code::default()),
+    )]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

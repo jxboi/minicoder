@@ -31,9 +31,7 @@ pub use watch::expand_home;
 use webhook::Route;
 pub use webhook::{SECRET_HEADER, route_path};
 
-pub const SCHEDULE: &str = "trigger.schedule";
-pub const WEBHOOK: &str = "trigger.webhook";
-pub const FILE_WATCH: &str = "trigger.file_watch";
+pub use flow_nodes::kinds::{FILE_WATCH, SCHEDULE, WEBHOOK};
 
 /// Node kinds the hub starts. (Manual triggers only run from the editor.)
 pub fn is_background(kind: &str) -> bool {

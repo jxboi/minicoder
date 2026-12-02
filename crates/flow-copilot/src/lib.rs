@@ -614,7 +614,7 @@ impl Copilot {
         let trigger = wf
             .nodes
             .iter()
-            .find(|n| n.kind == "trigger.manual")
+            .find(|n| n.kind == flow_nodes::kinds::MANUAL)
             .ok_or_else(|| bad("This workflow has no Manual trigger, so it takes no input."))?;
         let fields: Vec<(String, String)> = trigger.config["fields"]
             .as_array()

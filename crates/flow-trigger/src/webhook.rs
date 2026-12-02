@@ -347,7 +347,7 @@ fn after_run(record: &RunRecord) -> Response {
         .workflow
         .nodes
         .iter()
-        .filter(|n| n.kind == "output.display")
+        .filter(|n| n.kind == flow_nodes::kinds::DISPLAY)
         .filter_map(|n| {
             let shown = record.nodes.get(&n.id)?.outputs.as_ref()?.get("display")?;
             Some(json!({ "node": n.id, "title": shown["title"], "value": shown["value"] }))
