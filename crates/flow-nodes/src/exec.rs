@@ -69,6 +69,9 @@ pub struct NodeContext {
     pub cancel: CancellationToken,
     /// For an Agent: the nodes it may call.
     pub tools: Vec<NodeTool>,
+    /// The run's resolved secrets. Executors that resolve one through
+    /// [`crate::Secrets`] add it here, and the engine masks it in events.
+    pub redactor: crate::Redactor,
     signals: Arc<dyn Fn(NodeSignal) + Send + Sync>,
 }
 
@@ -88,8 +91,14 @@ impl NodeContext {
             scope,
             cancel,
             tools: Vec::new(),
+            redactor: crate::Redactor::default(),
             signals,
         }
+    }
+
+    pub fn with_redactor(mut self, redactor: crate::Redactor) -> Self {
+        self.redactor = redactor;
+        self
     }
 
     pub fn with_tools(mut self, tools: Vec<NodeTool>) -> Self {

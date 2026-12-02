@@ -19,6 +19,8 @@ pub struct NodeDeps {
     pub fs: crate::FsPolicy,
     /// Shows `output.notify` notifications; drops them by default.
     pub notifier: Arc<dyn crate::Notifier>,
+    /// Connections and their values, for HTTP auth and `{{ secrets.* }}`.
+    pub secrets: crate::Secrets,
 }
 
 impl NodeDeps {
@@ -27,6 +29,7 @@ impl NodeDeps {
             ai,
             fs: crate::FsPolicy::default(),
             notifier: Arc::new(crate::NoNotifier),
+            secrets: crate::Secrets::none(),
         }
     }
 
@@ -37,6 +40,11 @@ impl NodeDeps {
 
     pub fn with_notifier(mut self, notifier: Arc<dyn crate::Notifier>) -> Self {
         self.notifier = notifier;
+        self
+    }
+
+    pub fn with_secrets(mut self, secrets: crate::Secrets) -> Self {
+        self.secrets = secrets;
         self
     }
 

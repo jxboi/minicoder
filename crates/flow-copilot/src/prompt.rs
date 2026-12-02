@@ -120,15 +120,32 @@ How workflows work:
 - Start with a trigger (usually trigger.manual, whose `fields` become the run's input form) and end with an output node (usually output.display) so results show on the Preview page.
 - Template fields (prompt, url, condition, template, value, body…) use minijinja: `{{ input }}` is the value arriving on the node's input; `{{ nodes.<id>.output.<port> }}` reads an earlier node's output; inside a loop branch, `{{ item }}` and `{{ index }}`. After a manual trigger, form fields are `{{ input.<field> }}`.
 - logic.loop runs everything wired to its `item` port once per list item, then emits all results on `done`.
-- HTTP requests retry with their `retries` setting. logic.if routes its input to `true` or `false`.
+- HTTP requests retry with their `retries` setting. Never put API keys, tokens or passwords in a config: set an HTTP node's `auth` to a connection's name, or write `{{ secrets.<connection name> }}` in its URL, headers or body. logic.if routes its input to `true` or `false`.
 - Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
 - Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
 
-pub(crate) fn system(catalog: &Catalog, task: &str) -> String {
+pub(crate) fn system(catalog: &Catalog, connections: &[String], task: &str) -> String {
     format!(
-        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\nNode types (kind — label: description, then settings):\n{}",
+        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n\nNode types (kind — label: description, then settings):\n{}",
+        connections_text(connections),
         catalog_text(catalog)
     )
+}
+
+/// Which connections exist, by name. Their values never reach the model.
+pub(crate) fn connections_text(names: &[String]) -> String {
+    if names.is_empty() {
+        "Connections (saved credentials): none yet. If a task needs a credential, set `auth` to a short snake_case name for it (e.g. `github`) and say that the user should add that connection in Settings → Connections.".into()
+    } else {
+        format!(
+            "Connections (saved credentials) the user has set up, by name: {}.",
+            names
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
 }
 
 /// The current workflow as the model sees it: ids, kinds, labels, configs

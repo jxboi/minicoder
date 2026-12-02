@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use flow_nodes::{Join, NodeContext, NodeSignal, NodeTool, Ports, ToolCall};
+use flow_nodes::{Join, NodeContext, NodeSignal, NodeTool, Ports, Redactor, ToolCall};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -56,7 +56,9 @@ pub(crate) struct Run {
     pub plan: Plan,
     pub input: Value,
     pub cancel: CancellationToken,
+    /// Already applied by `sink`; executors add the secrets they resolve.
     pub sink: EventSink,
+    pub redactor: Redactor,
 }
 
 /// Everything a set can read: what settled outside it, plus its own results.
@@ -389,6 +391,7 @@ impl Run {
             self.cancel.child_token(),
             signals,
         )
+        .with_redactor(self.redactor.clone())
     }
 
     /// The tools an agent node may call: one per node on its tools port.

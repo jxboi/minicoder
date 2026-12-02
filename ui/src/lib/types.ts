@@ -4,6 +4,9 @@ import type { NodeCategory } from "./bindings/NodeCategory";
 import type { PortType } from "./bindings/PortType";
 
 export type { AiSettings } from "./bindings/AiSettings";
+export type { Connection } from "./bindings/Connection";
+export type { ConnectionKind } from "./bindings/ConnectionKind";
+export type { ConnectionStatus } from "./bindings/ConnectionStatus";
 export type { Edge as WireEdge } from "./bindings/Edge";
 export type { JsonValue } from "./bindings/serde_json/JsonValue";
 export type { Node as WireNode } from "./bindings/Node";

@@ -2,6 +2,9 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
+  Connection,
+  ConnectionKind,
+  ConnectionStatus,
   Draft,
   InputSet,
   Issue,
@@ -27,6 +30,14 @@ import type {
 import { createTriggerHub, type TriggerHubSim } from "./simulate-triggers";
 
 export const inTauri = isTauri();
+
+/** A new connection, before it has an id. */
+export interface ConnectionDraft {
+  name: string;
+  kind: ConnectionKind;
+  header?: string;
+  hostAllowlist: string[];
+}
 
 export interface Api {
   nodeCatalog(): Promise<NodeDescriptor[]>;
@@ -56,6 +67,13 @@ export interface Api {
   aiProviders(): Promise<ProviderStatus[]>;
   setAiKey(provider: ProviderKind, key: string): Promise<ProviderStatus[]>;
   clearAiKey(provider: ProviderKind): Promise<ProviderStatus[]>;
+  /** Connections and whether each has a value. Values never reach the UI:
+   * they go in through create/update and stay in the keychain. */
+  listConnections(): Promise<ConnectionStatus[]>;
+  createConnection(draft: ConnectionDraft, value: string): Promise<ConnectionStatus[]>;
+  /** `value` null keeps the stored value. */
+  updateConnection(connection: Connection, value: string | null): Promise<ConnectionStatus[]>;
+  deleteConnection(id: string): Promise<ConnectionStatus[]>;
   // Copilot. Failures reject with a `CopilotError` (see `copilotError`).
   /** What would stop the workflow from running, nodes named by label. */
   copilotValidate(workflow: Workflow): Promise<Issue[]>;
@@ -123,6 +141,17 @@ const tauriApi: Api = {
   aiProviders: () => invoke("ai_providers"),
   setAiKey: (provider, key) => invoke("ai_set_key", { provider, key }),
   clearAiKey: (provider) => invoke("ai_clear_key", { provider }),
+  listConnections: () => invoke("connection_list"),
+  createConnection: (draft, value) =>
+    invoke("connection_create", {
+      name: draft.name,
+      kind: draft.kind,
+      header: draft.header ?? null,
+      hostAllowlist: draft.hostAllowlist,
+      value,
+    }),
+  updateConnection: (connection, value) => invoke("connection_update", { connection, value }),
+  deleteConnection: (id) => invoke("connection_delete", { id }),
   copilotValidate: (workflow) => invoke("copilot_validate", { workflow }),
   copilotDescribe: (prompt, onProgress) => invoke("copilot_describe", { prompt, onProgress: channel(onProgress) }),
   copilotEdit: (workflow, prompt, onProgress) =>
@@ -185,6 +214,57 @@ function browserAi(): Pick<Api, "aiSettings" | "saveAiSettings" | "aiProviders" 
       setFlag(p, false);
       return status();
     },
+  };
+}
+
+/** Browser dev build: connection metadata in localStorage. Values are never
+ * stored, only whether one was "set" — the same contract as the keychain. */
+function browserConnections(): Pick<Api, "listConnections" | "createConnection" | "updateConnection" | "deleteConnection"> {
+  const KEY = "minicoder.dev.connections";
+  const read = (): ConnectionStatus[] => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    } catch {
+      return [];
+    }
+  };
+  const write = (rows: ConnectionStatus[]) => {
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    localStorage.setItem(KEY, JSON.stringify(rows));
+    return rows;
+  };
+  const tidy = <T extends ConnectionDraft>(c: T): T => {
+    const name = c.name.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+      throw new Error(`\`${name}\` can't be a connection name: use letters, digits and \`_\`, starting with a letter`);
+    const hostAllowlist = c.hostAllowlist.map((h) => h.trim().toLowerCase()).filter(Boolean);
+    if (!hostAllowlist.length) throw new Error("list at least one host this connection may be sent to");
+    const bad = hostAllowlist.find((h) => !/^(\*\.)?[a-z0-9.-]+$/.test(h));
+    if (bad) throw new Error(`\`${bad}\` isn't a host: write \`api.example.com\`, or \`*.example.com\` for its subdomains`);
+    if (c.kind === "header" && !/^[A-Za-z0-9_-]+$/.test(c.header?.trim() ?? "")) throw new Error("a header connection needs a valid header name");
+    return { ...c, name, hostAllowlist, header: c.kind === "header" ? c.header?.trim() : undefined };
+  };
+  const taken = (rows: ConnectionStatus[], name: string, id: string) => {
+    if (rows.some((r) => r.name === name && r.id !== id)) throw new Error(`there's already a connection named \`${name}\``);
+  };
+  return {
+    listConnections: async () => read(),
+    createConnection: async (draft, value) => {
+      const c = tidy(draft);
+      if (!value) throw new Error("enter the connection's value");
+      const rows = read();
+      taken(rows, c.name, "");
+      return write([...rows, { ...c, id: crypto.randomUUID(), hasValue: true }]);
+    },
+    updateConnection: async (connection, value) => {
+      const c = tidy(connection);
+      const rows = read();
+      const old = rows.find((r) => r.id === c.id);
+      if (!old) throw new Error(`connection \`${c.id}\` not found`);
+      taken(rows, c.name, c.id);
+      return write(rows.map((r) => (r.id === c.id ? { ...c, hasValue: old.hasValue || !!value } : r)));
+    },
+    deleteConnection: async (id) => write(read().filter((r) => r.id !== id)),
   };
 }
 
@@ -306,6 +386,7 @@ function browserApi(): Api {
     },
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
+    ...browserConnections(),
     ...browserCopilot(),
     enableTriggers: (id) => triggers.enable(id),
     disableTriggers: (id) => triggers.disable(id),

@@ -43,6 +43,7 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
         "data.read_file",
         same_defaults::<crate::nodes::ReadFileConfig>,
     ),
+    ("data.http", same_defaults::<crate::nodes::HttpConfig>),
 ];
 
 #[cfg(test)]

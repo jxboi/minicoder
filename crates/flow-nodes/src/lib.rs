@@ -10,6 +10,7 @@ pub mod kinds;
 pub mod nodes;
 mod notify;
 pub mod schema;
+pub mod secrets;
 pub mod template;
 
 pub(crate) use builtin::Builtin;
@@ -22,3 +23,4 @@ pub use exec::{
 pub use flow_ai;
 pub use fs::FsPolicy;
 pub use notify::{NoNotifier, Notifier};
+pub use secrets::{ConnectionBook, Redactor, Secrets};
