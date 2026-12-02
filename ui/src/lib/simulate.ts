@@ -144,6 +144,16 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       await stream(`{"label": "${label}"}`, io);
       return { out: label };
     }
+    case "ai.embed": {
+      // A stable pseudo-vector from the text, so reruns compare equal.
+      const dims = 8;
+      const vector = Array.from({ length: dims }, (_, i) => {
+        let h = 2166136261 ^ i;
+        for (const ch of source) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return Math.round(((h >>> 0) / 0xffffffff - 0.5) * 2000) / 1000;
+      });
+      return { out: { vector, model: String(config.model || "text-embedding-3-small"), dims } };
+    }
     case "ai.agent": {
       let transcript = "";
       const say = async (t: string) => {
@@ -255,6 +265,21 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
+    case "data.read_file": {
+      const path = asText(evalTemplate(String(config.path ?? ""), s));
+      if (String(config.format) === "json" || (config.format !== "text" && /\.json$/i.test(path))) return { out: { path, simulated: true } };
+      return { out: `(Simulated contents of ${path}: the browser preview can't read files. Run the desktop app for real output.)` };
+    }
+    case "output.write_file": {
+      const path = asText(evalTemplate(String(config.path ?? ""), s));
+      const full = /^(\/|~)/.test(path) ? path : `~/Minicoder/${path}`;
+      return { written: { path: full, bytes: asText(input).length, appended: config.append === true } };
+    }
+    case "output.notify": {
+      const title = asText(evalTemplate(String(config.title ?? "Minicoder"), s)).trim() || "Minicoder";
+      const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s)).trim();
+      return { notified: { title, body } };
+    }
     case "output.display":
       return { display: { title: config.title ?? "Result", format: "auto", value: input } };
     default:
