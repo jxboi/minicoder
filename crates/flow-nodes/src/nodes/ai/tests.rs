@@ -171,6 +171,7 @@ fn tool(
     NodeTool {
         name: name.into(),
         description: format!("{name} tool"),
+        input_schema: None,
         call: Arc::new(move |input| {
             let f = f.clone();
             async move { f(input) }.boxed()
@@ -234,6 +235,33 @@ async fn agent_calls_tools_until_it_has_an_answer() {
     );
     assert!(
         matches!(&results[1], Part::ToolResult { is_error: true, content, .. } if content.contains("no tool named"))
+    );
+}
+
+#[tokio::test]
+async fn agent_passes_arguments_whole_to_tools_with_a_schema() {
+    let (model, ai) = scripted(
+        Scripted::new()
+            .tool_call("t1", "lookup", json!({ "city": "Oslo", "days": 2 }))
+            .text("Done."),
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_by_tool = seen.clone();
+    let schema = json!({ "type": "object", "properties": { "city": { "type": "string" } } });
+    let mut lookup = tool("lookup", move |input| {
+        seen_by_tool.lock().unwrap().push(input.clone());
+        Ok(json!("sunny"))
+    });
+    lookup.input_schema = Some(schema.clone());
+    let ctx = ctx(Arc::default()).with_tools(vec![lookup]);
+    Agent(ai)
+        .execute(out("in", json!("go")), &json!({}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(model.requests()[0].tools[0].input_schema, schema);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![json!({ "city": "Oslo", "days": 2 })]
     );
 }
 

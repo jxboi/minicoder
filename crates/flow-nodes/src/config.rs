@@ -46,6 +46,11 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
     ("data.http", same_defaults::<crate::nodes::HttpConfig>),
     ("output.notify", same_defaults::<crate::nodes::NotifyConfig>),
     ("ai.embed", same_defaults::<crate::nodes::EmbedConfig>),
+    ("logic.loop", same_defaults::<crate::nodes::LoopConfig>),
+    (
+        "logic.call_workflow",
+        same_defaults::<crate::nodes::CallWorkflowConfig>,
+    ),
 ];
 
 #[cfg(test)]
