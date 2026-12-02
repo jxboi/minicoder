@@ -38,7 +38,9 @@ fn manage_services<R: tauri::Runtime>(
     dir: Option<PathBuf>,
 ) -> (Db, Triggers) {
     let db = Db::new(store);
-    let mut deps = NodeDeps::new(ai.ai.clone()).with_secrets(connection::secrets(&db, &vault));
+    let mut deps = NodeDeps::new(ai.ai.clone())
+        .with_secrets(connection::secrets(&db, &vault))
+        .with_vectors(Arc::new(db.clone()));
     if dir.is_some() {
         if let Ok(home) = app.path().home_dir() {
             deps = deps.with_fs(FsPolicy::home(&home));
