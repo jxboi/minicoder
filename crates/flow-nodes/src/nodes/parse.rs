@@ -291,7 +291,7 @@ fn docx_text(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The readable text of an HTML page, without scripts, styles or markup.
-fn html_text(bytes: &[u8]) -> Result<String, String> {
+pub(super) fn html_text(bytes: &[u8]) -> Result<String, String> {
     html2text::config::plain()
         .string_from_read(bytes, 10_000)
         .map(|t| tidy(&t))

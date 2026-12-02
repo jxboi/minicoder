@@ -165,6 +165,7 @@ impl Provider for Ollama {
         req: &ChatRequest,
         on_delta: OnDelta<'_>,
     ) -> Result<ChatResponse, AiError> {
+        req.check_attachments(ProviderKind::Ollama)?;
         let response = self.post("/api/chat", &body(req)).await?;
         let mut lines = LineDecoder::default();
         let mut decoder = Decoder::default();

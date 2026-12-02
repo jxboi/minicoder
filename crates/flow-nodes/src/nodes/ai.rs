@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{input, out, scope_with_input, text};
 use crate::template;
-use crate::{NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
+use crate::{FsPolicy, NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
 
 /// Model calls can take a while; give them more room than the default.
 pub(super) fn ai_policy(config: &Value) -> RunPolicy {
@@ -172,8 +172,33 @@ impl NodeExecutor for Embed {
     }
 }
 
-/// Sends a prompt and streams the reply.
-pub struct Prompt(pub Arc<Ai>);
+/// Sends a prompt, with any attached files, and streams the reply.
+pub struct Prompt {
+    pub ai: Arc<Ai>,
+    /// Where attachments may be read from.
+    pub fs: FsPolicy,
+}
+
+impl Prompt {
+    pub fn new(ai: Arc<Ai>) -> Self {
+        Self {
+            ai,
+            fs: FsPolicy::default(),
+        }
+    }
+
+    pub fn with_fs(mut self, fs: FsPolicy) -> Self {
+        self.fs = fs;
+        self
+    }
+}
+
+/// The `attachments` setting `ai.prompt` and `ai.agent` share.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct AttachmentsConfig {
+    attachments: Vec<String>,
+}
 
 #[async_trait]
 impl NodeExecutor for Prompt {
@@ -189,11 +214,13 @@ impl NodeExecutor for Prompt {
             return Err(NodeError::new("the prompt is empty"));
         }
         let system = template::render(text(config, "system", ""), &scope)?;
-        let r = complete(&self.0, config, ctx, |model| ChatRequest {
+        let AttachmentsConfig { attachments } = crate::config::parse(config)?;
+        let (prompt, files) = attach(&self.fs, &attachments, &scope, prompt, ctx).await?;
+        let r = complete(&self.ai, config, ctx, |model| ChatRequest {
             system: Some(system),
             max_tokens: max_tokens(config, 4096),
             temperature: config["temperature"].as_f64(),
-            ..ChatRequest::new(model, vec![Message::user(prompt)])
+            ..ChatRequest::new(model, vec![Message::user_with(prompt, files)])
         })
         .await?;
         Ok(out("out", json!(r.text())))
@@ -390,8 +417,100 @@ impl NodeExecutor for Classify {
 }
 
 /// Works on a task in a loop: the model may call the nodes wired to the
-/// Tools port, sees what they return, and answers when it's done.
-pub struct Agent(pub Arc<Ai>);
+/// Tools port, sees what they return, and answers when it's done. It stops
+/// at its tool-call and cost limits, and won't call the tools it must ask
+/// about first.
+pub struct Agent {
+    pub ai: Arc<Ai>,
+    /// Where attachments may be read from.
+    pub fs: FsPolicy,
+}
+
+impl Agent {
+    pub fn new(ai: Arc<Ai>) -> Self {
+        Self {
+            ai,
+            fs: FsPolicy::default(),
+        }
+    }
+
+    pub fn with_fs(mut self, fs: FsPolicy) -> Self {
+        self.fs = fs;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AgentConfig {
+    /// A template.
+    pub instructions: String,
+    pub provider: String,
+    pub model: String,
+    pub max_steps: u64,
+    pub max_tokens: u64,
+    /// Tool calls allowed in one run of the node; 0 for no limit.
+    pub max_tool_calls: u64,
+    /// Estimated USD the node may spend on model calls; 0 for no limit.
+    pub max_cost: f64,
+    /// Tools that need approval before each call. Until runs can pause
+    /// for approval, a call to one fails and the model is told why.
+    pub ask_before: Vec<String>,
+    /// Files to send with the task: path templates.
+    pub attachments: Vec<String>,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            instructions: "Complete the task. Use the tools when they help.".into(),
+            provider: "default".into(),
+            model: String::new(),
+            max_steps: 8,
+            max_tokens: 4096,
+            max_tool_calls: 20,
+            max_cost: 0.0,
+            ask_before: Vec::new(),
+            attachments: Vec::new(),
+        }
+    }
+}
+
+/// A tool name as the agent sees it, for matching the Ask before list:
+/// lowercase, with runs of other characters as one `_`.
+fn tool_key(name: &str) -> String {
+    let mut key = String::with_capacity(name.len());
+    for c in name.trim().to_lowercase().chars() {
+        let c = if c.is_ascii_alphanumeric() { c } else { '_' };
+        if !(c == '_' && key.ends_with('_')) {
+            key.push(c);
+        }
+    }
+    key.trim_matches('_').to_string()
+}
+
+/// Model spend so far, against the node's limit.
+struct Budget {
+    limit: f64,
+    spent: f64,
+}
+
+impl Budget {
+    fn add(&mut self, model: &str, usage: flow_ai::Usage) -> Result<(), NodeError> {
+        if self.limit <= 0.0 {
+            return Ok(());
+        }
+        self.spent += flow_ai::pricing::estimate_cost(model, usage.input_tokens, usage.output_tokens)
+            .unwrap_or_default();
+        if self.spent > self.limit {
+            return Err(NodeError(format!(
+                "stopped after spending about ${:.4}, over this agent's limit of ${} (Max cost)",
+                self.spent, self.limit
+            )));
+        }
+        Ok(())
+    }
+}
 
 fn tool_input_schema() -> Value {
     json!({
@@ -419,10 +538,18 @@ impl NodeExecutor for Agent {
                 "the task is empty: connect something to Task",
             ));
         }
-        let (provider, model) = resolve(&self.0, config)?;
+        let cfg: AgentConfig = crate::config::parse(config)?;
+        let (provider, model) = resolve(&self.ai, config)?;
+        if cfg.max_cost > 0.0 && flow_ai::pricing::price_per_million(&model).is_none() {
+            return Err(NodeError(format!(
+                "Max cost is set, but the price of “{model}” isn't known; clear Max cost or pick a listed model"
+            )));
+        }
         let scope = scope_with_input(&ctx.scope, &inputs);
-        let instructions = template::render(text(config, "instructions", ""), &scope)?;
-        let max_steps = config["maxSteps"].as_u64().unwrap_or(8).clamp(1, 50);
+        let instructions = template::render(&cfg.instructions, &scope)?;
+        let max_steps = cfg.max_steps.clamp(1, 50);
+        let max_tokens = cfg.max_tokens.clamp(1, 128_000) as u32;
+        let ask_before: Vec<String> = cfg.ask_before.iter().map(|t| tool_key(t)).collect();
         let tools: Vec<ToolSpec> = ctx
             .tools
             .iter()
@@ -433,7 +560,13 @@ impl NodeExecutor for Agent {
             })
             .collect();
 
-        let mut messages = vec![Message::user(task)];
+        let (task, files) = attach(&self.fs, &cfg.attachments, &scope, task, ctx).await?;
+        let mut messages = vec![Message::user_with(task, files)];
+        let mut budget = Budget {
+            limit: cfg.max_cost,
+            spent: 0.0,
+        };
+        let mut calls_made = 0u64;
         let on_delta = |d: Delta| {
             if let Delta::Text(t) = d {
                 ctx.token(t);
@@ -443,11 +576,12 @@ impl NodeExecutor for Agent {
             let req = ChatRequest {
                 system: Some(instructions.clone()).filter(|s| !s.trim().is_empty()),
                 tools: tools.clone(),
-                max_tokens: max_tokens(config, 4096),
+                max_tokens,
                 ..ChatRequest::new(model.clone(), messages.clone())
             };
             let r = provider.chat(&req, &on_delta).await.map_err(ai_error)?;
             report_usage(ctx, &req, &r);
+            budget.add(&req.model, r.usage)?;
             check_stop(&r)?;
             let calls: Vec<(String, String, Value)> = r
                 .message
@@ -457,6 +591,13 @@ impl NodeExecutor for Agent {
                 .collect();
             if calls.is_empty() || r.stop != StopReason::ToolUse {
                 return Ok(out("out", json!(r.text().trim())));
+            }
+            calls_made += calls.len() as u64;
+            if cfg.max_tool_calls > 0 && calls_made > cfg.max_tool_calls {
+                return Err(NodeError(format!(
+                    "stopped at {calls_made} tool calls, over this agent's limit of {} (Max tool calls)",
+                    cfg.max_tool_calls
+                )));
             }
             messages.push(r.message);
             if !r_text_ends_with_newline(&messages) {
@@ -471,8 +612,14 @@ impl NodeExecutor for Agent {
                     Some(true) => input.clone(),
                     _ => input.get("input").cloned().unwrap_or_else(|| input.clone()),
                 };
+                let needs_approval = ask_before.contains(&tool_key(name));
                 ctx.log(format!("step {step} → {name}({})", short(&arg)));
                 async move {
+                    if needs_approval {
+                        return Err(format!(
+                            "`{name}` needs approval before each call (it's on this agent's Ask before calling list), and runs can't pause for approval yet, so it wasn't called. Remove it from the list to let the agent call it."
+                        ));
+                    }
                     match tool {
                         Some(t) => (t.call)(arg).await,
                         None => Err(format!("there is no tool named `{name}`")),
@@ -538,6 +685,89 @@ fn short(v: &Value) -> String {
     }
 }
 
+fn attachments_field() -> Value {
+    crate::schema::about(
+        crate::schema::string_list("Attachments", &[]),
+        "Files sent with the prompt: images (PNG, JPEG, GIF, WebP), PDFs or text files. Paths may use templates, e.g. {{ input.path }}.",
+    )
+}
+
+/// The largest file attached to a model call.
+const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Reads the files `paths` name (templates; empty ones are skipped).
+/// Images and PDFs become parts of the message; text files are added to
+/// `text` in `<file>` tags. Anything else is refused.
+async fn attach(
+    fs: &FsPolicy,
+    paths: &[String],
+    scope: &Value,
+    mut text: String,
+    ctx: &NodeContext,
+) -> Result<(String, Vec<Part>), NodeError> {
+    let mut parts = Vec::new();
+    for raw in paths {
+        let raw = template::render(raw, scope)?;
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let path = fs.readable(&raw)?;
+        let shown = path.display().to_string();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| shown.clone());
+        let meta = tokio::fs::metadata(&path)
+            .await
+            .map_err(|e| NodeError(format!("can't attach {shown}: {e}")))?;
+        if !meta.is_file() {
+            return Err(NodeError(format!("can't attach {shown}: it isn't a file")));
+        }
+        if meta.len() > MAX_ATTACHMENT_BYTES {
+            return Err(NodeError(format!(
+                "can't attach {shown}: it's {} MB, and attachments are limited to 20 MB",
+                meta.len() / (1024 * 1024)
+            )));
+        }
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|e| NodeError(format!("can't attach {shown}: {e}")))?;
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let media_type = match ext.as_str() {
+            "png" => Some("image/png"),
+            "jpg" | "jpeg" => Some("image/jpeg"),
+            "gif" => Some("image/gif"),
+            "webp" => Some("image/webp"),
+            "pdf" => Some("application/pdf"),
+            _ => None,
+        };
+        match media_type {
+            Some("application/pdf") => parts.push(Part::Document {
+                media_type: "application/pdf".into(),
+                data: super::http::base64(&bytes),
+                name: name.clone(),
+            }),
+            Some(image) => parts.push(Part::Image {
+                media_type: image.into(),
+                data: super::http::base64(&bytes),
+            }),
+            None => {
+                let content = String::from_utf8(bytes).map_err(|_| {
+                    NodeError(format!(
+                        "can't attach {shown}: attach images (PNG, JPEG, GIF, WebP), PDFs or text files"
+                    ))
+                })?;
+                text.push_str(&format!("\n\n<file name=\"{name}\">\n{content}\n</file>"));
+            }
+        }
+        ctx.log(format!("attached {name}"));
+    }
+    Ok((text, parts))
+}
+
 /// This module's node types, in palette order.
 pub(super) fn builtins() -> Vec<crate::Builtin> {
     use std::sync::Arc;
@@ -586,10 +816,11 @@ cfg(
                     ),
                 ),
                 ("maxTokens", integer("Max tokens", 1, 128000, 4096)),
+                ("attachments", attachments_field()),
             ],
         )
 .summary("prompt"),
-|deps| Arc::new(Prompt(deps.ai.clone())),
+|deps| Arc::new(Prompt::new(deps.ai.clone()).with_fs(deps.fs.clone())),
 ),
 Builtin::runs(
 cfg(
@@ -620,10 +851,32 @@ cfg(
                 ("model", model()),
                 ("maxSteps", integer("Max steps", 1, 50, 8)),
                 ("maxTokens", integer("Max tokens", 1, 128000, 4096)),
+                (
+                    "maxToolCalls",
+                    about(
+                        integer("Max tool calls", 0, 500, 20),
+                        "The agent stops with an error past this many tool calls. 0 for no limit.",
+                    ),
+                ),
+                (
+                    "maxCost",
+                    about(
+                        number("Max cost (USD)", 0.0, 100.0, 0.0),
+                        "The agent stops once its model calls cost about this much, by list prices. 0 for no limit.",
+                    ),
+                ),
+                (
+                    "askBefore",
+                    about(
+                        string_list("Ask before calling", &[]),
+                        "Tools that need your approval before each call. Runs can't pause for approval yet, so the agent is told these calls failed.",
+                    ),
+                ),
+                ("attachments", attachments_field()),
             ],
         )
 .summary("model"),
-|deps| Arc::new(Agent(deps.ai.clone())),
+|deps| Arc::new(Agent::new(deps.ai.clone()).with_fs(deps.fs.clone())),
 ),
 Builtin::runs(
 cfg(

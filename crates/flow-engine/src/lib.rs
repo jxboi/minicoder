@@ -245,6 +245,7 @@ impl Engine {
 
         let run = Arc::new(Run {
             id: run_id.clone(),
+            workflow_id: workflow.id.clone(),
             plan,
             input,
             parent: options.parent.clone(),

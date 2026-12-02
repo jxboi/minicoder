@@ -53,6 +53,7 @@ pub(crate) type Results = HashMap<usize, NodeResult>;
 
 pub(crate) struct Run {
     pub id: String,
+    pub workflow_id: String,
     pub plan: Plan,
     pub input: Value,
     /// Set when another workflow called this one.
@@ -288,10 +289,22 @@ impl Run {
             inputs: inputs.clone(),
         });
         let scope = self.scope(&snapshot, &extra);
-        let tools = self.tools_for(n, &snapshot, iteration, &extra).await;
-        let ctx = self.context(n, iteration, scope).with_tools(tools);
-
-        let outcome = self.attempts(n, &inputs, &ctx, iteration).await;
+        let outcome = match self.tools_for(n, &snapshot, iteration, &extra).await {
+            Ok(tools) => {
+                let ctx = self.context(n, iteration, scope).with_tools(tools);
+                self.attempts(n, &inputs, &ctx, iteration).await
+            }
+            Err(message) => {
+                self.emit(RunEvent::NodeError {
+                    node: node.id.clone(),
+                    iteration,
+                    message: message.clone(),
+                    attempt: 1,
+                    will_retry: false,
+                });
+                Err(Stop::Failed(message))
+            }
+        };
         let mut results = Results::new();
         let outcome = match (outcome, node.map) {
             (Ok(ports), Some(spec)) => {
@@ -411,31 +424,51 @@ impl Run {
         )
         .with_redactor(self.redactor.clone())
         .with_parent(self.parent.clone())
+        .with_workflow(self.workflow_id.clone())
     }
 
-    /// The tools an agent node may call: one per node on its tools port.
+    /// The tools an agent node may call: one per node on its tools port,
+    /// or each tool a node there offers (an MCP server's). Fails when such
+    /// a node can't list its tools.
     async fn tools_for(
         self: &Arc<Self>,
         n: usize,
         snapshot: &Arc<Results>,
         iteration: Option<u32>,
         extra: &Map<String, Value>,
-    ) -> Vec<NodeTool> {
+    ) -> Result<Vec<NodeTool>, String> {
         let mut used = HashSet::new();
         let mut tools = Vec::with_capacity(self.plan.tools[n].len());
         for &t in &self.plan.tools[n] {
             let node = &self.plan.nodes[t];
+            let call_with = |wrap: Option<String>| -> ToolCall {
+                let run = self.clone();
+                let snapshot = snapshot.clone();
+                let extra = extra.clone();
+                Arc::new(move |input| {
+                    let input = match &wrap {
+                        Some(tool) => json!({ "tool": tool, "arguments": input }),
+                        None => input,
+                    };
+                    run.clone()
+                        .call_tool(t, input, snapshot.clone(), iteration, extra.clone())
+                        .boxed()
+                })
+            };
+            if let Some(set) = node.executor.tool_set(&node.config).await {
+                let set = set.map_err(|e| format!("“{}” can't list its tools: {e}", node.name))?;
+                for tool in set {
+                    tools.push(NodeTool {
+                        name: unique_tool_name(&tool.name, &mut used),
+                        description: tool.shape.description,
+                        input_schema: Some(tool.shape.input_schema),
+                        call: call_with(Some(tool.name)),
+                    });
+                }
+                continue;
+            }
             let name = unique_tool_name(&node.name, &mut used);
-            let shape = node.executor.as_tool(&node.config).await;
-            let run = self.clone();
-            let snapshot = snapshot.clone();
-            let extra = extra.clone();
-            let call: ToolCall = Arc::new(move |input| {
-                run.clone()
-                    .call_tool(t, input, snapshot.clone(), iteration, extra.clone())
-                    .boxed()
-            });
-            let (description, input_schema) = match shape {
+            let (description, input_schema) = match node.executor.as_tool(&node.config).await {
                 Some(shape) => (
                     format!("{}: {}", node.name, shape.description),
                     Some(shape.input_schema),
@@ -446,10 +479,10 @@ impl Run {
                 name,
                 description,
                 input_schema,
-                call,
+                call: call_with(None),
             });
         }
-        tools
+        Ok(tools)
     }
 
     /// Runs a tool node for its agent, reporting it like any other node.

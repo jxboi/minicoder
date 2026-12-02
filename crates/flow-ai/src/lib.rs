@@ -7,6 +7,7 @@ mod anthropic;
 mod keys;
 mod ollama;
 mod openai;
+pub mod pricing;
 pub mod stream;
 pub mod testing;
 mod types;

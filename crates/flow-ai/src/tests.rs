@@ -590,3 +590,77 @@ async fn anthropic_says_it_has_no_embeddings() {
         "Anthropic doesn't offer embeddings; pick OpenAI or Ollama as this node's provider"
     );
 }
+
+fn with_attachments() -> ChatRequest {
+    ChatRequest::new(
+        "m",
+        vec![Message::user_with(
+            "What's here?",
+            vec![
+                Part::Image {
+                    media_type: "image/png".into(),
+                    data: "iVBO".into(),
+                },
+                Part::Document {
+                    media_type: "application/pdf".into(),
+                    data: "JVBE".into(),
+                    name: "report.pdf".into(),
+                },
+            ],
+        )],
+    )
+}
+
+#[test]
+fn attachments_take_each_providers_shape() {
+    let req = with_attachments();
+    let a = crate::anthropic::body(&req);
+    assert_eq!(
+        a["messages"][0]["content"],
+        json!([
+            { "type": "text", "text": "What's here?" },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBO" } },
+            { "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBE" }, "title": "report.pdf" },
+        ])
+    );
+    let o = crate::openai::body(&req, ProviderKind::Openai);
+    assert_eq!(
+        o["messages"][0]["content"],
+        json!([
+            { "type": "text", "text": "What's here?" },
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBO" } },
+            { "type": "file", "file": { "filename": "report.pdf", "file_data": "data:application/pdf;base64,JVBE" } },
+        ])
+    );
+    let mut images_only = req.clone();
+    images_only.messages[0].parts.pop();
+    let l = crate::ollama::body(&images_only);
+    assert_eq!(
+        l["messages"][0],
+        json!({ "role": "user", "content": "What's here?", "images": ["iVBO"] })
+    );
+    // Plain messages keep the plain shape.
+    let plain = crate::openai::body(&conversation(), ProviderKind::Openai);
+    assert!(plain["messages"][1]["content"].is_string());
+}
+
+#[test]
+fn unsupported_attachments_are_refused_with_what_would_work() {
+    let req = with_attachments();
+    assert!(req.check_attachments(ProviderKind::Anthropic).is_ok());
+    assert!(req.check_attachments(ProviderKind::Openrouter).is_ok());
+    let err = req.check_attachments(ProviderKind::Ollama).unwrap_err();
+    assert!(err.to_string().contains("Ollama can't read documents like report.pdf"), "{err}");
+    let tiff = ChatRequest::new(
+        "m",
+        vec![Message::user_with(
+            "x",
+            vec![Part::Image {
+                media_type: "image/tiff".into(),
+                data: "".into(),
+            }],
+        )],
+    );
+    let err = tiff.check_attachments(ProviderKind::Openai).unwrap_err();
+    assert!(err.to_string().contains("use PNG, JPEG, GIF or WebP"), "{err}");
+}

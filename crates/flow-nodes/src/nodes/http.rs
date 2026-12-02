@@ -68,7 +68,7 @@ fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| builder().build().expect("HTTP client"))
 }
 
-fn builder() -> reqwest::ClientBuilder {
+pub(super) fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().user_agent(concat!("minicoder/", env!("CARGO_PKG_VERSION")))
 }
 
@@ -139,7 +139,7 @@ fn auth_header(
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

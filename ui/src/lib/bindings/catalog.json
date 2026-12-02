@@ -291,6 +291,15 @@
     ],
     "configSchema": {
       "properties": {
+        "attachments": {
+          "default": [],
+          "description": "Files sent with the prompt: images (PNG, JPEG, GIF, WebP), PDFs or text files. Paths may use templates, e.g. {{ input.path }}.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Attachments",
+          "type": "array"
+        },
         "maxTokens": {
           "default": 4096,
           "maximum": 128000,
@@ -358,7 +367,8 @@
         "provider",
         "model",
         "temperature",
-        "maxTokens"
+        "maxTokens",
+        "attachments"
       ],
       "x-summary": "prompt"
     }
@@ -393,12 +403,38 @@
     ],
     "configSchema": {
       "properties": {
+        "askBefore": {
+          "default": [],
+          "description": "Tools that need your approval before each call. Runs can't pause for approval yet, so the agent is told these calls failed.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Ask before calling",
+          "type": "array"
+        },
+        "attachments": {
+          "default": [],
+          "description": "Files sent with the prompt: images (PNG, JPEG, GIF, WebP), PDFs or text files. Paths may use templates, e.g. {{ input.path }}.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Attachments",
+          "type": "array"
+        },
         "instructions": {
           "default": "Complete the task. Use the tools when they help.",
           "description": "Connect nodes to the Tools port to let the agent call them.",
           "title": "Instructions",
           "type": "string",
           "x-widget": "textarea"
+        },
+        "maxCost": {
+          "default": 0.0,
+          "description": "The agent stops once its model calls cost about this much, by list prices. 0 for no limit.",
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Max cost (USD)",
+          "type": "number"
         },
         "maxSteps": {
           "default": 8,
@@ -412,6 +448,14 @@
           "maximum": 128000,
           "minimum": 1,
           "title": "Max tokens",
+          "type": "integer"
+        },
+        "maxToolCalls": {
+          "default": 20,
+          "description": "The agent stops with an error past this many tool calls. 0 for no limit.",
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Max tool calls",
           "type": "integer"
         },
         "model": {
@@ -452,7 +496,11 @@
         "provider",
         "model",
         "maxSteps",
-        "maxTokens"
+        "maxTokens",
+        "maxToolCalls",
+        "maxCost",
+        "askBefore",
+        "attachments"
       ],
       "x-summary": "model"
     }
@@ -753,6 +801,111 @@
         "model"
       ],
       "x-summary": "model"
+    }
+  },
+  {
+    "kind": "ai.mcp_tools",
+    "label": "MCP tools",
+    "category": "ai",
+    "description": "Offer an MCP server's tools to an agent",
+    "icon": "plug",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Call",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Result",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "server": {
+          "default": "",
+          "description": "An MCP server from Settings → MCP servers.",
+          "title": "Server",
+          "type": "string",
+          "x-widget": "mcp_server"
+        },
+        "tools": {
+          "default": [],
+          "description": "The tools the agent may call. Leave empty to offer them all. Wire this node to an Agent's Tools port.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array",
+          "x-widget": "mcp_tools"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "server",
+        "tools"
+      ],
+      "x-summary": "server"
+    }
+  },
+  {
+    "kind": "data.mcp_call",
+    "label": "MCP call",
+    "category": "data",
+    "description": "Call one tool on an MCP server",
+    "icon": "plug-zap",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Result",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "arguments": {
+          "default": "{{ input }}",
+          "description": "A JSON object, e.g. {\"city\": \"{{ input.city }}\"}. {{ input }} passes an object input as is.",
+          "title": "Arguments",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "server": {
+          "default": "",
+          "description": "An MCP server from Settings → MCP servers.",
+          "title": "Server",
+          "type": "string",
+          "x-widget": "mcp_server"
+        },
+        "tool": {
+          "default": "",
+          "description": "The tool's name, as the server lists it.",
+          "title": "Tool",
+          "type": "string",
+          "x-widget": "mcp_tool"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "server",
+        "tool",
+        "arguments"
+      ],
+      "x-summary": "tool"
     }
   },
   {
@@ -1380,6 +1533,230 @@
         "path",
         "format"
       ]
+    }
+  },
+  {
+    "kind": "data.list_dir",
+    "label": "List folder",
+    "category": "data",
+    "description": "List the files in a folder",
+    "icon": "folder-tree",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Entries",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "extensions": {
+          "default": [],
+          "description": "Only files ending in these, e.g. .md. Empty lists everything.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Extensions",
+          "type": "array"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Include hidden files",
+          "type": "boolean"
+        },
+        "path": {
+          "default": ".",
+          "description": "Relative paths are taken from ~/Minicoder. Full or ~/ paths must be in an allowed folder. Outputs [{ name, path, relative, kind, size, modified }].",
+          "title": "Folder",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "recursive": {
+          "default": false,
+          "description": "Up to 5 levels deep.",
+          "title": "Include subfolders",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "path",
+        "recursive",
+        "extensions",
+        "hidden"
+      ],
+      "x-summary": "path"
+    }
+  },
+  {
+    "kind": "data.fetch_page",
+    "label": "Fetch page",
+    "category": "data",
+    "description": "Read a web page as text",
+    "icon": "newspaper",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "URL",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Page",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "maxChars": {
+          "default": 20000,
+          "description": "Longer text is cut, so a big page doesn't flood an agent.",
+          "maximum": 1000000,
+          "minimum": 100,
+          "title": "Max characters",
+          "type": "integer"
+        },
+        "url": {
+          "default": "{{ input }}",
+          "description": "A public http(s) page. Outputs { url, title, text, truncated }.",
+          "title": "URL",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "url",
+        "maxChars"
+      ],
+      "x-summary": "url"
+    }
+  },
+  {
+    "kind": "data.kv_get",
+    "label": "Recall",
+    "category": "data",
+    "description": "Read a value remembered by an earlier run",
+    "icon": "brain",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Value",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "default": {
+          "default": "",
+          "description": "Output when nothing is stored yet, e.g. [] for an empty list. Empty outputs null.",
+          "title": "Default",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "key": {
+          "default": "seen",
+          "title": "Key",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "scope": {
+          "default": "workflow",
+          "description": "“workflow” keeps values to this workflow; “global” shares them with every workflow.",
+          "enum": [
+            "workflow",
+            "global"
+          ],
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "key",
+        "scope",
+        "default"
+      ],
+      "x-summary": "key"
+    }
+  },
+  {
+    "kind": "data.kv_set",
+    "label": "Remember",
+    "category": "data",
+    "description": "Keep a value for later runs",
+    "icon": "archive",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Value",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "key": {
+          "default": "seen",
+          "title": "Key",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "scope": {
+          "default": "workflow",
+          "description": "“workflow” keeps values to this workflow; “global” shares them with every workflow.",
+          "enum": [
+            "workflow",
+            "global"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "value": {
+          "default": "{{ input }}",
+          "description": "What to store; outputs it too. A null value forgets the key.",
+          "title": "Value",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "key",
+        "scope",
+        "value"
+      ],
+      "x-summary": "key"
     }
   },
   {
