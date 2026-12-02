@@ -198,9 +198,10 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       for (const tool of io.tools.slice(0, 3)) {
         if (io.cancelled()) break;
         await say(`${step === 1 ? "Let me" : "Next, I'll"} use ${tool.name} for this.\n`);
-        io.log(`step ${step} → ${tool.name}(${source.slice(0, 80)})`);
+        const arg = tool.args ? tool.args(source) : input;
+        io.log(`step ${step} → ${tool.name}(${asText(arg).replace(/\s+/g, " ").slice(0, 80)})`);
         try {
-          const result = await tool.call(tool.args ? tool.args(source) : input);
+          const result = await tool.call(arg);
           const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
           io.log(`step ${step} ← ${tool.name}: ${text}`);
           results.push(`${tool.name} returned ${text}`);

@@ -126,7 +126,7 @@ function Metrics({ run }: { run: NodeRun }) {
       )}
       {run.retries > 0 && <Metric label="Retries">{run.retries}</Metric>}
       {run.reason && (
-        <Metric label="Skipped" wide>
+        <Metric label={run.status === "skipped" ? "Skipped" : "Note"} wide>
           {run.reason}
         </Metric>
       )}
