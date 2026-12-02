@@ -1,0 +1,20 @@
+# Minicoder
+
+## Pull requests
+
+Every PR includes screenshots and a short video of what it changes, and has Auto-fix turned on.
+
+### Screenshots and video
+
+- Capture what the PR changes or adds: new nodes in the inspector, new Settings panes, a run that uses the feature, and the dark theme when the PR touches the UI.
+- Take them from `pnpm dev:ui` (the browser preview), so they need no keys or network. Seed `localStorage` with example workflows (`minicoder.dev.workflows`) and anything else the feature reads, the way `ui/src/lib/ipc.ts` and `ui/src/lib/simulate*.ts` expect. If the preview can't show the change, capture the desktop app (`pnpm dev`) instead and say so.
+- Use a 1440×810 viewport and `deviceScaleFactor: 2`, and save JPEGs at quality about 85. Fit the canvas with the toolbar's **Fit view (F)** button before each shot, and look at every image before using it.
+- The video is a 20–40 second walkthrough of the main flow. Save it as an MP4 (H.264, `+faststart`) and a GIF of about 960 px wide at 10 fps, each under about 2 MB.
+  - Playwright's `recordVideo` needs its own ffmpeg build, which may be missing. Recording frames with the DevTools screencast (`Page.startScreencast`) and joining them with the system `ffmpeg` works.
+- Commit the files to `docs/media/` named after the work, e.g. `p4-01-day-trip.jpg` and `p4-walkthrough.gif`/`.mp4`.
+- In the PR description, embed them from `https://raw.githubusercontent.com/jxboi/minicoder/<commit sha>/docs/media/...`, pinned to the commit that added them: the GIF first, a "Full-quality MP4" link to the `blob` URL, then a two-column table of screenshots with a caption under each. PR #14 is the model.
+- A PR with nothing to see (docs, CI, a refactor with no UI change) says so in a line in place of the media.
+
+### Auto-fix
+
+After opening a PR, turn on Auto-fix for it, so failing CI and review comments are handled until it's merged or closed. In the Claude desktop app, bind the PR to the session if it isn't already (`ccd_pr` `bind_pr`) and turn Auto-fix on with `set_monitor`. Never turn on auto-merge unless asked.
