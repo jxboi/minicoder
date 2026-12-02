@@ -21,7 +21,8 @@ use crate::commands::ai::AiState;
 use crate::commands::connection::Vault;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::Triggers;
-use crate::commands::{ai, connection, copilot, mcp, run, trigger, workflow};
+use crate::commands::waits::AppHistory;
+use crate::commands::{ai, connection, copilot, mcp, run, trigger, waits, workflow};
 use crate::db::Db;
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
@@ -60,16 +61,25 @@ fn manage_services<R: tauri::Runtime>(
         .with_vectors(Arc::new(db.clone()))
         .with_kv(Arc::new(db.clone()))
         .with_mcp(Arc::new(hub.clone()));
+    let mut notifier: Option<Arc<dyn flow_nodes::Notifier>> = None;
     if dir.is_some() {
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
         }
-        deps = deps.with_notifier(Arc::new(notify::DesktopNotifier(app.clone())));
+        let desktop = Arc::new(notify::DesktopNotifier(app.clone()));
+        deps = deps.with_notifier(desktop.clone());
+        notifier = Some(desktop);
     }
     let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
-    let runtime = Runtime::new(engine, Arc::new(db.clone()));
+    let history = AppHistory {
+        db: db.clone(),
+        app: app.clone(),
+    };
+    let runtime = Runtime::new(engine, Arc::new(history));
     calls.attach(&runtime);
+    waits::watch(app, &runtime, notifier);
     let triggers = Triggers::new(app.clone(), runtime.clone(), dir);
+    triggers.hub.set_link_secret(&link_secret(&vault));
     let copilot = Copilot::new(ai.ai.clone())
         .with_connections({
             let db = db.clone();
@@ -96,6 +106,24 @@ fn manage_services<R: tauri::Runtime>(
     (db, triggers)
 }
 
+/// The key approval links are signed with, kept in the keychain so links
+/// sent before a restart still work. Made on first use.
+fn link_secret(vault: &Vault) -> Vec<u8> {
+    const ID: &str = "approval-links";
+    if let Ok(Some(secret)) = vault.0.get_secret(ID) {
+        return secret.into_bytes();
+    }
+    let secret = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    if let Err(e) = vault.0.set_secret(ID, &secret) {
+        eprintln!("couldn't keep the approval link key; links last until Minicoder quits: {e}");
+    }
+    secret.into_bytes()
+}
+
 /// Registers the IPC commands.
 fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.invoke_handler(tauri::generate_handler![
@@ -111,6 +139,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         run::run_list,
         run::run_load,
         run::run_delete,
+        waits::waits_list,
+        waits::run_answer,
         ai::ai_settings,
         ai::ai_save_settings,
         ai::ai_providers,
@@ -150,6 +180,14 @@ pub fn run() {
             let keys = Arc::new(flow_ai::Keychain::new(app.config().identifier.clone()));
             let ai = AiState::load(Some(dir.clone()), keys.clone());
             let (db, triggers) = manage_services(app.handle(), store, ai, Vault(keys), Some(dir));
+            // Runs paused when the app quit pick up where they were.
+            let runtime = app.state::<Runtime>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                let restored = runtime.restore(Arc::new(|_| {}));
+                if !restored.is_empty() {
+                    eprintln!("picked up {} paused run(s)", restored.len());
+                }
+            });
             // Workflows left on last time start again.
             let hub = triggers.hub.clone();
             tauri::async_runtime::spawn(async move {
