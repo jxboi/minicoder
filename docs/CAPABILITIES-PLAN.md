@@ -80,7 +80,7 @@ Today a run is a future in memory. Pausing needs run state on disk.
 4. **`flow.wait_for_webhook` node.** Pauses until a matching request arrives (correlation key templated from run data).
 5. **Agent "ask before calling".** Uses the same pause, so a risky tool call shows up as an approval.
 
-**Done when** a run paused on approval survives quitting and reopening the app, then completes.
+**Done when** a run paused on approval survives quitting and reopening the app, then completes. **Shipped:** the nodes are `logic.approve` and `logic.wait_for_webhook`, and the example and its limits are in `PHASE-5-WORKFLOWS.md`.
 
 ## Phase 6: data and retrieval (M)
 
@@ -114,6 +114,6 @@ Phases 1 and 2 touch disjoint files and can run in parallel. 6 can run alongside
 ## Open decisions
 
 1. **MCP scope**: client only (consume servers) or also expose Minicoder workflows *as* an MCP server so Claude Code/Desktop can call them? The server side is small once `flow.call` exists and is a strong distribution story.
-2. **Durable runs**: checkpoint-and-replay inside the current engine (recommended), or adopt an external durable-execution library?
+2. ~~**Durable runs**: checkpoint-and-replay inside the current engine (recommended), or adopt an external durable-execution library?~~ **Resolved in Phase 5:** checkpoint-and-replay inside the current engine. See `PHASE-5-WORKFLOWS.md`.
 3. **Plugins**: WASM (safe, portable, more work) vs. "a subprocess speaking JSON over stdio" (fast to build, weaker isolation)?
 4. **Hosted build**: still desktop-first? Phase 7.2 keeps the door open either way, but OAuth redirect and approval links get simpler with a stable public URL.

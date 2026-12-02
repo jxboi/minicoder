@@ -1,6 +1,7 @@
 //! The local webhook server: one axum server on 127.0.0.1 for every
 //! enabled workflow, routing `/hooks/<path>` to the Webhook node that owns
-//! the path. It runs while at least one route exists.
+//! the path. It also serves paused runs (see `waits.rs`). It runs while at
+//! least one route or wait exists.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -170,6 +171,11 @@ impl Server {
         let stop = CancellationToken::new();
         let app = Router::new()
             .route("/hooks/{*path}", any(handle))
+            .route(
+                "/approve/{run}/{key}",
+                axum::routing::get(crate::waits::approve).post(crate::waits::approve),
+            )
+            .route("/wait/{*key}", any(crate::waits::webhook))
             .fallback(|| async { problem(StatusCode::NOT_FOUND, "No webhook here") })
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(hub);
@@ -199,16 +205,16 @@ impl Server {
     }
 }
 
-fn problem(status: StatusCode, message: &str) -> Response {
+pub(crate) fn problem(status: StatusCode, message: &str) -> Response {
     (status, axum::Json(json!({ "ok": false, "error": message }))).into_response()
 }
 
 /// Equal-time comparison, so the secret can't be guessed byte by byte.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn parse_body(headers: &HeaderMap, bytes: &Bytes) -> Value {
+pub(crate) fn parse_body(headers: &HeaderMap, bytes: &Bytes) -> Value {
     if bytes.is_empty() {
         return Value::Null;
     }
@@ -229,7 +235,7 @@ fn parse_body(headers: &HeaderMap, bytes: &Bytes) -> Value {
 }
 
 /// A URI's query string as an object (later keys win).
-fn pairs(uri: &Uri) -> Option<Map<String, Value>> {
+pub(crate) fn pairs(uri: &Uri) -> Option<Map<String, Value>> {
     let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(uri).ok()?;
     Some(
         pairs

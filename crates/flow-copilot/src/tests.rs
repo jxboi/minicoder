@@ -734,3 +734,50 @@ async fn mcp_servers_are_offered_and_agent_reach_nodes_validate() {
     }
     assert!(system.contains("`askBefore`"), "{system}");
 }
+
+/// Phase 5: approvals branch on their options, and webhook waits validate.
+#[tokio::test]
+async fn approval_branches_come_from_its_options() {
+    let draft = json!({
+        "name": "Refund",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "ok", "kind": "logic.approve", "label": null, "config": "{\"message\":\"Refund {{ input.amount }}?\",\"options\":[\"Refund\",\"Refuse\"],\"timeoutMinutes\":1440}" },
+            { "id": "paid", "kind": "logic.wait_for_webhook", "label": null, "config": "{\"key\":\"refund-{{ input.choice }}\"}" },
+            { "id": "done", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "no", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "late", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "ok", "targetPort": "in" },
+            { "source": "ok", "sourcePort": "choice:Refund", "target": "paid", "targetPort": "in" },
+            { "source": "ok", "sourcePort": "choice:Refuse", "target": "no", "targetPort": "in" },
+            { "source": "ok", "sourcePort": "timeout", "target": "late", "targetPort": "in" },
+            { "source": "paid", "sourcePort": "out", "target": "done", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted.clone())));
+    let draft = c
+        .describe("Refunds need a manager", &quiet())
+        .await
+        .unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.edges[1].source_port, "choice:Refund");
+    assert_eq!(
+        draft.nodes[2].config["timeoutMinutes"],
+        json!(60.0),
+        "defaults filled in"
+    );
+    let system = scripted.requests()[0].system.clone().unwrap();
+    for kind in ["logic.approve", "logic.wait_for_webhook"] {
+        assert!(
+            system.contains(&format!("- {kind} — ")),
+            "{kind} missing from the catalog"
+        );
+    }
+    assert!(
+        system.contains("one `choice:<entry>` (object) per entry of `options`"),
+        "{system}"
+    );
+}

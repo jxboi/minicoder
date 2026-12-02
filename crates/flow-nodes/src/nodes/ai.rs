@@ -489,6 +489,49 @@ fn tool_key(name: &str) -> String {
     key.trim_matches('_').to_string()
 }
 
+/// Asks before an agent calls a tool on its Ask before calling list:
+/// pauses the agent until someone allows or denies the call. Returns the
+/// tool error the model gets when it isn't allowed.
+async fn ask(ctx: &NodeContext, name: &str, arg: &Value) -> Option<String> {
+    const ALLOW: &str = "Allow";
+    const DENY: &str = "Deny";
+    let args = serde_json::to_string_pretty(arg).unwrap_or_default();
+    // The same call asks with the same key, so an answer given before a
+    // restart still applies when the agent makes it again.
+    let key = ctx.wait_key(Some(&format!("tool:{name}:{:08x}", fnv(&args))));
+    let wait = flow_core::Wait {
+        key,
+        node: String::new(),
+        iteration: None,
+        kind: flow_core::WaitKind::Approval,
+        message: format!("The agent wants to call `{name}` with:\n\n{args}"),
+        options: vec![ALLOW.into(), DENY.into()],
+        correlation: None,
+        since: crate::now_ms(),
+        deadline: None,
+    };
+    let answer = ctx.wait(wait).await?;
+    if answer.choice.as_deref() == Some(ALLOW) {
+        ctx.log(format!("`{name}` allowed (via {})", answer.via));
+        return None;
+    }
+    let why = answer
+        .comment
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| format!(": {c}"))
+        .unwrap_or_default();
+    ctx.log(format!("`{name}` denied (via {}){why}", answer.via));
+    Some(format!(
+        "the user didn't allow this call to `{name}`{why}. Don't retry it; carry on without it or say what you need."
+    ))
+}
+
+/// 32-bit FNV-1a: a hash that stays the same across builds.
+fn fnv(s: &str) -> u32 {
+    s.bytes()
+        .fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
 /// Model spend so far, against the node's limit.
 struct Budget {
     limit: f64,
@@ -616,10 +659,8 @@ impl NodeExecutor for Agent {
                 let needs_approval = ask_before.contains(&tool_key(name));
                 ctx.log(format!("step {step} → {name}({})", short(&arg)));
                 async move {
-                    if needs_approval {
-                        return Err(format!(
-                            "`{name}` needs approval before each call (it's on this agent's Ask before calling list), and runs can't pause for approval yet, so it wasn't called. Remove it from the list to let the agent call it."
-                        ));
+                    if needs_approval && let Some(no) = ask(ctx, name, &arg).await {
+                        return Err(no);
                     }
                     match tool {
                         Some(t) => (t.call)(arg).await,
@@ -870,7 +911,7 @@ cfg(
                     "askBefore",
                     about(
                         string_list("Ask before calling", &[]),
-                        "Tools that need your approval before each call. Runs can't pause for approval yet, so the agent is told these calls failed.",
+                        "Tools that need your approval before each call. The run pauses and asks (in Preview, a notification and an approval link); a denied call is reported to the agent as failed.",
                     ),
                 ),
                 ("attachments", attachments_field()),

@@ -223,6 +223,12 @@ textarea,
 .flow-node[data-run="queued"] {
   opacity: 0.85;
 }
+.flow-node[data-run="waiting"],
+.map-node[data-run="waiting"] {
+  border-color: var(--cat-logic);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat-logic) 16%, transparent), var(--shadow-node);
+}
+.map-node[data-run="waiting"] .map-node-sub { color: var(--cat-logic); }
 @keyframes node-running {
   0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-node); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent), var(--shadow-node); }
@@ -257,6 +263,16 @@ textarea,
 .run-mark[data-status="failed"] { background: var(--danger); animation: mark-pop 220ms ease-out; }
 .run-mark[data-status="skipped"] { border: 1.5px dashed var(--subtle); }
 .run-mark[data-status="cancelled"] { background: var(--subtle); }
+.run-mark[data-status="waiting"] {
+  background: var(--cat-logic);
+  animation: waiting-pulse 1.6s ease-in-out infinite;
+}
+@keyframes waiting-pulse {
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat-logic) 25%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-mark[data-status="waiting"] { animation: none; }
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes mark-pop {
   from { transform: scale(0.4); opacity: 0; }
@@ -996,6 +1012,55 @@ select.field {
   white-space: nowrap;
 }
 .history-status[data-status="failed"] { color: var(--danger); }
+.history-status[data-status="waiting"] { color: var(--cat-logic); }
+
+/* Paused runs, in Preview. */
+.waits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 40%;
+  overflow-y: auto;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--cat-logic) 5%, var(--surface));
+}
+.wait-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--cat-logic) 30%, var(--line));
+  border-radius: 8px;
+  background: var(--surface);
+}
+.wait-message {
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.wait-comment {
+  width: 100%;
+  resize: vertical;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12px;
+}
+.wait-url {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 11.5px;
+}
 .history-action {
   display: inline-flex;
   align-items: center;

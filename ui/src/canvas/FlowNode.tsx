@@ -83,6 +83,7 @@ const STATUS_LABEL: Record<NodeRun["status"], string> = {
   failed: "Failed",
   skipped: "Skipped",
   cancelled: "Cancelled",
+  waiting: "Waiting",
 };
 
 /** The right side of the header: a status mark, plus duration once done. */

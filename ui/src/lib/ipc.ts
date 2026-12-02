@@ -15,6 +15,7 @@ import type {
   McpServer,
   McpServerStatus,
   McpToolInfo,
+  OpenWait,
   RunTrigger,
   TriggerPreview,
   TriggerSettings,
@@ -104,6 +105,13 @@ export interface Api {
   triggerSettings(): Promise<TriggerSettings>;
   saveTriggerSettings(settings: TriggerSettings): Promise<void>;
   /** Live updates: status changes and finished trigger runs. */
+  /** Every open wait (paused runs), oldest first. */
+  listWaits(): Promise<OpenWait[]>;
+  /** Answers an approval; resumes the paused node. */
+  answerWait(runId: string, key: string, choice: string, comment?: string): Promise<void>;
+  /** Calls `on` when a run is saved (a checkpoint or its end) or a wait
+   * opens or closes. Resolves with an unsubscribe. */
+  onRunsChanged(on: () => void): Promise<() => void>;
   onTriggers(on: { status: (s: WorkflowTriggers) => void; run: (r: RunSummary) => void }): Promise<() => void>;
 }
 
@@ -180,6 +188,12 @@ const tauriApi: Api = {
   triggerPreview: (workflowId, kind, config) => invoke("trigger_preview", { workflowId, kind, config }),
   triggerSettings: () => invoke("trigger_settings"),
   saveTriggerSettings: (settings) => invoke("trigger_save_settings", { settings }),
+  listWaits: () => invoke("waits_list"),
+  answerWait: (runId, key, choice, comment) => invoke("run_answer", { runId, key, choice, comment }),
+  onRunsChanged: async (on) => {
+    const stops = await Promise.all([listen("run-saved", () => on()), listen("waits-changed", () => on())]);
+    return () => stops.forEach((stop) => stop());
+  },
   onTriggers: async (on) => {
     const stops = await Promise.all([
       listen<WorkflowTriggers>("trigger-status", (e) => on.status(e.payload)),
@@ -317,6 +331,12 @@ async function record(
   const recorder = new Recorder(wf, input, options?.from ?? null, trigger);
   const apply = (e: RunEvent) => {
     recorder.apply(e);
+    // Like the runtime's checkpoints: a paused run shows in history.
+    if (e.type === "nodeWaiting" || e.type === "nodeResumed") {
+      const rec = recorder.checkpoint();
+      history.write([rec, ...history.read().filter((r) => r.id !== rec.id)]);
+      void import("./simulate-waits").then((w) => w.changed());
+    }
     if (e.type === "runFinished") {
       const rec = recorder.finish();
       const rest = history.read().filter((r) => r.id !== rec.id);
@@ -443,6 +463,9 @@ function browserApi(): Api {
     triggerSettings: () => triggers.settings(),
     saveTriggerSettings: (s) => triggers.saveSettings(s),
     onTriggers: async (on) => triggers.listen(on),
+    listWaits: async () => (await import("./simulate-waits")).list(),
+    answerWait: async (runId, key, choice, comment) => (await import("./simulate-waits")).answer(runId, key, choice, comment),
+    onRunsChanged: async (on) => (await import("./simulate-waits")).onChange(on),
   };
 }
 

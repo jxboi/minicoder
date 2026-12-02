@@ -208,6 +208,9 @@ impl NodeExecutor for CallWorkflow {
                 )));
             }
             RunStatus::Cancelled => return Err(NodeError(format!("“{name}” was cancelled"))),
+            RunStatus::Running | RunStatus::Waiting => {
+                return Err(NodeError(format!("“{name}” stopped before it finished")));
+            }
         }
         let mut ports = out("out", result(&record, &config.output)?);
         ports.insert(
@@ -388,6 +391,7 @@ mod tests {
                 trigger: None,
                 workflow: call.workflow,
                 nodes,
+                waits: Vec::new(),
             })
         }
     }

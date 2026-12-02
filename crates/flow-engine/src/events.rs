@@ -1,4 +1,4 @@
-use flow_core::run::{NodeStatus, Origin, Ports, RunStatus};
+use flow_core::run::{Answer, NodeStatus, Origin, Ports, RunStatus, Wait};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -94,6 +94,25 @@ pub enum RunEvent {
         #[ts(optional)]
         origin: Option<Origin>,
     },
+    /// The node paused until `wait` is answered; the run goes on elsewhere.
+    NodeWaiting {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        wait: Wait,
+    },
+    /// A wait ended: answered, or with no answer when it timed out.
+    NodeResumed {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        answer: Option<Answer>,
+    },
     RunFinished {
         run_id: String,
         status: RunStatus,
@@ -127,6 +146,15 @@ impl RunEvent {
                     redactor.mask_string(error)
                 }
             }
+            RunEvent::NodeWaiting { wait, .. } => redactor.mask_string(&mut wait.message),
+            RunEvent::NodeResumed { answer, .. } => {
+                if let Some(answer) = answer {
+                    if let Some(comment) = &mut answer.comment {
+                        redactor.mask_string(comment);
+                    }
+                    redactor.mask_value(&mut answer.data);
+                }
+            }
             RunEvent::RunStarted { .. } | RunEvent::NodeUsage { .. } => {}
         }
     }
@@ -140,7 +168,9 @@ impl RunEvent {
             | RunEvent::NodeUsage { node, .. }
             | RunEvent::NodeOutput { node, .. }
             | RunEvent::NodeError { node, .. }
-            | RunEvent::NodeFinished { node, .. } => Some(node),
+            | RunEvent::NodeFinished { node, .. }
+            | RunEvent::NodeWaiting { node, .. }
+            | RunEvent::NodeResumed { node, .. } => Some(node),
             RunEvent::RunStarted { .. } | RunEvent::RunFinished { .. } => None,
         }
     }

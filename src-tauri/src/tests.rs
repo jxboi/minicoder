@@ -181,7 +181,8 @@ fn trigger_commands_over_ipc() {
     let mut runs = Value::Null;
     for _ in 0..100 {
         runs = call(&webview, "run_list", json!({ "workflowId": id })).unwrap();
-        if runs.as_array().is_some_and(|r| !r.is_empty()) {
+        // History shows the run as it goes (checkpoints); wait for the end.
+        if runs[0]["status"] == "succeeded" {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -390,4 +391,120 @@ fn connection_commands_never_return_values() {
 
     let gone = call(&webview, "connection_delete", json!({ "id": id })).unwrap();
     assert_eq!(gone, json!([]));
+}
+
+/// Phase 5's "done when", on the app's own SQLite store: a run paused on
+/// an approval is saved, the app quits (its tokio runtime is dropped, which
+/// ends the run's task mid-wait), and a new app on the same database file
+/// picks it up and finishes it once approved.
+#[test]
+fn a_paused_run_survives_quitting_the_app() {
+    use flow_core::run::{NodeStatus, RunStatus};
+    use flow_core::{Answer, Edge, Node, Position, Workflow};
+    use flow_nodes::kinds::{APPROVE, DISPLAY, MANUAL};
+    use flow_runtime::{RunHistory, RunRequest};
+
+    let path = std::env::temp_dir().join(format!(
+        "minicoder-restart-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let node = |id: &str, kind: &str, config: Value| Node {
+        id: id.into(),
+        kind: kind.into(),
+        label: None,
+        position: Position { x: 0.0, y: 0.0 },
+        config,
+        pinned: None,
+    };
+    let edge = |source: &str, port: &str, target: &str| Edge {
+        id: format!("{source}-{target}"),
+        source: source.into(),
+        source_port: port.into(),
+        target: target.into(),
+        target_port: "in".into(),
+    };
+    let workflow = Workflow {
+        id: "wf-refund".into(),
+        name: "Refund".into(),
+        nodes: vec![
+            node("start", MANUAL, json!({})),
+            node(
+                "ok",
+                APPROVE,
+                json!({ "message": "Refund {{ input.amount }}?", "options": ["Approve", "Reject"] }),
+            ),
+            node("done", DISPLAY, json!({})),
+        ],
+        edges: vec![
+            edge("start", "out", "ok"),
+            edge("ok", "choice:Approve", "done"),
+        ],
+        frames: Vec::new(),
+    };
+    // One app session: a store on `path`, a runtime, its own tokio runtime.
+    fn session<T>(path: &std::path::Path, f: impl AsyncFnOnce(Runtime, Db) -> T) -> T {
+        let db = Db::new(Store::open(path).unwrap());
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f(Runtime::new(Engine::builtin(), Arc::new(db.clone())), db))
+    }
+    async fn until<T>(mut f: impl FnMut() -> Option<T>) -> T {
+        for _ in 0..1000 {
+            if let Some(v) = f() {
+                return v;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("timed out");
+    }
+
+    let run_id = session(&path, async |runtime, db| {
+        let started = runtime
+            .start(
+                RunRequest::new(workflow, json!({ "amount": 120 })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let id = started.run_id.clone();
+        until(|| db.load_run(&id).filter(|r| r.status == RunStatus::Waiting)).await;
+        id
+    });
+
+    let summary = Db::new(Store::open(&path).unwrap())
+        .with(|s| s.list_runs("wf-refund"))
+        .unwrap();
+    assert_eq!(
+        summary[0].status,
+        RunStatus::Waiting,
+        "history shows it paused"
+    );
+
+    session(&path, async |runtime, db| {
+        assert_eq!(
+            runtime.restore(Arc::new(|_| {})),
+            std::slice::from_ref(&run_id)
+        );
+        let (_, wait) = until(|| runtime.waits().open().into_iter().next()).await;
+        assert_eq!(wait.message, "Refund 120?");
+        let answer = Answer {
+            choice: Some("Approve".into()),
+            comment: None,
+            via: "preview".into(),
+            data: Value::Null,
+        };
+        runtime
+            .answer(&run_id, "ok", answer, Arc::new(|_| {}))
+            .unwrap();
+        let done = until(|| db.load_run(&run_id).filter(|r| r.status.is_finished())).await;
+        assert_eq!(done.status, RunStatus::Succeeded, "{:?}", done.error);
+        assert_eq!(done.nodes["done"].status, NodeStatus::Done);
+        assert!(db.unfinished_runs().is_empty());
+    });
+    let _ = std::fs::remove_file(&path);
 }

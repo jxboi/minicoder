@@ -88,6 +88,8 @@ function subtitle(run: ReturnType<typeof useNodeRun>): string {
       return "Skipped";
     case "cancelled":
       return "Cancelled";
+    case "waiting":
+      return "Waiting";
   }
 }
 

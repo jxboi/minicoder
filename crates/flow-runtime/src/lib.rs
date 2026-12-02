@@ -6,23 +6,39 @@
 //! - folds its events into a [`RunRecord`] and saves it to the
 //!   [`RunHistory`] *before* the caller hears `RunFinished`, so a history
 //!   refresh triggered by that event finds the run,
-//! - keeps the run cancellable by id until it ends.
+//! - keeps the run cancellable by id until it ends,
+//! - saves a checkpoint after each node settles and whenever a wait opens
+//!   or closes, so a run paused on an approval (status `waiting`) survives
+//!   the app quitting: [`Runtime::restore`] picks such runs up on the next
+//!   start, and [`Runtime::answer`] resumes one whether or not it was
+//!   restored yet.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use flow_core::Workflow;
-use flow_core::run::{RunRecord, RunTrigger};
-use flow_engine::{Engine, EventSink, Invalid, Recorder, RunEvent, RunOptions};
+use flow_core::run::{Answer, NodeStatus, RunRecord, RunStatus, RunTrigger};
+use flow_engine::{Engine, EventSink, Invalid, Recorder, Resume, RunEvent, RunOptions, Waits};
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-/// Where finished runs are kept.
+/// Where runs are kept: finished ones, and checkpoints of those still
+/// going (status `running` or `waiting`).
 pub trait RunHistory: Send + Sync + 'static {
-    /// Saves a finished run. Failures are the implementation's to report:
-    /// a run that couldn't be saved still finished.
+    /// Saves a run, replacing an earlier save of it. Failures are the
+    /// implementation's to report: a run that couldn't be saved still ran.
     fn save_run(&self, record: &RunRecord);
+
+    /// A saved run, if there is one.
+    fn load_run(&self, _id: &str) -> Option<RunRecord> {
+        None
+    }
+
+    /// Runs saved as `running` or `waiting`, oldest first.
+    fn unfinished_runs(&self) -> Vec<RunRecord> {
+        Vec::new()
+    }
 }
 
 /// History that keeps nothing.
@@ -100,6 +116,16 @@ impl Runtime {
         &self.0.engine
     }
 
+    /// A saved run from the history.
+    pub fn history_run(&self, id: &str) -> Option<RunRecord> {
+        self.0.history.load_run(id)
+    }
+
+    /// Where this runtime's runs open their waits.
+    pub fn waits(&self) -> &Waits {
+        self.0.engine.waits()
+    }
+
     /// Validates and starts a run on the current tokio runtime. Its events
     /// go to `on_event`, from `RunStarted` to `RunFinished`; by the time
     /// `RunFinished` arrives the run is in the history.
@@ -118,25 +144,90 @@ impl Runtime {
         if let Some(trigger) = trigger {
             recorder = recorder.triggered_by(trigger);
         }
+        self.launch(&workflow, input, options, recorder, on_event)
+    }
+
+    /// Picks up a run saved part-way (`waiting` or `running`): the nodes
+    /// that had settled keep their results, the others run again, and the
+    /// waits it had open reopen with their original deadlines. The record
+    /// carries on under the same id.
+    pub fn resume(&self, record: RunRecord, on_event: EventSink) -> Result<Started, Invalid> {
+        if self.lock_active().contains_key(&record.id) {
+            return Err(Invalid(vec!["this run is already going".into()]));
+        }
+        self.waits().remember(&record.id, &record.waits);
+        let settled = record
+            .nodes
+            .iter()
+            .filter(|(_, t)| {
+                t.duration_ms.is_some()
+                    && matches!(
+                        t.status,
+                        NodeStatus::Done | NodeStatus::Skipped | NodeStatus::Failed
+                    )
+            })
+            .map(|(id, t)| {
+                (
+                    id.clone(),
+                    (t.status, t.outputs.clone().unwrap_or_default()),
+                )
+            })
+            .collect();
+        let options = RunOptions {
+            parent: record.trigger.as_ref().and_then(|t| t.parent.clone()),
+            resume: Some(Resume {
+                run_id: record.id.clone(),
+                settled,
+            }),
+            ..RunOptions::default()
+        };
+        let workflow = record.workflow.clone();
+        let input = record.input.clone();
+        self.launch(
+            &workflow,
+            input,
+            options,
+            Recorder::resume(record),
+            on_event,
+        )
+    }
+
+    fn launch(
+        &self,
+        workflow: &Workflow,
+        input: Value,
+        options: RunOptions,
+        recorder: Recorder,
+        on_event: EventSink,
+    ) -> Result<Started, Invalid> {
         let recorder = Mutex::new(Some(recorder));
         let (done_tx, done_rx) = oneshot::channel();
         let done_tx = Mutex::new(Some(done_tx));
         let history = self.0.history.clone();
         let sink: EventSink = Arc::new(move |event: RunEvent| {
-            let finished = if let Ok(mut slot) = recorder.lock() {
-                if let Some(r) = slot.as_mut() {
-                    r.apply(&event);
-                }
-                match event {
-                    RunEvent::RunFinished { .. } => slot.take().map(Recorder::finish),
-                    _ => None,
-                }
-            } else {
-                None
+            // Saved under the lock, so a checkpoint never lands after the
+            // final save.
+            let finished = match recorder.lock() {
+                Ok(mut slot) => match slot.as_mut() {
+                    Some(r) => {
+                        r.apply(&event);
+                        if let RunEvent::RunFinished { .. } = event {
+                            let record = slot.take().map(Recorder::finish);
+                            if let Some(record) = &record {
+                                history.save_run(record);
+                            }
+                            record
+                        } else {
+                            if is_checkpoint(&event) {
+                                history.save_run(&r.checkpoint());
+                            }
+                            None
+                        }
+                    }
+                    None => None,
+                },
+                Err(_) => None,
             };
-            if let Some(record) = &finished {
-                history.save_run(record);
-            }
             on_event(event);
             if let Some(record) = finished
                 && let Some(tx) = done_tx.lock().ok().and_then(|mut t| t.take())
@@ -145,7 +236,7 @@ impl Runtime {
             }
         });
 
-        let handle = self.0.engine.start_with(&workflow, input, options, sink)?;
+        let handle = self.0.engine.start_with(workflow, input, options, sink)?;
         let run_id = handle.run_id.clone();
         self.lock_active()
             .insert(run_id.clone(), handle.canceller());
@@ -163,14 +254,113 @@ impl Runtime {
         })
     }
 
-    /// Cancels a run. Returns false if it isn't running (anymore).
+    /// Answers a wait of a run: resumes the paused node. A run saved as
+    /// `waiting` that isn't going (the app restarted and it wasn't
+    /// restored) is picked up from its checkpoint with the answer ready.
+    pub fn answer(
+        &self,
+        run_id: &str,
+        key: &str,
+        answer: Answer,
+        on_event: EventSink,
+    ) -> Result<(), String> {
+        let open = self
+            .waits()
+            .open()
+            .into_iter()
+            .any(|(r, w)| r == run_id && w.key == key);
+        if open || self.lock_active().contains_key(run_id) {
+            return self.waits().answer(run_id, key, answer);
+        }
+        let record = self
+            .0
+            .history
+            .load_run(run_id)
+            .filter(|r| r.status == RunStatus::Waiting)
+            .ok_or("this run isn't waiting for anything")?;
+        let wait = record
+            .waits
+            .iter()
+            .find(|w| w.key == key)
+            .ok_or_else(|| format!("this run isn't waiting for “{key}”"))?
+            .clone();
+        self.waits().preload(run_id, &wait, answer)?;
+        self.resume(record, on_event)
+            .map(|_| ())
+            .map_err(|e| e.0.join("; "))
+    }
+
+    /// On startup: picks up the runs saved as `waiting`, and those whose
+    /// sub-workflow is (the child is then picked up by its parent's Call
+    /// workflow node), and
+    /// marks the ones saved as `running` as cancelled: the app quit in
+    /// the middle of a step, which may or may not have taken effect, so
+    /// it isn't repeated without someone deciding to. Returns the ids of
+    /// the runs picked up.
+    pub fn restore(&self, on_event: EventSink) -> Vec<String> {
+        let unfinished = self.0.history.unfinished_runs();
+        let parent_of = |r: &RunRecord| {
+            r.trigger
+                .as_ref()
+                .and_then(|t| t.parent.as_ref())
+                .map(|p| p.run_id.clone())
+        };
+        // Paused runs, and the runs that called them (their Call workflow
+        // node waits on the child): all of these are picked up.
+        let mut paused: std::collections::HashSet<String> = unfinished
+            .iter()
+            .filter(|r| r.status == RunStatus::Waiting)
+            .map(|r| r.id.clone())
+            .collect();
+        loop {
+            let callers: Vec<String> = unfinished
+                .iter()
+                .filter(|r| paused.contains(&r.id))
+                .filter_map(parent_of)
+                .filter(|p| !paused.contains(p) && unfinished.iter().any(|r| &r.id == p))
+                .collect();
+            if callers.is_empty() {
+                break;
+            }
+            paused.extend(callers);
+        }
+        let mut restored = Vec::new();
+        for record in unfinished {
+            if self.lock_active().contains_key(&record.id) {
+                continue;
+            }
+            if !paused.contains(&record.id) {
+                self.0.history.save_run(&interrupted(record));
+                continue;
+            }
+            // A child is picked up by its parent's Call workflow node.
+            if parent_of(&record).is_some_and(|p| paused.contains(&p)) {
+                continue;
+            }
+            let id = record.id.clone();
+            match self.resume(record, on_event.clone()) {
+                Ok(_) => restored.push(id),
+                Err(e) => eprintln!("couldn't pick up run {id}: {e}"),
+            }
+        }
+        restored
+    }
+
+    /// Cancels a run, or a saved `waiting` run that isn't going. Returns
+    /// false if it isn't running (anymore).
     pub fn cancel(&self, run_id: &str) -> bool {
-        match self.lock_active().get(run_id) {
-            Some(token) => {
-                token.cancel();
+        if let Some(token) = self.lock_active().get(run_id) {
+            token.cancel();
+            return true;
+        }
+        match self.0.history.load_run(run_id) {
+            Some(record) if !record.status.is_finished() => {
+                let mut record = interrupted(record);
+                record.error = None;
+                self.0.history.save_run(&record);
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
@@ -243,12 +433,27 @@ impl flow_nodes::WorkflowCaller for SubRuns {
             detail: format!("called by run {}", short_id(&parent.run_id)),
             parent: Some(parent),
         };
-        let started = runtime
-            .start(
+        // The parent is being picked up after a restart and its child was
+        // paused: carry on with that child rather than start another.
+        let paused = runtime.0.history.unfinished_runs().into_iter().find(|r| {
+            r.status == RunStatus::Waiting
+                && !runtime.lock_active().contains_key(&r.id)
+                && r.trigger
+                    .as_ref()
+                    .and_then(|t| t.parent.as_ref())
+                    .is_some_and(|p| {
+                        let wanted = trigger.parent.as_ref().expect("set above");
+                        p.run_id == wanted.run_id && p.node_id == wanted.node_id
+                    })
+        });
+        let started = match paused {
+            Some(child) => runtime.resume(child, Arc::new(|_| {})),
+            None => runtime.start(
                 RunRequest::new(workflow, input).triggered_by(trigger),
                 Arc::new(|_| {}),
-            )
-            .map_err(|e| e.to_string())?;
+            ),
+        }
+        .map_err(|e| e.to_string())?;
         let id = started.run_id.clone();
         let stop = {
             let runtime = runtime.clone();
@@ -262,6 +467,33 @@ impl flow_nodes::WorkflowCaller for SubRuns {
         stop.abort();
         record.ok_or_else(|| "the sub-workflow stopped without finishing".into())
     }
+}
+
+/// Events after which a run's progress is saved.
+fn is_checkpoint(event: &RunEvent) -> bool {
+    match event {
+        RunEvent::NodeFinished {
+            iteration,
+            iterations,
+            ..
+        } => iteration.is_none() || iterations.is_some(),
+        RunEvent::NodeStarted { iteration, .. } => iteration.is_none(),
+        RunEvent::NodeWaiting { .. } | RunEvent::NodeResumed { .. } => true,
+        _ => false,
+    }
+}
+
+/// A run that was still going when the app quit, as cancelled.
+fn interrupted(mut record: RunRecord) -> RunRecord {
+    record.status = RunStatus::Cancelled;
+    record.error = Some("Minicoder quit while this run was going".into());
+    record.waits.clear();
+    for n in record.nodes.values_mut() {
+        if n.duration_ms.is_none() && (n.started_ms.is_some() || n.status == NodeStatus::Waiting) {
+            n.status = NodeStatus::Cancelled;
+        }
+    }
+    record
 }
 
 fn short_id(id: &str) -> &str {

@@ -15,6 +15,7 @@ pub mod schema;
 pub mod secrets;
 pub mod template;
 mod vectors;
+mod waits;
 mod workflows;
 
 pub(crate) use builtin::Builtin;
@@ -31,4 +32,5 @@ pub use memory::{KvStore, MemoryKv};
 pub use notify::{NoNotifier, Notifier};
 pub use secrets::{ConnectionBook, Redactor, Secrets};
 pub use vectors::{MemoryVectors, VectorStore};
+pub use waits::{PauseClock, PauseGuard, WaitChange, Waits, now_ms};
 pub use workflows::{ChildRun, NoWorkflows, WorkflowCaller};

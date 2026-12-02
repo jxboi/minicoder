@@ -23,6 +23,7 @@ pub use events::RunEvent;
 pub use flow_core::run::{
     NodeStatus, NodeTrace, Origin, RunRecord, RunStatus, RunSummary, RunTrigger, TokenUsage,
 };
+pub use flow_nodes::{WaitChange, Waits};
 pub use plan::Invalid;
 pub use run::EventSink;
 pub use trace::Recorder;
@@ -55,6 +56,20 @@ pub struct RunOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub parent: Option<flow_core::RunParent>,
+    /// Picks up a run that stopped part-way (the app quit while it waited):
+    /// same id, and the nodes that had settled keep their results instead
+    /// of running again. Set by the runtime, never by the UI.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub resume: Option<Resume>,
+}
+
+/// A run to pick up where it stopped; see [`RunOptions::resume`].
+#[derive(Debug, Clone, Default)]
+pub struct Resume {
+    pub run_id: String,
+    /// Nodes that had settled, by id: their status and outputs.
+    pub settled: HashMap<String, (NodeStatus, Ports)>,
 }
 
 /// Whether a node kind starts runs (and so takes no inputs).
@@ -65,6 +80,7 @@ pub fn is_trigger(kind: &str) -> bool {
 #[derive(Clone)]
 pub struct Engine {
     registry: Arc<Registry>,
+    waits: flow_nodes::Waits,
 }
 
 /// A run in progress.
@@ -92,7 +108,15 @@ impl RunHandle {
 
 impl Engine {
     pub fn new(registry: Arc<Registry>) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            waits: flow_nodes::Waits::new(),
+        }
+    }
+
+    /// Where this engine's runs open their waits: answer them here.
+    pub fn waits(&self) -> &flow_nodes::Waits {
+        &self.waits
     }
 
     /// An engine with every built-in node type.
@@ -132,6 +156,9 @@ impl Engine {
                 Some(i) if is_trigger(&plan.nodes[i].kind) => {}
                 _ => return Err(Invalid(vec![format!("there's no trigger `{id}`")])),
             }
+        }
+        if let Some(resume) = &options.resume {
+            return Ok(self.resume(plan, workflow, input, resume, options.parent.clone(), sink));
         }
         let set: Vec<usize> = match &options.from {
             None => (0..plan.nodes.len()).collect(),
@@ -252,13 +279,76 @@ impl Engine {
             cancel: cancel.clone(),
             sink,
             redactor,
+            waits: self.waits.clone(),
         });
+        Ok(Self::spawn(run, set, base))
+    }
+
+    /// Picks a stopped run up: what had settled keeps its results, and the
+    /// rest runs. No events are sent for the settled nodes; the caller
+    /// already has them.
+    fn resume(
+        &self,
+        plan: Plan,
+        workflow: &Workflow,
+        input: Value,
+        resume: &Resume,
+        parent: Option<flow_core::RunParent>,
+        sink: EventSink,
+    ) -> RunHandle {
+        let mut base = Results::new();
+        let mut set = Vec::new();
+        for (i, node) in plan.nodes.iter().enumerate() {
+            match resume.settled.get(&node.id) {
+                Some((status, outputs)) if !plan.is_tool[i] => {
+                    base.insert(
+                        i,
+                        NodeResult {
+                            status: *status,
+                            ..NodeResult::reused(outputs.clone())
+                        },
+                    );
+                }
+                _ => set.push(i),
+            }
+        }
+        let redactor = Redactor::default();
+        let sink: EventSink = {
+            let redactor = redactor.clone();
+            Arc::new(move |mut event: RunEvent| {
+                event.redact(&redactor);
+                sink(event)
+            })
+        };
+        sink(RunEvent::RunStarted {
+            run_id: resume.run_id.clone(),
+            workflow_id: workflow.id.clone(),
+            nodes: plan.nodes.iter().map(|n| n.id.clone()).collect(),
+        });
+        let run = Arc::new(Run {
+            id: resume.run_id.clone(),
+            workflow_id: workflow.id.clone(),
+            plan,
+            input,
+            parent,
+            cancel: CancellationToken::new(),
+            sink,
+            redactor,
+            waits: self.waits.clone(),
+        });
+        Self::spawn(run, set, base)
+    }
+
+    fn spawn(run: Arc<Run>, set: Vec<usize>, base: Results) -> RunHandle {
+        let run_id = run.id.clone();
+        let cancel = run.cancel.clone();
         let task = tokio::spawn(async move {
             let started = Instant::now();
             let results = run
                 .clone()
                 .run_set(set, Arc::new(base), None, Map::new())
                 .await;
+            run.waits.forget(&run.id);
             let failure = run
                 .plan
                 .nodes
@@ -285,11 +375,11 @@ impl Engine {
             });
             status
         });
-        Ok(RunHandle {
+        RunHandle {
             run_id,
             cancel,
             task,
-        })
+        }
     }
 }
 
