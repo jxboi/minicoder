@@ -24,6 +24,9 @@ pub struct NodeDeps {
     /// Loads and runs saved workflows for Call workflow nodes; none by
     /// default.
     pub workflows: Arc<dyn crate::WorkflowCaller>,
+    /// Where `data.index` and `data.retrieve` keep embedded chunks; in
+    /// memory by default.
+    pub vectors: Arc<dyn crate::VectorStore>,
 }
 
 impl NodeDeps {
@@ -34,6 +37,7 @@ impl NodeDeps {
             notifier: Arc::new(crate::NoNotifier),
             secrets: crate::Secrets::none(),
             workflows: Arc::new(crate::NoWorkflows),
+            vectors: Arc::new(crate::MemoryVectors::default()),
         }
     }
 
@@ -54,6 +58,11 @@ impl NodeDeps {
 
     pub fn with_workflows(mut self, workflows: Arc<dyn crate::WorkflowCaller>) -> Self {
         self.workflows = workflows;
+        self
+    }
+
+    pub fn with_vectors(mut self, vectors: Arc<dyn crate::VectorStore>) -> Self {
+        self.vectors = vectors;
         self
     }
 

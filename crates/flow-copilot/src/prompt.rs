@@ -123,6 +123,7 @@ How workflows work:
 - Every node except triggers can set `\"onError\": true` in its config: it then has an extra `error` output, and a failure sends `{ error, input }` there instead of failing the run. Use it for steps that may fail (HTTP calls, files) when the workflow should carry on.
 - logic.call_workflow runs another saved workflow (set `workflow` to its exact name) with its input as that workflow's form, and outputs what the workflow displayed. Wired to an agent's `tools` port, the agent can call the workflow as a tool.
 - HTTP requests retry with their `retries` setting. Never put API keys, tokens or passwords in a config: set an HTTP node's `auth` to a connection's name, or write `{{ secrets.<connection name> }}` in its URL, headers or body. logic.if routes its input to `true` or `false`.
+- Documents: data.parse reads CSV (a table), PDF, DOCX or HTML (text) from its input or a `path`; a folder path gives a list of `{ source, text }`. To answer from documents, index them once with data.index (same `collection` and embedding `model` everywhere), then wire data.retrieve's `context` into an ai.prompt. A trigger.file_watch → data.parse → data.index branch keeps an index fresh. Show lists of rows with output.display `format` \"table\".
 - Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
 - Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
 

@@ -1383,6 +1383,272 @@
     }
   },
   {
+    "kind": "data.parse",
+    "label": "Parse document",
+    "category": "data",
+    "description": "Read CSV, PDF, DOCX or HTML as text or a table",
+    "icon": "file-text",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Parsed",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "delimiter": {
+          "default": ",",
+          "title": "Delimiter",
+          "type": "string"
+        },
+        "format": {
+          "default": "auto",
+          "description": "CSV gives a table (a list of rows); the rest give text. “auto” goes by the file extension, or looks at the input.",
+          "enum": [
+            "auto",
+            "text",
+            "csv",
+            "pdf",
+            "docx",
+            "html"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "header": {
+          "default": true,
+          "description": "CSV: rows become objects keyed by the first row.",
+          "title": "First row is headers",
+          "type": "boolean"
+        },
+        "path": {
+          "default": "",
+          "description": "Empty parses the input: text, or { \"base64\": … } for PDF and DOCX. A file is read from the allowed folders; a folder gives a list of { source, text }, one per document in it.",
+          "title": "Path",
+          "type": "string",
+          "x-placeholder": "notes/ or {{ input.path }}",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "format",
+        "path",
+        "header",
+        "delimiter"
+      ]
+    }
+  },
+  {
+    "kind": "data.index",
+    "label": "Index",
+    "category": "data",
+    "description": "Chunk, embed and store text for retrieval",
+    "icon": "database",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Documents",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Indexed",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "chunkSize": {
+          "default": 800,
+          "description": "Characters per chunk. Paragraphs stay whole where they fit.",
+          "maximum": 20000,
+          "minimum": 100,
+          "title": "Chunk size",
+          "type": "integer"
+        },
+        "collection": {
+          "default": "notes",
+          "description": "A name for this set of documents. Index and Retrieve nodes with the same name share it.",
+          "title": "Collection",
+          "type": "string"
+        },
+        "mode": {
+          "default": "upsert",
+          "description": "“upsert” replaces each source's chunks with the new ones; “remove” drops the source from the collection.",
+          "enum": [
+            "upsert",
+            "remove"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "model": {
+          "default": "text-embedding-3-small",
+          "description": "Index and retrieve with the same model: vectors from different models can't be compared.",
+          "title": "Model",
+          "type": "string",
+          "x-suggestions": [
+            "text-embedding-3-small",
+            "text-embedding-3-large",
+            "nomic-embed-text",
+            "mxbai-embed-large"
+          ]
+        },
+        "overlap": {
+          "default": 100,
+          "description": "Characters each chunk repeats from the one before.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Overlap",
+          "type": "integer"
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name. OpenAI and Ollama offer embeddings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "source": {
+          "default": "",
+          "description": "Names the input's document, usually its file path. Items that carry a `source` (a folder from Parse) keep their own.",
+          "title": "Source",
+          "type": "string",
+          "x-placeholder": "{{ input.path }}",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "collection",
+        "mode",
+        "source",
+        "provider",
+        "model",
+        "chunkSize",
+        "overlap"
+      ],
+      "x-summary": "collection"
+    }
+  },
+  {
+    "kind": "data.retrieve",
+    "label": "Retrieve",
+    "category": "data",
+    "description": "Find the stored chunks closest to a query",
+    "icon": "search",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Query",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Matches",
+        "type": "list",
+        "multiple": false
+      },
+      {
+        "id": "context",
+        "label": "Context",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "collection": {
+          "default": "notes",
+          "description": "A name for this set of documents. Index and Retrieve nodes with the same name share it.",
+          "title": "Collection",
+          "type": "string"
+        },
+        "minScore": {
+          "default": 0.0,
+          "description": "Drops chunks less similar than this (cosine, 1 is identical).",
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Minimum score",
+          "type": "number"
+        },
+        "model": {
+          "default": "text-embedding-3-small",
+          "description": "Index and retrieve with the same model: vectors from different models can't be compared.",
+          "title": "Model",
+          "type": "string",
+          "x-suggestions": [
+            "text-embedding-3-small",
+            "text-embedding-3-large",
+            "nomic-embed-text",
+            "mxbai-embed-large"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name. OpenAI and Ollama offer embeddings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "query": {
+          "default": "{{ input }}",
+          "description": "What to look for. Outputs the closest chunks on `out` and them as one block of text on `context`.",
+          "title": "Query",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "topK": {
+          "default": 4,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Results",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "collection",
+        "query",
+        "provider",
+        "model",
+        "topK",
+        "minScore"
+      ],
+      "x-summary": "collection"
+    }
+  },
+  {
     "kind": "output.display",
     "label": "Display",
     "category": "output",
@@ -1401,11 +1667,13 @@
       "properties": {
         "format": {
           "default": "auto",
+          "description": "“table” shows a list of rows (objects or lists) as a table you can sort, filter and export as CSV.",
           "enum": [
             "auto",
             "markdown",
             "json",
-            "text"
+            "text",
+            "table"
           ],
           "title": "Format",
           "type": "string"
