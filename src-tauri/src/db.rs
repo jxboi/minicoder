@@ -2,8 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use flow_core::Workflow;
 use flow_core::run::RunRecord;
-use flow_runtime::RunHistory;
+use flow_runtime::{RunHistory, WorkflowSource};
 use flow_store::Store;
 
 use crate::CmdResult;
@@ -44,5 +45,25 @@ impl RunHistory for Db {
         if let Err(e) = self.with(|s| s.save_run(record)) {
             eprintln!("couldn't save run {}: {e}", record.id);
         }
+    }
+}
+
+/// Call workflow nodes load saved workflows from here: by id, else by
+/// exact name.
+#[async_trait::async_trait]
+impl WorkflowSource for Db {
+    async fn load(&self, workflow: &str) -> Result<Workflow, String> {
+        let key = workflow.to_string();
+        self.call(move |s| {
+            if let Ok(wf) = s.load(&key) {
+                return Ok(Some(wf));
+            }
+            match s.list()?.into_iter().find(|w| w.name == key) {
+                Some(found) => s.load(&found.id).map(Some),
+                None => Ok(None),
+            }
+        })
+        .await?
+        .ok_or_else(|| format!("there's no saved workflow “{workflow}”"))
     }
 }
