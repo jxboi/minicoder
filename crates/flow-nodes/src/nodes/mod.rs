@@ -1,21 +1,29 @@
 //! Executors for the built-in node types.
 
 mod ai;
+mod call;
 mod code;
 mod data;
 mod http;
 mod logic;
 mod output;
+mod parse;
+mod retrieval;
 mod trigger;
 
 use serde_json::{Value, json};
 
 pub use ai::{Agent, Classify, Embed, EmbedConfig, Extract, Prompt, Summarize};
+pub use call::{CallWorkflow, CallWorkflowConfig, input_schema as workflow_input_schema};
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use http::{Http, HttpConfig};
-pub use logic::{Delay, DelayConfig, If, Loop, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig};
+pub use logic::{
+    Delay, DelayConfig, If, Loop, LoopConfig, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig,
+};
 pub use output::{Display, DisplayConfig, Notify, NotifyConfig, WriteFile, WriteFileConfig};
+pub use parse::{Parse, ParseConfig};
+pub use retrieval::{Index, IndexConfig, Retrieve, RetrieveConfig, chunk_text};
 pub use trigger::{
     FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
 };
@@ -28,9 +36,12 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         trigger::builtins(),
         ai::builtins(),
         logic::builtins(),
+        call::builtins(),
         code::builtins(),
         http::builtins(),
         data::builtins(),
+        parse::builtins(),
+        retrieval::builtins(),
         output::builtins(),
     ]
     .into_iter()

@@ -15,7 +15,7 @@ use crate::template;
 use crate::{NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
 
 /// Model calls can take a while; give them more room than the default.
-fn ai_policy(config: &Value) -> RunPolicy {
+pub(super) fn ai_policy(config: &Value) -> RunPolicy {
     let mut policy = RunPolicy::from_config(config);
     if config["timeoutSeconds"].is_null() {
         policy.timeout = Some(std::time::Duration::from_secs(600));
@@ -31,7 +31,7 @@ fn max_tokens(config: &Value, default: u32) -> u32 {
 }
 
 /// A value as prompt text: strings as they are, anything else as JSON.
-fn as_text(value: &Value) -> String {
+pub(super) fn as_text(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -107,6 +107,36 @@ impl Default for EmbedConfig {
     }
 }
 
+/// Embeds `text` with the provider and model a node's config names, and
+/// reports the tokens it used. `ai.embed`, `data.index` and
+/// `data.retrieve` all embed through here.
+pub(super) async fn embed(
+    ai: &Ai,
+    provider: &str,
+    model: &str,
+    text: &str,
+    ctx: &NodeContext,
+) -> Result<flow_ai::Embedding, NodeError> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err(NodeError::new(
+            "pick an embedding model, e.g. text-embedding-3-small (OpenAI) or nomic-embed-text (Ollama)",
+        ));
+    }
+    // Model names like `nomic-embed-text` don't name their provider;
+    // they're Ollama's.
+    let provider = ProviderKind::parse(provider).or_else(|| {
+        (ProviderKind::for_model(model).is_none() && model.contains("embed"))
+            .then_some(ProviderKind::Ollama)
+    });
+    let (provider, model) = ai.resolve(provider, model).map_err(ai_error)?;
+    let e = provider.embed(&model, text).await.map_err(ai_error)?;
+    if e.usage.input_tokens > 0 {
+        ctx.usage(&e.model, e.usage.input_tokens, 0);
+    }
+    Ok(e)
+}
+
 /// Inputs longer than this are refused; embedding models take a few
 /// thousand tokens at most.
 const MAX_EMBED_CHARS: usize = 100_000;
@@ -120,12 +150,6 @@ impl NodeExecutor for Embed {
         ctx: &NodeContext,
     ) -> Result<Ports, NodeError> {
         let EmbedConfig { provider, model } = crate::config::parse(config)?;
-        let model = model.trim();
-        if model.is_empty() {
-            return Err(NodeError::new(
-                "pick an embedding model, e.g. text-embedding-3-small (OpenAI) or nomic-embed-text (Ollama)",
-            ));
-        }
         let text = as_text(&input(&inputs));
         if text.trim().is_empty() {
             return Err(NodeError::new("nothing to embed: the input is empty"));
@@ -135,17 +159,7 @@ impl NodeExecutor for Embed {
                 "the input is too long to embed; split it into smaller pieces first",
             ));
         }
-        // Model names like `nomic-embed-text` don't name their provider;
-        // they're Ollama's.
-        let provider = ProviderKind::parse(&provider).or_else(|| {
-            (ProviderKind::for_model(model).is_none() && model.contains("embed"))
-                .then_some(ProviderKind::Ollama)
-        });
-        let (provider, model) = self.0.resolve(provider, model).map_err(ai_error)?;
-        let e = provider.embed(&model, &text).await.map_err(ai_error)?;
-        if e.usage.input_tokens > 0 {
-            ctx.usage(&e.model, e.usage.input_tokens, 0);
-        }
+        let e = embed(&self.0, &provider, &model, &text, ctx).await?;
         let dims = e.vector.len();
         Ok(out(
             "out",
@@ -415,7 +429,7 @@ impl NodeExecutor for Agent {
             .map(|t| ToolSpec {
                 name: t.name.clone(),
                 description: t.description.clone(),
-                input_schema: tool_input_schema(),
+                input_schema: t.input_schema.clone().unwrap_or_else(tool_input_schema),
             })
             .collect();
 
@@ -452,7 +466,11 @@ impl NodeExecutor for Agent {
             // Run this step's tool calls concurrently.
             let runs = calls.iter().map(|(_, name, input)| {
                 let tool = ctx.tools.iter().find(|t| &t.name == name).cloned();
-                let arg = input.get("input").cloned().unwrap_or_else(|| input.clone());
+                // A tool with its own schema takes the arguments object.
+                let arg = match tool.as_ref().map(|t| t.input_schema.is_some()) {
+                    Some(true) => input.clone(),
+                    _ => input.get("input").cloned().unwrap_or_else(|| input.clone()),
+                };
                 ctx.log(format!("step {step} → {name}({})", short(&arg)));
                 async move {
                     match tool {

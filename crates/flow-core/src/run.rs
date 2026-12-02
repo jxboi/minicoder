@@ -135,6 +135,23 @@ pub struct RunTrigger {
     pub node: String,
     /// A one-line description for the history, e.g. `POST /hooks/digest`.
     pub detail: String,
+    /// Set when another workflow's Call workflow node started the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<RunParent>,
+}
+
+/// The run and node that started a sub-workflow run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunParent {
+    pub run_id: String,
+    /// The Call workflow node in the parent run.
+    pub node_id: String,
+    /// How deep the call chain is: 1 for a workflow called by a top-level
+    /// run, 2 for one called from that, and so on.
+    pub depth: u32,
 }
 
 /// A finished run: what went in, the graph it ran, and every node's trace.

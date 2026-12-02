@@ -39,6 +39,7 @@ export type { Proposal } from "./bindings/Proposal";
 export type { Suggestion } from "./bindings/Suggestion";
 export type { Frame as WireFrame } from "./bindings/Frame";
 export type { RunTrigger } from "./bindings/RunTrigger";
+export type { RunParent } from "./bindings/RunParent";
 export type { TriggerPreview } from "./bindings/TriggerPreview";
 export type { TriggerSettings } from "./bindings/TriggerSettings";
 export type { TriggerState } from "./bindings/TriggerState";

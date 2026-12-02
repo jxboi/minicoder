@@ -12,7 +12,7 @@ use std::sync::Arc;
 use flow_copilot::Copilot;
 use flow_engine::Engine;
 use flow_nodes::{FsPolicy, NodeDeps, Registry};
-use flow_runtime::Runtime;
+use flow_runtime::{Runtime, SubRuns};
 use flow_store::Store;
 use tauri::Manager;
 
@@ -38,7 +38,12 @@ fn manage_services<R: tauri::Runtime>(
     dir: Option<PathBuf>,
 ) -> (Db, Triggers) {
     let db = Db::new(store);
-    let mut deps = NodeDeps::new(ai.ai.clone()).with_secrets(connection::secrets(&db, &vault));
+    // Call workflow nodes run saved workflows on the runtime built below.
+    let calls = SubRuns::new(Arc::new(db.clone()));
+    let mut deps = NodeDeps::new(ai.ai.clone())
+        .with_secrets(connection::secrets(&db, &vault))
+        .with_workflows(calls.clone())
+        .with_vectors(Arc::new(db.clone()));
     if dir.is_some() {
         if let Ok(home) = app.path().home_dir() {
             deps = deps.with_fs(FsPolicy::home(&home));
@@ -47,11 +52,21 @@ fn manage_services<R: tauri::Runtime>(
     }
     let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
     let runtime = Runtime::new(engine, Arc::new(db.clone()));
+    calls.attach(&runtime);
     let triggers = Triggers::new(app.clone(), runtime.clone(), dir);
-    let copilot = Copilot::new(ai.ai.clone()).with_connections({
-        let db = db.clone();
-        Arc::new(move || connection::names(&db))
-    });
+    let copilot = Copilot::new(ai.ai.clone())
+        .with_connections({
+            let db = db.clone();
+            Arc::new(move || connection::names(&db))
+        })
+        .with_workflows({
+            let db = db.clone();
+            Arc::new(move || {
+                db.with(|s| s.list())
+                    .map(|list| list.into_iter().map(|w| w.name).collect())
+                    .unwrap_or_default()
+            })
+        });
     app.manage(db.clone());
     app.manage(runtime);
     app.manage(CopilotState(copilot));

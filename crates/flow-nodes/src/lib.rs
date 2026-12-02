@@ -12,15 +12,19 @@ mod notify;
 pub mod schema;
 pub mod secrets;
 pub mod template;
+mod vectors;
+mod workflows;
 
 pub(crate) use builtin::Builtin;
 pub use builtin::NodeDeps;
 pub use catalog::catalog;
 pub use exec::{
-    Join, MapSpec, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool, Ports, Registry,
-    RunPolicy, ToolCall,
+    Collect, Join, MapSpec, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool, Ports,
+    Registry, RunPolicy, ToolCall, ToolShape,
 };
 pub use flow_ai;
 pub use fs::FsPolicy;
 pub use notify::{NoNotifier, Notifier};
 pub use secrets::{ConnectionBook, Redactor, Secrets};
+pub use vectors::{MemoryVectors, VectorStore};
+pub use workflows::{ChildRun, NoWorkflows, WorkflowCaller};

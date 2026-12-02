@@ -45,7 +45,20 @@ pub struct NodeTool {
     /// Unique among the agent's tools; `^[a-zA-Z0-9_-]{1,64}$`.
     pub name: String,
     pub description: String,
+    /// The JSON Schema of the tool's arguments, when the node knows it (a
+    /// Call workflow node: the called workflow's input form). The call
+    /// then gets the arguments object itself. Without one the model passes
+    /// a single `input` value.
+    pub input_schema: Option<Value>,
     pub call: ToolCall,
+}
+
+/// How a node presents itself when wired to an agent's tools port, when it
+/// knows better than its descriptor; see [`NodeExecutor::as_tool`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolShape {
+    pub description: String,
+    pub input_schema: Value,
 }
 
 impl std::fmt::Debug for NodeTool {
@@ -72,6 +85,9 @@ pub struct NodeContext {
     /// The run's resolved secrets. Executors that resolve one through
     /// [`crate::Secrets`] add it here, and the engine masks it in events.
     pub redactor: crate::Redactor,
+    /// The run's place in a chain of sub-workflow calls: none for a run
+    /// started on its own.
+    pub parent: Option<flow_core::RunParent>,
     signals: Arc<dyn Fn(NodeSignal) + Send + Sync>,
 }
 
@@ -92,8 +108,19 @@ impl NodeContext {
             cancel,
             tools: Vec::new(),
             redactor: crate::Redactor::default(),
+            parent: None,
             signals,
         }
+    }
+
+    pub fn with_parent(mut self, parent: Option<flow_core::RunParent>) -> Self {
+        self.parent = parent;
+        self
+    }
+
+    /// How many sub-workflow calls deep this run is (0 at the top).
+    pub fn depth(&self) -> u32 {
+        self.parent.as_ref().map_or(0, |p| p.depth)
     }
 
     pub fn with_redactor(mut self, redactor: crate::Redactor) -> Self {
@@ -139,13 +166,17 @@ impl NodeContext {
     }
 }
 
-/// How the engine runs one node: a timeout per attempt and retries with
-/// exponential backoff.
+/// How the engine runs one node: a timeout per attempt, retries with
+/// exponential backoff, and whether a final failure goes to the node's
+/// error output instead of failing the run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RunPolicy {
     pub timeout: Option<Duration>,
     pub retries: u32,
     pub retry_delay: Duration,
+    /// Send `{ error, input }` to the `error` output on failure (the
+    /// config's `onError` flag; see [`flow_core::ON_ERROR`]).
+    pub on_error: bool,
 }
 
 impl Default for RunPolicy {
@@ -154,15 +185,19 @@ impl Default for RunPolicy {
             timeout: Some(Duration::from_secs(300)),
             retries: 0,
             retry_delay: Duration::from_millis(250),
+            on_error: false,
         }
     }
 }
 
 impl RunPolicy {
-    /// The default policy, overridden by the config's `timeoutSeconds` and
-    /// `retries` fields where a node has them.
+    /// The default policy, overridden by the config's `timeoutSeconds`,
+    /// `retries` and `onError` fields where a node has them.
     pub fn from_config(config: &Value) -> Self {
-        let mut policy = Self::default();
+        let mut policy = Self {
+            on_error: flow_core::routes_errors(config),
+            ..Self::default()
+        };
         if let Some(s) = config["timeoutSeconds"].as_f64().filter(|s| *s > 0.0) {
             policy.timeout = Some(Duration::from_secs_f64(s));
         }
@@ -183,13 +218,46 @@ pub enum Join {
 }
 
 /// Marks a node as a loop: the engine runs everything downstream of the
-/// `each` port once per item of the list the node emits there, then emits
-/// the per-item results on `done`.
+/// `each` port once per item of the list the node emits there (or once
+/// per batch of `batch_size` items), then emits what `collect` asks for
+/// on `done`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapSpec {
     pub each: &'static str,
     pub done: &'static str,
     pub concurrency: usize,
+    /// Items per branch run; above 1 the branch gets a list as its item.
+    pub batch_size: usize,
+    pub collect: Collect,
+    /// A failed item becomes `{ error, item }` in the results instead of
+    /// failing the loop.
+    pub keep_going: bool,
+}
+
+impl MapSpec {
+    /// One item at a time, collecting each item's result, stopping at the
+    /// first failure.
+    pub fn new(each: &'static str, done: &'static str, concurrency: usize) -> Self {
+        Self {
+            each,
+            done,
+            concurrency,
+            batch_size: 1,
+            collect: Collect::Results,
+            keep_going: false,
+        }
+    }
+}
+
+/// What a loop emits on `done`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Collect {
+    /// Each branch run's result, in order.
+    Results,
+    /// The results with lists spliced in: one flat list from batches.
+    Flattened,
+    /// The input items, unchanged (the branch is for its side effects).
+    Items,
 }
 
 /// One node type's behaviour. Implementations must be cancel-safe: the
@@ -218,6 +286,13 @@ pub trait NodeExecutor: Send + Sync {
     /// The output port whose targets are this node's tools: the engine
     /// doesn't schedule them, and hands them to the node as [`NodeTool`]s.
     fn tools_port(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The tool an agent sees when this node is on its tools port, if it
+    /// differs from the default (the descriptor's description and a single
+    /// `input` argument).
+    async fn as_tool(&self, _config: &Value) -> Option<ToolShape> {
         None
     }
 }

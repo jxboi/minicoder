@@ -6,7 +6,8 @@
 // the nodes on their tools port.
 import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
 import { PROVIDER_LABELS } from "./ipc";
-import type { JsonValue, RunEvent, RunOptions, Workflow } from "./types";
+import { indexDocuments, parseDocument, retrieveChunks } from "./simulate-data";
+import type { JsonValue, RunEvent, RunOptions, RunParent, RunRecord, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
 const cancelled = new Set<string>();
@@ -35,13 +36,42 @@ function evalTemplate(t: string, scope: JsonValue): JsonValue {
   }
 }
 
-/** What an AI node can do while it runs: stream text, log, call tools. */
+/** Saved workflows for Call workflow nodes: the dev build's store. */
+export interface ChildRunner {
+  load: (ref: string) => Workflow | undefined;
+  run: (wf: Workflow, input: JsonValue, parent: RunParent) => Promise<RunRecord>;
+}
+let children: ChildRunner | null = null;
+export const setChildRunner = (runner: ChildRunner) => void (children = runner);
+
+/** A Manual trigger's input fields: [name, type]. */
+function formOf(wf: Workflow): [string, string][] {
+  const fields = (wf.nodes.find((n) => n.kind === "trigger.manual")?.config as { fields?: { name?: string; type?: string }[] })?.fields ?? [];
+  return fields.filter((f) => f.name?.trim()).map((f) => [f.name!.trim(), f.type ?? "text"]);
+}
+
+/** Arguments a model would pass for a workflow's form, guessed from the task. */
+function argsFor(form: [string, string][], task: string): JsonValue {
+  const places = [...task.matchAll(/(?<!^)\b([A-Z][a-z]{2,})\b/g)].map((m) => m[1]);
+  return Object.fromEntries(
+    form.map(([name, type]) => [
+      name,
+      type === "number" ? Number(/-?\d+(\.\d+)?/.exec(task)?.[0] ?? 0) : type === "boolean" ? false : (places.at(-1) ?? sampleFor({ type: "string" }, task, name)),
+    ]),
+  );
+}
+
+/** What an AI node can do while it runs: stream text, log, call tools.
+ * `run`, `node` and `depth` place it for Call workflow nodes. */
 interface AiIo {
   token: (text: string) => void;
   log: (line: string) => void;
-  tools: { name: string; call: (input: JsonValue) => Promise<JsonValue> }[];
+  tools: { name: string; call: (input: JsonValue) => Promise<JsonValue>; args?: (task: string) => JsonValue }[];
   cancelled: () => boolean;
   usage: (model: string, inputTokens: number, outputTokens: number) => void;
+  run: string;
+  node: string;
+  depth: number;
 }
 
 const asText = (v: JsonValue) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2));
@@ -169,9 +199,10 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       for (const tool of io.tools.slice(0, 3)) {
         if (io.cancelled()) break;
         await say(`${step === 1 ? "Let me" : "Next, I'll"} use ${tool.name} for this.\n`);
-        io.log(`step ${step} → ${tool.name}(${source.slice(0, 80)})`);
+        const arg = tool.args ? tool.args(source) : input;
+        io.log(`step ${step} → ${tool.name}(${asText(arg).replace(/\s+/g, " ").slice(0, 80)})`);
         try {
-          const result = await tool.call(input);
+          const result = await tool.call(arg);
           const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
           io.log(`step ${step} ← ${tool.name}: ${text}`);
           results.push(`${tool.name} returned ${text}`);
@@ -265,6 +296,40 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const hit = cases.find((c) => typeof c === "string" && c.trim() !== "" && c.trim() === value);
       return hit !== undefined ? { [`case:${hit}`]: input } : { default: input };
     }
+    case "logic.call_workflow": {
+      const ref = String(config.workflow ?? "").trim();
+      if (!ref) throw new Error("pick a workflow to call");
+      const max = Math.max(1, Number(config.maxDepth ?? 8));
+      if (io.depth + 1 > max) throw new Error(`workflows call each other more than ${max} deep; check for a workflow that calls itself`);
+      const wf = children?.load(ref);
+      if (!wf) throw new Error(`there's no saved workflow “${ref}”`);
+      let arg = evalTemplate(String(config.input ?? "{{ input }}"), s);
+      if (arg === null) arg = {};
+      if (typeof arg !== "object" || Array.isArray(arg)) {
+        const form = formOf(wf);
+        arg = { [form.length === 1 ? form[0][0] : "input"]: arg };
+      }
+      const rec = await children!.run(wf, arg, { runId: io.run, nodeId: io.node, depth: io.depth + 1 });
+      io.log(`child run ${rec.id} of “${wf.name}”`);
+      if (rec.status !== "succeeded") throw new Error(`“${wf.name}” ${rec.status === "failed" ? `failed: ${rec.error ?? "error"}` : "was cancelled"}`);
+      const label = (id: string) => rec.workflow.nodes.find((n) => n.id === id)?.label || id;
+      const shown = (id: string) => rec.nodes[id]?.inputs?.in ?? null;
+      let out: JsonValue;
+      const pick = String(config.output ?? "").trim();
+      if (pick) {
+        const n = rec.workflow.nodes.find((n) => n.id === pick || n.label === pick);
+        if (!n) throw new Error(`“${wf.name}” has no node “${pick}” to return`);
+        const o = rec.nodes[n.id]?.outputs ?? {};
+        const keys = Object.keys(o);
+        out = n.kind === "output.display" ? shown(n.id) : keys.length === 1 ? o[keys[0]] : keys.length ? (o as JsonValue) : shown(n.id);
+      } else {
+        const displays = rec.workflow.nodes.filter((n) => n.kind === "output.display");
+        if (!displays.length) throw new Error(`“${wf.name}” has no Display node; add one, or set Return to the node whose output you want`);
+        const done = displays.filter((n) => rec.nodes[n.id]?.status === "done");
+        out = displays.length === 1 ? (done.length ? shown(done[0].id) : null) : Object.fromEntries(done.map((n) => [label(n.id), shown(n.id)]));
+      }
+      return { out, run: { runId: rec.id, workflowId: rec.workflowId } };
+    }
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
@@ -273,6 +338,12 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       if (String(config.format) === "json" || (config.format !== "text" && /\.json$/i.test(path))) return { out: { path, simulated: true } };
       return { out: `(Simulated contents of ${path}: the browser preview can't read files. Run the desktop app for real output.)` };
     }
+    case "data.parse":
+      return parseDocument(config, input, asText(evalTemplate(String(config.path ?? ""), s)).trim());
+    case "data.index":
+      return indexDocuments(config, input, asText(evalTemplate(String(config.source ?? ""), s)).trim());
+    case "data.retrieve":
+      return retrieveChunks(config, asText(evalTemplate(String(config.query ?? "{{ input }}"), s)));
     case "output.write_file": {
       const path = asText(evalTemplate(String(config.path ?? ""), s));
       const full = /^(\/|~)/.test(path) ? path : `~/Minicoder/${path}`;
@@ -283,8 +354,12 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s)).trim();
       return { notified: { title, body } };
     }
-    case "output.display":
-      return { display: { title: config.title ?? "Result", format: "auto", value: input } };
+    case "output.display": {
+      const format = String(config.format ?? "auto");
+      return {
+        display: { title: config.title ?? "Result", format: format === "auto" ? (typeof input === "string" ? "text" : "json") : format, value: input },
+      };
+    }
     default:
       return { out: input };
   }
@@ -295,6 +370,7 @@ export async function simulateRun(
   runInput: JsonValue,
   emit: (e: RunEvent) => void,
   options?: RunOptions,
+  depth = 0,
 ): Promise<string> {
   // Nodes on an agent's tools port run only when the agent calls them.
   const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
@@ -362,11 +438,20 @@ export async function simulateRun(
       log: (line) => emit({ type: "nodeLog", node: id, line }),
       usage: (model, inputTokens, outputTokens) => emit({ type: "nodeUsage", node: id, model, inputTokens, outputTokens }),
       cancelled: () => cancelled.has(runId),
+      run: runId,
+      node: id,
+      depth,
       tools: toolEdges
         .filter((e) => e.source === id)
         .flatMap((e) => wf.nodes.filter((n) => n.id === e.target))
         .map((t) => ({
           name: (t.label || t.kind.split(".").pop() || "tool").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          // A workflow tool takes its form's fields as arguments.
+          args: (() => {
+            if (t.kind !== "logic.call_workflow") return undefined;
+            const child = children?.load(String((t.config as Record<string, JsonValue>).workflow ?? ""));
+            return child ? (task: string) => argsFor(formOf(child), task) : undefined;
+          })(),
           call: async (input: JsonValue) => {
             const start = performance.now();
             emit({ type: "nodeStarted", node: t.id, inputs: { in: input } });
@@ -438,9 +523,24 @@ export async function simulateRun(
               ...(pinned ? { origin: "pinned" as const } : {}),
             });
           } catch (e) {
+            const message = (e as Error).message;
+            emit({ type: "nodeError", node: n.id, message, attempt: 1, willRetry: false });
+            // An error output takes the failure; the run goes on.
+            if ((n.config as Record<string, JsonValue>).onError === true && !n.kind.startsWith("trigger.")) {
+              const outputs = { error: { error: message, input: inputs.in ?? inputs } };
+              done.set(n.id, outputs);
+              emit({ type: "nodeOutput", node: n.id, outputs });
+              emit({
+                type: "nodeFinished",
+                node: n.id,
+                status: "done",
+                durationMs: Math.round(performance.now() - start),
+                reason: "failed; sent to its error output",
+              });
+              return;
+            }
             failed.add(n.id);
-            error ??= `${n.label ?? n.kind}: ${(e as Error).message}`;
-            emit({ type: "nodeError", node: n.id, message: (e as Error).message, attempt: 1, willRetry: false });
+            error ??= `${n.label ?? n.kind}: ${message}`;
             emit({ type: "nodeFinished", node: n.id, status: "failed", durationMs: Math.round(performance.now() - start) });
           }
         }),

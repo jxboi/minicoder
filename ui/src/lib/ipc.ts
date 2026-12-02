@@ -309,11 +309,35 @@ async function record(
       const mine = rest.filter((r) => r.workflowId === rec.workflowId).slice(0, RUNS_KEPT - 1);
       const others = rest.filter((r) => r.workflowId !== rec.workflowId);
       history.write([rec, ...mine, ...others]);
-      if (trigger) triggers.finished(summarize(rec));
+      if (trigger && !trigger.parent) triggers.finished(summarize(rec));
     }
     onEvent(e);
   };
-  return (await import("./simulate")).simulateRun(wf, input, apply, options);
+  return (await import("./simulate")).simulateRun(wf, input, apply, options, trigger?.parent?.depth ?? 0);
+}
+
+/** Call workflow nodes in the simulator run saved workflows as recorded
+ * child runs, like `flow_runtime::SubRuns`. */
+async function childRunner(load: (ref: string) => Workflow | undefined) {
+  (await import("./simulate")).setChildRunner({
+    load,
+    run: (wf, input, parent) =>
+      new Promise((resolve, reject) => {
+        const trigger: RunTrigger = {
+          kind: "logic.call_workflow",
+          node: parent.nodeId,
+          detail: `called by run ${parent.runId.slice(0, 8)}`,
+          parent,
+        };
+        const done = (e: RunEvent) => {
+          if (e.type !== "runFinished") return;
+          const rec = history.read().find((r) => r.id === e.runId);
+          if (rec) resolve(rec);
+          else reject(new Error("the sub-workflow's run wasn't saved"));
+        };
+        record(wf, input, done, undefined, trigger).catch(reject);
+      }),
+  });
 }
 
 /** `pnpm dev:ui` in a plain browser: the catalog snapshot plus localStorage. */
@@ -333,6 +357,12 @@ function browserApi(): Api {
     if (!row) throw new Error(`workflow \`${id}\` not found`);
     return row;
   };
+  void childRunner((ref) => {
+    const row = read().find((r) => r.id === ref) ?? read().find((r) => r.name === ref);
+    if (!row) return undefined;
+    const { updatedAt: _, ...wf } = row;
+    return wf;
+  });
   const update = (id: string, patch: Partial<Row>) => {
     find(id);
     write(read().map((r) => (r.id === id ? { ...r, ...patch, updatedAt: Date.now() } : r)));

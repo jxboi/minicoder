@@ -3,6 +3,7 @@ import { MonitorPlay } from "lucide-react";
 import { Json, CopyButton, RunError } from "../inspector/RunPanel";
 import type { JsonValue, WireNode } from "../lib/types";
 import { usePreview } from "../store/preview";
+import { DataTable } from "./Table";
 import { useNodeRun, useViewGraph, type ViewGraph } from "./view";
 
 interface DisplayValue {
@@ -71,7 +72,7 @@ const DisplayCard = memo(function DisplayCard({ node, source }: { node: WireNode
       </header>
       <div className="display-card-body">
         {display ? (
-          <DisplayBody value={display.value ?? null} format={display.format} />
+          <DisplayBody value={display.value ?? null} format={display.format} title={String(title)} />
         ) : failed ? (
           <RunError message={failed} />
         ) : streaming ? (
@@ -99,7 +100,8 @@ function Placeholder({ status }: { status: string | undefined }) {
 
 const asText = (v: JsonValue) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
-function DisplayBody({ value, format }: { value: JsonValue; format?: string }) {
+function DisplayBody({ value, format, title }: { value: JsonValue; format?: string; title: string }) {
+  if (format === "table") return <DataTable value={value} title={title} />;
   if (typeof value === "string" && format !== "json") return <div className="display-text">{value}</div>;
   return (
     <pre className="display-json">

@@ -7,6 +7,7 @@ import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
+import { useWorkflows } from "../store/workflows";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -18,7 +19,7 @@ export interface FieldSchema {
   maximum?: number;
   items?: FieldSchema;
   properties?: Record<string, FieldSchema>;
-  "x-widget"?: "textarea" | "code" | "template" | "secret" | "connection";
+  "x-widget"?: "textarea" | "code" | "template" | "secret" | "connection" | "workflow";
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -64,7 +65,7 @@ export function SchemaForm({
   );
 }
 
-function Field({
+export function Field({
   schema,
   name,
   value,
@@ -153,6 +154,7 @@ function Control({
       const widget = schema["x-widget"];
       if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
       if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
       if (widget) {
         return (
           <textarea
@@ -368,5 +370,26 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
         </button>
       )}
     </div>
+  );
+}
+
+/** A saved workflow, by id, for Call workflow nodes. */
+function WorkflowPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const list = useWorkflows((s) => s.list);
+  const current = useWorkflows((s) => s.currentId);
+  // The copilot may name a workflow; the runtime takes an id or a name.
+  const selected = list.find((w) => w.id === value || w.name === value)?.id ?? value;
+  const known = list.some((w) => w.id === selected);
+  return (
+    <select id={id} value={selected} onChange={(e) => onChange(e.target.value)} className="field">
+      <option value="">Pick a workflow…</option>
+      {list.map((w) => (
+        <option key={w.id} value={w.id}>
+          {w.name}
+          {w.id === current ? " (this one)" : ""}
+        </option>
+      ))}
+      {value !== "" && !known && <option value={value}>{value} (missing)</option>}
+    </select>
   );
 }
