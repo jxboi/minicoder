@@ -19,7 +19,7 @@ mod common;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use common::{Args, edge, has_github, node, real_ai, run, save_to_app};
+use common::{Args, edge, node, real_ai, run, save_to_app};
 use flow_ai::{
     Ai, AiError, ChatRequest, ChatResponse, Delta, Message, OnDelta, Output, Part, Provider,
     ProviderKind, Role, StopReason, Usage,
@@ -28,6 +28,12 @@ use flow_core::Workflow;
 use serde_json::{Value, json};
 
 const GITHUB: &str = "https://api.github.com/repos";
+
+/// Whether `common` sets up a `github` connection: set `GITHUB_TOKEN`. In
+/// the app, add a `github` connection in Settings → Connections instead.
+fn has_github() -> bool {
+    std::env::var("GITHUB_TOKEN").is_ok_and(|t| !t.is_empty())
+}
 
 fn github(id: &str, label: &str, at: (f64, f64), path: &str, url_input: &str) -> flow_core::Node {
     let mut n = node(

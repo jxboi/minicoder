@@ -2,7 +2,7 @@
 import type { ConnectionKind } from "./ConnectionKind";
 
 /**
- * A connection as the UI and the copilot see it: never its value, only
+ * A connection as the UI sees it: never its value, only
  * whether one is stored.
  */
 export type ConnectionStatus = { hasValue: boolean, id: string, 

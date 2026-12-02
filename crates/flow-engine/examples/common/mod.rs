@@ -81,12 +81,6 @@ pub fn real_ai() -> Ai {
     ai
 }
 
-/// Whether a `github` connection exists for this run: set `GITHUB_TOKEN`.
-/// In the app, add a `github` connection in Settings → Connections instead.
-pub fn has_github() -> bool {
-    std::env::var("GITHUB_TOKEN").is_ok_and(|t| !t.is_empty())
-}
-
 /// Connections for examples, standing in for the app's: `github` (a bearer
 /// token for api.github.com) when `GITHUB_TOKEN` is set. Workflows name the
 /// connection; the token never enters their graph.
