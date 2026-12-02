@@ -103,9 +103,9 @@ pub struct NodeTrace {
     pub origin: Option<Origin>,
 }
 
-impl NodeTrace {
-    /// A node that hasn't finished; a run that ends first leaves it skipped.
-    pub fn new() -> Self {
+/// A node that hasn't finished; a run that ends first leaves it skipped.
+impl Default for NodeTrace {
+    fn default() -> Self {
         Self {
             status: NodeStatus::Skipped,
             inputs: None,

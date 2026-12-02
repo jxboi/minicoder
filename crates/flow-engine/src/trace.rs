@@ -52,10 +52,7 @@ impl Recorder {
     }
 
     fn node(&mut self, id: &str) -> &mut NodeTrace {
-        self.record
-            .nodes
-            .entry(id.to_string())
-            .or_insert_with(NodeTrace::new)
+        self.record.nodes.entry(id.to_string()).or_default()
     }
 
     pub fn apply(&mut self, event: &RunEvent) {
