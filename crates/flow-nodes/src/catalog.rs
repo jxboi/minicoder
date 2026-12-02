@@ -44,6 +44,17 @@ mod tests {
     }
 
     #[test]
+    fn typed_configs_match_their_schema_defaults() {
+        let catalog = catalog();
+        for (kind, check) in crate::config::TYPED {
+            let d = catalog.iter().find(|d| d.kind == *kind).expect(kind);
+            if let Err(e) = check(&d.default_config()) {
+                panic!("{kind}: {e}");
+            }
+        }
+    }
+
+    #[test]
     fn kinds_are_unique_and_prefixed_by_category() {
         let nodes = catalog();
         let kinds: HashSet<_> = nodes.iter().map(|n| n.kind.as_str()).collect();

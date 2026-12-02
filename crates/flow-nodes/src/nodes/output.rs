@@ -1,12 +1,31 @@
 use async_trait::async_trait;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{input, out, text};
+use super::{input, out};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports};
 
 /// Shows a value. It has no output ports; the `display` entry it returns is
 /// what the UI (and later the Preview page) renders.
 pub struct Display;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DisplayConfig {
+    pub title: String,
+    /// `auto`, `markdown`, `json` or `text`; `auto` picks text for strings
+    /// and JSON for everything else.
+    pub format: String,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            title: "Result".into(),
+            format: "auto".into(),
+        }
+    }
+}
 
 #[async_trait]
 impl NodeExecutor for Display {
@@ -16,8 +35,9 @@ impl NodeExecutor for Display {
         config: &Value,
         _ctx: &NodeContext,
     ) -> Result<Ports, NodeError> {
+        let DisplayConfig { title, format } = crate::config::parse(config)?;
         let value = input(&inputs);
-        let format = match text(config, "format", "auto") {
+        let format = match format.as_str() {
             "auto" => match &value {
                 Value::String(_) => "text",
                 _ => "json",
@@ -26,7 +46,7 @@ impl NodeExecutor for Display {
         };
         Ok(out(
             "display",
-            json!({ "title": text(config, "title", "Result"), "format": format, "value": value }),
+            json!({ "title": title, "format": format, "value": value }),
         ))
     }
 }

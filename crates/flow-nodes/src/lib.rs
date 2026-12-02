@@ -3,6 +3,7 @@
 
 mod builtin;
 mod catalog;
+pub mod config;
 mod exec;
 pub mod kinds;
 pub mod nodes;

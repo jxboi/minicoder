@@ -1,0 +1,53 @@
+//! Typed node configs. A node declares a `#[derive(Deserialize)]` struct
+//! with `#[serde(default, rename_all = "camelCase")]` and a `Default` that
+//! matches its schema's defaults, then reads its config with [`parse`]
+//! instead of indexing JSON by string. The catalog test checks each typed
+//! config against its descriptor (see [`TYPED`]), so code and schema can't
+//! drift apart unnoticed.
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::NodeError;
+
+/// A node's config as `T`. Missing fields take `T`'s defaults; a field of
+/// the wrong type is an error naming it.
+pub fn parse<T: DeserializeOwned>(config: &Value) -> Result<T, NodeError> {
+    let config = if config.is_null() {
+        &Value::Object(Default::default())
+    } else {
+        config
+    };
+    T::deserialize(config).map_err(|e| NodeError::new(format!("invalid settings: {e}")))
+}
+
+/// Kinds whose executors read a typed config, with a check that the
+/// config's `Default` equals what the descriptor's schema defaults parse
+/// to.
+#[cfg(test)]
+type DefaultsCheck = fn(&Value) -> Result<(), String>;
+
+#[cfg(test)]
+pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
+    (
+        "output.display",
+        same_defaults::<crate::nodes::DisplayConfig>,
+    ),
+    ("logic.delay", same_defaults::<crate::nodes::DelayConfig>),
+];
+
+#[cfg(test)]
+fn same_defaults<T>(schema_defaults: &Value) -> Result<(), String>
+where
+    T: DeserializeOwned + Default + PartialEq + std::fmt::Debug,
+{
+    let parsed: T = parse(schema_defaults).map_err(|e| e.to_string())?;
+    let coded = T::default();
+    if parsed == coded {
+        Ok(())
+    } else {
+        Err(format!(
+            "schema defaults {parsed:?} != code defaults {coded:?}"
+        ))
+    }
+}

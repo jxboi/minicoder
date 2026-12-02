@@ -114,6 +114,18 @@ pub struct Delay;
 
 const MAX_DELAY_SECONDS: f64 = 86_400.0;
 
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DelayConfig {
+    pub seconds: f64,
+}
+
+impl Default for DelayConfig {
+    fn default() -> Self {
+        Self { seconds: 1.0 }
+    }
+}
+
 #[async_trait]
 impl NodeExecutor for Delay {
     async fn execute(
@@ -122,10 +134,8 @@ impl NodeExecutor for Delay {
         config: &Value,
         ctx: &NodeContext,
     ) -> Result<Ports, NodeError> {
-        let seconds = config["seconds"]
-            .as_f64()
-            .unwrap_or(1.0)
-            .clamp(0.0, MAX_DELAY_SECONDS);
+        let DelayConfig { seconds } = crate::config::parse(config)?;
+        let seconds = seconds.clamp(0.0, MAX_DELAY_SECONDS);
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs_f64(seconds)) => Ok(out("out", input(&inputs))),
             _ = ctx.cancel.cancelled() => Err(NodeError::new("cancelled")),
