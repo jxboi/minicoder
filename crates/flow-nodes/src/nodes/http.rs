@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use flow_core::{Connection, ConnectionKind};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use flow_core::Connection;
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -68,7 +68,7 @@ fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| builder().build().expect("HTTP client"))
 }
 
-fn builder() -> reqwest::ClientBuilder {
+pub(super) fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().user_agent(concat!("minicoder/", env!("CARGO_PKG_VERSION")))
 }
 
@@ -125,21 +125,11 @@ fn auth_header(
     value: &str,
     ctx: &NodeContext,
 ) -> Result<(HeaderName, HeaderValue), NodeError> {
-    match connection.kind {
-        ConnectionKind::Bearer => header(AUTHORIZATION.as_str(), &format!("Bearer {value}")),
-        ConnectionKind::Basic => {
-            let encoded = base64(value.as_bytes());
-            ctx.redactor.add(&encoded);
-            header(AUTHORIZATION.as_str(), &format!("Basic {encoded}"))
-        }
-        ConnectionKind::Header => {
-            let name = connection.header.as_deref().unwrap_or_default();
-            header(name, value)
-        }
-    }
+    let (name, value) = crate::secrets::auth_header(connection, value, &ctx.redactor);
+    header(&name, &value)
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -320,6 +310,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flow_core::ConnectionKind;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// A one-shot local server that records the request and answers with

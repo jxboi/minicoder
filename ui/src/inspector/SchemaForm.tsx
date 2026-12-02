@@ -7,6 +7,7 @@ import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
+import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 
 export interface FieldSchema {
@@ -19,7 +20,7 @@ export interface FieldSchema {
   maximum?: number;
   items?: FieldSchema;
   properties?: Record<string, FieldSchema>;
-  "x-widget"?: "textarea" | "code" | "template" | "secret" | "connection" | "workflow";
+  "x-widget"?: "textarea" | "code" | "template" | "secret" | "connection" | "workflow" | "mcp_server" | "mcp_tool" | "mcp_tools";
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -59,6 +60,7 @@ export function SchemaForm({
           name={key}
           value={value[key] ?? schema.properties![key].default ?? null}
           onChange={(v) => onChange(key, v)}
+          siblings={value}
         />
       ))}
     </div>
@@ -71,16 +73,19 @@ export function Field({
   value,
   onChange,
   compact,
+  siblings,
 }: {
   schema: FieldSchema;
   name: string;
   value: JsonValue;
   onChange: (v: JsonValue) => void;
   compact?: boolean;
+  /** The rest of the config, for pickers that depend on another field. */
+  siblings?: Obj;
 }) {
   const id = useId();
   const label = schema.title ?? name;
-  const control = <Control id={id} schema={schema} value={value} onChange={onChange} label={label} />;
+  const control = <Control id={id} schema={schema} value={value} onChange={onChange} label={label} siblings={siblings} />;
   if (compact) return control;
   if (schema.type === "boolean") {
     return (
@@ -112,13 +117,19 @@ function Control({
   value,
   onChange,
   label,
+  siblings,
 }: {
   id: string;
   schema: FieldSchema;
   value: JsonValue;
   onChange: (v: JsonValue) => void;
   label: string;
+  siblings?: Obj;
 }) {
+  const server = typeof siblings?.server === "string" ? siblings.server : "";
+  if (schema["x-widget"] === "mcp_tools") {
+    return <McpToolsPicker server={server} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />;
+  }
   switch (schema.type) {
     case "boolean":
       return (
@@ -155,6 +166,8 @@ function Control({
       if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
       if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} />;
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mcp_tool") return <McpToolPicker id={id} server={server} value={text} onChange={onChange} />;
       if (widget) {
         return (
           <textarea
@@ -391,5 +404,117 @@ function WorkflowPicker({ id, value, onChange }: { id: string; value: string; on
       ))}
       {value !== "" && !known && <option value={value}>{value} (missing)</option>}
     </select>
+  );
+}
+
+/** Loads the MCP server list once, and a server's tools when it's picked. */
+function useMcpTools(server: string) {
+  const loaded = useMcp((s) => s.loaded);
+  const tools = useMcp((s) => (server ? s.tools[server] : undefined));
+  useEffect(() => {
+    if (!loaded) void useMcp.getState().load();
+  }, [loaded]);
+  useEffect(() => {
+    if (server) void useMcp.getState().loadTools(server);
+  }, [server]);
+  return tools;
+}
+
+function SettingsLink({ children }: { children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => useAi.getState().setOpen(true)}
+      className="self-start text-left text-[11.5px] text-subtle underline-offset-2 hover:text-text hover:underline"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** An MCP server by name (Settings → MCP servers). */
+function McpServerPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const list = useMcp((s) => s.list);
+  const loaded = useMcp((s) => s.loaded);
+  useMcpTools("");
+  const missing = value !== "" && loaded && !list.some((s) => s.name === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        <option value="">Pick a server…</option>
+        {list.map((s) => (
+          <option key={s.name} value={s.name}>
+            {s.name}
+          </option>
+        ))}
+        {missing && <option value={value}>{value} (missing)</option>}
+      </select>
+      {(missing || (loaded && list.length === 0)) && (
+        <SettingsLink>{missing ? `No MCP server named “${value}”. Add it in Settings → MCP servers` : "Add one in Settings → MCP servers"}</SettingsLink>
+      )}
+    </div>
+  );
+}
+
+/** One of the picked server's tools; free text until the list arrives. */
+function McpToolPicker({ id, server, value, onChange }: { id: string; server: string; value: string; onChange: (v: JsonValue) => void }) {
+  const tools = useMcpTools(server);
+  if (!server) return <p className="text-[12px] text-subtle">Pick a server first.</p>;
+  if (!tools || "error" in tools) {
+    return (
+      <div className="flex flex-col gap-1">
+        <input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="tool_name" spellCheck={false} className="field font-mono text-[12px]" />
+        {tools && <p className="text-[11.5px] text-[var(--danger)]">{tools.error}</p>}
+      </div>
+    );
+  }
+  const picked = tools.find((t) => t.name === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        <option value="">Pick a tool…</option>
+        {tools.map((t) => (
+          <option key={t.name} value={t.name}>
+            {t.name}
+          </option>
+        ))}
+        {value !== "" && !picked && <option value={value}>{value} (missing)</option>}
+      </select>
+      {picked?.description && <p className="text-[12px] text-subtle">{picked.description}</p>}
+    </div>
+  );
+}
+
+/** Which of the server's tools an agent gets; none ticked means all. */
+function McpToolsPicker({ server, value, onChange }: { server: string; value: string[]; onChange: (v: JsonValue) => void }) {
+  const tools = useMcpTools(server);
+  if (!server) return <p className="text-[12px] text-subtle">Pick a server first.</p>;
+  if (!tools) return <p className="text-[12px] text-subtle">Starting “{server}” to list its tools…</p>;
+  if ("error" in tools) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-[11.5px] text-[var(--danger)]">{tools.error}</p>
+        <button type="button" onClick={() => void useMcp.getState().loadTools(server, true)} className="btn h-7 self-start">
+          Try again
+        </button>
+      </div>
+    );
+  }
+  const names = new Set(value);
+  const stale = value.filter((v) => !tools.some((t) => t.name === v));
+  const toggle = (name: string) => onChange(names.has(name) ? value.filter((v) => v !== name) : [...value, name]);
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-[12px] text-subtle">{value.length ? `${value.length} of ${tools.length} tools` : `All ${tools.length} tools; tick some to offer only those`}</p>
+      {[...tools.map((t) => ({ name: t.name, description: t.description })), ...stale.map((name) => ({ name, description: "(missing)" }))].map((t) => (
+        <label key={t.name} className="flex items-start gap-2 text-[12.5px]">
+          <input type="checkbox" checked={names.has(t.name)} onChange={() => toggle(t.name)} className="mt-[3px]" />
+          <span className="min-w-0">
+            <span className="font-mono">{t.name}</span>
+            {t.description && <span className="text-subtle"> — {t.description}</span>}
+          </span>
+        </label>
+      ))}
+    </div>
   );
 }

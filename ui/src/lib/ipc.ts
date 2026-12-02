@@ -12,6 +12,9 @@ import type {
   Proposal,
   Suggestion,
   JsonValue,
+  McpServer,
+  McpServerStatus,
+  McpToolInfo,
   RunTrigger,
   TriggerPreview,
   TriggerSettings,
@@ -74,6 +77,13 @@ export interface Api {
   /** `value` null keeps the stored value. */
   updateConnection(connection: Connection, value: string | null): Promise<ConnectionStatus[]>;
   deleteConnection(id: string): Promise<ConnectionStatus[]>;
+  // MCP servers. The app starts each on first use and stops it on exit.
+  listMcpServers(): Promise<McpServerStatus[]>;
+  /** Creates or updates; `previous` is the old name when renamed. */
+  saveMcpServer(server: McpServer, previous: string | null): Promise<McpServerStatus[]>;
+  deleteMcpServer(name: string): Promise<McpServerStatus[]>;
+  /** The server's tools, starting it if need be. */
+  mcpTools(name: string): Promise<McpToolInfo[]>;
   // Copilot. Failures reject with a `CopilotError` (see `copilotError`).
   /** What would stop the workflow from running, nodes named by label. */
   copilotValidate(workflow: Workflow): Promise<Issue[]>;
@@ -152,6 +162,10 @@ const tauriApi: Api = {
     }),
   updateConnection: (connection, value) => invoke("connection_update", { connection, value }),
   deleteConnection: (id) => invoke("connection_delete", { id }),
+  listMcpServers: () => invoke("mcp_list"),
+  saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
+  deleteMcpServer: (name) => invoke("mcp_delete", { name }),
+  mcpTools: (name) => invoke("mcp_tools", { name }),
   copilotValidate: (workflow) => invoke("copilot_validate", { workflow }),
   copilotDescribe: (prompt, onProgress) => invoke("copilot_describe", { prompt, onProgress: channel(onProgress) }),
   copilotEdit: (workflow, prompt, onProgress) =>
@@ -417,6 +431,10 @@ function browserApi(): Api {
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
     ...browserConnections(),
+    listMcpServers: async () => (await import("./simulate-mcp")).browserMcp.list(),
+    saveMcpServer: async (server, previous) => (await import("./simulate-mcp")).browserMcp.save(server, previous),
+    deleteMcpServer: async (name) => (await import("./simulate-mcp")).browserMcp.remove(name),
+    mcpTools: async (name) => (await import("./simulate-mcp")).browserMcp.tools(name),
     ...browserCopilot(),
     enableTriggers: (id) => triggers.enable(id),
     disableTriggers: (id) => triggers.disable(id),

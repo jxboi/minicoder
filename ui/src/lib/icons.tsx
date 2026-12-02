@@ -1,5 +1,11 @@
 import {
   AlignLeft,
+  Archive,
+  Brain,
+  FolderTree,
+  Newspaper,
+  Plug,
+  PlugZap,
   Bell,
   Binary,
   Bot,
@@ -34,6 +40,12 @@ import {
 // Icon names come from Rust node descriptors.
 const ICONS: Record<string, LucideIcon> = {
   "align-left": AlignLeft,
+  archive: Archive,
+  brain: Brain,
+  "folder-tree": FolderTree,
+  newspaper: Newspaper,
+  plug: Plug,
+  "plug-zap": PlugZap,
   bell: Bell,
   binary: Binary,
   bot: Bot,

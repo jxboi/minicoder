@@ -94,6 +94,17 @@ impl flow_nodes::VectorStore for Db {
     }
 }
 
+/// Memory nodes keep their values in the store.
+impl flow_nodes::KvStore for Db {
+    fn get(&self, scope: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
+        self.with(|s| s.kv_get(scope, key))
+    }
+
+    fn set(&self, scope: &str, key: &str, value: &serde_json::Value) -> Result<(), String> {
+        self.with(|s| s.kv_set(scope, key, value))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

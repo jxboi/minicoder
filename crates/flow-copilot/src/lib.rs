@@ -191,11 +191,15 @@ pub type ConnectionNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 /// The names of the saved workflows, which Call workflow nodes can run.
 pub type WorkflowNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
+/// The names of the MCP servers set up in Settings.
+pub type McpServerNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 pub struct Copilot {
     ai: Arc<Ai>,
     catalog: Catalog,
     connections: ConnectionNames,
     workflows: WorkflowNames,
+    mcp_servers: McpServerNames,
 }
 
 impl Copilot {
@@ -210,6 +214,7 @@ impl Copilot {
             catalog: Catalog::new(catalog),
             connections: Arc::new(Vec::new),
             workflows: Arc::new(Vec::new),
+            mcp_servers: Arc::new(Vec::new),
         }
     }
 
@@ -226,11 +231,18 @@ impl Copilot {
         self
     }
 
+    /// Lets the copilot point MCP nodes at the servers `names` lists.
+    pub fn with_mcp_servers(mut self, names: McpServerNames) -> Self {
+        self.mcp_servers = names;
+        self
+    }
+
     /// The names the model may use, read fresh.
     fn known(&self) -> prompt::Known {
         prompt::Known {
             connections: (self.connections)(),
             workflows: (self.workflows)(),
+            mcp_servers: (self.mcp_servers)(),
         }
     }
 

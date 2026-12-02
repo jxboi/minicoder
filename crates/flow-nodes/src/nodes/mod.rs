@@ -4,29 +4,37 @@ mod ai;
 mod call;
 mod code;
 mod data;
-mod http;
+mod dir;
+pub(crate) mod http;
 mod logic;
+mod mcp;
+mod memory;
 mod output;
 mod parse;
 mod retrieval;
 mod trigger;
+mod web;
 
 use serde_json::{Value, json};
 
-pub use ai::{Agent, Classify, Embed, EmbedConfig, Extract, Prompt, Summarize};
+pub use ai::{Agent, AgentConfig, Classify, Embed, EmbedConfig, Extract, Prompt, Summarize};
 pub use call::{CallWorkflow, CallWorkflowConfig, input_schema as workflow_input_schema};
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
+pub use dir::{ListDir, ListDirConfig};
 pub use http::{Http, HttpConfig};
 pub use logic::{
     Delay, DelayConfig, If, Loop, LoopConfig, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig,
 };
+pub use mcp::{McpCall, McpCallConfig, McpTools, McpToolsConfig};
+pub use memory::{KvGet, KvGetConfig, KvSet, KvSetConfig};
 pub use output::{Display, DisplayConfig, Notify, NotifyConfig, WriteFile, WriteFileConfig};
 pub use parse::{Parse, ParseConfig};
 pub use retrieval::{Index, IndexConfig, Retrieve, RetrieveConfig, chunk_text};
 pub use trigger::{
     FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
 };
+pub use web::{FetchLimits, FetchPage, FetchPageConfig};
 
 use crate::Ports;
 
@@ -35,11 +43,15 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
     [
         trigger::builtins(),
         ai::builtins(),
+        mcp::builtins(),
         logic::builtins(),
         call::builtins(),
         code::builtins(),
         http::builtins(),
         data::builtins(),
+        dir::builtins(),
+        web::builtins(),
+        memory::builtins(),
         parse::builtins(),
         retrieval::builtins(),
         output::builtins(),

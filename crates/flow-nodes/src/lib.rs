@@ -7,6 +7,8 @@ pub mod config;
 mod exec;
 mod fs;
 pub mod kinds;
+mod mcp;
+mod memory;
 pub mod nodes;
 mod notify;
 pub mod schema;
@@ -19,11 +21,13 @@ pub(crate) use builtin::Builtin;
 pub use builtin::NodeDeps;
 pub use catalog::catalog;
 pub use exec::{
-    Collect, Join, MapSpec, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool, Ports,
-    Registry, RunPolicy, ToolCall, ToolShape,
+    Collect, Join, MapSpec, NamedTool, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool,
+    Ports, Registry, RunPolicy, ToolCall, ToolShape,
 };
 pub use flow_ai;
 pub use fs::FsPolicy;
+pub use mcp::{FakeMcp, McpServers, McpTool, NoMcp};
+pub use memory::{KvStore, MemoryKv};
 pub use notify::{NoNotifier, Notifier};
 pub use secrets::{ConnectionBook, Redactor, Secrets};
 pub use vectors::{MemoryVectors, VectorStore};

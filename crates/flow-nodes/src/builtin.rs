@@ -27,6 +27,14 @@ pub struct NodeDeps {
     /// Where `data.index` and `data.retrieve` keep embedded chunks; in
     /// memory by default.
     pub vectors: Arc<dyn crate::VectorStore>,
+    /// Where `data.kv_get` and `data.kv_set` keep values between runs; in
+    /// memory by default.
+    pub kv: Arc<dyn crate::KvStore>,
+    /// The MCP servers `ai.mcp_tools` and `data.mcp_call` use; none by
+    /// default.
+    pub mcp: Arc<dyn crate::McpServers>,
+    /// Limits for `data.fetch_page`.
+    pub fetch: crate::nodes::FetchLimits,
 }
 
 impl NodeDeps {
@@ -38,7 +46,25 @@ impl NodeDeps {
             secrets: crate::Secrets::none(),
             workflows: Arc::new(crate::NoWorkflows),
             vectors: Arc::new(crate::MemoryVectors::default()),
+            kv: Arc::new(crate::MemoryKv::default()),
+            mcp: Arc::new(crate::NoMcp),
+            fetch: crate::nodes::FetchLimits::default(),
         }
+    }
+
+    pub fn with_kv(mut self, kv: Arc<dyn crate::KvStore>) -> Self {
+        self.kv = kv;
+        self
+    }
+
+    pub fn with_mcp(mut self, mcp: Arc<dyn crate::McpServers>) -> Self {
+        self.mcp = mcp;
+        self
+    }
+
+    pub fn with_fetch(mut self, fetch: crate::nodes::FetchLimits) -> Self {
+        self.fetch = fetch;
+        self
     }
 
     pub fn with_fs(mut self, fs: crate::FsPolicy) -> Self {

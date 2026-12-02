@@ -61,6 +61,15 @@ pub struct ToolShape {
     pub input_schema: Value,
 }
 
+/// One of several tools a node offers an agent (an MCP server's tools);
+/// see [`NodeExecutor::tool_set`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedTool {
+    /// The tool's own name, which the node gets back as `tool`.
+    pub name: String,
+    pub shape: ToolShape,
+}
+
 impl std::fmt::Debug for NodeTool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeTool")
@@ -73,6 +82,8 @@ impl std::fmt::Debug for NodeTool {
 #[derive(Clone)]
 pub struct NodeContext {
     pub run_id: String,
+    /// The workflow being run; empty outside a run.
+    pub workflow_id: String,
     pub node_id: String,
     /// The run's input payload (what a Manual trigger emits).
     pub run_input: Value,
@@ -102,6 +113,7 @@ impl NodeContext {
     ) -> Self {
         Self {
             run_id: run_id.into(),
+            workflow_id: String::new(),
             node_id: node_id.into(),
             run_input,
             scope,
@@ -111,6 +123,11 @@ impl NodeContext {
             parent: None,
             signals,
         }
+    }
+
+    pub fn with_workflow(mut self, workflow_id: impl Into<String>) -> Self {
+        self.workflow_id = workflow_id.into();
+        self
     }
 
     pub fn with_parent(mut self, parent: Option<flow_core::RunParent>) -> Self {
@@ -293,6 +310,14 @@ pub trait NodeExecutor: Send + Sync {
     /// differs from the default (the descriptor's description and a single
     /// `input` argument).
     async fn as_tool(&self, _config: &Value) -> Option<ToolShape> {
+        None
+    }
+
+    /// For a node that offers an agent several tools rather than itself
+    /// (an MCP server's): their names and shapes, or why they can't be
+    /// listed. When the agent calls one, the node runs with
+    /// `{ tool, arguments }` as its input.
+    async fn tool_set(&self, _config: &Value) -> Option<Result<Vec<NamedTool>, String>> {
         None
     }
 }

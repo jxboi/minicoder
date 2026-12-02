@@ -43,8 +43,53 @@ impl OpenAi {
     }
 }
 
-/// Messages in the Chat Completions shape, shared with Ollama.
+/// A user message's content in the Chat Completions shape: its text, or
+/// with attachments a list of text, image and file parts. Ollama takes
+/// images as a separate `images` list instead, and no files.
+fn user_message(m: &Message, ollama: bool) -> Option<Value> {
+    let text = m.text();
+    let attachments: Vec<&Part> = m.parts.iter().filter(|p| p.is_attachment()).collect();
+    if attachments.is_empty() {
+        return (!text.is_empty()).then(|| json!({ "role": "user", "content": text }));
+    }
+    if ollama {
+        let images: Vec<&str> = attachments
+            .iter()
+            .filter_map(|p| match p {
+                Part::Image { data, .. } => Some(data.as_str()),
+                _ => None,
+            })
+            .collect();
+        return Some(json!({ "role": "user", "content": text, "images": images }));
+    }
+    let mut content = Vec::new();
+    if !text.is_empty() {
+        content.push(json!({ "type": "text", "text": text }));
+    }
+    for p in attachments {
+        match p {
+            Part::Image { media_type, data } => content.push(json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:{media_type};base64,{data}") },
+            })),
+            Part::Document {
+                media_type,
+                data,
+                name,
+            } => content.push(json!({
+                "type": "file",
+                "file": { "filename": name, "file_data": format!("data:{media_type};base64,{data}") },
+            })),
+            _ => {}
+        }
+    }
+    Some(json!({ "role": "user", "content": content }))
+}
+
+/// Messages in the Chat Completions shape, shared with Ollama (which
+/// takes tool arguments as objects rather than strings).
 pub(crate) fn messages(req: &ChatRequest, arguments_as_string: bool) -> Vec<Value> {
+    let ollama = !arguments_as_string;
     let mut out = Vec::new();
     if let Some(system) = req.system.as_deref().filter(|s| !s.trim().is_empty()) {
         out.push(json!({ "role": "system", "content": system }));
@@ -59,9 +104,7 @@ pub(crate) fn messages(req: &ChatRequest, arguments_as_string: bool) -> Vec<Valu
                         out.push(json!({ "role": "tool", "tool_call_id": id, "tool_name": name, "content": content }));
                     }
                 }
-                if !text.is_empty() {
-                    out.push(json!({ "role": "user", "content": text }));
-                }
+                out.extend(user_message(m, ollama));
             }
             Role::Assistant => {
                 let calls: Vec<Value> = m
@@ -295,6 +338,7 @@ impl Provider for OpenAi {
         req: &ChatRequest,
         on_delta: OnDelta<'_>,
     ) -> Result<ChatResponse, AiError> {
+        req.check_attachments(self.kind)?;
         let name = self.kind.label();
         let mut request = self
             .http

@@ -1,5 +1,6 @@
 //! SQLite persistence for workflows, their run history and connection
-//! metadata (never secret values; those live in the OS keychain). One row per
+//! metadata (never secret values; those live in the OS keychain), the
+//! values workflows remember between runs, and MCP server settings. One row per
 //! workflow and per run; graphs and traces are stored as JSON so the
 //! schema doesn't churn as node types evolve. Embedded chunks for the
 //! retrieval nodes live here too (see `vectors.rs`).
@@ -13,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod memory;
 mod vectors;
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +33,8 @@ pub enum StoreError {
     Corrupt(#[from] serde_json::Error),
     #[error("{0}")]
     Vector(String),
+    #[error("{0}")]
+    Invalid(String),
     #[error("workflow `{0}` was saved by a newer version of the app (graph format {1})")]
     TooNew(String, u32),
 }
@@ -122,6 +126,20 @@ const MIGRATIONS: &[&str] = &[
         vector      BLOB NOT NULL,
         updated_at  INTEGER NOT NULL,
         PRIMARY KEY (collection, source, seq)
+    );",
+    // Memory for data.kv_get / data.kv_set (`scope` is `workflow:<id>` or
+    // `global`), and the MCP servers Settings lists (see memory.rs).
+    "CREATE TABLE kv (
+        scope       TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        PRIMARY KEY (scope, key)
+    );
+    CREATE TABLE mcp_servers (
+        name        TEXT PRIMARY KEY,
+        transport   TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
     );",
 ];
 

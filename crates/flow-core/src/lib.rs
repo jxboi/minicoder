@@ -4,6 +4,7 @@ pub mod check;
 pub mod connection;
 mod descriptor;
 mod graph;
+pub mod mcp;
 pub mod run;
 pub mod vector;
 
@@ -14,4 +15,5 @@ pub use descriptor::{
     routes_errors,
 };
 pub use graph::{Edge, Frame, Node, Position, ValidationError, Workflow};
+pub use mcp::{McpServer, McpToolInfo, McpTransport};
 pub use run::{RunParent, RunRecord, RunStatus, RunSummary};
