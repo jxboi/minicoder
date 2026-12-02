@@ -2,7 +2,23 @@
 
 Goal: make the next milestones (M6 triggers, more node types, a possible hosted/axum build from Open decision #1) cheap to add, and keep the crates from drifting apart. Each step below says what to change, why, and how to tell it's done. They are ordered so each phase is mergeable on its own and nothing needs a big-bang rewrite.
 
-## Where things stand
+## Status (branch `arch/phase-1`)
+
+| Step | State |
+|---|---|
+| 0 Land in-flight work | Done |
+| 1.1 + 1.2 Node co-location, `NodeDeps`, `kinds` | Done. `catalog.json` unchanged; a test pins the planned-only kinds |
+| 1.3 Run types to `flow_core::run` | Done. `flow-store` depends on `flow-core` only |
+| 1.4 Layering check | Done. `pnpm check:layers`, in CI |
+| 2.1 `flow-runtime` | Done. The Run button and triggers share one `Runtime` |
+| 2.2 Split `src-tauri`, store off the main thread | Done. `Db::call` uses `spawn_blocking`. Run saves stay synchronous in the event sink, so the UI hears `runFinished` only after the run is saved |
+| 3.1 One validator | Done. `flow_core::check`. Runs now also fail on schema-breaking configs. `Invalid` still carries strings, not `Issue`s |
+| 4 Typed configs | Pilot: Display and Delay use `flow_nodes::config::parse`. The rest move one at a time via `config::TYPED`. `schemars` generation is not adopted yet |
+| 4 Store versioning | Done. The graph JSON has a `version`. Newer graphs are refused, and v1 workflows load and re-save |
+| 4 Retire TS simulators (dev server) | Not started. Needs an axum adapter over the same services plus `ipc.ts` changes. Do it with someone at the UI |
+| 4 Generated command bindings | Not started. Same reason |
+
+## Where things stood
 
 ```
 flow-core ◄── flow-ai          (independent)
