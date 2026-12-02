@@ -1,0 +1,318 @@
+use super::*;
+use flow_ai::Ai;
+use serde_json::{Value, json};
+use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
+use tauri::webview::InvokeRequest;
+
+fn call(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, Value> {
+    get_ipc_response(
+        webview,
+        InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        },
+    )
+    .map(|b| b.deserialize::<Value>().unwrap())
+}
+
+/// The UI's whole persistence round trip, through real IPC
+/// deserialization (camelCase args, the Workflow wire shape).
+/// An app with the store, engine and trigger hub, in memory.
+fn app_with_triggers() -> (tauri::App<tauri::test::MockRuntime>, Db) {
+    let app = with_commands(mock_builder())
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let ai = AiState {
+        ai: Arc::new(Ai::offline()),
+        settings_path: None,
+    };
+    let (db, triggers) = manage_services(app.handle(), Store::open_in_memory().unwrap(), ai, None);
+    app.manage(triggers);
+    (app, db)
+}
+
+#[test]
+fn workflow_commands_round_trip_over_ipc() {
+    let (app, _) = app_with_triggers();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let catalog = call(&webview, "node_catalog", json!({})).unwrap();
+    assert!(catalog[0]["configSchema"]["properties"].is_object());
+
+    let wf = call(&webview, "workflow_create", json!({ "name": "Digest" })).unwrap();
+    let id = wf["id"].as_str().unwrap().to_string();
+    let saved = json!({
+        "id": id,
+        "name": "Digest",
+        "nodes": [
+            { "id": "a", "kind": "trigger.manual", "position": { "x": 0.0, "y": 0.0 }, "config": {} },
+            { "id": "b", "kind": "output.display", "label": "Show", "position": { "x": 300.0, "y": 20.5 }, "config": { "title": "Hi" } }
+        ],
+        "edges": [{ "id": "e", "source": "a", "sourcePort": "out", "target": "b", "targetPort": "in" }],
+        "frames": [{ "id": "f", "title": "Inputs", "color": "blue", "position": { "x": -20.0, "y": -40.0 }, "width": 400.0, "height": 240.0 }]
+    });
+    call(&webview, "workflow_save", json!({ "workflow": saved })).unwrap();
+    call(
+        &webview,
+        "workflow_rename",
+        json!({ "id": id, "name": "Daily digest" }),
+    )
+    .unwrap();
+
+    let loaded = call(&webview, "workflow_load", json!({ "id": id })).unwrap();
+    assert_eq!(loaded["name"], "Daily digest");
+    assert_eq!(loaded["nodes"], saved["nodes"]);
+    assert_eq!(loaded["edges"], saved["edges"]);
+    assert_eq!(loaded["frames"], saved["frames"]);
+
+    let list = call(&webview, "workflow_list", json!({})).unwrap();
+    assert_eq!(list[0]["nodeCount"], 2);
+
+    call(&webview, "workflow_delete", json!({ "id": id })).unwrap();
+    let err = call(&webview, "workflow_load", json!({ "id": id })).unwrap_err();
+    assert!(err.as_str().unwrap().contains("not found"), "{err}");
+
+    let ended = call(&webview, "cancel_run", json!({ "runId": "nope" })).unwrap();
+    assert_eq!(ended, json!(false));
+
+    let runs = call(&webview, "run_list", json!({ "workflowId": id })).unwrap();
+    assert_eq!(runs, json!([]));
+    let err = call(&webview, "run_load", json!({ "id": "nope" })).unwrap_err();
+    assert!(err.as_str().unwrap().contains("not found"), "{err}");
+}
+
+/// Triggers over IPC: enable a webhook workflow, call it over HTTP, and
+/// find the run in the history with its trigger; edits and disabling
+/// reach the hub; the switch is saved with the workflow.
+#[test]
+fn trigger_commands_over_ipc() {
+    use std::io::{Read, Write};
+    let (app, db) = app_with_triggers();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    call(
+        &webview,
+        "trigger_save_settings",
+        json!({ "settings": { "webhookPort": 0 } }),
+    )
+    .unwrap();
+    assert_eq!(
+        call(&webview, "trigger_settings", json!({})).unwrap()["webhookPort"],
+        0
+    );
+
+    let wf = call(&webview, "workflow_create", json!({ "name": "Hook" })).unwrap();
+    let id = wf["id"].as_str().unwrap().to_string();
+    let err = call(&webview, "triggers_enable", json!({ "workflowId": id })).unwrap_err();
+    assert!(err.as_str().unwrap().contains("no Schedule"), "{err}");
+
+    let graph = |template: &str| {
+        json!({
+            "id": id, "name": "Hook",
+            "nodes": [
+                { "id": "hook", "kind": "trigger.webhook", "position": { "x": 0.0, "y": 0.0 }, "config": { "path": "ipc-test" } },
+                { "id": "t", "kind": "data.transform", "position": { "x": 0.0, "y": 0.0 }, "config": { "template": template } }
+            ],
+            "edges": [{ "id": "e", "source": "hook", "sourcePort": "out", "target": "t", "targetPort": "in" }]
+        })
+    };
+    call(
+        &webview,
+        "workflow_save",
+        json!({ "workflow": graph("{{ input.body.n }}") }),
+    )
+    .unwrap();
+    let status = call(&webview, "triggers_enable", json!({ "workflowId": id })).unwrap();
+    assert_eq!(status["enabled"], true);
+    let url = status["triggers"][0]["url"].as_str().unwrap().to_string();
+    assert!(url.ends_with("/hooks/ipc-test"), "{url}");
+    assert_eq!(db.with(|s| s.triggers_enabled()).unwrap(), [id.as_str()]);
+    let list = call(&webview, "workflow_list", json!({})).unwrap();
+    assert_eq!(list[0]["triggersEnabled"], true);
+
+    // An edit while enabled reaches the hub.
+    call(
+        &webview,
+        "workflow_save",
+        json!({ "workflow": graph("n={{ input.body.n }}") }),
+    )
+    .unwrap();
+
+    let port: u16 = url
+        .split(':')
+        .nth(2)
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let body = r#"{"n": 5}"#;
+    write!(
+        stream,
+        "POST /hooks/ipc-test HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 202"), "{reply}");
+
+    let mut runs = Value::Null;
+    for _ in 0..100 {
+        runs = call(&webview, "run_list", json!({ "workflowId": id })).unwrap();
+        if runs.as_array().is_some_and(|r| !r.is_empty()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(runs[0]["trigger"]["kind"], "trigger.webhook");
+    assert_eq!(runs[0]["trigger"]["detail"], "POST /hooks/ipc-test");
+    let run = call(&webview, "run_load", json!({ "id": runs[0]["id"] })).unwrap();
+    assert_eq!(run["nodes"]["t"]["outputs"]["out"], "n=5");
+
+    let all = call(&webview, "triggers_status", json!({})).unwrap();
+    assert_eq!(all[0]["triggers"][0]["fired"], 1);
+    let preview = call(
+        &webview,
+        "trigger_preview",
+        json!({ "workflowId": id, "kind": "trigger.schedule", "config": { "cron": "bad" } }),
+    )
+    .unwrap();
+    assert!(preview["error"].as_str().unwrap().contains("Invalid cron"));
+
+    let off = call(&webview, "triggers_disable", json!({ "workflowId": id })).unwrap();
+    assert_eq!(off["enabled"], false);
+    assert!(db.with(|s| s.triggers_enabled()).unwrap().is_empty());
+    assert_eq!(
+        call(&webview, "triggers_status", json!({})).unwrap(),
+        json!([])
+    );
+}
+
+/// Keys go in, only `hasKey` comes out; settings round-trip.
+#[test]
+fn ai_commands_never_return_keys() {
+    let ai = AiState::load(None, Arc::new(flow_ai::MemoryKeys::default()));
+    let app = with_commands(mock_builder())
+        .manage(ai)
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let before = call(&webview, "ai_providers", json!({})).unwrap();
+    assert_eq!(before[0]["provider"], "openrouter");
+    assert_eq!(before[0]["hasKey"], false);
+    assert_eq!(before[3]["provider"], "ollama");
+    assert_eq!(before[3]["needsKey"], false);
+
+    let after = call(
+        &webview,
+        "ai_set_key",
+        json!({ "provider": "openrouter", "key": "sk-or-secret" }),
+    )
+    .unwrap();
+    assert_eq!(after[0]["hasKey"], true);
+    assert!(!after.to_string().contains("sk-or-secret"));
+
+    let cleared = call(
+        &webview,
+        "ai_clear_key",
+        json!({ "provider": "openrouter" }),
+    )
+    .unwrap();
+    assert_eq!(cleared[0]["hasKey"], false);
+    assert!(call(&webview, "ai_clear_key", json!({ "provider": "x" })).is_err());
+
+    let mut settings = call(&webview, "ai_settings", json!({})).unwrap();
+    assert_eq!(settings["defaultProvider"], "openrouter");
+    assert_eq!(settings["openrouterModel"], "anthropic/claude-sonnet-5.5");
+    settings["defaultProvider"] = json!("ollama");
+    settings["ollamaUrl"] = json!("http://10.0.0.2:11434");
+    call(
+        &webview,
+        "ai_save_settings",
+        json!({ "settings": settings }),
+    )
+    .unwrap();
+    let saved = call(&webview, "ai_settings", json!({})).unwrap();
+    assert_eq!(saved["defaultProvider"], "ollama");
+    assert_eq!(saved["ollamaUrl"], "http://10.0.0.2:11434");
+}
+/// Copilot commands over IPC: typed errors (a missing key is its own
+/// kind, so the UI can offer to add one) and scripted model replies.
+#[test]
+fn copilot_commands_over_ipc() {
+    let build = |ai: Arc<Ai>| {
+        let app = with_commands(mock_builder())
+            .manage(CopilotState(Copilot::new(ai)))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap()
+    };
+    let workflow = json!({
+        "id": "wf", "name": "W",
+        "nodes": [
+            { "id": "a", "kind": "trigger.manual", "position": { "x": 0.0, "y": 0.0 }, "config": {} },
+            { "id": "b", "kind": "output.display", "label": "Show", "position": { "x": 0.0, "y": 0.0 }, "config": { "format": "loud" } }
+        ],
+        "edges": [{ "id": "e", "source": "a", "sourcePort": "out", "target": "b", "targetPort": "in" }]
+    });
+
+    let offline = build(Arc::new(Ai::offline()));
+    let issues = call(
+        &offline,
+        "copilot_validate",
+        json!({ "workflow": workflow }),
+    )
+    .unwrap();
+    assert_eq!(issues[0]["node"], "b");
+    assert!(
+        issues[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("“Show”: setting `format`")
+    );
+    let err = call(
+        &offline,
+        "copilot_explain",
+        json!({ "workflow": workflow, "nodeId": "b" }),
+    )
+    .unwrap_err();
+    assert_eq!(err["kind"], "missingKey");
+    assert_eq!(err["provider"], "openrouter");
+
+    let scripted = flow_ai::testing::Scripted::new().text("Shows the input.");
+    let online = build(Arc::new(Ai::with_provider(Arc::new(scripted))));
+    let text = call(
+        &online,
+        "copilot_explain",
+        json!({ "workflow": workflow, "nodeId": "b" }),
+    )
+    .unwrap();
+    assert_eq!(text, "Shows the input.");
+    let err = call(
+        &online,
+        "copilot_suggest",
+        json!({ "workflow": workflow, "nodeId": "b" }),
+    )
+    .unwrap_err();
+    assert_eq!(err["kind"], "badRequest");
+}

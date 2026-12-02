@@ -10,6 +10,7 @@
     "build:ui": "vite build",
     "typecheck": "tsc --noEmit",
     "bench:ui": "node scripts/bench-ui.mjs",
+    "check:layers": "node scripts/check-layers.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

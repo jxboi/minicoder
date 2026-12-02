@@ -1196,6 +1196,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "flow-runtime"
+version = "0.1.0"
+dependencies = [
+ "flow-core",
+ "flow-engine",
+ "flow-nodes",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "flow-store"
 version = "0.1.0"
 dependencies = [
@@ -1221,6 +1233,7 @@ dependencies = [
  "flow-core",
  "flow-engine",
  "flow-nodes",
+ "flow-runtime",
  "flow-store",
  "globset",
  "notify",
@@ -2494,12 +2507,12 @@ dependencies = [
  "flow-core",
  "flow-engine",
  "flow-nodes",
+ "flow-runtime",
  "flow-store",
  "flow-trigger",
  "serde_json",
  "tauri",
  "tauri-build",
- "tokio-util",
 ]
 
 [[package]]

@@ -114,6 +114,18 @@ pub struct Delay;
 
 const MAX_DELAY_SECONDS: f64 = 86_400.0;
 
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DelayConfig {
+    pub seconds: f64,
+}
+
+impl Default for DelayConfig {
+    fn default() -> Self {
+        Self { seconds: 1.0 }
+    }
+}
+
 #[async_trait]
 impl NodeExecutor for Delay {
     async fn execute(
@@ -122,10 +134,8 @@ impl NodeExecutor for Delay {
         config: &Value,
         ctx: &NodeContext,
     ) -> Result<Ports, NodeError> {
-        let seconds = config["seconds"]
-            .as_f64()
-            .unwrap_or(1.0)
-            .clamp(0.0, MAX_DELAY_SECONDS);
+        let DelayConfig { seconds } = crate::config::parse(config)?;
+        let seconds = seconds.clamp(0.0, MAX_DELAY_SECONDS);
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs_f64(seconds)) => Ok(out("out", input(&inputs))),
             _ = ctx.cancel.cancelled() => Err(NodeError::new("cancelled")),
@@ -139,6 +149,112 @@ impl NodeExecutor for Delay {
             ..RunPolicy::from_config(config)
         }
     }
+}
+
+/// This module's node types, in palette order.
+pub(super) fn builtins() -> Vec<crate::Builtin> {
+    use std::sync::Arc;
+
+    use crate::Builtin;
+    use crate::schema::*;
+    use flow_core::NodeCategory::*;
+    use flow_core::PortType::*;
+    vec![
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        "logic.if",
+                        "If",
+                        Logic,
+                        "Branch on a condition",
+                        "git-branch",
+                    ),
+                    vec![port("in", "Input", Any)],
+                    vec![port("true", "True", Any), port("false", "False", Any)],
+                ),
+                vec![(
+                    "condition",
+                    about(
+                        text("Condition", "{{ input != \"\" }}", Some("template")),
+                        "An expression that yields true or false, e.g. {{ input.status == 200 }}.",
+                    ),
+                )],
+            ),
+            |_| Arc::new(If),
+        ),
+        Builtin::planned(cfg(
+            io(
+                def(
+                    "logic.switch",
+                    "Switch",
+                    Logic,
+                    "Route to one of many branches",
+                    "split",
+                ),
+                vec![port("in", "Input", Any)],
+                vec![port("match", "Match", Any), port("default", "Default", Any)],
+            ),
+            vec![
+                ("value", text("Value", "{{ input.type }}", Some("template"))),
+                ("cases", string_list("Cases", &["a", "b"])),
+            ],
+        )),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        "logic.loop",
+                        "Loop",
+                        Logic,
+                        "Run a branch for each item in a list",
+                        "repeat",
+                    ),
+                    vec![port("in", "Items", List)],
+                    vec![port("item", "Each item", Any), port("done", "Done", List)],
+                ),
+                vec![("concurrency", integer("Concurrency", 1, 32, 4))],
+            ),
+            |_| Arc::new(Loop),
+        ),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        "logic.merge",
+                        "Merge",
+                        Logic,
+                        "Wait for branches and combine them",
+                        "merge",
+                    ),
+                    vec![port("in", "Inputs", Any).multiple()],
+                    vec![port("out", "Merged", List)],
+                ),
+                vec![(
+                    "mode",
+                    choice("Mode", &["wait for all", "first to finish"], "wait for all"),
+                )],
+            ),
+            |_| Arc::new(Merge),
+        ),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        "logic.delay",
+                        "Delay",
+                        Logic,
+                        "Pause for a set time",
+                        "timer",
+                    ),
+                    vec![port("in", "Input", Any)],
+                    vec![port("out", "Output", Any)],
+                ),
+                vec![("seconds", number("Seconds", 0.0, 86400.0, 1.0))],
+            ),
+            |_| Arc::new(Delay),
+        ),
+    ]
 }
 
 #[cfg(test)]

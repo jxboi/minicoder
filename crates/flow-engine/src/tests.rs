@@ -1026,3 +1026,25 @@ async fn a_fired_trigger_emits_the_event_and_other_triggers_skip() {
     assert!(bad("from_hook").0[0].contains("no trigger"));
     assert!(bad("ghost").0[0].contains("no trigger"));
 }
+
+/// The Run button reports config problems the same way the editor's
+/// issue list (the copilot's `validate`) does: both use flow_core::check.
+#[test]
+fn config_errors_stop_a_run_with_the_shared_wording() {
+    let mut show = node("show", "output.display", json!({ "format": "loud" }));
+    show.label = Some("Show".into());
+    let wf = workflow(
+        vec![node("start", "trigger.manual", json!({})), show],
+        vec![wire("start", "show")],
+    );
+    let registry = Registry::builtin();
+    let shared = flow_core::check::validate(&wf, |k| registry.describe(k));
+    assert_eq!(shared.len(), 1, "{shared:?}");
+    assert_eq!(shared[0].node.as_deref(), Some("show"));
+
+    let Err(Invalid(errors)) = Engine::builtin().check(&wf) else {
+        panic!("a config error should stop the run");
+    };
+    assert_eq!(errors, vec![shared[0].message.clone()]);
+    assert!(errors[0].starts_with("“Show”"), "{}", errors[0]);
+}

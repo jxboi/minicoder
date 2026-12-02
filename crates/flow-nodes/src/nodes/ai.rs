@@ -449,5 +449,212 @@ fn short(v: &Value) -> String {
     }
 }
 
+/// This module's node types, in palette order.
+pub(super) fn builtins() -> Vec<crate::Builtin> {
+    use std::sync::Arc;
+
+    use crate::Builtin;
+    use crate::schema::*;
+    use flow_core::NodeCategory::*;
+    use flow_core::PortType::*;
+    vec![
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "ai.prompt",
+                    "Prompt",
+                    Ai,
+                    "Send a prompt to an LLM and stream the reply",
+                    "sparkles",
+                ),
+                vec![port("in", "Input", Any)],
+                vec![port("out", "Reply", Text)],
+            ),
+            vec![
+                (
+                    "prompt",
+                    about(
+                        text("Prompt", "{{ input }}", Some("template")),
+                        "Use {{ input }} for the incoming value.",
+                    ),
+                ),
+                (
+                    "system",
+                    text(
+                        "System prompt",
+                        "You are a helpful assistant.",
+                        Some("textarea"),
+                    ),
+                ),
+                ("provider", provider()),
+                ("model", model()),
+                (
+                    "temperature",
+                    about(
+                        number("Temperature", 0.0, 1.0, 0.7),
+                        "OpenAI and Ollama only; Claude models sample at their defaults.",
+                    ),
+                ),
+                ("maxTokens", integer("Max tokens", 1, 128000, 4096)),
+            ],
+        )
+.summary("prompt"),
+|deps| Arc::new(Prompt(deps.ai.clone())),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "ai.agent",
+                    "Agent",
+                    Ai,
+                    "An LLM that can call other nodes as tools",
+                    "bot",
+                ),
+                vec![port("in", "Task", Any)],
+                vec![port("out", "Result", Text), port("tools", "Tools", Any)],
+            ),
+            vec![
+                (
+                    "instructions",
+                    about(
+                        text(
+                            "Instructions",
+                            "Complete the task. Use the tools when they help.",
+                            Some("textarea"),
+                        ),
+                        "Connect nodes to the Tools port to let the agent call them.",
+                    ),
+                ),
+                ("provider", provider()),
+                ("model", model()),
+                ("maxSteps", integer("Max steps", 1, 50, 8)),
+                ("maxTokens", integer("Max tokens", 1, 128000, 4096)),
+            ],
+        )
+.summary("model"),
+|deps| Arc::new(Agent(deps.ai.clone())),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "ai.classify",
+                    "Classify",
+                    Ai,
+                    "Sort input into one of several labels",
+                    "tags",
+                ),
+                vec![port("in", "Text", Text)],
+                vec![port("out", "Label", Text)],
+            ),
+            vec![
+                (
+                    "labels",
+                    string_list("Labels", &["positive", "neutral", "negative"]),
+                ),
+                (
+                    "instructions",
+                    about(
+                        text("Instructions", "", Some("textarea")),
+                        "Optional: what each label means.",
+                    ),
+                ),
+                ("provider", provider()),
+                ("model", model()),
+            ],
+        )
+.summary("model"),
+|deps| Arc::new(Classify(deps.ai.clone())),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "ai.extract",
+                    "Extract",
+                    Ai,
+                    "Pull structured JSON out of text",
+                    "scan-text",
+                ),
+                vec![port("in", "Text", Text)],
+                vec![port("out", "Data", Object)],
+            ),
+            vec![
+                (
+                    "schema",
+                    about(
+                        text(
+                            "Output schema",
+                            "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"name\": { \"type\": \"string\" },\n    \"topics\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n  }\n}",
+                            Some("code"),
+                        ),
+                        "JSON Schema the reply must match.",
+                    ),
+                ),
+                (
+                    "instructions",
+                    about(
+                        text("Instructions", "", Some("textarea")),
+                        "Optional: hints on what to pull out.",
+                    ),
+                ),
+                ("provider", provider()),
+                ("model", model()),
+            ],
+        )
+.summary("model"),
+|deps| Arc::new(Extract(deps.ai.clone())),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    "ai.summarize",
+                    "Summarize",
+                    Ai,
+                    "Condense long text",
+                    "align-left",
+                ),
+                vec![port("in", "Text", Text)],
+                vec![port("out", "Summary", Text)],
+            ),
+            vec![
+                (
+                    "length",
+                    choice("Length", &["short", "medium", "long"], "medium"),
+                ),
+                ("provider", provider()),
+                ("model", model()),
+            ],
+        )
+.summary("model"),
+|deps| Arc::new(Summarize(deps.ai.clone())),
+),
+Builtin::planned(cfg(
+            io(
+                def(
+                    "ai.embed",
+                    "Embed",
+                    Ai,
+                    "Turn text into a vector embedding",
+                    "binary",
+                ),
+                vec![port("in", "Text", Text)],
+                vec![port("out", "Vector", List)],
+            ),
+            vec![(
+                "model",
+                choice(
+                    "Model",
+                    &["voyage-3", "text-embedding-3-small", "nomic-embed-text"],
+                    "voyage-3",
+                ),
+            )],
+        )),
+    ]
+}
+
 #[cfg(test)]
 mod tests;

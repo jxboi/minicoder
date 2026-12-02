@@ -184,21 +184,12 @@ pub(crate) fn draft_schema(catalog: &Catalog) -> Value {
 
 /// Reply schema for edits and fixes: a list of operations.
 pub(crate) fn ops_schema(catalog: &Catalog) -> Value {
-    let nullable = |v: Value| -> Value {
-        let mut v = v;
-        let ty = v["type"].as_str().unwrap_or("string").to_string();
-        v["type"] = json!([ty, "null"]);
-        if let Some(options) = v.get_mut("enum").and_then(Value::as_array_mut) {
-            options.push(Value::Null);
-        }
-        v
-    };
     object(json!({
         "summary": { "type": "string", "description": "One sentence on what the change does" },
         "operations": { "type": "array", "items": object(json!({
             "op": { "type": "string", "enum": ["addNode", "updateNode", "removeNode", "addEdge", "removeEdge"] },
             "id": { "type": ["string", "null"], "description": "Node id (addNode, updateNode, removeNode) or edge id (removeEdge)" },
-            "kind": nullable(kinds(catalog)),
+            "kind": { "anyOf": [kinds(catalog), { "type": "null" }] },
             "label": { "type": ["string", "null"] },
             "config": { "type": ["string", "null"], "description": "JSON object: all settings for addNode, only the changed ones for updateNode" },
             "source": { "type": ["string", "null"] },

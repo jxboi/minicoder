@@ -8,9 +8,7 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Values by port id. Inputs that take several edges hold an array of the
-/// values that arrived, in edge order.
-pub type Ports = serde_json::Map<String, Value>;
+pub use flow_core::run::Ports;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -235,18 +233,23 @@ impl Registry {
     /// The built-in catalog with every executor implemented so far. AI
     /// nodes have no keys here; see [`Registry::builtin_with`].
     pub fn builtin() -> Self {
-        Self::builtin_with(Arc::new(flow_ai::Ai::offline()))
+        Self::with_deps(&crate::NodeDeps::offline())
     }
 
     /// The built-in catalog, with AI nodes talking to models through `ai`.
     pub fn builtin_with(ai: Arc<flow_ai::Ai>) -> Self {
+        Self::with_deps(&crate::NodeDeps::new(ai))
+    }
+
+    /// The built-in catalog, with executors built from `deps`.
+    pub fn with_deps(deps: &crate::NodeDeps) -> Self {
         let mut registry = Self::new();
-        for descriptor in crate::catalog() {
-            let executor = crate::nodes::executor(&descriptor.kind, &ai);
+        for builtin in crate::nodes::builtins() {
+            let executor = builtin.build.map(|build| build(deps));
             registry.entries.insert(
-                descriptor.kind.clone(),
+                builtin.descriptor.kind.clone(),
                 Entry {
-                    descriptor,
+                    descriptor: builtin.descriptor,
                     executor,
                 },
             );

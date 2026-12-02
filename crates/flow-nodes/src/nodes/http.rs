@@ -123,6 +123,51 @@ fn config_has_content_type(config: &Value) -> bool {
     })
 }
 
+/// This module's node types, in palette order.
+pub(super) fn builtins() -> Vec<crate::Builtin> {
+    use std::sync::Arc;
+
+    use crate::Builtin;
+    use crate::schema::*;
+    use flow_core::NodeCategory::*;
+    use flow_core::PortType::*;
+    vec![Builtin::runs(
+        cfg(
+            io(
+                def(
+                    "data.http",
+                    "HTTP request",
+                    Data,
+                    "Call any HTTP API",
+                    "globe",
+                ),
+                vec![port("in", "Input", Any)],
+                vec![port("out", "Response", Object)],
+            ),
+            vec![
+                (
+                    "method",
+                    choice("Method", &["GET", "POST", "PUT", "PATCH", "DELETE"], "GET"),
+                ),
+                ("url", text("URL", "https://", Some("template"))),
+                ("headers", key_values("Headers")),
+                ("body", text("Body", "", Some("code"))),
+                ("timeoutSeconds", integer("Timeout (s)", 1, 600, 30)),
+                ("retries", integer("Retries", 0, 10, 0)),
+                (
+                    "failOnError",
+                    about(
+                        boolean("Fail on HTTP error", true),
+                        "Treat 4xx and 5xx responses as a failed step.",
+                    ),
+                ),
+            ],
+        )
+        .summary("url"),
+        |_| Arc::new(Http),
+    )]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,38 +1,6 @@
-use flow_nodes::Ports;
-use serde::{Deserialize, Serialize};
+use flow_core::run::{NodeStatus, Origin, Ports, RunStatus};
+use serde::Serialize;
 use ts_rs::TS;
-
-/// How a node's run ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum NodeStatus {
-    Done,
-    Failed,
-    /// Never ran: its branch wasn't taken, or something upstream failed.
-    Skipped,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum RunStatus {
-    Succeeded,
-    Failed,
-    Cancelled,
-}
-
-/// Where a node's outputs came from when it didn't execute.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum Origin {
-    /// Mock data pinned on the node.
-    Pinned,
-    /// The previous run's outputs, kept for a re-run from a later node.
-    Reused,
-}
 
 /// What the engine reports while a workflow runs, in order. Inside a loop,
 /// events for the loop's branch carry the item's `iteration`; when the loop

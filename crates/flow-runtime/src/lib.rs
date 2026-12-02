@@ -1,0 +1,192 @@
+//! The one place workflow runs are started from. Whoever starts a run (the
+//! editor's Run button, a schedule, a webhook, a future HTTP API) goes
+//! through [`Runtime::start`], which:
+//!
+//! - validates and starts the run on the [`Engine`],
+//! - folds its events into a [`RunRecord`] and saves it to the
+//!   [`RunHistory`] *before* the caller hears `RunFinished`, so a history
+//!   refresh triggered by that event finds the run,
+//! - keeps the run cancellable by id until it ends.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use flow_core::Workflow;
+use flow_core::run::{RunRecord, RunTrigger};
+use flow_engine::{Engine, EventSink, Invalid, Recorder, RunEvent, RunOptions};
+use serde_json::Value;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+/// Where finished runs are kept.
+pub trait RunHistory: Send + Sync + 'static {
+    /// Saves a finished run. Failures are the implementation's to report:
+    /// a run that couldn't be saved still finished.
+    fn save_run(&self, record: &RunRecord);
+}
+
+/// History that keeps nothing.
+pub struct NoHistory;
+
+impl RunHistory for NoHistory {
+    fn save_run(&self, _: &RunRecord) {}
+}
+
+/// What to run.
+pub struct RunRequest {
+    pub workflow: Workflow,
+    /// The run's payload (what the starting trigger emits).
+    pub input: Value,
+    pub options: RunOptions,
+    /// Set when a schedule, webhook or file watcher started the run.
+    pub trigger: Option<RunTrigger>,
+}
+
+impl RunRequest {
+    pub fn new(workflow: Workflow, input: Value) -> Self {
+        Self {
+            workflow,
+            input,
+            options: RunOptions::default(),
+            trigger: None,
+        }
+    }
+
+    pub fn with_options(mut self, options: RunOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub fn triggered_by(mut self, trigger: RunTrigger) -> Self {
+        self.trigger = Some(trigger);
+        self
+    }
+}
+
+/// A run that started.
+pub struct Started {
+    pub run_id: String,
+    done: oneshot::Receiver<RunRecord>,
+}
+
+impl Started {
+    /// Waits for the run to end and returns its record (already saved).
+    /// `None` only if the engine stopped without finishing the run.
+    pub async fn wait(self) -> Option<RunRecord> {
+        self.done.await.ok()
+    }
+}
+
+struct Inner {
+    engine: Engine,
+    history: Arc<dyn RunHistory>,
+    active: Mutex<HashMap<String, CancellationToken>>,
+}
+
+/// Starts and tracks runs. Cheap to clone.
+#[derive(Clone)]
+pub struct Runtime(Arc<Inner>);
+
+impl Runtime {
+    pub fn new(engine: Engine, history: Arc<dyn RunHistory>) -> Self {
+        Self(Arc::new(Inner {
+            engine,
+            history,
+            active: Mutex::default(),
+        }))
+    }
+
+    pub fn engine(&self) -> &Engine {
+        &self.0.engine
+    }
+
+    /// Validates and starts a run on the current tokio runtime. Its events
+    /// go to `on_event`, from `RunStarted` to `RunFinished`; by the time
+    /// `RunFinished` arrives the run is in the history.
+    pub fn start(&self, request: RunRequest, on_event: EventSink) -> Result<Started, Invalid> {
+        let RunRequest {
+            workflow,
+            input,
+            options,
+            trigger,
+        } = request;
+        let mut recorder = Recorder::new(workflow.clone(), input.clone(), options.from.clone());
+        if let Some(trigger) = trigger {
+            recorder = recorder.triggered_by(trigger);
+        }
+        let recorder = Mutex::new(Some(recorder));
+        let (done_tx, done_rx) = oneshot::channel();
+        let done_tx = Mutex::new(Some(done_tx));
+        let history = self.0.history.clone();
+        let sink: EventSink = Arc::new(move |event: RunEvent| {
+            let finished = if let Ok(mut slot) = recorder.lock() {
+                if let Some(r) = slot.as_mut() {
+                    r.apply(&event);
+                }
+                match event {
+                    RunEvent::RunFinished { .. } => slot.take().map(Recorder::finish),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(record) = &finished {
+                history.save_run(record);
+            }
+            on_event(event);
+            if let Some(record) = finished
+                && let Some(tx) = done_tx.lock().ok().and_then(|mut t| t.take())
+            {
+                let _ = tx.send(record);
+            }
+        });
+
+        let handle = self.0.engine.start_with(&workflow, input, options, sink)?;
+        let run_id = handle.run_id.clone();
+        self.lock_active()
+            .insert(run_id.clone(), handle.canceller());
+        let inner = Arc::downgrade(&self.0);
+        let id = run_id.clone();
+        tokio::spawn(async move {
+            handle.wait().await;
+            if let Some(inner) = inner.upgrade() {
+                Runtime(inner).lock_active().remove(&id);
+            }
+        });
+        Ok(Started {
+            run_id,
+            done: done_rx,
+        })
+    }
+
+    /// Cancels a run. Returns false if it isn't running (anymore).
+    pub fn cancel(&self, run_id: &str) -> bool {
+        match self.lock_active().get(run_id) {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Ids of the runs in progress.
+    pub fn active(&self) -> Vec<String> {
+        self.lock_active().keys().cloned().collect()
+    }
+
+    fn lock_active(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
+        // A panic while holding this lock can't leave the map inconsistent.
+        self.0.active.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// A runtime that keeps no history.
+impl From<Engine> for Runtime {
+    fn from(engine: Engine) -> Self {
+        Runtime::new(engine, Arc::new(NoHistory))
+    }
+}
+
+#[cfg(test)]
+mod tests;

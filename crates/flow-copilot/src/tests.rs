@@ -601,6 +601,11 @@ fn reply_schemas_suit_strict_mode() {
     walk(&prompt::inputs_schema(), "inputs");
     let kind =
         &prompt::ops_schema(&catalog)["properties"]["operations"]["items"]["properties"]["kind"];
-    assert_eq!(kind["type"], json!(["string", "null"]));
-    assert!(kind["enum"].as_array().unwrap().contains(&Value::Null));
+    assert_eq!(
+        kind,
+        &json!({ "anyOf": [
+            { "type": "string", "enum": catalog.list.iter().map(|node| &node.kind).collect::<Vec<_>>() },
+            { "type": "null" }
+        ] })
+    );
 }
