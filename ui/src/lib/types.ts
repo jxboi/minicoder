@@ -49,6 +49,10 @@ export type { TriggerSettings } from "./bindings/TriggerSettings";
 export type { TriggerState } from "./bindings/TriggerState";
 export type { TriggerStatus } from "./bindings/TriggerStatus";
 export type { WorkflowTriggers } from "./bindings/WorkflowTriggers";
+export type { Answer } from "./bindings/Answer";
+export type { OpenWait } from "./bindings/OpenWait";
+export type { Wait } from "./bindings/Wait";
+export type { WaitKind } from "./bindings/WaitKind";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
 export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);

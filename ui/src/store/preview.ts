@@ -5,6 +5,7 @@ import { useApp } from "./app";
 import { useGraph, type FlowNode, type Ports } from "./graph";
 import { fromTrace, isActive, useRun, type EdgeRun, type NodeRun } from "./run";
 import { toast } from "./toast";
+import { onRunsChanged } from "./waits";
 import { useWorkflows } from "./workflows";
 
 /** A Manual trigger's form field, as its config stores it. */
@@ -56,6 +57,8 @@ const readValues = () => {
     return {};
   }
 };
+
+const isFinished = (s: RunRecord["status"]) => s !== "running" && s !== "waiting";
 
 function openedFrom(record: RunRecord): OpenedRun {
   const nodes = Object.fromEntries(Object.entries(record.nodes).map(([id, t]) => [id, fromTrace(t)]));
@@ -285,4 +288,19 @@ useRun.subscribe((s, prev) => {
 });
 useApp.subscribe((s, prev) => {
   if (s.mode === "preview" && prev.mode !== "preview") void usePreview.getState().refresh();
+});
+// Paused runs show in history as they pause, and an opened run that is
+// still going (picked up after a restart, say) follows along.
+onRunsChanged(() => {
+  const p = usePreview.getState();
+  if (useApp.getState().mode === "preview") void p.refresh();
+  const opened = p.opened?.record;
+  if (opened && !isFinished(opened.status)) {
+    void api
+      .loadRun(opened.id)
+      .then((record) => {
+        if (usePreview.getState().opened?.record.id === record.id) usePreview.setState({ opened: openedFrom(record) });
+      })
+      .catch(() => {});
+  }
 });

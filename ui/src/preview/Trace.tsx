@@ -19,6 +19,7 @@ const STATUS_TEXT: Record<NodeRun["status"], string> = {
   failed: "Failed",
   skipped: "Skipped",
   cancelled: "Cancelled",
+  waiting: "Waiting",
 };
 
 /** The right column: the selected node's trace, else the run's timeline. */
@@ -273,7 +274,7 @@ function Timeline() {
   const runs = useAllNodeRuns();
   const summary = useViewSummary();
   const catalog = useCatalog((s) => s.byKind);
-  const live = summary.status === "running" || summary.status === "starting";
+  const live = summary.status === "running" || summary.status === "starting" || summary.status === "waiting";
   const now = useNow(live);
   const startedAt = useRun((s) => s.startedAt);
 

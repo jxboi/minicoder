@@ -8,7 +8,8 @@ import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
 import { PROVIDER_LABELS } from "./ipc";
 import { indexDocuments, parseDocument, retrieveChunks } from "./simulate-data";
 import { executeReach, mcpToolSet } from "./simulate-mcp";
-import type { JsonValue, McpToolInfo, RunEvent, RunOptions, RunParent, RunRecord, Workflow } from "./types";
+import * as waits from "./simulate-waits";
+import type { Answer, JsonValue, McpToolInfo, RunEvent, RunOptions, RunParent, RunRecord, Wait, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
 const cancelled = new Set<string>();
@@ -74,6 +75,8 @@ interface AiIo {
   node: string;
   depth: number;
   workflow: string;
+  /** Pauses the node until `wait` is answered; null at its deadline. */
+  wait: (wait: Omit<Wait, "node" | "since">) => Promise<Answer | null>;
 }
 
 const asText = (v: JsonValue) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2));
@@ -212,8 +215,18 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
         const arg = tool.args ? tool.args([source, ...found].join(" ")) : input;
         io.log(`step ${step} → ${tool.name}(${asText(arg).replace(/\s+/g, " ").slice(0, 80)})`);
         try {
-          if (askBefore.has(toolKey(tool.name)))
-            throw new Error(`\`${tool.name}\` needs approval before each call (it's on this agent's Ask before calling list), and runs can't pause for approval yet`);
+          if (askBefore.has(toolKey(tool.name))) {
+            const pretty = JSON.stringify(arg, null, 2);
+            const answer = await io.wait({
+              key: `${io.node}/tool:${tool.name}:${fnv(pretty)}`,
+              kind: "approval",
+              message: `The agent wants to call \`${tool.name}\` with:\n\n${pretty}`,
+              options: ["Allow", "Deny"],
+            });
+            if (answer?.choice !== "Allow") {
+              throw new Error(`the user didn't allow this call${answer?.comment ? `: ${answer.comment}` : ""}`);
+            }
+          }
           const result = await tool.call(arg);
           const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
           if (typeof result === "string" && result.length < 40) found.push(result);
@@ -232,6 +245,13 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
     default:
       throw new Error("can't run yet: this node arrives in a later version");
   }
+}
+
+/** 32-bit FNV-1a, as hex: like the engine's ask keys. */
+function fnv(text: string) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(text)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
 }
 
 const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -348,6 +368,38 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
+    case "logic.approve": {
+      const options = (Array.isArray(config.options) ? config.options : ["Approve", "Reject"]).map(String).filter((o) => o.trim());
+      if (!options.length) throw new Error("add at least one option to choose from");
+      const minutes = Number(config.timeoutMinutes ?? 0);
+      const answer = await io.wait({
+        key: io.node,
+        kind: "approval",
+        message: asText(evalTemplate(String(config.message ?? "Approve this?"), s)),
+        options,
+        ...(minutes > 0 ? { deadline: Date.now() + minutes * 60_000 } : {}),
+      });
+      if (!answer) return { timeout: input };
+      const out = { choice: answer.choice ?? null, comment: answer.comment ?? null, via: answer.via, input };
+      return { [`choice:${answer.choice}`]: out };
+    }
+    case "logic.wait_for_webhook": {
+      const raw = asText(evalTemplate(String(config.key ?? "{{ input.id }}"), s));
+      // Like the engine: each other character becomes "-".
+      const key = Array.from(raw.trim(), (c) => (/[A-Za-z0-9\-_.]/.test(c) ? c : "-")).join("");
+      if (!key) throw new Error("the key came out blank; check its template");
+      const minutes = Number(config.timeoutMinutes ?? 60);
+      const answer = await io.wait({
+        key: io.node,
+        kind: "webhook",
+        message: `Waiting for a request to /wait/${key}`,
+        options: [],
+        correlation: key,
+        ...(minutes > 0 ? { deadline: Date.now() + minutes * 60_000 } : {}),
+      });
+      if (!answer) return { timeout: input };
+      return { out: { ...(answer.data as Record<string, JsonValue>), input } };
+    }
     case "data.read_file": {
       const path = asText(evalTemplate(String(config.path ?? ""), s));
       if (String(config.format) === "json" || (config.format !== "text" && /\.json$/i.test(path))) return { out: { path, simulated: true } };
@@ -457,6 +509,14 @@ export async function simulateRun(
       node: id,
       depth,
       workflow: wf.id,
+      wait: async (w) => {
+        const wait: Wait = { ...w, node: id, since: Date.now() };
+        emit({ type: "nodeWaiting", node: id, wait });
+        const answer = await waits.waitFor(runId, wf.id, wait);
+        if (cancelled.has(runId)) throw new Error("cancelled");
+        emit({ type: "nodeResumed", node: id, key: wait.key, ...(answer ? { answer } : {}) });
+        return answer;
+      },
       tools: toolEdges
         .filter((e) => e.source === id)
         .flatMap((e) => wf.nodes.filter((n) => n.id === e.target))
@@ -582,5 +642,6 @@ export async function simulateRun(
 
 export async function cancelSimulatedRun(runId: string): Promise<boolean> {
   cancelled.add(runId);
+  waits.dropRun(runId);
   return true;
 }
