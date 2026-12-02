@@ -30,7 +30,10 @@ jobs:
           pnpm build:ui
 
       - name: Install Tauri system dependencies
+        timeout-minutes: 5
         run: |
+          # The regional runner mirror stalled while downloading WebKit.
+          sudo sed -Ei 's@mirror[+]file:/etc/apt/apt-mirrors[.]txt|https?://[^ /]*archive[.]ubuntu[.]com/ubuntu/?@https://archive.ubuntu.com/ubuntu/@g' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libayatana-appindicator3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev
