@@ -283,8 +283,12 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s)).trim();
       return { notified: { title, body } };
     }
-    case "output.display":
-      return { display: { title: config.title ?? "Result", format: "auto", value: input } };
+    case "output.display": {
+      const format = String(config.format ?? "auto");
+      return {
+        display: { title: config.title ?? "Result", format: format === "auto" ? (typeof input === "string" ? "text" : "json") : format, value: input },
+      };
+    }
     default:
       return { out: input };
   }
