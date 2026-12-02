@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use anthropic::Anthropic;
-pub use keys::{KeyStore, Keychain, MemoryKeys};
+pub use keys::{KeyStore, Keychain, MemoryKeys, SecretStore};
 pub use ollama::Ollama;
 pub use openai::OpenAi;
 pub use types::*;
