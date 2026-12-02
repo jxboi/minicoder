@@ -2507,12 +2507,12 @@ dependencies = [
  "flow-core",
  "flow-engine",
  "flow-nodes",
+ "flow-runtime",
  "flow-store",
  "flow-trigger",
  "serde_json",
  "tauri",
  "tauri-build",
- "tokio-util",
 ]
 
 [[package]]

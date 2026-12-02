@@ -21,9 +21,9 @@ flow-store.workspace = true
 flow-engine.workspace = true
 flow-ai.workspace = true
 flow-copilot.workspace = true
+flow-runtime.workspace = true
 flow-trigger.workspace = true
 serde_json.workspace = true
-tokio-util.workspace = true
 
 [lints]
 workspace = true
