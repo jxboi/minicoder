@@ -122,8 +122,13 @@ impl NodeExecutor for WriteFile {
                 .append(true)
                 .open(&path)
                 .await;
+            // A tokio File finishes writes on a background thread; flush so
+            // the bytes are in the file before the node reports it written.
             match file {
-                Ok(mut f) => f.write_all(contents.as_bytes()).await,
+                Ok(mut f) => match f.write_all(contents.as_bytes()).await {
+                    Ok(()) => f.flush().await,
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             }
         } else {
