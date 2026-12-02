@@ -55,6 +55,8 @@ pub(crate) struct Run {
     pub id: String,
     pub plan: Plan,
     pub input: Value,
+    /// Set when another workflow called this one.
+    pub parent: Option<flow_core::RunParent>,
     pub cancel: CancellationToken,
     /// Already applied by `sink`; executors add the secrets they resolve.
     pub sink: EventSink,
@@ -286,7 +288,7 @@ impl Run {
             inputs: inputs.clone(),
         });
         let scope = self.scope(&snapshot, &extra);
-        let tools = self.tools_for(n, &snapshot, iteration, &extra);
+        let tools = self.tools_for(n, &snapshot, iteration, &extra).await;
         let ctx = self.context(n, iteration, scope).with_tools(tools);
 
         let outcome = self.attempts(n, &inputs, &ctx, iteration).await;
@@ -308,6 +310,22 @@ impl Run {
                 done
             }
             (other, _) => other,
+        };
+        // A failure the node routes to its error output.
+        let (outcome, reason) = match outcome {
+            Err(Stop::Failed(message)) if node.policy.on_error => {
+                let input = match inputs.get("in") {
+                    Some(v) => v.clone(),
+                    None => Value::Object(inputs.clone()),
+                };
+                let error = json!({ "error": message, "input": input });
+                let ports = Ports::from_iter([(flow_core::ERROR_PORT.to_string(), error)]);
+                (
+                    Ok(ports),
+                    Some("failed; sent to its error output".to_string()),
+                )
+            }
+            other => (other, None),
         };
 
         let duration = started.elapsed();
@@ -337,7 +355,7 @@ impl Run {
             iteration,
             status: result.status,
             duration_ms: ms(duration),
-            reason: None,
+            reason,
             iterations: None,
             origin: self.origin(n, result.status),
         });
@@ -392,10 +410,11 @@ impl Run {
             signals,
         )
         .with_redactor(self.redactor.clone())
+        .with_parent(self.parent.clone())
     }
 
     /// The tools an agent node may call: one per node on its tools port.
-    fn tools_for(
+    async fn tools_for(
         self: &Arc<Self>,
         n: usize,
         snapshot: &Arc<Results>,
@@ -403,26 +422,34 @@ impl Run {
         extra: &Map<String, Value>,
     ) -> Vec<NodeTool> {
         let mut used = HashSet::new();
-        self.plan.tools[n]
-            .iter()
-            .map(|&t| {
-                let node = &self.plan.nodes[t];
-                let name = unique_tool_name(&node.name, &mut used);
-                let run = self.clone();
-                let snapshot = snapshot.clone();
-                let extra = extra.clone();
-                let call: ToolCall = Arc::new(move |input| {
-                    run.clone()
-                        .call_tool(t, input, snapshot.clone(), iteration, extra.clone())
-                        .boxed()
-                });
-                NodeTool {
-                    name,
-                    description: tool_description(node),
-                    call,
-                }
-            })
-            .collect()
+        let mut tools = Vec::with_capacity(self.plan.tools[n].len());
+        for &t in &self.plan.tools[n] {
+            let node = &self.plan.nodes[t];
+            let name = unique_tool_name(&node.name, &mut used);
+            let shape = node.executor.as_tool(&node.config).await;
+            let run = self.clone();
+            let snapshot = snapshot.clone();
+            let extra = extra.clone();
+            let call: ToolCall = Arc::new(move |input| {
+                run.clone()
+                    .call_tool(t, input, snapshot.clone(), iteration, extra.clone())
+                    .boxed()
+            });
+            let (description, input_schema) = match shape {
+                Some(shape) => (
+                    format!("{}: {}", node.name, shape.description),
+                    Some(shape.input_schema),
+                ),
+                None => (tool_description(node), None),
+            };
+            tools.push(NodeTool {
+                name,
+                description,
+                input_schema,
+                call,
+            });
+        }
+        tools
     }
 
     /// Runs a tool node for its agent, reporting it like any other node.
@@ -532,9 +559,10 @@ impl Run {
         }
     }
 
-    /// Runs a loop's branch once per item (up to `concurrency` at a time),
-    /// reports each branch node's combined result, and returns the loop's
-    /// outputs: the items and, on `done`, each item's result.
+    /// Runs a loop's branch once per item, or per batch of items (up to
+    /// `concurrency` at a time), reports each branch node's combined
+    /// result, and returns the loop's outputs: the items and, on `done`,
+    /// what the spec collects.
     #[allow(clippy::too_many_arguments)]
     async fn run_loop(
         self: &Arc<Self>,
@@ -551,9 +579,17 @@ impl Run {
             Some(Value::Array(items)) => items.clone(),
             _ => return Err(Stop::Failed(format!("`{}` must be a list", spec.each))),
         };
+        let units: Vec<Value> = if spec.batch_size > 1 {
+            items
+                .chunks(spec.batch_size)
+                .map(|c| Value::Array(c.to_vec()))
+                .collect()
+        } else {
+            items.clone()
+        };
         let body = plan.body[n].clone().unwrap_or_default();
 
-        let runs: Vec<Results> = futures::stream::iter(items.iter().cloned().enumerate())
+        let runs: Vec<Results> = futures::stream::iter(units.iter().cloned().enumerate())
             .map(|(i, item)| {
                 let mut base = snapshot.clone();
                 let mut outputs = ports.clone();
@@ -578,11 +614,37 @@ impl Run {
             .collect()
             .await;
 
+        // The first failure in each run of the branch: the node and error.
+        let failures: Vec<Option<(usize, String)>> = runs
+            .iter()
+            .map(|r| {
+                body.iter().find_map(|b| {
+                    let res = r.get(b).filter(|r| r.status == NodeStatus::Failed)?;
+                    Some((*b, res.error.clone().unwrap_or_else(|| "error".into())))
+                })
+            })
+            .collect();
+        let failed = failures.iter().flatten().count();
+        // Failures the loop handles (it goes on, or sends them to its error
+        // output) don't fail the branch nodes' combined result.
+        let tolerated = spec.keep_going || plan.nodes[n].policy.on_error;
+
         // Combine each branch node's per-item results into lists.
         for &b in &body {
             let per: Vec<Option<&NodeResult>> = runs.iter().map(|r| r.get(&b)).collect();
             let statuses: Vec<NodeStatus> = per.iter().flatten().map(|r| r.status).collect();
-            let status = if statuses.contains(&NodeStatus::Failed) {
+            let item_failures = statuses
+                .iter()
+                .filter(|s| **s == NodeStatus::Failed)
+                .count();
+            let mut reason = None;
+            let status = if item_failures > 0 && tolerated {
+                reason = Some(format!(
+                    "failed for {item_failures} of {} items",
+                    statuses.len()
+                ));
+                NodeStatus::Done
+            } else if item_failures > 0 {
                 NodeStatus::Failed
             } else if statuses.contains(&NodeStatus::Cancelled) {
                 NodeStatus::Cancelled
@@ -630,8 +692,8 @@ impl Run {
                 iteration: outer_iteration,
                 status,
                 duration_ms: ms(duration),
-                reason: None,
-                iterations: Some(items.len() as u32),
+                reason,
+                iterations: Some(units.len() as u32),
                 origin: None,
             });
             let error = per.iter().flatten().find_map(|r| r.error.clone());
@@ -655,18 +717,24 @@ impl Run {
         if self.cancel.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        if let Some((i, r)) = runs.iter().enumerate().find_map(|(i, r)| {
-            r.iter()
-                .find(|(_, r)| r.status == NodeStatus::Failed)
-                .map(|(b, r)| (i, (b, r)))
-        }) {
-            let (b, r) = r;
+        let describe = |b: usize, error: &str| format!("“{}”: {error}", plan.nodes[b].name);
+        if !spec.keep_going
+            && let Some((i, Some((b, error)))) =
+                failures.iter().enumerate().find(|(_, f)| f.is_some())
+        {
+            let what = if spec.batch_size > 1 { "batch" } else { "item" };
             return Err(Stop::Failed(format!(
-                "item {} failed at “{}”: {}",
+                "{what} {} failed at {}",
                 i + 1,
-                plan.nodes[*b].name,
-                r.error.as_deref().unwrap_or("error")
+                describe(*b, error)
             )));
+        }
+        if failed > 0 {
+            self.emit(RunEvent::NodeLog {
+                node: plan.nodes[n].id.clone(),
+                iteration: outer_iteration,
+                line: format!("{failed} of {} failed; carried on", units.len()),
+            });
         }
 
         let leaves = plan.leaves(&body);
@@ -682,19 +750,32 @@ impl Run {
                 None => Value::Null,
             }
         };
-        let done: Vec<Value> = runs
+        let results: Vec<Value> = runs
             .iter()
-            .zip(&items)
-            .map(|(r, item)| match leaves.as_slice() {
-                [] => item.clone(),
-                [leaf] => value_of(r, *leaf),
-                many => Value::Object(
+            .zip(&units)
+            .zip(&failures)
+            .map(|((r, item), failure)| match (failure, leaves.as_slice()) {
+                (Some((b, error)), _) => json!({ "error": describe(*b, error), "item": item }),
+                (None, []) => item.clone(),
+                (None, [leaf]) => value_of(r, *leaf),
+                (None, many) => Value::Object(
                     many.iter()
                         .map(|&l| (plan.nodes[l].id.clone(), value_of(r, l)))
                         .collect(),
                 ),
             })
             .collect();
+        let done = match spec.collect {
+            flow_nodes::Collect::Results => results,
+            flow_nodes::Collect::Flattened => results
+                .into_iter()
+                .flat_map(|v| match v {
+                    Value::Array(list) => list,
+                    one => vec![one],
+                })
+                .collect(),
+            flow_nodes::Collect::Items => items,
+        };
         ports.insert(spec.done.into(), Value::Array(done));
         Ok(ports)
     }

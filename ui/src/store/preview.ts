@@ -219,6 +219,28 @@ export function runFromForm() {
   void run.start({ input });
 }
 
+/** Opens a saved run on the Preview page, switching to its workflow: a
+ * Call workflow node's child run, or the run that called this one. */
+export async function openRun(runId: string) {
+  let record: RunRecord;
+  try {
+    record = await api.loadRun(runId);
+  } catch (e) {
+    toast(`Couldn't open that run: ${e}`);
+    return;
+  }
+  await useWorkflows.getState().open(record.workflowId);
+  if (useWorkflows.getState().currentId !== record.workflowId) return;
+  useApp.getState().setMode("preview");
+  usePreview.setState({ opened: openedFrom(record), comparing: null });
+}
+
+/** The child run a Call workflow node's outputs point at. */
+export function childRunOf(outputs: Ports | undefined | null): string | null {
+  const run = outputs?.run as { runId?: unknown } | undefined;
+  return typeof run?.runId === "string" ? run.runId : null;
+}
+
 /** Runs again with a past run's input. */
 export async function replay(id: string) {
   try {

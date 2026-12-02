@@ -22,6 +22,7 @@ const KIND_LABEL: Record<string, string> = {
   "trigger.schedule": "Schedule",
   "trigger.webhook": "Webhook",
   "trigger.file_watch": "File watcher",
+  "logic.call_workflow": "Sub-workflow",
 };
 export const triggerKindLabel = (kind: string) => KIND_LABEL[kind] ?? "Trigger";
 

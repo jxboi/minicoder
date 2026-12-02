@@ -670,6 +670,7 @@ mod tests {
             kind: "trigger.webhook".into(),
             node: "a".into(),
             detail: "POST /hooks/x".into(),
+            parent: None,
         });
         store.save_run(&hooked).unwrap();
         assert_eq!(store.list_runs(&wf.id).unwrap()[2].trigger, hooked.trigger);

@@ -885,17 +885,45 @@
     ],
     "configSchema": {
       "properties": {
+        "batchSize": {
+          "default": 1,
+          "description": "Items per run of the branch. Above 1, `item` is a list of up to this many items.",
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Batch size",
+          "type": "integer"
+        },
+        "collect": {
+          "default": "each result",
+          "description": "Flattened splices list results into one list, e.g. per-batch results.",
+          "enum": [
+            "each result",
+            "flattened results",
+            "the input items"
+          ],
+          "title": "Done emits",
+          "type": "string"
+        },
         "concurrency": {
           "default": 4,
           "maximum": 32,
           "minimum": 1,
           "title": "Concurrency",
           "type": "integer"
+        },
+        "continueOnError": {
+          "default": false,
+          "description": "A failed item's result becomes { error, item } and the loop goes on.",
+          "title": "Continue on item failure",
+          "type": "boolean"
         }
       },
       "type": "object",
       "x-order": [
-        "concurrency"
+        "concurrency",
+        "batchSize",
+        "collect",
+        "continueOnError"
       ]
     }
   },
@@ -975,6 +1003,77 @@
       "x-order": [
         "seconds"
       ]
+    }
+  },
+  {
+    "kind": "logic.call_workflow",
+    "label": "Call workflow",
+    "category": "logic",
+    "description": "Run another workflow and use its result",
+    "icon": "workflow",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Result",
+        "type": "any",
+        "multiple": false
+      },
+      {
+        "id": "run",
+        "label": "Child run",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "input": {
+          "default": "{{ input }}",
+          "description": "An object of the workflow's input fields. Any other value fills its only field.",
+          "title": "Input",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "maxDepth": {
+          "default": 8,
+          "description": "How deep workflows may call each other before the call fails.",
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Max depth",
+          "type": "integer"
+        },
+        "output": {
+          "default": "",
+          "description": "The node (id or name) whose output to return; empty for the Display nodes.",
+          "title": "Return",
+          "type": "string",
+          "x-placeholder": "What its Display nodes show"
+        },
+        "workflow": {
+          "default": "",
+          "description": "The saved workflow to run. Its Manual trigger's fields are its inputs.",
+          "title": "Workflow",
+          "type": "string",
+          "x-placeholder": "Pick a workflow",
+          "x-widget": "workflow"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "workflow",
+        "input",
+        "output",
+        "maxDepth"
+      ],
+      "x-summary": "workflow"
     }
   },
   {

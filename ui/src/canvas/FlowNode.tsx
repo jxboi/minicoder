@@ -9,6 +9,7 @@ import { outputsOf, useCatalog } from "../store/catalog";
 import { useCopilot, useIssues } from "../store/copilot";
 import type { FlowNode, NodeConfig } from "../store/graph";
 import { useRun, type NodeRun } from "../store/run";
+import { useWorkflows } from "../store/workflows";
 import { BODY_PAD, HEADER_H, NODE_WIDTH, ROW_H } from "./layout";
 
 /** A short line under the ports: the schema's `x-summary` field, else the
@@ -24,7 +25,11 @@ function summary(d: NodeDescriptor, config: NodeConfig): string | null {
     const prop = schema.properties?.[key];
     const value: JsonValue | undefined = config[key];
     if (prop?.type === "string" && prop["x-widget"] !== "code" && prop["x-widget"] !== "textarea") {
-      if (typeof value === "string" && value.trim() && value !== "https://") return value.replace(/\s+/g, " ");
+      if (typeof value === "string" && value.trim() && value !== "https://") {
+        // A Call workflow node shows the workflow's name, not its id.
+        if (prop["x-widget"] === "workflow") return useWorkflows.getState().list.find((w) => w.id === value)?.name ?? value;
+        return value.replace(/\s+/g, " ");
+      }
     }
   }
   return null;

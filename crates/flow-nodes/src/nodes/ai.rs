@@ -415,7 +415,7 @@ impl NodeExecutor for Agent {
             .map(|t| ToolSpec {
                 name: t.name.clone(),
                 description: t.description.clone(),
-                input_schema: tool_input_schema(),
+                input_schema: t.input_schema.clone().unwrap_or_else(tool_input_schema),
             })
             .collect();
 
@@ -452,7 +452,11 @@ impl NodeExecutor for Agent {
             // Run this step's tool calls concurrently.
             let runs = calls.iter().map(|(_, name, input)| {
                 let tool = ctx.tools.iter().find(|t| &t.name == name).cloned();
-                let arg = input.get("input").cloned().unwrap_or_else(|| input.clone());
+                // A tool with its own schema takes the arguments object.
+                let arg = match tool.as_ref().map(|t| t.input_schema.is_some()) {
+                    Some(true) => input.clone(),
+                    _ => input.get("input").cloned().unwrap_or_else(|| input.clone()),
+                };
                 ctx.log(format!("step {step} → {name}({})", short(&arg)));
                 async move {
                     match tool {

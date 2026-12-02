@@ -127,7 +127,7 @@ pub fn check_config(d: &NodeDescriptor, config: &mut Value, who: &str, repair: b
     if repair {
         let unknown: Vec<String> = obj
             .keys()
-            .filter(|k| !props.contains_key(*k))
+            .filter(|k| !props.contains_key(*k) && *k != crate::ON_ERROR)
             .cloned()
             .collect();
         for key in unknown {
@@ -135,6 +135,18 @@ pub fn check_config(d: &NodeDescriptor, config: &mut Value, who: &str, repair: b
             report
                 .notes
                 .push(format!("{who}: dropped unknown setting `{key}`"));
+        }
+    }
+    if let Some(flag) = obj.get_mut(crate::ON_ERROR) {
+        let schema = serde_json::json!({ "type": "boolean", "default": false });
+        match check_value(&schema, flag, repair) {
+            Ok(Some(fix)) => report
+                .notes
+                .push(format!("{who}: `{}` {fix}", crate::ON_ERROR)),
+            Ok(None) => {}
+            Err(problem) => report
+                .issues
+                .push(format!("{who}: setting `{}` {problem}", crate::ON_ERROR)),
         }
     }
     for (key, schema) in &props {

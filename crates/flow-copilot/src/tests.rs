@@ -653,3 +653,34 @@ async fn connections_are_offered_by_name() {
     assert!(system.contains("by name: `github`."), "{system}");
     assert!(system.contains("set an HTTP node's `auth` to a connection's name"));
 }
+
+/// The copilot can call saved workflows by name and keeps error outputs.
+#[tokio::test]
+async fn saved_workflows_are_offered_and_error_outputs_survive_repair() {
+    let draft = json!({
+        "name": "Resilient",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "fetch", "kind": "data.http", "label": null, "config": "{\"url\":\"https://example.com\",\"onError\":\"true\"}" },
+            { "id": "summary", "kind": "logic.call_workflow", "label": null, "config": "{\"workflow\":\"Summarize page\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "oops", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "fetch", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "out", "target": "summary", "targetPort": "in" },
+            { "source": "summary", "sourcePort": "out", "target": "show", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "error", "target": "oops", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_workflows(Arc::new(|| vec!["Summarize page".to_string()]));
+    let draft = c.describe("Fetch and summarize", &quiet()).await.unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.nodes[1].config["onError"], json!(true));
+    assert_eq!(draft.edges[3].source_port, "error");
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("by name: “Summarize page”."), "{system}");
+    assert!(system.contains("`\"onError\": true`"), "{system}");
+}

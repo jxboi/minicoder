@@ -21,6 +21,9 @@ pub struct NodeDeps {
     pub notifier: Arc<dyn crate::Notifier>,
     /// Connections and their values, for HTTP auth and `{{ secrets.* }}`.
     pub secrets: crate::Secrets,
+    /// Loads and runs saved workflows for Call workflow nodes; none by
+    /// default.
+    pub workflows: Arc<dyn crate::WorkflowCaller>,
 }
 
 impl NodeDeps {
@@ -30,6 +33,7 @@ impl NodeDeps {
             fs: crate::FsPolicy::default(),
             notifier: Arc::new(crate::NoNotifier),
             secrets: crate::Secrets::none(),
+            workflows: Arc::new(crate::NoWorkflows),
         }
     }
 
@@ -45,6 +49,11 @@ impl NodeDeps {
 
     pub fn with_secrets(mut self, secrets: crate::Secrets) -> Self {
         self.secrets = secrets;
+        self
+    }
+
+    pub fn with_workflows(mut self, workflows: Arc<dyn crate::WorkflowCaller>) -> Self {
+        self.workflows = workflows;
         self
     }
 
