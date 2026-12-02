@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use flow_core::Workflow;
-use flow_nodes::{Ports, Registry};
+use flow_nodes::{Ports, Redactor, Registry};
 use serde_json::{Map, Value};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -139,6 +139,16 @@ impl Engine {
         };
         let run_id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
+        // Every event passes through here, so a secret an executor resolved
+        // is masked before anyone (the UI, the recorder) sees it.
+        let redactor = Redactor::default();
+        let sink: EventSink = {
+            let redactor = redactor.clone();
+            Arc::new(move |mut event: RunEvent| {
+                event.redact(&redactor);
+                sink(event)
+            })
+        };
         sink(RunEvent::RunStarted {
             run_id: run_id.clone(),
             workflow_id: workflow.id.clone(),
@@ -234,6 +244,7 @@ impl Engine {
             input,
             cancel: cancel.clone(),
             sink,
+            redactor,
         });
         let task = tokio::spawn(async move {
             let started = Instant::now();

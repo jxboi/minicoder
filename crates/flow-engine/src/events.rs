@@ -106,6 +106,31 @@ pub enum RunEvent {
 }
 
 impl RunEvent {
+    /// Masks every secret `redactor` knows in the event's values and text.
+    pub fn redact(&mut self, redactor: &flow_nodes::Redactor) {
+        if redactor.is_empty() {
+            return;
+        }
+        match self {
+            RunEvent::NodeStarted { inputs: ports, .. }
+            | RunEvent::NodeOutput { outputs: ports, .. } => redactor.mask_map(ports),
+            RunEvent::NodeToken { text, .. } => redactor.mask_string(text),
+            RunEvent::NodeLog { line, .. } => redactor.mask_string(line),
+            RunEvent::NodeError { message, .. } => redactor.mask_string(message),
+            RunEvent::NodeFinished { reason, .. } => {
+                if let Some(reason) = reason {
+                    redactor.mask_string(reason)
+                }
+            }
+            RunEvent::RunFinished { error, .. } => {
+                if let Some(error) = error {
+                    redactor.mask_string(error)
+                }
+            }
+            RunEvent::RunStarted { .. } | RunEvent::NodeUsage { .. } => {}
+        }
+    }
+
     /// The node this event is about, if any.
     pub fn node(&self) -> Option<&str> {
         match self {
