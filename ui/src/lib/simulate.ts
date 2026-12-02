@@ -144,6 +144,16 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       await stream(`{"label": "${label}"}`, io);
       return { out: label };
     }
+    case "ai.embed": {
+      // A stable pseudo-vector from the text, so reruns compare equal.
+      const dims = 8;
+      const vector = Array.from({ length: dims }, (_, i) => {
+        let h = 2166136261 ^ i;
+        for (const ch of source) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return Math.round(((h >>> 0) / 0xffffffff - 0.5) * 2000) / 1000;
+      });
+      return { out: { vector, model: String(config.model || "text-embedding-3-small"), dims } };
+    }
     case "ai.agent": {
       let transcript = "";
       const say = async (t: string) => {
@@ -227,6 +237,9 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       return { out: { folder, ...event, count: 1, events: [event] } };
     }
     case "data.http": {
+      const templated = [config.url, config.body, JSON.stringify(config.headers ?? [])].map(String).join(" ");
+      if (String(config.auth ?? "").trim() || /\bsecrets\./.test(templated))
+        throw new Error("browser preview has no connection values; run this in the desktop app");
       const res = await fetch(String(evalTemplate(String(config.url), s)), { method: String(config.method ?? "GET") });
       const text = await res.text();
       let body: JsonValue = text;
@@ -245,9 +258,31 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const yes = !(verdict === false || verdict === null || verdict === 0 || verdict === "" || /^(false|no|0)$/i.test(String(verdict)));
       return yes ? { true: input } : { false: input };
     }
+    case "logic.switch": {
+      const v = evalTemplate(String(config.value ?? ""), s);
+      const value = (v === null ? "" : typeof v === "string" ? v : JSON.stringify(v)).trim();
+      const cases = Array.isArray(config.cases) ? config.cases : [];
+      const hit = cases.find((c) => typeof c === "string" && c.trim() !== "" && c.trim() === value);
+      return hit !== undefined ? { [`case:${hit}`]: input } : { default: input };
+    }
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
+    case "data.read_file": {
+      const path = asText(evalTemplate(String(config.path ?? ""), s));
+      if (String(config.format) === "json" || (config.format !== "text" && /\.json$/i.test(path))) return { out: { path, simulated: true } };
+      return { out: `(Simulated contents of ${path}: the browser preview can't read files. Run the desktop app for real output.)` };
+    }
+    case "output.write_file": {
+      const path = asText(evalTemplate(String(config.path ?? ""), s));
+      const full = /^(\/|~)/.test(path) ? path : `~/Minicoder/${path}`;
+      return { written: { path: full, bytes: asText(input).length, appended: config.append === true } };
+    }
+    case "output.notify": {
+      const title = asText(evalTemplate(String(config.title ?? "Minicoder"), s)).trim() || "Minicoder";
+      const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s)).trim();
+      return { notified: { title, body } };
+    }
     case "output.display":
       return { display: { title: config.title ?? "Result", format: "auto", value: input } };
     default:

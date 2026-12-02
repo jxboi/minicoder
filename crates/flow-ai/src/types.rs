@@ -57,6 +57,7 @@ impl ProviderKind {
         } else if m.starts_with("claude-") {
             Some(Self::Anthropic)
         } else if m.starts_with("gpt-")
+            || m.starts_with("text-embedding-")
             || m.starts_with("chatgpt-")
             || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
         {
@@ -202,6 +203,43 @@ impl StopReason {
             "refusal" | "content_filter" => Self::Refusal,
             other => Self::Other(other.to_string()),
         }
+    }
+}
+
+/// A text's embedding vector, from [`crate::Provider::embed`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embedding {
+    pub vector: Vec<f64>,
+    /// The model that made it, as the provider names it.
+    pub model: String,
+    pub usage: Usage,
+}
+
+impl Embedding {
+    /// Reads `vector` from a provider's JSON reply.
+    pub(crate) fn parse(
+        provider: &str,
+        vector: &serde_json::Value,
+        model: &str,
+        usage: Usage,
+    ) -> Result<Self, AiError> {
+        let values = vector
+            .as_array()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| AiError::Protocol(format!("{provider} sent no embedding")))?;
+        let vector = values
+            .iter()
+            .map(|x| {
+                x.as_f64().ok_or_else(|| {
+                    AiError::Protocol(format!("{provider} sent an embedding that isn't numbers"))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            vector,
+            model: model.to_string(),
+            usage,
+        })
     }
 }
 

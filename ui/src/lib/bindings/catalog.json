@@ -714,28 +714,45 @@
     "outputs": [
       {
         "id": "out",
-        "label": "Vector",
-        "type": "list",
+        "label": "Embedding",
+        "type": "object",
         "multiple": false
       }
     ],
     "configSchema": {
       "properties": {
         "model": {
-          "default": "voyage-3",
-          "enum": [
-            "voyage-3",
-            "text-embedding-3-small",
-            "nomic-embed-text"
-          ],
+          "default": "text-embedding-3-small",
+          "description": "Outputs { vector, model, dims }.",
           "title": "Model",
+          "type": "string",
+          "x-suggestions": [
+            "text-embedding-3-small",
+            "text-embedding-3-large",
+            "nomic-embed-text",
+            "mxbai-embed-large"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name. OpenAI and Ollama offer embeddings; Anthropic doesn't.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
           "type": "string"
         }
       },
       "type": "object",
       "x-order": [
+        "provider",
         "model"
-      ]
+      ],
+      "x-summary": "model"
     }
   },
   {
@@ -798,18 +815,17 @@
     ],
     "outputs": [
       {
-        "id": "match",
-        "label": "Match",
-        "type": "any",
-        "multiple": false
-      },
-      {
         "id": "default",
         "label": "Default",
         "type": "any",
         "multiple": false
       }
     ],
+    "outputsFrom": {
+      "field": "cases",
+      "prefix": "case:",
+      "type": "any"
+    },
     "configSchema": {
       "properties": {
         "cases": {
@@ -817,6 +833,7 @@
             "a",
             "b"
           ],
+          "description": "Each case gets its own output; anything else goes to Default.",
           "items": {
             "type": "string"
           },
@@ -825,6 +842,7 @@
         },
         "value": {
           "default": "{{ input.type }}",
+          "description": "Compared, as text, with each case in turn.",
           "title": "Value",
           "type": "string",
           "x-widget": "template"
@@ -1021,6 +1039,14 @@
     ],
     "configSchema": {
       "properties": {
+        "auth": {
+          "default": "",
+          "description": "A connection from Settings → Connections. Its value is sent in the auth header, only to its allowed hosts.",
+          "title": "Auth",
+          "type": "string",
+          "x-placeholder": "None",
+          "x-widget": "connection"
+        },
         "body": {
           "default": "",
           "title": "Body",
@@ -1088,6 +1114,7 @@
       "x-order": [
         "method",
         "url",
+        "auth",
         "headers",
         "body",
         "timeoutSeconds",
@@ -1207,6 +1234,56 @@
     }
   },
   {
+    "kind": "data.read_file",
+    "label": "Read file",
+    "category": "data",
+    "description": "Read a text or JSON file",
+    "icon": "file-input",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Contents",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "format": {
+          "default": "auto",
+          "description": "“auto” parses .json files and reads everything else as text.",
+          "enum": [
+            "auto",
+            "text",
+            "json"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "path": {
+          "default": "notes.txt",
+          "description": "Relative paths are read from ~/Minicoder. Full or ~/ paths must be in an allowed folder (~/Minicoder, Desktop, Documents, Downloads).",
+          "title": "Path",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "path",
+        "format"
+      ]
+    }
+  },
+  {
     "kind": "output.display",
     "label": "Display",
     "category": "output",
@@ -1266,19 +1343,33 @@
       "properties": {
         "append": {
           "default": false,
+          "description": "Add to the end of the file, one entry per line, instead of replacing it.",
           "title": "Append",
           "type": "boolean"
         },
-        "path": {
-          "default": "~/Desktop/output.txt",
-          "title": "Path",
+        "format": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "text",
+            "json"
+          ],
+          "title": "Format",
           "type": "string"
+        },
+        "path": {
+          "default": "output.txt",
+          "description": "Relative paths go in ~/Minicoder. Full or ~/ paths must be in an allowed folder (~/Minicoder, Desktop, Documents, Downloads).",
+          "title": "Path",
+          "type": "string",
+          "x-widget": "template"
         }
       },
       "type": "object",
       "x-order": [
         "path",
-        "append"
+        "append",
+        "format"
       ]
     }
   },
@@ -1308,7 +1399,8 @@
         "title": {
           "default": "Minicoder",
           "title": "Title",
-          "type": "string"
+          "type": "string",
+          "x-widget": "template"
         }
       },
       "type": "object",

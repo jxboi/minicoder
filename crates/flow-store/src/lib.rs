@@ -1,4 +1,5 @@
-//! SQLite persistence for workflows and their run history. One row per
+//! SQLite persistence for workflows, their run history and connection
+//! metadata (never secret values; those live in the OS keychain). One row per
 //! workflow and per run; graphs and traces are stored as JSON so the
 //! schema doesn't churn as node types evolve.
 
@@ -17,6 +18,10 @@ pub enum StoreError {
     NotFound(String),
     #[error("run `{0}` not found")]
     RunNotFound(String),
+    #[error("connection `{0}` not found")]
+    ConnectionNotFound(String),
+    #[error("there's already a connection named `{0}`")]
+    ConnectionNameTaken(String),
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("stored graph is corrupt: {0}")]
@@ -91,6 +96,16 @@ const MIGRATIONS: &[&str] = &[
     // (JSON, null for runs started from the editor).
     "ALTER TABLE workflows ADD COLUMN triggers_enabled INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE runs ADD COLUMN trigger TEXT;",
+    // Connections: metadata only. The secret is in the keychain under `id`.
+    "CREATE TABLE connections (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL UNIQUE,
+        kind            TEXT NOT NULL,
+        header          TEXT,
+        host_allowlist  TEXT NOT NULL,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL
+    );",
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -333,12 +348,97 @@ impl Store {
         }
     }
 
+    /// Every connection, by name.
+    pub fn list_connections(&self) -> Result<Vec<flow_core::Connection>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, name, kind, header, host_allowlist FROM connections ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], connection_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row??);
+        }
+        Ok(out)
+    }
+
+    pub fn connection_by_name(&self, name: &str) -> Result<Option<flow_core::Connection>> {
+        self.conn
+            .query_row(
+                "SELECT id, name, kind, header, host_allowlist FROM connections WHERE name = ?1",
+                [name],
+                connection_row,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    pub fn connection(&self, id: &str) -> Result<flow_core::Connection> {
+        self.conn
+            .query_row(
+                "SELECT id, name, kind, header, host_allowlist FROM connections WHERE id = ?1",
+                [id],
+                connection_row,
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::ConnectionNotFound(id.to_string()))?
+    }
+
+    /// Creates the connection, or updates the one with its id.
+    pub fn save_connection(&self, c: &flow_core::Connection) -> Result<()> {
+        if let Some(other) = self.connection_by_name(&c.name)?
+            && other.id != c.id
+        {
+            return Err(StoreError::ConnectionNameTaken(c.name.clone()));
+        }
+        let now = now_ms();
+        self.conn.execute(
+            "INSERT INTO connections (id, name, kind, header, host_allowlist, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT (id) DO UPDATE SET name = ?2, kind = ?3, header = ?4,
+               host_allowlist = ?5, updated_at = ?6",
+            params![
+                c.id,
+                c.name,
+                serde_json::to_value(c.kind)?.as_str().unwrap_or_default(),
+                c.header,
+                serde_json::to_string(&c.host_allowlist)?,
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_connection(&self, id: &str) -> Result<()> {
+        match self
+            .conn
+            .execute("DELETE FROM connections WHERE id = ?1", [id])?
+        {
+            0 => Err(StoreError::ConnectionNotFound(id.to_string())),
+            _ => Ok(()),
+        }
+    }
+
     fn expect_one(&self, changed: usize, id: &str) -> Result<()> {
         match changed {
             0 => Err(StoreError::NotFound(id.to_string())),
             _ => Ok(()),
         }
     }
+}
+
+fn connection_row(r: &rusqlite::Row) -> rusqlite::Result<Result<flow_core::Connection>> {
+    let kind: String = r.get(2)?;
+    let hosts: String = r.get(4)?;
+    let parsed = (|| {
+        Ok(flow_core::Connection {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            kind: serde_json::from_value(serde_json::Value::String(kind))?,
+            header: r.get(3)?,
+            host_allowlist: serde_json::from_str(&hosts)?,
+        })
+    })();
+    Ok(parsed)
 }
 
 fn graph_json(wf: &Workflow) -> Result<String> {
@@ -705,5 +805,52 @@ mod tests {
         );
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn connections_keep_metadata_and_unique_names() {
+        use flow_core::{Connection, ConnectionKind};
+        let store = Store::open_in_memory().unwrap();
+        let mut gh = Connection {
+            id: "c1".into(),
+            name: "github".into(),
+            kind: ConnectionKind::Bearer,
+            header: None,
+            host_allowlist: vec!["api.github.com".into()],
+        };
+        store.save_connection(&gh).unwrap();
+        let key = Connection {
+            id: "c2".into(),
+            name: "weather".into(),
+            kind: ConnectionKind::Header,
+            header: Some("X-Api-Key".into()),
+            host_allowlist: vec!["*.weather.io".into()],
+        };
+        store.save_connection(&key).unwrap();
+        assert_eq!(
+            store.list_connections().unwrap(),
+            vec![gh.clone(), key.clone()]
+        );
+
+        gh.host_allowlist.push("uploads.github.com".into());
+        store.save_connection(&gh).unwrap();
+        assert_eq!(store.connection("c1").unwrap(), gh);
+        assert_eq!(store.connection_by_name("weather").unwrap(), Some(key));
+
+        let clash = Connection {
+            id: "c3".into(),
+            ..gh.clone()
+        };
+        assert!(matches!(
+            store.save_connection(&clash),
+            Err(StoreError::ConnectionNameTaken(_))
+        ));
+
+        store.delete_connection("c2").unwrap();
+        assert_eq!(store.connection_by_name("weather").unwrap(), None);
+        assert!(matches!(
+            store.delete_connection("c2"),
+            Err(StoreError::ConnectionNotFound(_))
+        ));
     }
 }

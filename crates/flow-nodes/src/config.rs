@@ -34,6 +34,18 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
         same_defaults::<crate::nodes::DisplayConfig>,
     ),
     ("logic.delay", same_defaults::<crate::nodes::DelayConfig>),
+    ("logic.switch", same_defaults::<crate::nodes::SwitchConfig>),
+    (
+        "output.write_file",
+        same_defaults::<crate::nodes::WriteFileConfig>,
+    ),
+    (
+        "data.read_file",
+        same_defaults::<crate::nodes::ReadFileConfig>,
+    ),
+    ("data.http", same_defaults::<crate::nodes::HttpConfig>),
+    ("output.notify", same_defaults::<crate::nodes::NotifyConfig>),
+    ("ai.embed", same_defaults::<crate::nodes::EmbedConfig>),
 ];
 
 #[cfg(test)]

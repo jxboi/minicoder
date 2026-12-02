@@ -45,21 +45,24 @@ pub(crate) fn clean_id(raw: &str) -> String {
 /// Fixes edges whose port doesn't exist when the node has exactly one port
 /// on that side (models often write `out`/`in` for every port).
 fn repair_ports(wf: &mut Workflow, catalog: &Catalog, report: &mut Report) {
-    let kinds: HashMap<String, String> = wf
+    let kinds: HashMap<String, (String, serde_json::Value)> = wf
         .nodes
         .iter()
-        .map(|n| (n.id.clone(), n.kind.clone()))
+        .map(|n| (n.id.clone(), (n.kind.clone(), n.config.clone())))
         .collect();
     for e in &mut wf.edges {
-        let src = kinds.get(&e.source).and_then(|k| catalog.get(k));
-        let dst = kinds.get(&e.target).and_then(|k| catalog.get(k));
-        if let Some(d) = src {
-            if d.output(&e.source_port).is_none() && d.outputs.len() == 1 {
+        let src = kinds
+            .get(&e.source)
+            .and_then(|(k, config)| Some((catalog.get(k)?, config)));
+        let dst = kinds.get(&e.target).and_then(|(k, _)| catalog.get(k));
+        if let Some((d, config)) = src {
+            let outputs = d.outputs_for(config);
+            if d.output_for(config, &e.source_port).is_none() && outputs.len() == 1 {
                 report.notes.push(format!(
                     "edge `{}`: used `{}`'s only output port `{}`",
-                    e.id, e.source, d.outputs[0].id
+                    e.id, e.source, outputs[0].id
                 ));
-                e.source_port = d.outputs[0].id.clone();
+                e.source_port = outputs[0].id.clone();
             }
         }
         if let Some(d) = dst {

@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Monitor, Moon, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, KeyRound, Link2, Monitor, Moon, Plus, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, inTauri, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
-import type { AiSettings, ProviderKind, ProviderStatus } from "../lib/types";
+import type { AiSettings, ConnectionKind, ConnectionStatus, ProviderKind, ProviderStatus } from "../lib/types";
 import { useAi } from "../store/ai";
+import { useConnections } from "../store/connections";
 import { useApp, type ThemePref } from "../store/app";
 
-type Section = "ai" | "triggers" | "appearance";
-const TITLES: Record<Section, string> = { ai: "AI providers", triggers: "Triggers", appearance: "Appearance" };
+type Section = "ai" | "connections" | "triggers" | "appearance";
+const TITLES: Record<Section, string> = {
+  ai: "AI providers",
+  connections: "Connections",
+  triggers: "Triggers",
+  appearance: "Appearance",
+};
 
 const PROVIDERS: {
   kind: ProviderKind;
@@ -79,6 +85,9 @@ export function Settings() {
           <NavItem active={section === "ai"} onClick={() => setSection("ai")} icon={<Sparkles size={14} />}>
             AI providers
           </NavItem>
+          <NavItem active={section === "connections"} onClick={() => setSection("connections")} icon={<Link2 size={14} />}>
+            Connections
+          </NavItem>
           <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
             Triggers
           </NavItem>
@@ -98,7 +107,15 @@ export function Settings() {
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            {section === "ai" ? <AiSection /> : section === "triggers" ? <TriggersSection /> : <AppearanceSection />}
+            {section === "ai" ? (
+              <AiSection />
+            ) : section === "connections" ? (
+              <ConnectionsSection />
+            ) : section === "triggers" ? (
+              <TriggersSection />
+            ) : (
+              <AppearanceSection />
+            )}
           </div>
         </div>
       </div>
@@ -228,52 +245,238 @@ function ProviderCard({
 }
 
 function KeyField({ kind, hint, hasKey }: { kind: ProviderKind; hint: string; hasKey: boolean }) {
+  const { setKey, clearKey } = useAi.getState();
+  return (
+    <Row label="API key">
+      <SecretField
+        hasValue={hasKey}
+        placeholder={`Paste your key (${hint})`}
+        onSave={(v) => setKey(kind, v)}
+        onClear={() => void clearKey(kind)}
+      />
+    </Row>
+  );
+}
+
+/** A write-only secret: paste, save, and the field empties again. The value
+ * goes straight to the keychain; nothing here keeps a copy. */
+function SecretField({
+  hasValue,
+  placeholder,
+  onSave,
+  onClear,
+}: {
+  hasValue: boolean;
+  placeholder: string;
+  onSave: (value: string) => Promise<boolean>;
+  onClear?: () => void;
+}) {
   const [value, setValue] = useState("");
   const [saved, setSaved] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const { setKey, clearKey } = useAi.getState();
   const save = async () => {
     if (!value.trim()) return;
-    if (await setKey(kind, value)) {
-      // The key goes straight to the keychain; nothing keeps a copy here.
+    if (await onSave(value)) {
       setValue("");
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
     }
   };
   return (
-    <Row label="API key">
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
-          <input
-            ref={input}
-            type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void save()}
-            placeholder={hasKey ? "•••••••••••••••• (saved — paste to replace)" : `Paste your key (${hint})`}
-            autoComplete="off"
-            spellCheck={false}
-            style={{ paddingLeft: 28 }}
-            className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
-          />
-        </div>
-        {value.trim() ? (
-          <button onClick={() => void save()} className="btn-primary">
-            Save
-          </button>
-        ) : saved ? (
-          <span className="flex h-[30px] items-center gap-1 px-2 text-[12px] text-[var(--ok)]">
-            <Check size={13} /> Saved
-          </span>
-        ) : hasKey ? (
-          <button onClick={() => void clearKey(kind)} className="btn h-[30px] text-muted">
-            Remove
-          </button>
-        ) : null}
+    <div className="flex gap-2">
+      <div className="relative flex-1">
+        <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
+        <input
+          ref={input}
+          type="password"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void save()}
+          placeholder={hasValue ? "•••••••••••••••• (saved — paste to replace)" : placeholder}
+          autoComplete="off"
+          spellCheck={false}
+          style={{ paddingLeft: 28 }}
+          className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+        />
       </div>
-    </Row>
+      {value.trim() ? (
+        <button onClick={() => void save()} className="btn-primary">
+          Save
+        </button>
+      ) : saved ? (
+        <span className="flex h-[30px] items-center gap-1 px-2 text-[12px] text-[var(--ok)]">
+          <Check size={13} /> Saved
+        </span>
+      ) : hasValue && onClear ? (
+        <button onClick={onClear} className="btn h-[30px] text-muted">
+          Remove
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const CONNECTION_KINDS: { value: ConnectionKind; label: string; hint: string }[] = [
+  { value: "bearer", label: "Bearer token", hint: "Sent as Authorization: Bearer <value>" },
+  { value: "basic", label: "Basic auth", hint: "Value is user:password, sent as Authorization: Basic …" },
+  { value: "header", label: "API key header", hint: "Sent in a header you name, e.g. X-Api-Key" },
+];
+
+function ConnectionsSection() {
+  const list = useConnections((s) => s.list);
+  const loaded = useConnections((s) => s.loaded);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    void useConnections.getState().load();
+  }, []);
+  if (!loaded) return <div className="h-40" />;
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        {inTauri
+          ? "Credentials for HTTP requests. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
+          : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
+      </p>
+      <div className="flex flex-col gap-3">
+        {list.map((c) => (
+          <ConnectionCard key={c.id} status={c} />
+        ))}
+        {adding ? (
+          <ConnectionCard onDone={() => setAdding(false)} />
+        ) : (
+          <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
+            <Plus size={14} /> Add connection
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One connection, or (without `status`) the form for a new one. */
+function ConnectionCard({ status, onDone }: { status?: ConnectionStatus; onDone?: () => void }) {
+  const { create, update, remove } = useConnections.getState();
+  const [name, setName] = useState(status?.name ?? "");
+  const [kind, setKind] = useState<ConnectionKind>(status?.kind ?? "bearer");
+  const [header, setHeader] = useState(status?.header ?? "X-Api-Key");
+  const [hosts, setHosts] = useState((status?.hostAllowlist ?? []).join(", "));
+  const [value, setValue] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const hostList = hosts.split(/[\s,]+/).filter(Boolean);
+  const draft = { name, kind, header: kind === "header" ? header : undefined, hostAllowlist: hostList };
+  const dirty =
+    !status ||
+    name !== status.name ||
+    kind !== status.kind ||
+    (kind === "header" && header !== (status.header ?? "")) ||
+    hostList.join(",") !== status.hostAllowlist.join(",");
+  const kindSpec = CONNECTION_KINDS.find((k) => k.value === kind)!;
+
+  const save = async () => {
+    if (status) await update({ ...draft, id: status.id }, null);
+    else if (await create(draft, value)) onDone?.();
+  };
+
+  return (
+    <section className="rounded-lg border border-line" data-connection={status?.name ?? "new"}>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <span className="provider-mark">
+          <Link2 size={13} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13px] font-medium">{status?.name ?? "New connection"}</div>
+          <div className="truncate text-[12px] text-muted">{kindSpec.hint}</div>
+        </div>
+        {status && (
+          <span className="key-status" data-ready={status.hasValue}>
+            <span className="key-status-dot" />
+            {status.hasValue ? "Value saved" : "No value"}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        <Row label="Name">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="github"
+            spellCheck={false}
+            className="field font-mono text-[12px]"
+          />
+        </Row>
+        <Row label="Type">
+          <select value={kind} onChange={(e) => setKind(e.target.value as ConnectionKind)} className="field">
+            {CONNECTION_KINDS.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+        {kind === "header" && (
+          <Row label="Header">
+            <input value={header} onChange={(e) => setHeader(e.target.value)} spellCheck={false} className="field font-mono text-[12px]" />
+          </Row>
+        )}
+        <Row label="Allowed hosts">
+          <input
+            value={hosts}
+            onChange={(e) => setHosts(e.target.value)}
+            placeholder="api.github.com, *.example.com"
+            spellCheck={false}
+            className="field font-mono text-[12px]"
+          />
+        </Row>
+        <Row label="Value">
+          {status ? (
+            <SecretField
+              hasValue={status.hasValue}
+              placeholder={kind === "basic" ? "user:password" : "Paste the secret"}
+              onSave={(v) => {
+                const { hasValue: _, ...connection } = status;
+                return update(connection, v);
+              }}
+            />
+          ) : (
+            <div className="relative">
+              <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
+              <input
+                type="password"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder={kind === "basic" ? "user:password" : "Paste the secret"}
+                autoComplete="off"
+                spellCheck={false}
+                style={{ paddingLeft: 28 }}
+                className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+              />
+            </div>
+          )}
+        </Row>
+        <div className="flex justify-end gap-2 pt-1">
+          {status ? (
+            <button
+              onClick={() => (confirming ? void remove(status.id) : setConfirming(true))}
+              onBlur={() => setConfirming(false)}
+              className={clsx("btn h-[30px]", confirming ? "text-[var(--danger)]" : "text-muted")}
+            >
+              {confirming ? "Click again to delete" : "Delete"}
+            </button>
+          ) : (
+            <button onClick={onDone} className="btn h-[30px] text-muted">
+              Cancel
+            </button>
+          )}
+          <button
+            onClick={() => void save()}
+            disabled={!dirty || !name.trim() || !hostList.length || (!status && !value)}
+            className="btn-primary disabled:opacity-50"
+          >
+            {status ? "Save" : "Add"}
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 

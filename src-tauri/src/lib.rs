@@ -4,42 +4,59 @@
 
 mod commands;
 mod db;
+mod notify;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use flow_copilot::Copilot;
 use flow_engine::Engine;
-use flow_nodes::Registry;
+use flow_nodes::{FsPolicy, NodeDeps, Registry};
 use flow_runtime::Runtime;
 use flow_store::Store;
 use tauri::Manager;
 
 use crate::commands::ai::AiState;
+use crate::commands::connection::Vault;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::Triggers;
-use crate::commands::{ai, copilot, run, trigger, workflow};
+use crate::commands::{ai, connection, copilot, run, trigger, workflow};
 use crate::db::Db;
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
 
 /// Builds every service and puts it in Tauri's state. `dir` holds the
-/// settings files (none in tests). Returns what startup needs next.
+/// settings files; tests pass none, and then file nodes have no folders
+/// and notifications are dropped. `vault` holds connection values.
+/// Returns what startup needs next.
 fn manage_services<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     store: Store,
     ai: AiState,
+    vault: Vault,
     dir: Option<PathBuf>,
 ) -> (Db, Triggers) {
     let db = Db::new(store);
-    let engine = Engine::new(Arc::new(Registry::builtin_with(ai.ai.clone())));
+    let mut deps = NodeDeps::new(ai.ai.clone()).with_secrets(connection::secrets(&db, &vault));
+    if dir.is_some() {
+        if let Ok(home) = app.path().home_dir() {
+            deps = deps.with_fs(FsPolicy::home(&home));
+        }
+        deps = deps.with_notifier(Arc::new(notify::DesktopNotifier(app.clone())));
+    }
+    let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
     let runtime = Runtime::new(engine, Arc::new(db.clone()));
     let triggers = Triggers::new(app.clone(), runtime.clone(), dir);
+    let copilot = Copilot::new(ai.ai.clone()).with_connections({
+        let db = db.clone();
+        Arc::new(move || connection::names(&db))
+    });
     app.manage(db.clone());
     app.manage(runtime);
-    app.manage(CopilotState(Copilot::new(ai.ai.clone())));
+    app.manage(CopilotState(copilot));
     app.manage(ai);
+    app.manage(vault);
     (db, triggers)
 }
 
@@ -63,6 +80,10 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         ai::ai_providers,
         ai::ai_set_key,
         ai::ai_clear_key,
+        connection::connection_list,
+        connection::connection_create,
+        connection::connection_update,
+        connection::connection_delete,
         copilot::copilot_validate,
         copilot::copilot_describe,
         copilot::copilot_edit,
@@ -81,13 +102,14 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
 
 pub fn run() {
     with_commands(tauri::Builder::default())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = Store::open(dir.join("minicoder.db"))?;
             let keys = Arc::new(flow_ai::Keychain::new(app.config().identifier.clone()));
-            let ai = AiState::load(Some(dir.clone()), keys);
-            let (db, triggers) = manage_services(app.handle(), store, ai, Some(dir));
+            let ai = AiState::load(Some(dir.clone()), keys.clone());
+            let (db, triggers) = manage_services(app.handle(), store, ai, Vault(keys), Some(dir));
             // Workflows left on last time start again.
             let hub = triggers.hub.clone();
             tauri::async_runtime::spawn(async move {

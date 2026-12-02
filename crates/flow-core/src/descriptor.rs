@@ -67,6 +67,34 @@ impl PortSpec {
     }
 }
 
+/// Output ports a node grows from its config: one per distinct, non-empty
+/// string in the config list `field`, with id `prefix` + the string and the
+/// string as its label. Switch uses it for one port per case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PortsFrom {
+    pub field: String,
+    pub prefix: String,
+    #[serde(rename = "type")]
+    pub ty: PortType,
+}
+
+impl PortsFrom {
+    /// The ports `config` asks for, in config order.
+    pub fn ports(&self, config: &Value) -> Vec<PortSpec> {
+        let mut seen = std::collections::HashSet::new();
+        config[self.field.as_str()]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|v| !v.trim().is_empty() && seen.insert(*v))
+            .map(|v| PortSpec::new(&format!("{}{v}", self.prefix), v, self.ty))
+            .collect()
+    }
+}
+
 /// Everything the UI needs to show a node type: the palette entry, the
 /// card's ports and the inspector form (from `config_schema`). The UI renders
 /// everything from descriptors, so adding a node type needs no frontend code.
@@ -83,6 +111,11 @@ pub struct NodeDescriptor {
     pub icon: String,
     pub inputs: Vec<PortSpec>,
     pub outputs: Vec<PortSpec>,
+    /// More outputs derived from the node's config, listed before
+    /// `outputs`; see [`NodeDescriptor::outputs_for`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outputs_from: Option<PortsFrom>,
     /// JSON Schema (an `object` schema) for the node's `config`.
     pub config_schema: Value,
 }
@@ -92,8 +125,33 @@ impl NodeDescriptor {
         self.inputs.iter().find(|p| p.id == id)
     }
 
+    /// A fixed output port. Nodes with [`PortsFrom`] have more; see
+    /// [`NodeDescriptor::output_for`].
     pub fn output(&self, id: &str) -> Option<&PortSpec> {
         self.outputs.iter().find(|p| p.id == id)
+    }
+
+    /// The output ports of a node with this `config`: those derived from
+    /// it first, then the fixed ones.
+    pub fn outputs_for(&self, config: &Value) -> Vec<PortSpec> {
+        let mut ports = self
+            .outputs_from
+            .as_ref()
+            .map(|from| from.ports(config))
+            .unwrap_or_default();
+        ports.retain(|p| self.output(&p.id).is_none());
+        ports.extend(self.outputs.iter().cloned());
+        ports
+    }
+
+    /// The output port `id` of a node with this `config`.
+    pub fn output_for(&self, config: &Value, id: &str) -> Option<PortSpec> {
+        if let Some(p) = self.output(id) {
+            return Some(p.clone());
+        }
+        let from = self.outputs_from.as_ref()?;
+        id.strip_prefix(from.prefix.as_str())?;
+        from.ports(config).into_iter().find(|p| p.id == id)
     }
 
     /// A config object filled with each property's `default`.
@@ -139,6 +197,7 @@ mod tests {
             icon: "box".into(),
             inputs: vec![],
             outputs: vec![PortSpec::new("out", "Out", PortType::Text)],
+            outputs_from: None,
             config_schema: json!({
                 "type": "object",
                 "properties": {
@@ -151,6 +210,32 @@ mod tests {
         assert_eq!(d.default_config(), json!({ "a": "hi", "c": true }));
         assert_eq!(d.output("out").unwrap().ty, PortType::Text);
         assert!(d.input("out").is_none());
+    }
+
+    #[test]
+    fn outputs_can_grow_from_config() {
+        let d = NodeDescriptor {
+            kind: "logic.switch".into(),
+            label: "Switch".into(),
+            category: NodeCategory::Logic,
+            description: String::new(),
+            icon: "split".into(),
+            inputs: vec![],
+            outputs: vec![PortSpec::new("default", "Default", PortType::Any)],
+            outputs_from: Some(PortsFrom {
+                field: "cases".into(),
+                prefix: "case:".into(),
+                ty: PortType::Any,
+            }),
+            config_schema: json!({}),
+        };
+        let config = json!({ "cases": ["a", "", "b", "a", 3] });
+        let ids: Vec<_> = d.outputs_for(&config).into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["case:a", "case:b", "default"]);
+        assert_eq!(d.output_for(&config, "case:b").unwrap().label, "b");
+        assert!(d.output_for(&config, "case:c").is_none());
+        assert!(d.output_for(&json!({}), "default").is_some());
+        assert_eq!(d.outputs_for(&json!(null)).len(), 1);
     }
 
     #[test]

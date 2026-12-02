@@ -184,9 +184,14 @@ enum ModelUse {
     NextNode,
 }
 
+/// The names of the connections set up in Settings, read fresh for each
+/// request. Only names: the copilot never sees a connection's value.
+pub type ConnectionNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 pub struct Copilot {
     ai: Arc<Ai>,
     catalog: Catalog,
+    connections: ConnectionNames,
 }
 
 impl Copilot {
@@ -199,7 +204,14 @@ impl Copilot {
         Self {
             ai,
             catalog: Catalog::new(catalog),
+            connections: Arc::new(Vec::new),
         }
+    }
+
+    /// Lets the copilot reference the connections `names` lists.
+    pub fn with_connections(mut self, names: ConnectionNames) -> Self {
+        self.connections = names;
+        self
     }
 
     /// Everything that would stop `wf` from running: structure, ports and
@@ -329,6 +341,7 @@ impl Copilot {
         }
         let system = prompt::system(
             &self.catalog,
+            &(self.connections)(),
             "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can.",
         );
         let ((name, wf, report), attempts) = self
@@ -358,7 +371,7 @@ impl Copilot {
         only_new: bool,
         progress: OnProgress<'_>,
     ) -> Result<Proposal, CopilotError> {
-        let system = prompt::system(&self.catalog, task);
+        let system = prompt::system(&self.catalog, &(self.connections)(), task);
         let user = format!(
             "Current workflow:\n```json\n{}\n```\n\n{request}",
             prompt::workflow_text(wf)
@@ -456,7 +469,7 @@ impl Copilot {
         node_id: &str,
     ) -> Result<Vec<Suggestion>, CopilotError> {
         let (node, d) = self.node(wf, node_id)?;
-        if d.outputs.is_empty() {
+        if d.outputs_for(&node.config).is_empty() {
             return Err(bad(format!(
                 "“{}” has no outputs to connect to.",
                 flow_core::check::name_of(wf, |k| self.catalog.get(k), node_id)
@@ -464,6 +477,7 @@ impl Copilot {
         }
         let system = prompt::system(
             &self.catalog,
+            &(self.connections)(),
             "Suggest the three most likely next nodes after the selected node, each with settings that fit this workflow. Prefer different kinds.",
         );
         let user = format!(
@@ -484,7 +498,7 @@ impl Copilot {
                     let items = value["suggestions"].as_array().cloned().unwrap_or_default();
                     let list: Vec<Suggestion> = items
                         .into_iter()
-                        .filter_map(|s| self.suggestion(d, s))
+                        .filter_map(|s| self.suggestion(d, &node.config, s))
                         .take(3)
                         .collect();
                     if list.is_empty() {
@@ -502,12 +516,17 @@ impl Copilot {
     }
 
     /// A suggestion with ports that fit and a complete config, or `None`.
-    fn suggestion(&self, from: &NodeDescriptor, s: Value) -> Option<Suggestion> {
+    fn suggestion(
+        &self,
+        from: &NodeDescriptor,
+        from_config: &Value,
+        s: Value,
+    ) -> Option<Suggestion> {
         let kind = s["kind"].as_str()?.to_string();
         let d = self.catalog.get(&kind)?;
         let source = from
-            .output(s["sourcePort"].as_str().unwrap_or_default())
-            .or_else(|| from.outputs.first())?;
+            .output_for(from_config, s["sourcePort"].as_str().unwrap_or_default())
+            .or_else(|| from.outputs_for(from_config).into_iter().next())?;
         let target = d
             .input(s["targetPort"].as_str().unwrap_or_default())
             .filter(|p| p.ty.accepts(source.ty))
@@ -540,6 +559,7 @@ impl Copilot {
         let (node, _) = self.node(wf, node_id)?;
         let system = prompt::system(
             &self.catalog,
+            &(self.connections)(),
             "Explain what one node does in the user's workflow: what it receives, what it does with its settings, and what it passes on. Be concrete and brief: at most 4 short sentences or bullets, Markdown, no heading. Mention a likely problem only if there is one.",
         );
         let user = format!(
@@ -594,6 +614,7 @@ impl Copilot {
             .join("\n");
         let system = prompt::system(
             &self.catalog,
+            &(self.connections)(),
             "Write test inputs for the workflow's input form: three sets that exercise it well — a typical case, an edge case, and a tricky or adversarial one. Values are text; numbers as digits, booleans as true or false.",
         );
         let user = format!(

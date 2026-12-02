@@ -132,6 +132,7 @@ async fn describe_builds_a_valid_graph_with_defaults() {
     );
     assert!(system.contains("retries (integer 0–10) default 0"));
     assert!(system.contains("{{ nodes.<id>.output.<port> }}"));
+    assert!(system.contains("Connections (saved credentials): none yet."));
     assert_eq!(req.messages[0].text(), "Summarize a web page");
     let Output::Json(schema) = &req.output else {
         panic!("structured output expected")
@@ -185,6 +186,33 @@ async fn small_mistakes_are_repaired_in_place() {
     ] {
         assert!(notes.contains(expected), "{notes}");
     }
+}
+
+#[tokio::test]
+async fn switch_case_ports_come_from_its_config() {
+    let draft = json!({
+        "name": "Triage",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "route", "kind": "logic.switch", "label": null, "config": "{\"value\":\"{{ input.kind }}\",\"cases\":[\"bug\",\"idea\"]}" },
+            { "id": "bugs", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "rest", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "route", "targetPort": "in" },
+            { "source": "route", "sourcePort": "case:bug", "target": "bugs", "targetPort": "in" },
+            { "source": "route", "sourcePort": "default", "target": "rest", "targetPort": "in" }
+        ]
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(draft)));
+    let draft = c.describe("anything", &quiet()).await.unwrap();
+    assert_eq!(draft.edges[1].source_port, "case:bug");
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    let catalog = prompt::catalog_text(&Catalog::new(flow_nodes::catalog()));
+    assert!(
+        catalog.contains("one `case:<entry>` (any) per entry of `cases`"),
+        "{catalog}"
+    );
 }
 
 #[tokio::test]
@@ -608,4 +636,20 @@ fn reply_schemas_suit_strict_mode() {
             { "type": "null" }
         ] })
     );
+}
+
+/// The copilot learns connection names (never values) for each request.
+#[tokio::test]
+async fn connections_are_offered_by_name() {
+    let scripted = Arc::new(Scripted::new().text(&reply(summarize_draft())));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let names = Arc::new(Mutex::new(vec!["github".to_string()]));
+    let c = Copilot::new(ai).with_connections({
+        let names = names.clone();
+        Arc::new(move || names.lock().unwrap().clone())
+    });
+    c.describe("Star counts", &quiet()).await.unwrap();
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("by name: `github`."), "{system}");
+    assert!(system.contains("set an HTTP node's `auth` to a connection's name"));
 }

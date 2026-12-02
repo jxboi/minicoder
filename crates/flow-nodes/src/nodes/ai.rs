@@ -87,6 +87,77 @@ fn check_stop(r: &ChatResponse) -> Result<(), NodeError> {
     }
 }
 
+/// Turns text into an embedding vector: `{ vector, model, dims }`.
+pub struct Embed(pub Arc<Ai>);
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EmbedConfig {
+    /// `default`, or a provider id; `default` goes by the model name.
+    pub provider: String,
+    pub model: String,
+}
+
+impl Default for EmbedConfig {
+    fn default() -> Self {
+        Self {
+            provider: "default".into(),
+            model: "text-embedding-3-small".into(),
+        }
+    }
+}
+
+/// Inputs longer than this are refused; embedding models take a few
+/// thousand tokens at most.
+const MAX_EMBED_CHARS: usize = 100_000;
+
+#[async_trait]
+impl NodeExecutor for Embed {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let EmbedConfig { provider, model } = crate::config::parse(config)?;
+        let model = model.trim();
+        if model.is_empty() {
+            return Err(NodeError::new(
+                "pick an embedding model, e.g. text-embedding-3-small (OpenAI) or nomic-embed-text (Ollama)",
+            ));
+        }
+        let text = as_text(&input(&inputs));
+        if text.trim().is_empty() {
+            return Err(NodeError::new("nothing to embed: the input is empty"));
+        }
+        if text.chars().count() > MAX_EMBED_CHARS {
+            return Err(NodeError::new(
+                "the input is too long to embed; split it into smaller pieces first",
+            ));
+        }
+        // Model names like `nomic-embed-text` don't name their provider;
+        // they're Ollama's.
+        let provider = ProviderKind::parse(&provider).or_else(|| {
+            (ProviderKind::for_model(model).is_none() && model.contains("embed"))
+                .then_some(ProviderKind::Ollama)
+        });
+        let (provider, model) = self.0.resolve(provider, model).map_err(ai_error)?;
+        let e = provider.embed(&model, &text).await.map_err(ai_error)?;
+        if e.usage.input_tokens > 0 {
+            ctx.usage(&e.model, e.usage.input_tokens, 0);
+        }
+        let dims = e.vector.len();
+        Ok(out(
+            "out",
+            json!({ "vector": e.vector, "model": e.model, "dims": dims }),
+        ))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        ai_policy(config)
+    }
+}
+
 /// Sends a prompt and streams the reply.
 pub struct Prompt(pub Arc<Ai>);
 
@@ -632,27 +703,48 @@ cfg(
 .summary("model"),
 |deps| Arc::new(Summarize(deps.ai.clone())),
 ),
-Builtin::planned(cfg(
-            io(
-                def(
-                    "ai.embed",
-                    "Embed",
-                    Ai,
-                    "Turn text into a vector embedding",
-                    "binary",
+Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        "ai.embed",
+                        "Embed",
+                        Ai,
+                        "Turn text into a vector embedding",
+                        "binary",
+                    ),
+                    vec![port("in", "Text", Text)],
+                    vec![port("out", "Embedding", Object)],
                 ),
-                vec![port("in", "Text", Text)],
-                vec![port("out", "Vector", List)],
-            ),
-            vec![(
-                "model",
-                choice(
-                    "Model",
-                    &["voyage-3", "text-embedding-3-small", "nomic-embed-text"],
-                    "voyage-3",
-                ),
-            )],
-        )),
+                vec![
+                    ("provider", about(
+                        choice(
+                            "Provider",
+                            &["default", "openrouter", "anthropic", "openai", "ollama"],
+                            "default",
+                        ),
+                        "“default” follows the model name. OpenAI and Ollama offer embeddings; Anthropic doesn't.",
+                    )),
+                    (
+                        "model",
+                        about(
+                            suggest(
+                                text("Model", "text-embedding-3-small", None),
+                                &[
+                                    "text-embedding-3-small",
+                                    "text-embedding-3-large",
+                                    "nomic-embed-text",
+                                    "mxbai-embed-large",
+                                ],
+                            ),
+                            "Outputs { vector, model, dims }.",
+                        ),
+                    ),
+                ],
+            )
+            .summary("model"),
+            |deps| Arc::new(Embed(deps.ai.clone())),
+        ),
     ]
 }
 

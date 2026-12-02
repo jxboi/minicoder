@@ -69,6 +69,9 @@ pub struct NodeContext {
     pub cancel: CancellationToken,
     /// For an Agent: the nodes it may call.
     pub tools: Vec<NodeTool>,
+    /// The run's resolved secrets. Executors that resolve one through
+    /// [`crate::Secrets`] add it here, and the engine masks it in events.
+    pub redactor: crate::Redactor,
     signals: Arc<dyn Fn(NodeSignal) + Send + Sync>,
 }
 
@@ -88,8 +91,14 @@ impl NodeContext {
             scope,
             cancel,
             tools: Vec::new(),
+            redactor: crate::Redactor::default(),
             signals,
         }
+    }
+
+    pub fn with_redactor(mut self, redactor: crate::Redactor) -> Self {
+        self.redactor = redactor;
+        self
     }
 
     pub fn with_tools(mut self, tools: Vec<NodeTool>) -> Self {
@@ -245,7 +254,7 @@ impl Registry {
     pub fn with_deps(deps: &crate::NodeDeps) -> Self {
         let mut registry = Self::new();
         for builtin in crate::nodes::builtins() {
-            let executor = builtin.build.map(|build| build(deps));
+            let executor = Some((builtin.build)(deps));
             registry.entries.insert(
                 builtin.descriptor.kind.clone(),
                 Entry {
@@ -263,6 +272,18 @@ impl Registry {
             Entry {
                 descriptor,
                 executor: Some(executor),
+            },
+        );
+    }
+
+    /// A kind shown in the palette that can't run yet: runs that use it
+    /// fail validation. Every built-in kind runs today.
+    pub fn register_planned(&mut self, descriptor: NodeDescriptor) {
+        self.entries.insert(
+            descriptor.kind.clone(),
+            Entry {
+                descriptor,
+                executor: None,
             },
         );
     }

@@ -35,7 +35,14 @@ fn app_with_triggers() -> (tauri::App<tauri::test::MockRuntime>, Db) {
         ai: Arc::new(Ai::offline()),
         settings_path: None,
     };
-    let (db, triggers) = manage_services(app.handle(), Store::open_in_memory().unwrap(), ai, None);
+    let vault = Vault(Arc::new(flow_ai::MemoryKeys::default()));
+    let (db, triggers) = manage_services(
+        app.handle(),
+        Store::open_in_memory().unwrap(),
+        ai,
+        vault,
+        None,
+    );
     app.manage(triggers);
     (app, db)
 }
@@ -315,4 +322,72 @@ fn copilot_commands_over_ipc() {
     )
     .unwrap_err();
     assert_eq!(err["kind"], "badRequest");
+}
+
+/// Connections: values go in, only `hasValue` comes out; metadata is
+/// validated, and names stay unique.
+#[test]
+fn connection_commands_never_return_values() {
+    let (app, db) = app_with_triggers();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    assert_eq!(
+        call(&webview, "connection_list", json!({})).unwrap(),
+        json!([])
+    );
+    let created = call(
+        &webview,
+        "connection_create",
+        json!({
+            "name": "github",
+            "kind": "bearer",
+            "header": null,
+            "hostAllowlist": [" API.github.com ", ""],
+            "value": "ghp_value_123",
+        }),
+    )
+    .unwrap();
+    assert!(!created.to_string().contains("ghp_value_123"));
+    assert_eq!(created[0]["name"], "github");
+    assert_eq!(created[0]["hostAllowlist"], json!(["api.github.com"]));
+    assert_eq!(created[0]["hasValue"], true);
+    let id = created[0]["id"].as_str().unwrap().to_string();
+    // SQLite holds metadata only.
+    let stored = db.with(|s| s.connection(&id)).unwrap();
+    assert!(!format!("{stored:?}").contains("ghp_value_123"));
+
+    let bad = call(
+        &webview,
+        "connection_create",
+        json!({ "name": "github", "kind": "bearer", "hostAllowlist": ["x.io"], "value": "v" }),
+    );
+    assert!(
+        bad.unwrap_err()
+            .as_str()
+            .unwrap()
+            .contains("already a connection")
+    );
+    let bad = call(
+        &webview,
+        "connection_create",
+        json!({ "name": "no hosts", "kind": "bearer", "hostAllowlist": [], "value": "v" }),
+    );
+    assert!(bad.is_err());
+
+    // Updating without a value keeps the stored one.
+    let mut edited = created[0].clone();
+    edited["hostAllowlist"] = json!(["api.github.com", "uploads.github.com"]);
+    let updated = call(
+        &webview,
+        "connection_update",
+        json!({ "connection": edited, "value": null }),
+    )
+    .unwrap();
+    assert_eq!(updated[0]["hostAllowlist"].as_array().unwrap().len(), 2);
+    assert_eq!(updated[0]["hasValue"], true);
+
+    let gone = call(&webview, "connection_delete", json!({ "id": id })).unwrap();
+    assert_eq!(gone, json!([]));
 }
