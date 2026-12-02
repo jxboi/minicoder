@@ -21,6 +21,8 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("stored graph is corrupt: {0}")]
     Corrupt(#[from] serde_json::Error),
+    #[error("workflow `{0}` was saved by a newer version of the app (graph format {1})")]
+    TooNew(String, u32),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -41,8 +43,19 @@ pub struct WorkflowSummary {
     pub triggers_enabled: bool,
 }
 
+/// The format of the `graph` JSON column. Bump it (and teach [`Store::load`]
+/// to upgrade older graphs) when a change can't be read by `serde(default)`
+/// alone. Graphs saved before versioning have none and count as 1.
+const GRAPH_VERSION: u32 = 1;
+
+fn first_graph_version() -> u32 {
+    1
+}
+
 #[derive(Serialize, Deserialize)]
 struct Graph {
+    #[serde(default = "first_graph_version")]
+    version: u32,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     #[serde(default)]
@@ -179,10 +192,14 @@ impl Store {
             .optional()?;
         let (name, graph) = row.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
         let Graph {
+            version,
             nodes,
             edges,
             frames,
         } = serde_json::from_str(&graph)?;
+        if version > GRAPH_VERSION {
+            return Err(StoreError::TooNew(id.to_string(), version));
+        }
         Ok(Workflow {
             id: id.to_string(),
             name,
@@ -327,12 +344,14 @@ impl Store {
 fn graph_json(wf: &Workflow) -> Result<String> {
     #[derive(Serialize)]
     struct GraphRef<'a> {
+        version: u32,
         nodes: &'a [Node],
         edges: &'a [Edge],
         #[serde(skip_serializing_if = "<[Frame]>::is_empty")]
         frames: &'a [Frame],
     }
     Ok(serde_json::to_string(&GraphRef {
+        version: GRAPH_VERSION,
         nodes: &wf.nodes,
         edges: &wf.edges,
         frames: &wf.frames,
@@ -633,6 +652,58 @@ mod tests {
             reopened.load_run("r").unwrap().input,
             json!({ "topic": "r" })
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn workflows_from_the_first_schema_load_and_newer_graphs_are_refused() {
+        let dir = std::env::temp_dir().join(format!("flow-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("v1.db");
+        // Schema version 1, with a graph as M1 wrote it: no version, no
+        // frames, no trigger columns.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            let graph = json!({
+                "nodes": [{ "id": "a", "kind": "trigger.manual", "position": { "x": 0.0, "y": 0.0 }, "config": {} }],
+                "edges": []
+            });
+            conn.execute(
+                "INSERT INTO workflows (id, name, graph, node_count, created_at, updated_at)
+                 VALUES ('old', 'Old', ?1, 1, 0, 0)",
+                [graph.to_string()],
+            )
+            .unwrap();
+            let newer = json!({ "version": GRAPH_VERSION + 1, "nodes": [], "edges": [] });
+            conn.execute(
+                "INSERT INTO workflows (id, name, graph, node_count, created_at, updated_at)
+                 VALUES ('new', 'New', ?1, 0, 0, 0)",
+                [newer.to_string()],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let old = store.load("old").unwrap();
+        assert_eq!(old.nodes[0].kind, "trigger.manual");
+        assert!(old.frames.is_empty());
+        assert!(!store.list().unwrap()[0].triggers_enabled);
+        assert!(matches!(store.load("new"), Err(StoreError::TooNew(_, _))));
+
+        // Saving writes the current version.
+        store.save(&old).unwrap();
+        let raw: String = store
+            .conn
+            .query_row("SELECT graph FROM workflows WHERE id = 'old'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&raw).unwrap()["version"],
+            GRAPH_VERSION
+        );
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
