@@ -19,10 +19,13 @@ use serde_json::{Map, Value};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use events::{NodeStatus, Origin, RunEvent, RunStatus};
+pub use events::RunEvent;
+pub use flow_core::run::{
+    NodeStatus, NodeTrace, Origin, RunRecord, RunStatus, RunSummary, RunTrigger, TokenUsage,
+};
 pub use plan::Invalid;
 pub use run::EventSink;
-pub use trace::{NodeTrace, Recorder, RunRecord, RunSummary, RunTrigger, TokenUsage};
+pub use trace::Recorder;
 
 use crate::plan::Plan;
 use crate::run::{NodeResult, Results, Run};

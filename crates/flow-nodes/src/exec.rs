@@ -8,9 +8,7 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Values by port id. Inputs that take several edges hold an array of the
-/// values that arrived, in edge order.
-pub type Ports = serde_json::Map<String, Value>;
+pub use flow_core::run::Ports;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]

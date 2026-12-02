@@ -1,0 +1,221 @@
+//! What a run leaves behind: statuses, per-node traces and the run record
+//! that the history keeps. The engine produces these; storage and the UI
+//! read them, so they live here rather than in the engine.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::Workflow;
+
+/// Values by port id. Inputs that take several edges hold an array of the
+/// values that arrived, in edge order.
+pub type Ports = serde_json::Map<String, Value>;
+
+/// How a node's run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum NodeStatus {
+    Done,
+    Failed,
+    /// Never ran: its branch wasn't taken, or something upstream failed.
+    Skipped,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum RunStatus {
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+/// Where a node's outputs came from when it didn't execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Origin {
+    /// Mock data pinned on the node.
+    Pinned,
+    /// The previous run's outputs, kept for a re-run from a later node.
+    Reused,
+}
+
+/// Tokens a node's model calls used, summed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TokenUsage {
+    /// The model of the last call.
+    pub model: String,
+    #[ts(type = "number")]
+    pub input_tokens: u64,
+    #[ts(type = "number")]
+    pub output_tokens: u64,
+    pub calls: u32,
+}
+
+/// One node's part of a finished run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NodeTrace {
+    pub status: NodeStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inputs: Option<Ports>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outputs: Option<Ports>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+    /// When it started, in ms after the run started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub started_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub iterations: Option<u32>,
+    #[serde(default)]
+    pub retries: u32,
+    #[serde(default)]
+    pub logs: Vec<String>,
+    /// Streamed text (model tokens).
+    #[serde(default)]
+    pub tokens: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub usage: Option<TokenUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<Origin>,
+}
+
+impl NodeTrace {
+    /// A node that hasn't finished; a run that ends first leaves it skipped.
+    pub fn new() -> Self {
+        Self {
+            status: NodeStatus::Skipped,
+            inputs: None,
+            outputs: None,
+            error: None,
+            reason: None,
+            started_ms: None,
+            duration_ms: None,
+            iterations: None,
+            retries: 0,
+            logs: Vec::new(),
+            tokens: String::new(),
+            usage: None,
+            origin: None,
+        }
+    }
+}
+
+/// What started a run that no one started by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunTrigger {
+    /// The trigger node's kind, e.g. `trigger.webhook`.
+    pub kind: String,
+    /// The trigger node's id.
+    pub node: String,
+    /// A one-line description for the history, e.g. `POST /hooks/digest`.
+    pub detail: String,
+}
+
+/// A finished run: what went in, the graph it ran, and every node's trace.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunRecord {
+    pub id: String,
+    pub workflow_id: String,
+    /// Milliseconds since the Unix epoch.
+    #[ts(type = "number")]
+    pub started_at: i64,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
+    pub status: RunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    /// The run's input payload (the Manual trigger's form).
+    pub input: Value,
+    /// For a re-run: the node it started from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from_node: Option<String>,
+    /// Set when a schedule, webhook or file watcher started the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trigger: Option<RunTrigger>,
+    /// The workflow as it was when the run started.
+    pub workflow: Workflow,
+    pub nodes: BTreeMap<String, NodeTrace>,
+}
+
+impl RunRecord {
+    /// Input plus output tokens over every node.
+    pub fn total_tokens(&self) -> u64 {
+        self.nodes
+            .values()
+            .filter_map(|n| n.usage.as_ref())
+            .map(|u| u.input_tokens + u.output_tokens)
+            .sum()
+    }
+
+    pub fn summary(&self) -> RunSummary {
+        RunSummary {
+            id: self.id.clone(),
+            workflow_id: self.workflow_id.clone(),
+            started_at: self.started_at,
+            duration_ms: self.duration_ms,
+            status: self.status,
+            error: self.error.clone(),
+            input: self.input.clone(),
+            from_node: self.from_node.clone(),
+            tokens: self.total_tokens(),
+            trigger: self.trigger.clone(),
+        }
+    }
+}
+
+/// A history row: a run without its traces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunSummary {
+    pub id: String,
+    pub workflow_id: String,
+    #[ts(type = "number")]
+    pub started_at: i64,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
+    pub status: RunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    pub input: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from_node: Option<String>,
+    #[ts(type = "number")]
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trigger: Option<RunTrigger>,
+}

@@ -13,8 +13,9 @@ use serde_json::{Map, Value, json};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{NodeStatus, Origin, RunEvent};
+use crate::events::RunEvent;
 use crate::plan::Plan;
+use flow_core::run::{NodeStatus, Origin};
 
 pub type EventSink = Arc<dyn Fn(RunEvent) + Send + Sync>;
 
