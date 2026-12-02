@@ -200,6 +200,7 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
         return { out: transcript.trim() };
       }
       const results: string[] = [];
+      const found: string[] = [];
       const maxCalls = Number(config.maxToolCalls ?? 20);
       const askBefore = new Set((Array.isArray(config.askBefore) ? config.askBefore : []).map((t) => toolKey(String(t))));
       let step = 1;
@@ -207,13 +208,15 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
         if (io.cancelled()) break;
         if (maxCalls > 0 && step > maxCalls) throw new Error(`stopped at ${step} tool calls, over this agent's limit of ${maxCalls} (Max tool calls)`);
         await say(`${step === 1 ? "Let me" : "Next, I'll"} use ${tool.name} for this.\n`);
-        const arg = tool.args ? tool.args(source) : input;
+        // Like a model would, later calls build on what earlier ones found.
+        const arg = tool.args ? tool.args([source, ...found].join(" ")) : input;
         io.log(`step ${step} → ${tool.name}(${asText(arg).replace(/\s+/g, " ").slice(0, 80)})`);
         try {
           if (askBefore.has(toolKey(tool.name)))
             throw new Error(`\`${tool.name}\` needs approval before each call (it's on this agent's Ask before calling list), and runs can't pause for approval yet`);
           const result = await tool.call(arg);
           const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
+          if (typeof result === "string" && result.length < 40) found.push(result);
           io.log(`step ${step} ← ${tool.name}: ${text}`);
           results.push(`${tool.name} returned ${text}`);
         } catch (e) {

@@ -676,6 +676,7 @@ select.field {
 .provider-mark[data-provider="anthropic"] { background: #c96442; }
 .provider-mark[data-provider="openai"] { background: #10a37f; }
 .provider-mark[data-provider="ollama"] { background: var(--text); color: var(--surface); }
+.provider-mark:not([data-provider]) { background: var(--hover); color: var(--muted); }
 .btn-primary {
   display: inline-flex;
   align-items: center;
