@@ -33,7 +33,7 @@ mod tests {
         planned.sort_unstable();
         assert_eq!(
             planned,
-            ["ai.embed", "output.notify", "output.write_file"],
+            ["ai.embed"],
             "a node type gained or lost its executor; update this list on purpose"
         );
     }

@@ -15,11 +15,29 @@ use crate::schema::Spec;
 #[derive(Clone)]
 pub struct NodeDeps {
     pub ai: Arc<flow_ai::Ai>,
+    /// Where file nodes may read and write; nowhere by default.
+    pub fs: crate::FsPolicy,
+    /// Shows `output.notify` notifications; drops them by default.
+    pub notifier: Arc<dyn crate::Notifier>,
 }
 
 impl NodeDeps {
     pub fn new(ai: Arc<flow_ai::Ai>) -> Self {
-        Self { ai }
+        Self {
+            ai,
+            fs: crate::FsPolicy::default(),
+            notifier: Arc::new(crate::NoNotifier),
+        }
+    }
+
+    pub fn with_fs(mut self, fs: crate::FsPolicy) -> Self {
+        self.fs = fs;
+        self
+    }
+
+    pub fn with_notifier(mut self, notifier: Arc<dyn crate::Notifier>) -> Self {
+        self.notifier = notifier;
+        self
     }
 
     /// No keys and no network for AI nodes.

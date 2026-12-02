@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 
 pub use ai::{Agent, Classify, Extract, Prompt, Summarize};
 pub use code::{Code, CodeLimits};
-pub use data::{JsonParse, SetVariable, Transform};
+pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use http::Http;
 pub use logic::{Delay, DelayConfig, If, Loop, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig};
-pub use output::{Display, DisplayConfig};
+pub use output::{Display, DisplayConfig, Notify, NotifyConfig, WriteFile, WriteFileConfig};
 pub use trigger::{
     FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
 };
