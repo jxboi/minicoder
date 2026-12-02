@@ -24,6 +24,9 @@ pub enum NodeStatus {
     /// Never ran: its branch wasn't taken, or something upstream failed.
     Skipped,
     Cancelled,
+    /// Paused, waiting for an answer (an approval, a webhook). Only seen in
+    /// a saved checkpoint: a node that finishes leaves it.
+    Waiting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -33,6 +36,80 @@ pub enum RunStatus {
     Succeeded,
     Failed,
     Cancelled,
+    /// Still going. A run saved with this status is a checkpoint; one left
+    /// so after the app quit was interrupted.
+    Running,
+    /// Still going, and paused on at least one [`Wait`].
+    Waiting,
+}
+
+impl RunStatus {
+    /// Whether the run has ended.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// What a paused node waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum WaitKind {
+    /// A person picks one of the options (Approve node, an agent's ask).
+    Approval,
+    /// A request to the webhook server at `/wait/<correlation>`.
+    Webhook,
+}
+
+/// A node paused until someone (or something) answers it. The run keeps
+/// going elsewhere; the node resumes when [`Answer`]ed or at its deadline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Wait {
+    /// Unique within the run, and the same when the run is resumed after a
+    /// restart: the node id, `#<iteration>` inside a loop, and for an
+    /// agent's ask `/tool:<name>:<hash of the arguments>`.
+    pub key: String,
+    pub node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub iteration: Option<u32>,
+    pub kind: WaitKind,
+    /// What the person is asked, or what the run waits for.
+    pub message: String,
+    /// The choices of an approval.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// For a webhook wait: the key a request names in `/wait/<key>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub correlation: Option<String>,
+    /// When the wait began, in ms since the Unix epoch.
+    #[ts(type = "number")]
+    pub since: i64,
+    /// When it gives up (ms since the epoch); none waits until answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub deadline: Option<i64>,
+}
+
+/// How a [`Wait`] was answered.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Answer {
+    /// The option picked, for an approval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub comment: Option<String>,
+    /// Where the answer came from: `preview`, `link` or `webhook`.
+    pub via: String,
+    /// What came with it: a webhook request's `{ method, body, headers, query }`.
+    pub data: Value,
 }
 
 /// Where a node's outputs came from when it didn't execute.
@@ -183,6 +260,9 @@ pub struct RunRecord {
     /// The workflow as it was when the run started.
     pub workflow: Workflow,
     pub nodes: BTreeMap<String, NodeTrace>,
+    /// The waits still open: what a `waiting` run is paused on.
+    #[serde(default)]
+    pub waits: Vec<Wait>,
 }
 
 impl RunRecord {

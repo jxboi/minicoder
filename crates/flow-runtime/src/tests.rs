@@ -7,12 +7,33 @@ use serde_json::{Value, json};
 
 use super::*;
 
+/// A history in memory: finished runs in the order they finished, and
+/// the latest save of every run (checkpoints included) by id.
 #[derive(Default)]
-struct Memory(Mutex<Vec<RunRecord>>);
+struct Memory(Mutex<Vec<RunRecord>>, Mutex<Vec<RunRecord>>);
 
 impl RunHistory for Memory {
     fn save_run(&self, record: &RunRecord) {
-        self.0.lock().unwrap().push(record.clone());
+        if record.status.is_finished() {
+            self.0.lock().unwrap().push(record.clone());
+        }
+        let mut all = self.1.lock().unwrap();
+        match all.iter_mut().find(|r| r.id == record.id) {
+            Some(r) => *r = record.clone(),
+            None => all.push(record.clone()),
+        }
+    }
+
+    fn load_run(&self, id: &str) -> Option<RunRecord> {
+        self.1.lock().unwrap().iter().find(|r| r.id == id).cloned()
+    }
+
+    fn unfinished_runs(&self) -> Vec<RunRecord> {
+        let all = self.1.lock().unwrap();
+        all.iter()
+            .filter(|r| !r.status.is_finished())
+            .cloned()
+            .collect()
     }
 }
 
@@ -665,4 +686,366 @@ async fn cancelling_a_parent_cancels_its_child_run() {
     .expect("the child run stops too");
     let saved = history.0.lock().unwrap();
     assert!(saved.iter().all(|r| r.status == RunStatus::Cancelled));
+}
+
+/// Start → Count (a Transform) → Approve → Publish (Display), with a No
+/// answer branch.
+fn approval_flow(timeout_minutes: f64) -> Workflow {
+    use flow_nodes::kinds::{APPROVE, DISPLAY, MANUAL};
+    let mut wf = Workflow {
+        id: "wf-approve".into(),
+        name: "Approve".into(),
+        nodes: vec![
+            node("start", MANUAL, json!({})),
+            node(
+                "draft",
+                "data.transform",
+                json!({ "template": "post: {{ input.topic }}" }),
+            ),
+            node(
+                "approve",
+                APPROVE,
+                json!({ "message": "Publish “{{ input }}”?", "options": ["Approve", "Reject"], "timeoutMinutes": timeout_minutes }),
+            ),
+            node("publish", DISPLAY, json!({ "title": "Published" })),
+            node("expired", DISPLAY, json!({ "title": "Expired" })),
+        ],
+        edges: vec![edge("start", "draft"), edge("draft", "approve")],
+        frames: Vec::new(),
+    };
+    for (port, target) in [("choice:Approve", "publish"), ("timeout", "expired")] {
+        wf.edges.push(Edge {
+            id: format!("approve-{target}"),
+            source: "approve".into(),
+            source_port: port.into(),
+            target: target.into(),
+            target_port: "in".into(),
+        });
+    }
+    wf
+}
+
+/// Runs `f` on a tokio runtime of its own and then drops it, which ends
+/// every task on it mid-flight: the app quitting.
+fn session<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(f)
+}
+
+async fn until<T>(mut f: impl FnMut() -> Option<T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(v) = f() {
+                return v;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("in time")
+}
+
+fn approve() -> flow_core::Answer {
+    flow_core::Answer {
+        choice: Some("Approve".into()),
+        comment: Some("ship it".into()),
+        via: "preview".into(),
+        data: Value::Null,
+    }
+}
+
+/// Collects the node ids that start, for a sink.
+fn starts() -> (Arc<Mutex<Vec<String>>>, flow_engine::EventSink) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let sink: flow_engine::EventSink = Arc::new(move |e: RunEvent| {
+        if let RunEvent::NodeStarted { node, .. } = e {
+            log.lock().unwrap().push(node);
+        }
+    });
+    (seen, sink)
+}
+
+/// Phase 5's "done when": a run paused on an approval survives the app
+/// quitting and reopening, then completes once approved.
+#[test]
+fn a_run_paused_on_approval_survives_a_restart_and_completes() {
+    let history = Arc::new(Memory::default());
+
+    // First session: the run pauses, then the app quits.
+    let run_id = session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let started = runtime
+            .start(
+                RunRequest::new(approval_flow(60.0), json!({ "topic": "durable runs" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let id = started.run_id.clone();
+        until(|| {
+            history
+                .load_run(&id)
+                .filter(|r| r.status == RunStatus::Waiting)
+        })
+        .await;
+        id
+    });
+    let saved = history.load_run(&run_id).unwrap();
+    assert_eq!(saved.status, RunStatus::Waiting);
+    assert_eq!(saved.waits.len(), 1);
+    let wait = saved.waits[0].clone();
+    assert_eq!(wait.key, "approve");
+    assert_eq!(wait.message, "Publish “post: durable runs”?");
+    assert_eq!(saved.nodes["draft"].status, NodeStatus::Done);
+    assert_eq!(saved.nodes["approve"].status, NodeStatus::Waiting);
+
+    // Second session: restored on startup, approved, finished.
+    session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let (started, sink) = starts();
+        assert_eq!(runtime.restore(sink.clone()), [run_id.clone()]);
+        let (_, reopened) = until(|| runtime.waits().open().into_iter().next()).await;
+        assert_eq!(
+            (reopened.since, reopened.deadline),
+            (wait.since, wait.deadline),
+            "the wait keeps its original deadline"
+        );
+        runtime.answer(&run_id, "approve", approve(), sink).unwrap();
+        let done = until(|| history.load_run(&run_id).filter(|r| r.status.is_finished())).await;
+        assert_eq!(done.status, RunStatus::Succeeded, "{:?}", done.error);
+        assert!(done.waits.is_empty());
+        let shown = &done.nodes["publish"].outputs.as_ref().unwrap()["display"]["value"];
+        assert_eq!(shown["choice"], json!("Approve"));
+        assert_eq!(shown["comment"], json!("ship it"));
+        assert_eq!(shown["input"], json!("post: durable runs"));
+        assert_eq!(done.nodes["expired"].status, NodeStatus::Skipped);
+        assert_eq!(
+            *started.lock().unwrap(),
+            ["approve", "publish"],
+            "what finished before the restart doesn't run again"
+        );
+    });
+}
+
+/// An answer for a saved waiting run that wasn't restored picks it up.
+#[test]
+fn answering_a_saved_waiting_run_resumes_it() {
+    let history = Arc::new(Memory::default());
+    let run_id = session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let started = runtime
+            .start(
+                RunRequest::new(approval_flow(0.0), json!({ "topic": "x" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let id = started.run_id.clone();
+        until(|| {
+            history
+                .load_run(&id)
+                .filter(|r| r.status == RunStatus::Waiting)
+        })
+        .await;
+        id
+    });
+    session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let wrong = flow_core::Answer {
+            choice: Some("Maybe".into()),
+            ..approve()
+        };
+        let err = runtime
+            .answer(&run_id, "approve", wrong, Arc::new(|_| {}))
+            .unwrap_err();
+        assert!(err.contains("isn't one of the options"), "{err}");
+        assert!(
+            runtime
+                .answer(&run_id, "nope", approve(), Arc::new(|_| {}))
+                .is_err()
+        );
+        runtime
+            .answer(&run_id, "approve", approve(), Arc::new(|_| {}))
+            .unwrap();
+        let done = until(|| history.load_run(&run_id).filter(|r| r.status.is_finished())).await;
+        assert_eq!(done.status, RunStatus::Succeeded);
+        assert!(
+            runtime
+                .answer(&run_id, "approve", approve(), Arc::new(|_| {}))
+                .is_err()
+        );
+    });
+}
+
+/// A deadline that passed while the app was closed sends the run down the
+/// No answer branch as soon as it's restored.
+#[test]
+fn a_deadline_that_passed_while_closed_times_out_on_restore() {
+    let history = Arc::new(Memory::default());
+    let run_id = session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let started = runtime
+            .start(
+                RunRequest::new(approval_flow(60.0), json!({ "topic": "x" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let id = started.run_id.clone();
+        until(|| {
+            history
+                .load_run(&id)
+                .filter(|r| r.status == RunStatus::Waiting)
+        })
+        .await;
+        id
+    });
+    let mut saved = history.load_run(&run_id).unwrap();
+    saved.waits[0].deadline = Some(flow_nodes::now_ms() - 1);
+    history.save_run(&saved);
+    session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        runtime.restore(Arc::new(|_| {}));
+        let done = until(|| history.load_run(&run_id).filter(|r| r.status.is_finished())).await;
+        assert_eq!(done.status, RunStatus::Succeeded);
+        assert_eq!(done.nodes["expired"].status, NodeStatus::Done);
+        assert_eq!(done.nodes["publish"].status, NodeStatus::Skipped);
+    });
+}
+
+/// A run cut off mid-step isn't repeated on its own: it's marked
+/// cancelled. Cancelling a saved waiting run that isn't going works too.
+#[test]
+fn interrupted_runs_are_cancelled_and_saved_waiting_runs_can_be_cancelled() {
+    let history = Arc::new(Memory::default());
+    let ids = session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let slow = runtime
+            .start(RunRequest::new(workflow(30.0), json!({})), Arc::new(|_| {}))
+            .unwrap();
+        let waiting = runtime
+            .start(
+                RunRequest::new(approval_flow(0.0), json!({ "topic": "x" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let (a, b) = (slow.run_id.clone(), waiting.run_id.clone());
+        until(|| {
+            history
+                .load_run(&a)
+                .filter(|r| r.status == RunStatus::Running)
+        })
+        .await;
+        until(|| {
+            history
+                .load_run(&b)
+                .filter(|r| r.status == RunStatus::Waiting)
+        })
+        .await;
+        (a, b)
+    });
+    session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let (slow, waiting) = ids;
+        assert!(runtime.cancel(&waiting));
+        assert_eq!(
+            history.load_run(&waiting).unwrap().status,
+            RunStatus::Cancelled
+        );
+        assert!(runtime.restore(Arc::new(|_| {})).is_empty());
+        let cut = history.load_run(&slow).unwrap();
+        assert_eq!(cut.status, RunStatus::Cancelled);
+        assert!(cut.error.unwrap().contains("quit"));
+        assert_eq!(cut.nodes["wait"].status, NodeStatus::Cancelled);
+        assert_eq!(cut.nodes["start"].status, NodeStatus::Done);
+        assert!(!runtime.cancel(&slow));
+    });
+}
+
+/// A sub-workflow paused on an approval: after a restart the parent is
+/// picked up, and its Call workflow node carries on with the same child
+/// run instead of starting another.
+#[test]
+fn a_paused_sub_workflow_is_picked_up_by_its_parent() {
+    use flow_nodes::kinds::{CALL_WORKFLOW, DISPLAY, MANUAL};
+    let child = approval_flow(0.0);
+    let parent = Workflow {
+        id: "wf-parent".into(),
+        name: "Parent".into(),
+        nodes: vec![
+            node("start", MANUAL, json!({})),
+            node(
+                "call",
+                CALL_WORKFLOW,
+                json!({ "workflow": "wf-approve", "input": "{{ input }}", "output": "publish" }),
+            ),
+            node("show", DISPLAY, json!({})),
+        ],
+        edges: vec![edge("start", "call"), edge("call", "show")],
+        frames: Vec::new(),
+    };
+    let history = Arc::new(Memory::default());
+    let composed = |history: &Arc<Memory>| {
+        use flow_nodes::{NodeDeps, Registry};
+        let calls = SubRuns::new(Arc::new(Library(vec![child.clone()])));
+        let deps = NodeDeps::new(Arc::new(flow_nodes::flow_ai::Ai::offline()))
+            .with_workflows(calls.clone());
+        let runtime = Runtime::new(
+            Engine::new(Arc::new(Registry::with_deps(&deps))),
+            history.clone(),
+        );
+        calls.attach(&runtime);
+        runtime
+    };
+    let parent_id = session(async {
+        let runtime = composed(&history);
+        let started = runtime
+            .start(
+                RunRequest::new(parent.clone(), json!({ "topic": "nested" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        until(|| (!runtime.waits().open().is_empty()).then_some(())).await;
+        let id = started.run_id.clone();
+        until(|| {
+            history
+                .unfinished_runs()
+                .iter()
+                .any(|r| r.id == id)
+                .then_some(())
+        })
+        .await;
+        id
+    });
+    let unfinished = history.unfinished_runs();
+    assert_eq!(unfinished.len(), 2, "the parent and its child");
+    let child_id = unfinished
+        .iter()
+        .find(|r| r.id != parent_id)
+        .unwrap()
+        .id
+        .clone();
+    session(async {
+        let runtime = composed(&history);
+        assert_eq!(runtime.restore(Arc::new(|_| {})), [parent_id.clone()]);
+        let (run, wait) = until(|| runtime.waits().open().into_iter().next()).await;
+        assert_eq!(run, child_id, "the same child run");
+        runtime
+            .answer(&run, &wait.key, approve(), Arc::new(|_| {}))
+            .unwrap();
+        let done = until(|| {
+            history
+                .load_run(&parent_id)
+                .filter(|r| r.status.is_finished())
+        })
+        .await;
+        assert_eq!(done.status, RunStatus::Succeeded, "{:?}", done.error);
+        assert_eq!(
+            history.load_run(&child_id).unwrap().status,
+            RunStatus::Succeeded
+        );
+        let runs = history.1.lock().unwrap().len();
+        assert_eq!(runs, 2, "no second child run");
+    });
 }

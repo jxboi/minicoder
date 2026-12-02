@@ -17,6 +17,8 @@ use flow_core::run::NodeStatus;
 pub struct Recorder {
     record: RunRecord,
     clock: Instant,
+    /// For a resumed run: how long it had run before.
+    before_ms: u64,
 }
 
 const MAX_LOG_LINES: usize = 500;
@@ -40,9 +42,37 @@ impl Recorder {
                 trigger: None,
                 workflow,
                 nodes: BTreeMap::new(),
+                waits: Vec::new(),
             },
             clock: Instant::now(),
+            before_ms: 0,
         }
+    }
+
+    /// Carries on recording a run picked up from its last checkpoint.
+    pub fn resume(record: RunRecord) -> Self {
+        Self {
+            before_ms: record.duration_ms,
+            record,
+            clock: Instant::now(),
+        }
+    }
+
+    /// The run so far, saved as `waiting` while a wait is open, else
+    /// `running`; resuming starts from it.
+    pub fn checkpoint(&self) -> RunRecord {
+        let mut record = self.record.clone();
+        record.status = if record.waits.is_empty() {
+            RunStatus::Running
+        } else {
+            RunStatus::Waiting
+        };
+        record.duration_ms = self.now();
+        record
+    }
+
+    fn now(&self) -> u64 {
+        self.before_ms + self.clock.elapsed().as_millis() as u64
     }
 
     /// Marks the run as started by a trigger rather than by hand.
@@ -56,7 +86,7 @@ impl Recorder {
     }
 
     pub fn apply(&mut self, event: &RunEvent) {
-        let now = self.clock.elapsed().as_millis() as u64;
+        let now = self.now();
         match event {
             RunEvent::RunStarted { run_id, nodes, .. } => {
                 self.record.id = run_id.clone();
@@ -139,6 +169,12 @@ impl Recorder {
                 n.iterations = *iterations;
                 n.origin = *origin;
             }
+            RunEvent::NodeWaiting { node, wait, .. } => {
+                self.node(node).status = NodeStatus::Waiting;
+                self.record.waits.retain(|w| w.key != wait.key);
+                self.record.waits.push(wait.clone());
+            }
+            RunEvent::NodeResumed { key, .. } => self.record.waits.retain(|w| &w.key != key),
             RunEvent::RunFinished {
                 run_id,
                 status,
@@ -147,13 +183,17 @@ impl Recorder {
             } => {
                 self.record.id = run_id.clone();
                 self.record.status = *status;
-                self.record.duration_ms = *duration_ms;
+                self.record.duration_ms = self.before_ms + *duration_ms;
                 self.record.error = error.clone();
-                if *status == RunStatus::Cancelled {
-                    for n in self.record.nodes.values_mut() {
-                        if n.started_ms.is_some() && n.duration_ms.is_none() {
-                            n.status = NodeStatus::Cancelled;
-                        }
+                self.record.waits.clear();
+                for n in self.record.nodes.values_mut() {
+                    if n.status == NodeStatus::Waiting {
+                        n.status = NodeStatus::Cancelled;
+                    } else if *status == RunStatus::Cancelled
+                        && n.started_ms.is_some()
+                        && n.duration_ms.is_none()
+                    {
+                        n.status = NodeStatus::Cancelled;
                     }
                 }
             }

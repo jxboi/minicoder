@@ -33,6 +33,13 @@ pub enum NodeSignal {
         input_tokens: u64,
         output_tokens: u64,
     },
+    /// The node paused on a wait (see [`NodeContext::wait`]).
+    Waiting(flow_core::Wait),
+    /// A wait ended: answered, or `None` when it timed out.
+    Resumed {
+        key: String,
+        answer: Option<flow_core::Answer>,
+    },
 }
 
 /// Runs a tool node with the given input and resolves with its output, or
@@ -99,6 +106,12 @@ pub struct NodeContext {
     /// The run's place in a chain of sub-workflow calls: none for a run
     /// started on its own.
     pub parent: Option<flow_core::RunParent>,
+    /// Inside a loop: which item (or batch) this run of the node is for.
+    pub iteration: Option<u32>,
+    /// Where the node's waits open; see [`NodeContext::wait`].
+    pub waits: crate::Waits,
+    /// Time spent paused, which the engine leaves out of the timeout.
+    pub paused: crate::PauseClock,
     signals: Arc<dyn Fn(NodeSignal) + Send + Sync>,
 }
 
@@ -121,8 +134,56 @@ impl NodeContext {
             tools: Vec::new(),
             redactor: crate::Redactor::default(),
             parent: None,
+            iteration: None,
+            waits: crate::Waits::default(),
+            paused: crate::PauseClock::default(),
             signals,
         }
+    }
+
+    pub fn with_iteration(mut self, iteration: Option<u32>) -> Self {
+        self.iteration = iteration;
+        self
+    }
+
+    pub fn with_waits(mut self, waits: crate::Waits) -> Self {
+        self.waits = waits;
+        self
+    }
+
+    /// A key for a wait of this node that's the same each time the run
+    /// gets here: the node id, `#<iteration>` in a loop, then `/<suffix>`.
+    pub fn wait_key(&self, suffix: Option<&str>) -> String {
+        let mut key = self.node_id.clone();
+        if let Some(i) = self.iteration {
+            key.push_str(&format!("#{i}"));
+        }
+        if let Some(s) = suffix {
+            key.push('/');
+            key.push_str(s);
+        }
+        key
+    }
+
+    /// Pauses this node until `wait` is answered (its `node` and
+    /// `iteration` are filled in here), or `None` once its deadline
+    /// passes. The run reports the pause, and the time spent waiting
+    /// doesn't count against the node's timeout.
+    pub async fn wait(&self, mut wait: flow_core::Wait) -> Option<flow_core::Answer> {
+        wait.node = self.node_id.clone();
+        wait.iteration = self.iteration;
+        let wait = self.waits.prepare(&self.run_id, wait);
+        let key = wait.key.clone();
+        self.signal(NodeSignal::Waiting(wait.clone()));
+        let answer = {
+            let _paused = self.paused.start();
+            self.waits.wait(&self.run_id, wait).await
+        };
+        self.signal(NodeSignal::Resumed {
+            key,
+            answer: answer.clone(),
+        });
+        answer
     }
 
     pub fn with_workflow(mut self, workflow_id: impl Into<String>) -> Self {

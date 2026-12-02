@@ -405,7 +405,7 @@
       "properties": {
         "askBefore": {
           "default": [],
-          "description": "Tools that need your approval before each call. Runs can't pause for approval yet, so the agent is told these calls failed.",
+          "description": "Tools that need your approval before each call. The run pauses and asks (in Preview, a notification and an approval link); a denied call is reported to the agent as failed.",
           "items": {
             "type": "string"
           },
@@ -1227,6 +1227,125 @@
         "maxDepth"
       ],
       "x-summary": "workflow"
+    }
+  },
+  {
+    "kind": "logic.approve",
+    "label": "Approve",
+    "category": "logic",
+    "description": "Pause until someone approves",
+    "icon": "user-check",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "timeout",
+        "label": "No answer",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputsFrom": {
+      "field": "options",
+      "prefix": "choice:",
+      "type": "object"
+    },
+    "configSchema": {
+      "properties": {
+        "message": {
+          "default": "Approve this?\n\n{{ input }}",
+          "description": "What the person is asked. Shown in Preview, the notification and the approval link.",
+          "title": "Message",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "options": {
+          "default": [
+            "Approve",
+            "Reject"
+          ],
+          "description": "The choices. Each gets its own output, carrying { choice, comment, via, input }.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "timeoutMinutes": {
+          "default": 0.0,
+          "description": "Give up after this long and send the input to No answer; 0 waits until answered.",
+          "maximum": 525600.0,
+          "minimum": 0.0,
+          "title": "Timeout (minutes)",
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "message",
+        "options",
+        "timeoutMinutes"
+      ],
+      "x-summary": "message"
+    }
+  },
+  {
+    "kind": "logic.wait_for_webhook",
+    "label": "Wait for webhook",
+    "category": "logic",
+    "description": "Pause until a matching request arrives",
+    "icon": "webhook",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Request",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "timeout",
+        "label": "No request",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "key": {
+          "default": "{{ input.id }}",
+          "description": "Unique to this run. The run resumes on any request to /wait/<key> on the webhook server (Settings → Triggers has its port).",
+          "title": "Key",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "timeoutMinutes": {
+          "default": 60.0,
+          "description": "Give up after this long and send the input to No request; 0 waits until a request comes.",
+          "maximum": 525600.0,
+          "minimum": 0.0,
+          "title": "Timeout (minutes)",
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "key",
+        "timeoutMinutes"
+      ]
     }
   },
   {
