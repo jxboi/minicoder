@@ -10,6 +10,7 @@ license.workspace = true
 flow-core.workspace = true
 flow-engine.workspace = true
 flow-nodes.workspace = true
+flow-runtime.workspace = true
 chrono.workspace = true
 chrono-tz = "0.10"
 croner = "3"

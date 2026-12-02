@@ -15,9 +15,8 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use flow_core::Workflow;
-use flow_engine::{
-    Engine, Recorder, RunEvent, RunOptions, RunRecord, RunStatus, RunSummary, RunTrigger,
-};
+use flow_engine::{RunOptions, RunRecord, RunStatus, RunSummary, RunTrigger};
+use flow_runtime::{RunRequest, Runtime};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Semaphore, oneshot};
@@ -155,7 +154,8 @@ pub enum TriggerError {
 
 /// The app side: where finished runs and status changes go.
 pub trait TriggerHost: Send + Sync + 'static {
-    /// A trigger-started run finished; save it to the history.
+    /// A trigger-started run finished. It is already in the runtime's
+    /// history; this is for telling the UI.
     fn run_finished(&self, record: &RunRecord);
     /// A workflow's triggers changed state (enabled, fired, finished…).
     fn status_changed(&self, status: &WorkflowTriggers);
@@ -197,7 +197,7 @@ fn signature(wf: &Workflow) -> Vec<(String, String, Value)> {
 }
 
 pub(crate) struct Inner {
-    engine: Engine,
+    runtime: Runtime,
     host: Arc<dyn TriggerHost>,
     clock: Arc<dyn Clock>,
     labels: HashMap<String, String>,
@@ -217,12 +217,18 @@ fn now_ms() -> i64 {
 }
 
 impl TriggerHub {
-    pub fn new(engine: Engine, host: Arc<dyn TriggerHost>, settings: TriggerSettings) -> Self {
-        Self::with_clock(engine, host, settings, Arc::new(SystemClock))
+    /// Runs start through `runtime`, which records and saves them. (An
+    /// `Engine` converts to a runtime that keeps no history.)
+    pub fn new(
+        runtime: impl Into<Runtime>,
+        host: Arc<dyn TriggerHost>,
+        settings: TriggerSettings,
+    ) -> Self {
+        Self::with_clock(runtime, host, settings, Arc::new(SystemClock))
     }
 
     pub fn with_clock(
-        engine: Engine,
+        runtime: impl Into<Runtime>,
         host: Arc<dyn TriggerHost>,
         settings: TriggerSettings,
         clock: Arc<dyn Clock>,
@@ -232,7 +238,7 @@ impl TriggerHub {
             .map(|d| (d.kind, d.label))
             .collect();
         Self(Arc::new(Inner {
-            engine,
+            runtime: runtime.into(),
             host,
             clock,
             labels,
@@ -483,7 +489,8 @@ impl Inner {
             return Err(TriggerError::NoTriggers);
         }
         if check {
-            self.engine
+            self.runtime
+                .engine()
                 .check(&workflow)
                 .map_err(|e| TriggerError::Invalid(e.0.join("\n")))?;
         }
@@ -669,38 +676,18 @@ impl Inner {
             .map(|n| n.kind.clone())
             .ok_or(FireError::Disabled)?;
 
-        let recorder =
-            Recorder::new((*workflow).clone(), input.clone(), None).triggered_by(RunTrigger {
+        let request = RunRequest::new((*workflow).clone(), input)
+            .with_options(RunOptions {
+                trigger: Some(node.into()),
+                ..Default::default()
+            })
+            .triggered_by(RunTrigger {
                 kind,
                 node: node.into(),
                 detail,
             });
-        let recorder = Mutex::new(Some(recorder));
-        let (done_tx, done_rx) = oneshot::channel();
-        let done_tx = Mutex::new(Some(done_tx));
-        let host = self.host.clone();
-        let sink = Arc::new(move |event: RunEvent| {
-            let Ok(mut slot) = recorder.lock() else {
-                return;
-            };
-            if let Some(r) = slot.as_mut() {
-                r.apply(&event);
-            }
-            if matches!(event, RunEvent::RunFinished { .. })
-                && let Some(record) = slot.take().map(Recorder::finish)
-            {
-                host.run_finished(&record);
-                if let Some(tx) = done_tx.lock().ok().and_then(|mut t| t.take()) {
-                    let _ = tx.send(record);
-                }
-            }
-        });
-        let options = RunOptions {
-            trigger: Some(node.into()),
-            ..Default::default()
-        };
-        let handle = match self.engine.start_with(&workflow, input, options, sink) {
-            Ok(h) => h,
+        let started = match self.runtime.start(request, Arc::new(|_| {})) {
+            Ok(s) => s,
             Err(e) => {
                 let msg = format!("Couldn't start a run: {}", e.0.join("; "));
                 active.update(node, |s| s.error = Some(msg.clone()));
@@ -708,7 +695,8 @@ impl Inner {
                 return Err(FireError::Invalid(msg));
             }
         };
-        let run_id = handle.run_id.clone();
+        let (done_tx, done_rx) = oneshot::channel();
+        let run_id = started.run_id.clone();
         active.update(node, |s| {
             s.fired += 1;
             s.last_fired = Some(now_ms());
@@ -723,9 +711,15 @@ impl Inner {
 
         let hub = Arc::downgrade(self);
         let (node, id) = (node.to_string(), run_id.clone());
+        let host = self.host.clone();
         tokio::spawn(async move {
-            let status = handle.wait().await;
+            let record = started.wait().await;
             drop(permit);
+            let status = record.as_ref().map_or(RunStatus::Failed, |r| r.status);
+            if let Some(record) = record {
+                host.run_finished(&record);
+                let _ = done_tx.send(record);
+            }
             {
                 let mut s = active.status.lock().expect("status");
                 s.running = s.running.saturating_sub(1);
