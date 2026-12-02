@@ -806,7 +806,7 @@ fn a_run_paused_on_approval_survives_a_restart_and_completes() {
     session(async {
         let runtime = Runtime::new(Engine::builtin(), history.clone());
         let (started, sink) = starts();
-        assert_eq!(runtime.restore(sink.clone()), [run_id.clone()]);
+        assert_eq!(runtime.restore(sink.clone()), std::slice::from_ref(&run_id));
         let (_, reopened) = until(|| runtime.waits().open().into_iter().next()).await;
         assert_eq!(
             (reopened.since, reopened.deadline),
@@ -1028,7 +1028,10 @@ fn a_paused_sub_workflow_is_picked_up_by_its_parent() {
         .clone();
     session(async {
         let runtime = composed(&history);
-        assert_eq!(runtime.restore(Arc::new(|_| {})), [parent_id.clone()]);
+        assert_eq!(
+            runtime.restore(Arc::new(|_| {})),
+            std::slice::from_ref(&parent_id)
+        );
         let (run, wait) = until(|| runtime.waits().open().into_iter().next()).await;
         assert_eq!(run, child_id, "the same child run");
         runtime

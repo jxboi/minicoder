@@ -181,7 +181,8 @@ fn trigger_commands_over_ipc() {
     let mut runs = Value::Null;
     for _ in 0..100 {
         runs = call(&webview, "run_list", json!({ "workflowId": id })).unwrap();
-        if runs.as_array().is_some_and(|r| !r.is_empty()) {
+        // History shows the run as it goes (checkpoints); wait for the end.
+        if runs[0]["status"] == "succeeded" {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));

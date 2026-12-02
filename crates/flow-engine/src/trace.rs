@@ -187,12 +187,10 @@ impl Recorder {
                 self.record.error = error.clone();
                 self.record.waits.clear();
                 for n in self.record.nodes.values_mut() {
-                    if n.status == NodeStatus::Waiting {
-                        n.status = NodeStatus::Cancelled;
-                    } else if *status == RunStatus::Cancelled
+                    let cut_off = *status == RunStatus::Cancelled
                         && n.started_ms.is_some()
-                        && n.duration_ms.is_none()
-                    {
+                        && n.duration_ms.is_none();
+                    if n.status == NodeStatus::Waiting || cut_off {
                         n.status = NodeStatus::Cancelled;
                     }
                 }
