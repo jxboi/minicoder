@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 pub use ai::{Agent, Classify, Extract, Prompt, Summarize};
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, SetVariable, Transform};
-pub use http::Http;
+pub use http::{Http, HttpConfig};
 pub use logic::{Delay, DelayConfig, If, Loop, Merge};
 pub use output::{Display, DisplayConfig};
 pub use trigger::{

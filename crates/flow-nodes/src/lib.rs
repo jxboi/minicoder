@@ -8,6 +8,7 @@ mod exec;
 pub mod kinds;
 pub mod nodes;
 pub mod schema;
+pub mod secrets;
 pub mod template;
 
 pub(crate) use builtin::Builtin;
@@ -18,3 +19,4 @@ pub use exec::{
     RunPolicy, ToolCall,
 };
 pub use flow_ai;
+pub use secrets::{ConnectionBook, Redactor, Secrets};

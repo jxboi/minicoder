@@ -15,11 +15,21 @@ use crate::schema::Spec;
 #[derive(Clone)]
 pub struct NodeDeps {
     pub ai: Arc<flow_ai::Ai>,
+    /// Connections and their values, for HTTP auth and `{{ secrets.* }}`.
+    pub secrets: crate::Secrets,
 }
 
 impl NodeDeps {
     pub fn new(ai: Arc<flow_ai::Ai>) -> Self {
-        Self { ai }
+        Self {
+            ai,
+            secrets: crate::Secrets::none(),
+        }
+    }
+
+    pub fn with_secrets(mut self, secrets: crate::Secrets) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     /// No keys and no network for AI nodes.

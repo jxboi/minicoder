@@ -1021,6 +1021,14 @@
     ],
     "configSchema": {
       "properties": {
+        "auth": {
+          "default": "",
+          "description": "A connection from Settings → Connections. Its value is sent in the auth header, only to its allowed hosts.",
+          "title": "Auth",
+          "type": "string",
+          "x-placeholder": "None",
+          "x-widget": "connection"
+        },
         "body": {
           "default": "",
           "title": "Body",
@@ -1088,6 +1096,7 @@
       "x-order": [
         "method",
         "url",
+        "auth",
         "headers",
         "body",
         "timeoutSeconds",

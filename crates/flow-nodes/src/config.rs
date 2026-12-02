@@ -34,6 +34,7 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
         same_defaults::<crate::nodes::DisplayConfig>,
     ),
     ("logic.delay", same_defaults::<crate::nodes::DelayConfig>),
+    ("data.http", same_defaults::<crate::nodes::HttpConfig>),
 ];
 
 #[cfg(test)]
