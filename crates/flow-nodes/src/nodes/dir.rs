@@ -99,10 +99,12 @@ fn walk(
             }
             entries.push(entry);
         }
-        if kind == "dir" && cfg.recursive && depth + 1 < MAX_DEPTH {
-            if walk(base, &child.path(), depth + 1, cfg, entries)? {
-                return Ok(true);
-            }
+        if kind == "dir"
+            && cfg.recursive
+            && depth + 1 < MAX_DEPTH
+            && walk(base, &child.path(), depth + 1, cfg, entries)?
+        {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -119,7 +121,9 @@ impl NodeExecutor for ListDir {
         let cfg: ListDirConfig = crate::config::parse(config)?;
         let scope = scope_with_input(&ctx.scope, &inputs);
         let raw = template::render(&cfg.path, &scope)?;
-        let dir = self.0.readable(if raw.trim().is_empty() { "." } else { &raw })?;
+        let dir = self
+            .0
+            .readable(if raw.trim().is_empty() { "." } else { &raw })?;
         if !dir.is_dir() {
             return Err(NodeError(format!("{} isn't a folder", dir.display())));
         }
@@ -211,7 +215,11 @@ mod tests {
         };
 
         let got = node
-            .execute(out("in", json!("notes")), &json!({ "path": "{{ input }}" }), &ctx)
+            .execute(
+                out("in", json!("notes")),
+                &json!({ "path": "{{ input }}" }),
+                &ctx,
+            )
             .await
             .unwrap();
         assert_eq!(names(&got["out"]), ["a.md", "b.txt", "old"]);
@@ -232,7 +240,11 @@ mod tests {
             .unwrap_err();
         assert!(err.0.contains(".."), "{err}");
         let err = node
-            .execute(Ports::new(), &json!({ "path": tmp.0.to_str().unwrap() }), &ctx)
+            .execute(
+                Ports::new(),
+                &json!({ "path": tmp.0.to_str().unwrap() }),
+                &ctx,
+            )
             .await
             .unwrap_err();
         assert!(err.0.contains("outside"), "{err}");

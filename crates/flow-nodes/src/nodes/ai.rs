@@ -500,8 +500,9 @@ impl Budget {
         if self.limit <= 0.0 {
             return Ok(());
         }
-        self.spent += flow_ai::pricing::estimate_cost(model, usage.input_tokens, usage.output_tokens)
-            .unwrap_or_default();
+        self.spent +=
+            flow_ai::pricing::estimate_cost(model, usage.input_tokens, usage.output_tokens)
+                .unwrap_or_default();
         if self.spent > self.limit {
             return Err(NodeError(format!(
                 "stopped after spending about ${:.4}, over this agent's limit of ${} (Max cost)",

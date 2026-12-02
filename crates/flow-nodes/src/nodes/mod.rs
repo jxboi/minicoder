@@ -22,19 +22,19 @@ pub use call::{CallWorkflow, CallWorkflowConfig, input_schema as workflow_input_
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use dir::{ListDir, ListDirConfig};
-pub use mcp::{McpCall, McpCallConfig, McpTools, McpToolsConfig};
-pub use memory::{KvGet, KvGetConfig, KvSet, KvSetConfig};
-pub use web::{FetchLimits, FetchPage, FetchPageConfig};
 pub use http::{Http, HttpConfig};
 pub use logic::{
     Delay, DelayConfig, If, Loop, LoopConfig, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig,
 };
+pub use mcp::{McpCall, McpCallConfig, McpTools, McpToolsConfig};
+pub use memory::{KvGet, KvGetConfig, KvSet, KvSetConfig};
 pub use output::{Display, DisplayConfig, Notify, NotifyConfig, WriteFile, WriteFileConfig};
 pub use parse::{Parse, ParseConfig};
 pub use retrieval::{Index, IndexConfig, Retrieve, RetrieveConfig, chunk_text};
 pub use trigger::{
     FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
 };
+pub use web::{FetchLimits, FetchPage, FetchPageConfig};
 
 use crate::Ports;
 

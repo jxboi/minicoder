@@ -479,7 +479,13 @@ async fn tools_on_the_ask_before_list_fail_instead_of_running() {
             if content.contains("needs approval") && content.contains("Ask before calling")),
         "{results:?}"
     );
-    assert!(matches!(&results[1], Part::ToolResult { is_error: false, .. }));
+    assert!(matches!(
+        &results[1],
+        Part::ToolResult {
+            is_error: false,
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -499,7 +505,11 @@ async fn prompt_and_agent_send_attached_files() {
     });
     Prompt::new(ai)
         .with_fs(fs.clone())
-        .execute(out("in", json!({ "file": "shot.png" })), &config, &ctx(Arc::default()))
+        .execute(
+            out("in", json!({ "file": "shot.png" })),
+            &config,
+            &ctx(Arc::default()),
+        )
         .await
         .unwrap();
     let parts = &model.requests()[0].messages[0].parts;
@@ -508,7 +518,10 @@ async fn prompt_and_agent_send_attached_files() {
         panic!("{parts:?}")
     };
     assert!(text.starts_with("What are these?"), "{text}");
-    assert!(text.contains("<file name=\"notes.md\">\n# Notes\nbuy milk\n</file>"), "{text}");
+    assert!(
+        text.contains("<file name=\"notes.md\">\n# Notes\nbuy milk\n</file>"),
+        "{text}"
+    );
     assert_eq!(
         parts[1],
         Part::Image {
@@ -540,7 +553,11 @@ async fn prompt_and_agent_send_attached_files() {
         )
         .await
         .unwrap_err();
-    assert!(err.0.contains("attach images (PNG, JPEG, GIF, WebP), PDFs or text files"), "{err}");
+    assert!(
+        err.0
+            .contains("attach images (PNG, JPEG, GIF, WebP), PDFs or text files"),
+        "{err}"
+    );
     let err = Agent::new(ai)
         .with_fs(fs)
         .execute(

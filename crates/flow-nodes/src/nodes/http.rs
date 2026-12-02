@@ -310,6 +310,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flow_core::ConnectionKind;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// A one-shot local server that records the request and answers with

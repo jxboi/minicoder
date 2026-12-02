@@ -51,7 +51,10 @@ async fn lists_and_calls_tools_on_a_stdio_server() {
 
     let tools = hub.tools("atlas").await.unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["capital_of", "population", "whoami", "pid", "crash", "fail"]);
+    assert_eq!(
+        names,
+        ["capital_of", "population", "whoami", "pid", "crash", "fail"]
+    );
     assert_eq!(tools[0].description, "The capital city of a country.");
     assert_eq!(tools[0].input_schema["required"], json!(["country"]));
     assert!(hub.is_running("atlas").await);
@@ -104,7 +107,8 @@ async fn one_process_serves_every_call_until_it_dies_or_changes() {
     // Saving the same settings keeps it; changing them restarts it.
     hub.set_servers(vec![atlas(&[])]).await;
     assert_eq!(pid(hub.clone()).await, a);
-    hub.set_servers(vec![atlas(&[("ATLAS_GREETING", "hi")])]).await;
+    hub.set_servers(vec![atlas(&[("ATLAS_GREETING", "hi")])])
+        .await;
     let c = pid(hub.clone()).await;
     assert_ne!(c, a);
 
@@ -165,7 +169,10 @@ async fn a_server_that_cannot_start_says_why() {
     let err = hub.tools("missing").await.unwrap_err();
     assert!(err.starts_with("couldn't start “missing”"), "{err}");
     let err = hub.tools("noisy").await.unwrap_err();
-    assert!(err.contains("didn't start") && err.contains("missing API key"), "{err}");
+    assert!(
+        err.contains("didn't start") && err.contains("missing API key"),
+        "{err}"
+    );
     let err = hub.tools("bad").await.unwrap_err();
     assert!(err.contains("no connection named `nope`"), "{err}");
 }

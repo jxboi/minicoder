@@ -223,7 +223,9 @@ impl ChatRequest {
                         "models can't read {media_type} images; use PNG, JPEG, GIF or WebP"
                     )));
                 }
-                Part::Document { media_type, name, .. } => {
+                Part::Document {
+                    media_type, name, ..
+                } => {
                     if provider == ProviderKind::Ollama {
                         return Err(AiError::Protocol(format!(
                             "Ollama can't read documents like {name}; pick Anthropic, OpenAI or OpenRouter for this node, or turn the file into text with a Parse node first"

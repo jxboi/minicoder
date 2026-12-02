@@ -7,7 +7,8 @@
 import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
 import { PROVIDER_LABELS } from "./ipc";
 import { indexDocuments, parseDocument, retrieveChunks } from "./simulate-data";
-import type { JsonValue, RunEvent, RunOptions, RunParent, RunRecord, Workflow } from "./types";
+import { executeReach, mcpToolSet } from "./simulate-mcp";
+import type { JsonValue, McpToolInfo, RunEvent, RunOptions, RunParent, RunRecord, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
 const cancelled = new Set<string>();
@@ -72,6 +73,7 @@ interface AiIo {
   run: string;
   node: string;
   depth: number;
+  workflow: string;
 }
 
 const asText = (v: JsonValue) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2));
@@ -130,6 +132,9 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
     throw new Error(`No API key for ${PROVIDER_LABELS[provider]}. Add one in Settings → AI providers.`);
   }
   await sleep(260 + Math.random() * 240); // time to first token
+  for (const path of Array.isArray(config.attachments) ? config.attachments : []) {
+    if (String(path).trim()) io.log(`attached ${asText(evalTemplate(String(path), s))} (simulated: the browser preview can't read files)`);
+  }
   const source = asText(input);
   const words = source.replace(/[^\p{L}\p{N}\s'-]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
   switch (kind) {
@@ -195,13 +200,18 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
         return { out: transcript.trim() };
       }
       const results: string[] = [];
+      const maxCalls = Number(config.maxToolCalls ?? 20);
+      const askBefore = new Set((Array.isArray(config.askBefore) ? config.askBefore : []).map((t) => toolKey(String(t))));
       let step = 1;
       for (const tool of io.tools.slice(0, 3)) {
         if (io.cancelled()) break;
+        if (maxCalls > 0 && step > maxCalls) throw new Error(`stopped at ${step} tool calls, over this agent's limit of ${maxCalls} (Max tool calls)`);
         await say(`${step === 1 ? "Let me" : "Next, I'll"} use ${tool.name} for this.\n`);
         const arg = tool.args ? tool.args(source) : input;
         io.log(`step ${step} → ${tool.name}(${asText(arg).replace(/\s+/g, " ").slice(0, 80)})`);
         try {
+          if (askBefore.has(toolKey(tool.name)))
+            throw new Error(`\`${tool.name}\` needs approval before each call (it's on this agent's Ask before calling list), and runs can't pause for approval yet`);
           const result = await tool.call(arg);
           const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
           io.log(`step ${step} ← ${tool.name}: ${text}`);
@@ -220,6 +230,8 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       throw new Error("can't run yet: this node arrives in a later version");
   }
 }
+
+const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
 /** Roughly what a model call would bill: about four characters a token. */
 function usageFor(config: Record<string, JsonValue>, input: JsonValue, outputs: Ports, io: AiIo) {
@@ -361,7 +373,7 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       };
     }
     default:
-      return { out: input };
+      return (await executeReach(kind, config, input, (t) => evalTemplate(t, s), io.workflow, io.log)) ?? { out: input };
   }
 }
 
@@ -441,18 +453,31 @@ export async function simulateRun(
       run: runId,
       node: id,
       depth,
+      workflow: wf.id,
       tools: toolEdges
         .filter((e) => e.source === id)
         .flatMap((e) => wf.nodes.filter((n) => n.id === e.target))
-        .map((t) => ({
-          name: (t.label || t.kind.split(".").pop() || "tool").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
-          // A workflow tool takes its form's fields as arguments.
+        // An MCP tools node offers each of its server's tools.
+        .flatMap((t): { t: Workflow["nodes"][number]; tool?: McpToolInfo }[] =>
+          t.kind === "ai.mcp_tools"
+            ? mcpToolSet(t.config as Record<string, JsonValue>).map((tool) => ({ t, tool }))
+            : [{ t }],
+        )
+        .map(({ t, tool }) => ({
+          name: tool?.name ?? (t.label || t.kind.split(".").pop() || "tool").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          // A workflow tool takes its form's fields as arguments; an MCP
+          // tool, its schema's properties.
           args: (() => {
+            if (tool) {
+              const props = Object.keys((tool.inputSchema.properties ?? {}) as object);
+              return (task: string) => argsFor(props.map((p) => [p, "text"]), task);
+            }
             if (t.kind !== "logic.call_workflow") return undefined;
             const child = children?.load(String((t.config as Record<string, JsonValue>).workflow ?? ""));
             return child ? (task: string) => argsFor(formOf(child), task) : undefined;
           })(),
-          call: async (input: JsonValue) => {
+          call: async (arg: JsonValue) => {
+            const input: JsonValue = tool ? { tool: tool.name, arguments: arg } : arg;
             const start = performance.now();
             emit({ type: "nodeStarted", node: t.id, inputs: { in: input } });
             try {

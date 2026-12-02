@@ -61,12 +61,7 @@ impl Store {
         server.check().map_err(StoreError::Invalid)?;
         let name = server.name.trim();
         let previous = previous.unwrap_or(name);
-        if previous != name
-            && self
-                .mcp_servers()?
-                .iter()
-                .any(|s| s.name == name)
-        {
+        if previous != name && self.mcp_servers()?.iter().any(|s| s.name == name) {
             return Err(StoreError::Invalid(format!(
                 "there's already an MCP server named “{name}”"
             )));
@@ -124,7 +119,12 @@ mod tests {
         s.save_mcp_server(&server, None).unwrap();
         server.name = "maps".into();
         s.save_mcp_server(&server, Some("atlas")).unwrap();
-        let names: Vec<String> = s.mcp_servers().unwrap().into_iter().map(|m| m.name).collect();
+        let names: Vec<String> = s
+            .mcp_servers()
+            .unwrap()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
         assert_eq!(names, ["maps"]);
         server.name = "".into();
         assert!(s.save_mcp_server(&server, None).is_err());

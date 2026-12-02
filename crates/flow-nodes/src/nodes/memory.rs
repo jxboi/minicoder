@@ -246,14 +246,22 @@ mod tests {
 
         // Nothing stored yet: the default, parsed.
         let got = get
-            .execute(out("in", json!({ "feed": "hn" })), &json!({ "key": "seen-hn", "default": "[]" }), &ctx("a"))
+            .execute(
+                out("in", json!({ "feed": "hn" })),
+                &json!({ "key": "seen-hn", "default": "[]" }),
+                &ctx("a"),
+            )
             .await
             .unwrap();
         assert_eq!(got["out"], json!([]));
 
         let set_config = json!({ "key": "seen-{{ input.feed }}", "value": "{{ input.ids }}" });
         let got = set
-            .execute(out("in", json!({ "feed": "hn", "ids": [1, 2] })), &set_config, &ctx("a"))
+            .execute(
+                out("in", json!({ "feed": "hn", "ids": [1, 2] })),
+                &set_config,
+                &ctx("a"),
+            )
             .await
             .unwrap();
         assert_eq!(got["out"], json!([1, 2]));
@@ -274,14 +282,20 @@ mod tests {
         set.execute(out("in", json!("Ada")), &global, &ctx("a"))
             .await
             .unwrap();
-        let got = get.execute(out("in", json!(null)), &global, &ctx("b")).await.unwrap();
+        let got = get
+            .execute(out("in", json!(null)), &global, &ctx("b"))
+            .await
+            .unwrap();
         assert_eq!(got["out"], json!("Ada"));
 
         // Null forgets.
         set.execute(out("in", json!(null)), &global, &ctx("a"))
             .await
             .unwrap();
-        let got = get.execute(out("in", json!(null)), &global, &ctx("b")).await.unwrap();
+        let got = get
+            .execute(out("in", json!(null)), &global, &ctx("b"))
+            .await
+            .unwrap();
         assert_eq!(got["out"], json!(null));
 
         let err = get
@@ -290,7 +304,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.0, "the key is empty");
         let err = get
-            .execute(out("in", json!(null)), &json!({ "scope": "team" }), &ctx("a"))
+            .execute(
+                out("in", json!(null)),
+                &json!({ "scope": "team" }),
+                &ctx("a"),
+            )
             .await
             .unwrap_err();
         assert!(err.0.contains("unknown scope"), "{err}");

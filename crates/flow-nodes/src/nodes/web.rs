@@ -76,7 +76,9 @@ fn is_private(host: &str) -> bool {
                 || ip.is_unspecified()
                 || (ip.segments()[0] & 0xfe00) == 0xfc00
                 || (ip.segments()[0] & 0xffc0) == 0xfe80
-                || ip.to_ipv4_mapped().is_some_and(|v4| is_private(&v4.to_string()))
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| is_private(&v4.to_string()))
         }
         Err(_) => false,
     }
@@ -88,7 +90,10 @@ fn title(html: &str) -> Option<String> {
     let start = lower.find("<title")?;
     let open_end = start + lower[start..].find('>')? + 1;
     let close = open_end + lower[open_end..].find("</title")?;
-    let t = html[open_end..close].split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = html[open_end..close]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     (!t.is_empty()).then_some(t)
 }
 
@@ -138,7 +143,10 @@ impl NodeExecutor for FetchPage {
             .map_err(|e| NodeError(e.to_string()))?;
         let mut response = client
             .get(url.clone())
-            .header(reqwest::header::ACCEPT, "text/html, text/plain;q=0.9, */*;q=0.5")
+            .header(
+                reqwest::header::ACCEPT,
+                "text/html, text/plain;q=0.9, */*;q=0.5",
+            )
             .send()
             .await
             .map_err(|e| NodeError(format!("couldn't fetch {url}: {}", error_chain(&e))))?;
@@ -314,7 +322,10 @@ mod tests {
         assert_eq!(page["title"], "Field notes");
         assert_eq!(page["url"], json!(url));
         let text = page["text"].as_str().unwrap();
-        assert!(text.contains("Hello") && text.contains("Plain words."), "{text}");
+        assert!(
+            text.contains("Hello") && text.contains("Plain words."),
+            "{text}"
+        );
         assert!(!text.contains("x()"), "{text}");
         assert_eq!(page["truncated"], false);
     }

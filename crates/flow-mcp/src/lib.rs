@@ -101,6 +101,23 @@ impl McpHub {
         }
     }
 
+    /// This hub with `servers` configured; none is started yet.
+    pub fn with_servers(self, servers: Vec<McpServer>) -> Self {
+        {
+            let mut slots = self.inner.slots.write().unwrap_or_else(|e| e.into_inner());
+            for config in servers {
+                slots.insert(
+                    config.name.trim().to_string(),
+                    Arc::new(Slot {
+                        config,
+                        live: tokio::sync::Mutex::new(None),
+                    }),
+                );
+            }
+        }
+        self
+    }
+
     /// Replaces the configured servers. Servers whose settings changed or
     /// that are gone are stopped; the rest keep running.
     pub async fn set_servers(&self, servers: Vec<McpServer>) {
@@ -212,11 +229,7 @@ async fn stop(slot: &Slot) {
 }
 
 /// `{{ secrets.* }}` rendered in `text`; the values used go to `found`.
-fn render_secret(
-    text: &str,
-    secrets: &Secrets,
-    found: &mut Vec<String>,
-) -> Result<String, String> {
+fn render_secret(text: &str, secrets: &Secrets, found: &mut Vec<String>) -> Result<String, String> {
     if !text.contains("secrets") {
         return Ok(text.to_string());
     }
@@ -299,10 +312,14 @@ async fn start(config: &McpServer, inner: &Inner) -> Result<Live, String> {
                         "the connection “{conn}” isn't allowed to send its secret to {host}; add the host to its allowlist in Settings → Connections"
                     ));
                 }
-                let (header, value) =
-                    flow_nodes::secrets::auth_header(&resolved.connection, &resolved.value, &redactor);
-                let mut value = reqwest::header::HeaderValue::from_str(&value)
-                    .map_err(|_| format!("the connection “{conn}” has a value that can't go in a header"))?;
+                let (header, value) = flow_nodes::secrets::auth_header(
+                    &resolved.connection,
+                    &resolved.value,
+                    &redactor,
+                );
+                let mut value = reqwest::header::HeaderValue::from_str(&value).map_err(|_| {
+                    format!("the connection “{conn}” has a value that can't go in a header")
+                })?;
                 value.set_sensitive(true);
                 let header = reqwest::header::HeaderName::from_bytes(header.as_bytes())
                     .map_err(|_| format!("the connection “{conn}” names a bad header"))?;
@@ -365,7 +382,11 @@ fn reply_value(result: &Value) -> Value {
             "resource" => block["resource"]["text"]
                 .as_str()
                 .map(str::to_string)
-                .or_else(|| block["resource"]["uri"].as_str().map(|u| format!("[resource: {u}]"))),
+                .or_else(|| {
+                    block["resource"]["uri"]
+                        .as_str()
+                        .map(|u| format!("[resource: {u}]"))
+                }),
             "resource_link" => block["uri"].as_str().map(|u| format!("[link: {u}]")),
             _ => None,
         })
@@ -442,7 +463,8 @@ impl McpServers for McpHub {
         loop {
             let live = self.live(server).await?;
             live.mask(redactor);
-            let params = CallToolRequestParams::new(tool.to_string()).with_arguments(arguments.clone());
+            let params =
+                CallToolRequestParams::new(tool.to_string()).with_arguments(arguments.clone());
             match live.peer.call_tool(params).await {
                 Ok(result) => {
                     let result = serde_json::to_value(&result).map_err(|e| e.to_string())?;

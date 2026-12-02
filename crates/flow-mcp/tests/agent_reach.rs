@@ -79,7 +79,10 @@ fn city_weather() -> Workflow {
             ),
             node("show", DISPLAY, "Show", json!({})),
         ],
-        edges: vec![edge("start", "out", "report"), edge("report", "out", "show")],
+        edges: vec![
+            edge("start", "out", "report"),
+            edge("report", "out", "show"),
+        ],
         frames: Vec::new(),
     }
 }
@@ -165,7 +168,11 @@ async fn an_agent_uses_an_mcp_server_and_a_workflow_in_one_run() {
         transport: McpTransport::Stdio {
             command: "node".into(),
             args: vec![
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/atlas-server.mjs").into(),
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/atlas-server.mjs"
+                )
+                .into(),
             ],
             env: Default::default(),
         },
@@ -186,7 +193,10 @@ async fn an_agent_uses_an_mcp_server_and_a_workflow_in_one_run() {
 
     let record = runtime
         .start(
-            RunRequest::new(day_trip(), json!({ "input": "A day in the capital of Norway" })),
+            RunRequest::new(
+                day_trip(),
+                json!({ "input": "A day in the capital of Norway" }),
+            ),
             Arc::new(|_| {}),
         )
         .unwrap()
@@ -197,15 +207,24 @@ async fn an_agent_uses_an_mcp_server_and_a_workflow_in_one_run() {
 
     assert_eq!(record.status, RunStatus::Succeeded, "{:?}", record.error);
     let plan = "Oslo, home to 709,000 people, is sunny and 21°C: walk the harbour.";
-    assert_eq!(record.nodes["answer"].inputs.as_ref().unwrap()["in"], json!(plan));
+    assert_eq!(
+        record.nodes["answer"].inputs.as_ref().unwrap()["in"],
+        json!(plan)
+    );
 
     // The model saw the server's two picked tools, with their schemas, and
     // the workflow as a third.
     let requests = model.requests();
     let tools: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tools, ["capital_of", "population", "weather"]);
-    assert_eq!(requests[0].tools[0].description, "The capital city of a country.");
-    assert_eq!(requests[0].tools[0].input_schema["required"], json!(["country"]));
+    assert_eq!(
+        requests[0].tools[0].description,
+        "The capital city of a country."
+    );
+    assert_eq!(
+        requests[0].tools[0].input_schema["required"],
+        json!(["country"])
+    );
     assert_eq!(
         requests[0].tools[2].input_schema["properties"],
         json!({ "city": { "type": "string" } })
@@ -263,19 +282,32 @@ async fn an_agent_uses_an_mcp_server_and_a_workflow_in_one_run() {
         atlas.logs[0],
         r#"tool call: {"arguments":{"country":"Norway"},"tool":"capital_of"} → {"out":"Oslo"}"#
     );
-    assert!(atlas.logs[1].contains(r#""population":709000"#), "{:?}", atlas.logs);
+    assert!(
+        atlas.logs[1].contains(r#""population":709000"#),
+        "{:?}",
+        atlas.logs
+    );
     // ...and on the Call workflow node, which links its child run.
     let weather = &record.nodes["weather"];
     assert_eq!(weather.status, NodeStatus::Done);
-    assert_eq!(weather.outputs.as_ref().unwrap()["out"], json!("Sunny and 21°C in Oslo"));
+    assert_eq!(
+        weather.outputs.as_ref().unwrap()["out"],
+        json!("Sunny and 21°C in Oslo")
+    );
     let saved = history.0.lock().unwrap();
     assert_eq!(saved.len(), 2, "the child run and the parent");
     let child = &saved[0];
     assert_eq!(child.workflow_id, "wf-weather");
     let parent = child.trigger.as_ref().unwrap().parent.as_ref().unwrap();
-    assert_eq!((parent.run_id.as_str(), parent.node_id.as_str()), (record.id.as_str(), "weather"));
+    assert_eq!(
+        (parent.run_id.as_str(), parent.node_id.as_str()),
+        (record.id.as_str(), "weather")
+    );
 
     // The plan is remembered for the next run of this workflow.
     use flow_nodes::KvStore;
-    assert_eq!(kv.get("workflow:wf-trip", "last plan").unwrap(), Some(json!(plan)));
+    assert_eq!(
+        kv.get("workflow:wf-trip", "last plan").unwrap(),
+        Some(json!(plan))
+    );
 }

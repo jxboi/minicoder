@@ -650,7 +650,11 @@ fn unsupported_attachments_are_refused_with_what_would_work() {
     assert!(req.check_attachments(ProviderKind::Anthropic).is_ok());
     assert!(req.check_attachments(ProviderKind::Openrouter).is_ok());
     let err = req.check_attachments(ProviderKind::Ollama).unwrap_err();
-    assert!(err.to_string().contains("Ollama can't read documents like report.pdf"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("Ollama can't read documents like report.pdf"),
+        "{err}"
+    );
     let tiff = ChatRequest::new(
         "m",
         vec![Message::user_with(
@@ -662,5 +666,8 @@ fn unsupported_attachments_are_refused_with_what_would_work() {
         )],
     );
     let err = tiff.check_attachments(ProviderKind::Openai).unwrap_err();
-    assert!(err.to_string().contains("use PNG, JPEG, GIF or WebP"), "{err}");
+    assert!(
+        err.to_string().contains("use PNG, JPEG, GIF or WebP"),
+        "{err}"
+    );
 }

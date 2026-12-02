@@ -83,7 +83,9 @@ impl NodeExecutor for McpTools {
         };
         let offered = self.offered(&cfg).await.map_err(NodeError)?;
         if !offered.iter().any(|t| t.name == tool) {
-            return Err(NodeError(format!("`{tool}` isn't one of the tools offered here")));
+            return Err(NodeError(format!(
+                "`{tool}` isn't one of the tools offered here"
+            )));
         }
         let arguments = match &call["arguments"] {
             Value::Null => json!({}),
@@ -113,7 +115,11 @@ impl NodeExecutor for McpTools {
                 .map(|t| NamedTool {
                     shape: ToolShape {
                         description: if t.description.trim().is_empty() {
-                            format!("The `{}` tool of the {} MCP server.", t.name, cfg.server.trim())
+                            format!(
+                                "The `{}` tool of the {} MCP server.",
+                                t.name,
+                                cfg.server.trim()
+                            )
                         } else {
                             t.description
                         },
@@ -166,9 +172,8 @@ impl NodeExecutor for McpCall {
         let arguments = match template::eval(&cfg.arguments, &scope)? {
             Value::Null => json!({}),
             Value::String(s) if s.trim().is_empty() => json!({}),
-            Value::String(s) => serde_json::from_str(&s).map_err(|e| {
-                NodeError(format!("the arguments aren't a JSON object ({e})"))
-            })?,
+            Value::String(s) => serde_json::from_str(&s)
+                .map_err(|e| NodeError(format!("the arguments aren't a JSON object ({e})")))?,
             other => other,
         };
         if !arguments.is_object() {
@@ -281,13 +286,15 @@ mod tests {
         };
         Arc::new(
             FakeMcp::new()
-                .tool("atlas", tool("capital_of", "The capital of a country."), |args| {
-                    match args["country"].as_str() {
+                .tool(
+                    "atlas",
+                    tool("capital_of", "The capital of a country."),
+                    |args| match args["country"].as_str() {
                         Some("Norway") => Ok(json!("Oslo")),
                         Some(other) => Err(format!("no capital known for {other}")),
                         None => Err("country is required".into()),
-                    }
-                })
+                    },
+                )
                 .tool("atlas", tool("population", ""), |_| Ok(json!(709_000))),
         )
     }
@@ -301,13 +308,19 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(all.len(), 2);
-        assert_eq!(all[1].shape.description, "The `population` tool of the atlas MCP server.");
+        assert_eq!(
+            all[1].shape.description,
+            "The `population` tool of the atlas MCP server."
+        );
 
         let config = json!({ "server": "atlas", "tools": ["capital_of"] });
         let some = node.tool_set(&config).await.unwrap().unwrap();
         assert_eq!(some.len(), 1);
         assert_eq!(some[0].name, "capital_of");
-        assert_eq!(some[0].shape.input_schema["properties"]["country"]["type"], "string");
+        assert_eq!(
+            some[0].shape.input_schema["properties"]["country"]["type"],
+            "string"
+        );
 
         let ctx = NodeContext::detached(json!({}));
         let call = json!({ "tool": "capital_of", "arguments": { "country": "Norway" } });
@@ -316,12 +329,21 @@ mod tests {
 
         // A tool outside the subset, a tool error, and a run without an agent.
         let call = json!({ "tool": "population", "arguments": {} });
-        let err = node.execute(out("in", call), &config, &ctx).await.unwrap_err();
+        let err = node
+            .execute(out("in", call), &config, &ctx)
+            .await
+            .unwrap_err();
         assert!(err.0.contains("isn't one of the tools offered"), "{err}");
         let call = json!({ "tool": "capital_of", "arguments": { "country": "Atlantis" } });
-        let err = node.execute(out("in", call), &config, &ctx).await.unwrap_err();
+        let err = node
+            .execute(out("in", call), &config, &ctx)
+            .await
+            .unwrap_err();
         assert_eq!(err.0, "no capital known for Atlantis");
-        let err = node.execute(out("in", json!("hi")), &config, &ctx).await.unwrap_err();
+        let err = node
+            .execute(out("in", json!("hi")), &config, &ctx)
+            .await
+            .unwrap_err();
         assert!(err.0.contains("Tools port"), "{err}");
 
         let missing = node

@@ -102,7 +102,11 @@ impl McpServers for FakeMcp {
     }
 
     async fn tools(&self, server: &str) -> Result<Vec<McpTool>, String> {
-        Ok(self.server(server)?.iter().map(|(t, _)| t.clone()).collect())
+        Ok(self
+            .server(server)?
+            .iter()
+            .map(|(t, _)| t.clone())
+            .collect())
     }
 
     async fn call(

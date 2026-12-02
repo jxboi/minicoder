@@ -2937,14 +2937,17 @@ dependencies = [
  "flow-copilot",
  "flow-core",
  "flow-engine",
+ "flow-mcp",
  "flow-nodes",
  "flow-runtime",
  "flow-store",
  "flow-trigger",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
+ "ts-rs",
  "uuid",
 ]
 

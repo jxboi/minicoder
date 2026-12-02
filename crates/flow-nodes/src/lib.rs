@@ -21,8 +21,8 @@ pub(crate) use builtin::Builtin;
 pub use builtin::NodeDeps;
 pub use catalog::catalog;
 pub use exec::{
-    Collect, Join, MapSpec, NamedTool, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool, Ports,
-    Registry, RunPolicy, ToolCall, ToolShape,
+    Collect, Join, MapSpec, NamedTool, NodeContext, NodeError, NodeExecutor, NodeSignal, NodeTool,
+    Ports, Registry, RunPolicy, ToolCall, ToolShape,
 };
 pub use flow_ai;
 pub use fs::FsPolicy;

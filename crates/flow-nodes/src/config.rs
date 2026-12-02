@@ -58,10 +58,22 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
         same_defaults::<crate::nodes::RetrieveConfig>,
     ),
     ("ai.agent", same_defaults::<crate::nodes::AgentConfig>),
-    ("ai.mcp_tools", same_defaults::<crate::nodes::McpToolsConfig>),
-    ("data.mcp_call", same_defaults::<crate::nodes::McpCallConfig>),
-    ("data.fetch_page", same_defaults::<crate::nodes::FetchPageConfig>),
-    ("data.list_dir", same_defaults::<crate::nodes::ListDirConfig>),
+    (
+        "ai.mcp_tools",
+        same_defaults::<crate::nodes::McpToolsConfig>,
+    ),
+    (
+        "data.mcp_call",
+        same_defaults::<crate::nodes::McpCallConfig>,
+    ),
+    (
+        "data.fetch_page",
+        same_defaults::<crate::nodes::FetchPageConfig>,
+    ),
+    (
+        "data.list_dir",
+        same_defaults::<crate::nodes::ListDirConfig>,
+    ),
     ("data.kv_get", same_defaults::<crate::nodes::KvGetConfig>),
     ("data.kv_set", same_defaults::<crate::nodes::KvSetConfig>),
 ];
