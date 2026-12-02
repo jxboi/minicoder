@@ -188,6 +188,12 @@ fn bad(message: impl Into<String>) -> CopilotError {
 /// Called with each progress update.
 pub type OnProgress<'a> = &'a (dyn Fn(Progress) + Send + Sync);
 
+#[derive(Clone, Copy)]
+enum ModelUse {
+    Default,
+    NextNode,
+}
+
 pub struct Copilot {
     ai: Arc<Ai>,
     catalog: Catalog,
@@ -258,13 +264,26 @@ impl Copilot {
     /// Sends one request, returning the reply text.
     async fn call(
         &self,
+        model_use: ModelUse,
         system: &str,
         messages: Vec<Message>,
         output: Output,
         max_tokens: u32,
         on_chars: &(dyn Fn(u32) + Send + Sync),
     ) -> Result<Message, CopilotError> {
-        let (provider, model) = self.ai.resolve(None, "")?;
+        let settings = self.ai.settings();
+        let kind = settings.default_provider;
+        let configured = settings.model(kind).trim();
+        let model = match (model_use, kind, configured) {
+            (ModelUse::NextNode, ProviderKind::Openrouter, "anthropic/claude-sonnet-5.5") => {
+                "anthropic/claude-haiku-5.5"
+            }
+            (ModelUse::NextNode, ProviderKind::Anthropic, "claude-sonnet-5-5") => {
+                "claude-haiku-5-5"
+            }
+            _ => configured,
+        };
+        let (provider, model) = self.ai.resolve(Some(kind), model)?;
         let mut req = ChatRequest::new(model, messages);
         req.system = Some(system.to_string());
         req.output = output;
@@ -296,6 +315,7 @@ impl Copilot {
     /// try (with the problems listed) if the first reply doesn't pass.
     async fn ask<T>(
         &self,
+        model_use: ModelUse,
         system: String,
         user: String,
         schema: Value,
@@ -307,6 +327,7 @@ impl Copilot {
             progress(Progress::Drafting { attempt, chars: 0 });
             let reply = self
                 .call(
+                    model_use,
                     &system,
                     messages.clone(),
                     Output::Json(schema.clone()),
@@ -361,6 +382,7 @@ impl Copilot {
         );
         let ((name, wf, report), attempts) = self
             .ask(
+                ModelUse::Default,
                 system,
                 description.to_string(),
                 prompt::draft_schema(&self.catalog),
@@ -392,6 +414,7 @@ impl Copilot {
         );
         let (applied, attempts) = self
             .ask(
+                ModelUse::Default,
                 system,
                 user,
                 prompt::ops_schema(&self.catalog),
@@ -500,6 +523,7 @@ impl Copilot {
         let progress = |_: Progress| {};
         let (list, _) = self
             .ask(
+                ModelUse::NextNode,
                 system,
                 user,
                 prompt::suggest_schema(&self.catalog),
@@ -574,6 +598,7 @@ impl Copilot {
         );
         let reply = self
             .call(
+                ModelUse::Default,
                 &system,
                 vec![Message::user(user)],
                 Output::Text,
@@ -626,59 +651,67 @@ impl Copilot {
         );
         let progress = |_: Progress| {};
         let (sets, _) = self
-            .ask(system, user, prompt::inputs_schema(), &progress, |text| {
-                let value = ops::json_reply(text).map_err(|e| vec![e])?;
-                let mut out = Vec::new();
-                let mut issues = Vec::new();
-                for set in value["sets"].as_array().into_iter().flatten() {
-                    let mut values = Map::new();
-                    for v in set["values"].as_array().into_iter().flatten() {
-                        let name = v["name"].as_str().unwrap_or_default();
-                        let raw = match &v["value"] {
-                            Value::String(s) => s.clone(),
-                            Value::Null => String::new(),
-                            other => other.to_string(),
-                        };
-                        let Some((_, ty)) = fields.iter().find(|(n, _)| n == name) else {
-                            issues.push(format!("there is no input field `{name}`"));
-                            continue;
-                        };
-                        let value = match ty.as_str() {
-                            "boolean" => match raw.trim() {
-                                "true" => Value::Bool(true),
-                                "false" => Value::Bool(false),
-                                _ => {
-                                    issues.push(format!("`{name}` must be true or false"));
+            .ask(
+                ModelUse::Default,
+                system,
+                user,
+                prompt::inputs_schema(),
+                &progress,
+                |text| {
+                    let value = ops::json_reply(text).map_err(|e| vec![e])?;
+                    let mut out = Vec::new();
+                    let mut issues = Vec::new();
+                    for set in value["sets"].as_array().into_iter().flatten() {
+                        let mut values = Map::new();
+                        for v in set["values"].as_array().into_iter().flatten() {
+                            let name = v["name"].as_str().unwrap_or_default();
+                            let raw = match &v["value"] {
+                                Value::String(s) => s.clone(),
+                                Value::Null => String::new(),
+                                other => other.to_string(),
+                            };
+                            let Some((_, ty)) = fields.iter().find(|(n, _)| n == name) else {
+                                issues.push(format!("there is no input field `{name}`"));
+                                continue;
+                            };
+                            let value = match ty.as_str() {
+                                "boolean" => match raw.trim() {
+                                    "true" => Value::Bool(true),
+                                    "false" => Value::Bool(false),
+                                    _ => {
+                                        issues.push(format!("`{name}` must be true or false"));
+                                        continue;
+                                    }
+                                },
+                                "number" if raw.trim().parse::<f64>().is_err() => {
+                                    issues
+                                        .push(format!("`{name}` must be a number, not \"{raw}\""));
                                     continue;
                                 }
-                            },
-                            "number" if raw.trim().parse::<f64>().is_err() => {
-                                issues.push(format!("`{name}` must be a number, not \"{raw}\""));
-                                continue;
-                            }
-                            _ => Value::String(raw),
-                        };
-                        values.insert(name.to_string(), value);
+                                _ => Value::String(raw),
+                            };
+                            values.insert(name.to_string(), value);
+                        }
+                        if values.len() == names.len() {
+                            out.push(InputSet {
+                                label: set["label"]
+                                    .as_str()
+                                    .unwrap_or("Test case")
+                                    .trim()
+                                    .to_string(),
+                                values,
+                            });
+                        }
                     }
-                    if values.len() == names.len() {
-                        out.push(InputSet {
-                            label: set["label"]
-                                .as_str()
-                                .unwrap_or("Test case")
-                                .trim()
-                                .to_string(),
-                            values,
-                        });
+                    match (out.is_empty(), issues.is_empty()) {
+                        (false, _) => Ok(out),
+                        (true, false) => Err(issues),
+                        (true, true) => Err(vec![
+                            "every set must give a value for each input field".into(),
+                        ]),
                     }
-                }
-                match (out.is_empty(), issues.is_empty()) {
-                    (false, _) => Ok(out),
-                    (true, false) => Err(issues),
-                    (true, true) => Err(vec![
-                        "every set must give a value for each input field".into(),
-                    ]),
-                }
-            })
+                },
+            )
             .await?;
         Ok(sets)
     }
