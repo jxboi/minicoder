@@ -227,6 +227,9 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       return { out: { folder, ...event, count: 1, events: [event] } };
     }
     case "data.http": {
+      const templated = [config.url, config.body, JSON.stringify(config.headers ?? [])].map(String).join(" ");
+      if (String(config.auth ?? "").trim() || /\bsecrets\./.test(templated))
+        throw new Error("browser preview has no connection values; run this in the desktop app");
       const res = await fetch(String(evalTemplate(String(config.url), s)), { method: String(config.method ?? "GET") });
       const text = await res.text();
       let body: JsonValue = text;

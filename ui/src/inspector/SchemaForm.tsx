@@ -1,10 +1,12 @@
 // Renders a form from a node's JSON Schema config (the subset our node
 // descriptors use: string / enum / number / integer / boolean / arrays of
 // strings or flat objects, plus `x-widget` and `x-order` hints).
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
+import { useAi } from "../store/ai";
+import { useConnections } from "../store/connections";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -16,7 +18,7 @@ export interface FieldSchema {
   maximum?: number;
   items?: FieldSchema;
   properties?: Record<string, FieldSchema>;
-  "x-widget"?: "textarea" | "code" | "template" | "secret";
+  "x-widget"?: "textarea" | "code" | "template" | "secret" | "connection";
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -150,6 +152,7 @@ function Control({
       }
       const widget = schema["x-widget"];
       if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
+      if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} />;
       if (widget) {
         return (
           <textarea
@@ -331,6 +334,39 @@ function ArrayControl({
       >
         <Plus size={13} /> Add {isObject ? "row" : "item"}
       </button>
+    </div>
+  );
+}
+
+/** Picks a connection by name (Settings → Connections). A name that no
+ * longer exists stays selected, flagged, so a run's error makes sense. */
+function ConnectionPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const list = useConnections((s) => s.list);
+  const loaded = useConnections((s) => s.loaded);
+  useEffect(() => {
+    if (!loaded) void useConnections.getState().load();
+  }, [loaded]);
+  const missing = value !== "" && loaded && !list.some((c) => c.name === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        <option value="">None</option>
+        {list.map((c) => (
+          <option key={c.id} value={c.name}>
+            {c.name} — {c.hostAllowlist.join(", ")}
+          </option>
+        ))}
+        {missing && <option value={value}>{value} (missing)</option>}
+      </select>
+      {(missing || (loaded && list.length === 0)) && (
+        <button
+          type="button"
+          onClick={() => useAi.getState().setOpen(true)}
+          className="self-start text-[11.5px] text-subtle underline-offset-2 hover:text-text hover:underline"
+        >
+          {missing ? `No connection named “${value}”. Add it in Settings → Connections` : "Add one in Settings → Connections"}
+        </button>
+      )}
     </div>
   );
 }
