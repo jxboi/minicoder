@@ -12,6 +12,7 @@ mod notify;
 pub mod schema;
 pub mod secrets;
 pub mod template;
+mod vectors;
 
 pub(crate) use builtin::Builtin;
 pub use builtin::NodeDeps;
@@ -24,3 +25,4 @@ pub use flow_ai;
 pub use fs::FsPolicy;
 pub use notify::{NoNotifier, Notifier};
 pub use secrets::{ConnectionBook, Redactor, Secrets};
+pub use vectors::{MemoryVectors, VectorStore};

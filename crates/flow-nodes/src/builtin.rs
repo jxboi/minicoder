@@ -21,6 +21,9 @@ pub struct NodeDeps {
     pub notifier: Arc<dyn crate::Notifier>,
     /// Connections and their values, for HTTP auth and `{{ secrets.* }}`.
     pub secrets: crate::Secrets,
+    /// Where `data.index` and `data.retrieve` keep embedded chunks; in
+    /// memory by default.
+    pub vectors: Arc<dyn crate::VectorStore>,
 }
 
 impl NodeDeps {
@@ -30,6 +33,7 @@ impl NodeDeps {
             fs: crate::FsPolicy::default(),
             notifier: Arc::new(crate::NoNotifier),
             secrets: crate::Secrets::none(),
+            vectors: Arc::new(crate::MemoryVectors::default()),
         }
     }
 
@@ -45,6 +49,11 @@ impl NodeDeps {
 
     pub fn with_secrets(mut self, secrets: crate::Secrets) -> Self {
         self.secrets = secrets;
+        self
+    }
+
+    pub fn with_vectors(mut self, vectors: Arc<dyn crate::VectorStore>) -> Self {
+        self.vectors = vectors;
         self
     }
 

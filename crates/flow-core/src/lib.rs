@@ -5,6 +5,7 @@ pub mod connection;
 mod descriptor;
 mod graph;
 pub mod run;
+pub mod vector;
 
 pub use check::Issue;
 pub use connection::{Connection, ConnectionKind, ConnectionStatus};
