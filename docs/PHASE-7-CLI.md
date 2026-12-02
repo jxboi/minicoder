@@ -2,6 +2,17 @@
 
 `minicoder-cli` runs workflows, and serves their triggers, without the desktop window. It is built on `flow-app`, the services crate the desktop app now uses too, so it adds no workflow logic of its own: the same runtime, engine, nodes, MCP hub and trigger hub, over the same database and keychain.
 
+![minicoder-cli running a workflow, then serving a webhook](media/p7-walkthrough.gif)
+
+The walkthrough (`media/p7-walkthrough.mp4`, `media/p7-walkthrough.gif`) and the images below replay real sessions. The commands were run against this branch's binary, and their stdout, stderr and exit codes were captured, then replayed in a terminal-styled page. Typing is animated and the output lines are spaced out for readability: the runs themselves take a few milliseconds. In each image, bold text is stdout (the result) and grey text is stderr (progress).
+
+| | |
+|---|---|
+| ![Running the Greet example](media/p7-02-run.jpg) | ![--json output](media/p7-03-json.jpg) |
+| ![A failing run exits 1](media/p7-04-failure.jpg) | ![The help screen](media/p7-01-help.jpg) |
+
+![serve with a webhook, called by curl](media/p7-05-serve.jpg)
+
 ```bash
 cargo build --release -p minicoder-cli
 ```
@@ -68,10 +79,10 @@ Only the last line is on stdout. `crates/minicoder-cli/tests/cli.rs` runs this e
 
 ## A webhook served headless
 
-A workflow with a Webhook trigger (path `echo`, respond "after run") → Code (`"got " + input.body.msg`) → Display:
+`docs/examples/cli/echo-hook.json` is a Webhook trigger (path `echo`, respond "after run") → Code (`"got " + input.body.msg`) → Display:
 
 ```bash
-minicoder-cli serve hook.json --port 0
+minicoder-cli --memory serve docs/examples/cli/echo-hook.json --port 0
 ```
 
 ```

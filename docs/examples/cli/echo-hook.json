@@ -1,0 +1,30 @@
+{
+  "id": "cli-echo-hook",
+  "name": "Echo hook",
+  "nodes": [
+    {
+      "id": "hook",
+      "kind": "trigger.webhook",
+      "position": { "x": 0, "y": 0 },
+      "config": { "method": "POST", "path": "echo", "respond": "after run" }
+    },
+    {
+      "id": "reply",
+      "kind": "logic.code",
+      "label": "Reply",
+      "position": { "x": 260, "y": 0 },
+      "config": { "script": "\"got \" + input.body.msg" }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Show",
+      "position": { "x": 520, "y": 0 },
+      "config": { "title": "Reply" }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "hook", "sourcePort": "out", "target": "reply", "targetPort": "in" },
+    { "id": "e2", "source": "reply", "sourcePort": "out", "target": "show", "targetPort": "in" }
+  ]
+}
