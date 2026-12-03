@@ -1,0 +1,472 @@
+//! The server in-process: real services over an in-memory store, real
+//! HTTP on a free port, and the run's events read off the SSE stream.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use flow_app::{AiState, AppConfig, AppServices, Vault};
+use flow_core::Workflow;
+use flow_store::Store;
+use futures::StreamExt;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+struct Server {
+    base: String,
+    services: Arc<AppServices>,
+    client: reqwest::Client,
+    token: Option<String>,
+}
+
+async fn start(token: Option<&str>) -> Server {
+    let events = flow_server::Events::new();
+    let keys = Arc::new(flow_ai::MemoryKeys::default());
+    let services = Arc::new(AppServices::build(AppConfig {
+        store: Store::open_in_memory().unwrap(),
+        ai: AiState::load(None, keys.clone()),
+        vault: Vault(keys),
+        data_dir: None,
+        home: None,
+        notifier: None,
+        host: events.host(None),
+        on_run_saved: Some(events.on_run_saved()),
+    }));
+    let options = flow_server::Options {
+        token: token.map(str::to_string),
+        ui_dir: None,
+    };
+    let listener = flow_server::bind("127.0.0.1:0".parse().unwrap(), &options)
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = flow_server::router(services.clone(), events, options);
+    tokio::spawn(flow_server::serve(listener, router, std::future::pending()));
+    Server {
+        base,
+        services,
+        client: reqwest::Client::new(),
+        token: token.map(str::to_string),
+    }
+}
+
+impl Server {
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let r = self.client.request(method, format!("{}{path}", self.base));
+        match &self.token {
+            Some(t) => r.bearer_auth(t),
+            None => r,
+        }
+    }
+
+    /// `POST /api/<command>`: the status and the JSON it answered.
+    async fn call(&self, command: &str, args: Value) -> (u16, Value) {
+        let response = self
+            .request(reqwest::Method::POST, &format!("/api/{command}"))
+            .json(&args)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap())
+    }
+
+    async fn ok(&self, command: &str, args: Value) -> Value {
+        let (status, body) = self.call(command, args).await;
+        assert_eq!(status, 200, "{command} failed: {body}");
+        body
+    }
+
+    /// An SSE stream's events, as (event name, data) pairs.
+    async fn sse(&self, path: &str) -> Sse {
+        let response = self
+            .request(reqwest::Method::GET, path)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        Sse {
+            body: Box::pin(response.bytes_stream()),
+            buf: String::new(),
+        }
+    }
+}
+
+struct Sse {
+    body: std::pin::Pin<Box<dyn futures::Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>,
+    buf: String,
+}
+
+impl Sse {
+    /// The next event (skipping keep-alive comments), or None once the
+    /// stream has ended.
+    async fn next(&mut self) -> Option<(String, Value)> {
+        loop {
+            if let Some(end) = self.buf.find("\n\n") {
+                let block: String = self.buf.drain(..end + 2).collect();
+                let mut name = "message".to_string();
+                let mut data = String::new();
+                for line in block.lines() {
+                    if let Some(v) = line.strip_prefix("event:") {
+                        name = v.trim().to_string();
+                    } else if let Some(v) = line.strip_prefix("data:") {
+                        data.push_str(v.trim_start());
+                    }
+                }
+                if data.is_empty() {
+                    continue;
+                }
+                return Some((name, serde_json::from_str(&data).unwrap()));
+            }
+            let chunk = tokio::time::timeout(Duration::from_secs(20), self.body.next())
+                .await
+                .expect("the stream went quiet")?
+                .unwrap();
+            self.buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+
+    /// Every event until the stream ends.
+    async fn all(&mut self) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Some((_, data)) = self.next().await {
+            out.push(data);
+        }
+        out
+    }
+}
+
+fn example(name: &str) -> Workflow {
+    let path = format!(
+        "{}/../../docs/examples/cli/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn types(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["type"].as_str().unwrap()).collect()
+}
+
+/// The CLI's offline example over HTTP: a saved workflow run by name with
+/// an input, its events streamed until `runFinished`, then the history.
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_a_saved_workflow_and_streams_its_events() {
+    let server = start(None).await;
+    for wf in [example("shout"), example("greet")] {
+        server.services.db.with(|s| s.import(&wf)).unwrap();
+    }
+
+    let list = server.ok("workflow_list", json!({})).await;
+    let names: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"Greet") && names.contains(&"Shout"),
+        "{list}"
+    );
+
+    let run_id = server
+        .ok(
+            "run_workflow",
+            json!({ "workflowId": "Greet", "input": { "name": "HTTP" } }),
+        )
+        .await;
+    let run_id = run_id.as_str().unwrap().to_string();
+    // Subscribing after the run started still gets every event.
+    let events = server
+        .sse(&format!("/api/runs/{run_id}/events"))
+        .await
+        .all()
+        .await;
+    let kinds = types(&events);
+    assert_eq!(kinds.first(), Some(&"runStarted"), "{kinds:?}");
+    assert_eq!(kinds.last(), Some(&"runFinished"), "{kinds:?}");
+    let last = events.last().unwrap();
+    assert_eq!(last["status"], "succeeded", "{last}");
+    assert_eq!(last["runId"], run_id.as_str());
+    let shown = events
+        .iter()
+        .find(|e| e["type"] == "nodeOutput" && e["node"] == "show")
+        .expect("the Display node's output");
+    assert!(shown.to_string().contains("HELLO, HTTP!"), "{shown}");
+
+    // A reconnecting client skips what it has seen.
+    let mut again = server
+        .request(reqwest::Method::GET, &format!("/api/runs/{run_id}/events"))
+        .header("Last-Event-ID", (events.len() - 2).to_string())
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    again.retain(|c| c != '\r');
+    assert_eq!(again.matches("data:").count(), 1, "{again}");
+
+    // The run is in the history by the time `runFinished` arrives.
+    let runs = server
+        .ok("run_list", json!({ "workflowId": "cli-greet" }))
+        .await;
+    assert_eq!(runs[0]["id"], run_id.as_str(), "{runs}");
+    let record = server.ok("run_load", json!({ "id": run_id })).await;
+    assert_eq!(record["status"], "succeeded");
+}
+
+fn slow() -> Workflow {
+    serde_json::from_value(json!({
+        "id": "slow",
+        "name": "Slow",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "position": { "x": 0, "y": 0 }, "config": {} },
+            { "id": "wait", "kind": "logic.delay", "position": { "x": 0, "y": 0 }, "config": { "seconds": 60 } },
+            { "id": "show", "kind": "output.display", "position": { "x": 0, "y": 0 }, "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "sourcePort": "out", "target": "wait", "targetPort": "in" },
+            { "id": "e2", "source": "wait", "sourcePort": "out", "target": "show", "targetPort": "in" }
+        ]
+    }))
+    .unwrap()
+}
+
+/// A run sent as a graph (as the UI does) and cancelled mid-node: the
+/// stream ends with a cancelled `runFinished`.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancels_a_run_over_http() {
+    let server = start(None).await;
+    let run_id = server
+        .ok("run_workflow", json!({ "workflow": slow(), "input": null }))
+        .await;
+    let run_id = run_id.as_str().unwrap().to_string();
+    let mut stream = server.sse(&format!("/api/runs/{run_id}/events")).await;
+    let mut seen = Vec::new();
+    loop {
+        let (_, event) = stream.next().await.expect("the run's events");
+        let started = event["type"] == "nodeStarted" && event["node"] == "wait";
+        seen.push(event);
+        if started {
+            break;
+        }
+    }
+    assert_eq!(
+        server.ok("cancel_run", json!({ "runId": run_id })).await,
+        true
+    );
+    seen.extend(stream.all().await);
+    let last = seen.last().unwrap();
+    assert_eq!(last["type"], "runFinished", "{seen:?}");
+    assert_eq!(last["status"], "cancelled", "{last}");
+    assert!(
+        !seen
+            .iter()
+            .any(|e| e["type"] == "nodeStarted" && e["node"] == "show"),
+        "{seen:?}"
+    );
+    // Cancelling again: it already ended.
+    assert_eq!(
+        server.ok("cancel_run", json!({ "runId": run_id })).await,
+        false
+    );
+}
+
+/// App events (what the desktop app emits to its window) stream too.
+#[tokio::test(flavor = "multi_thread")]
+async fn streams_app_events() {
+    let server = start(None).await;
+    let mut events = server.sse("/api/events").await;
+    let wf = example("shout");
+    server
+        .ok(
+            "run_workflow",
+            json!({ "workflow": wf, "input": { "text": "x" } }),
+        )
+        .await;
+    let (name, summary) = events.next().await.unwrap();
+    assert_eq!(name, "run-saved");
+    assert_eq!(summary["workflowId"], "cli-shout");
+}
+
+/// A paused run shows in `waits_list` and resumes on `run_answer`.
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_a_paused_run() {
+    let server = start(None).await;
+    let run_id = server
+        .ok(
+            "run_workflow",
+            json!({ "workflow": example("approve"), "input": { "note": "ship it" } }),
+        )
+        .await;
+    let run_id = run_id.as_str().unwrap().to_string();
+    let mut stream = server.sse(&format!("/api/runs/{run_id}/events")).await;
+    loop {
+        let (_, event) = stream.next().await.unwrap();
+        if event["type"] == "nodeWaiting" {
+            break;
+        }
+    }
+    let waits = server.ok("waits_list", json!({})).await;
+    assert_eq!(waits[0]["runId"], run_id.as_str(), "{waits}");
+    let key = waits[0]["wait"]["key"].as_str().unwrap().to_string();
+    server
+        .ok(
+            "run_answer",
+            json!({ "runId": run_id, "key": key, "choice": "Approve" }),
+        )
+        .await;
+    let rest = stream.all().await;
+    let last = rest.last().unwrap();
+    assert_eq!(last["status"], "succeeded", "{rest:?}");
+}
+
+/// A server that answers each request with the `x-key` header it got.
+async fn echo_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = vec![0; 8192];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let seen = request
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .starts_with("x-key:")
+                        .then(|| l[6..].trim().to_string())
+                })
+                .unwrap_or_default();
+            let body = json!({ "seen": seen }).to_string();
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+        }
+    });
+    format!("http://{addr}/")
+}
+
+/// Connection values go in and never come back out: not from the
+/// connection commands, and not in a run's streamed events, even when an
+/// API echoes the value back.
+#[tokio::test(flavor = "multi_thread")]
+async fn secrets_never_leave_the_server() {
+    const SECRET: &str = "tok_HTTP_secret_42";
+    let server = start(None).await;
+    let list = server
+        .ok(
+            "connection_create",
+            json!({
+                "name": "api",
+                "kind": "bearer",
+                "header": null,
+                "hostAllowlist": ["127.0.0.1"],
+                "value": SECRET,
+            }),
+        )
+        .await;
+    assert_eq!(list[0]["hasValue"], true);
+    assert!(!list.to_string().contains(SECRET));
+    let listed = server.ok("connection_list", json!({})).await;
+    assert!(!listed.to_string().contains(SECRET));
+
+    let url = echo_server().await;
+    let wf: Workflow = serde_json::from_value(json!({
+        "id": "leaky",
+        "name": "Leaky",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "position": { "x": 0, "y": 0 }, "config": {} },
+            { "id": "call", "kind": "data.http", "position": { "x": 0, "y": 0 },
+              "config": { "url": url, "headers": [{ "key": "X-Key", "value": "{{ secrets.api }}" }] } },
+            { "id": "show", "kind": "output.display", "position": { "x": 0, "y": 0 }, "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "sourcePort": "out", "target": "call", "targetPort": "in" },
+            { "id": "e2", "source": "call", "sourcePort": "out", "target": "show", "targetPort": "in" }
+        ]
+    }))
+    .unwrap();
+    let run_id = server
+        .ok("run_workflow", json!({ "workflow": wf, "input": {} }))
+        .await;
+    let events = server
+        .sse(&format!("/api/runs/{}/events", run_id.as_str().unwrap()))
+        .await
+        .all()
+        .await;
+    let last = events.last().unwrap();
+    assert_eq!(last["status"], "succeeded", "{events:?}");
+    let streamed = serde_json::to_string(&events).unwrap();
+    // The echo came back (masked), so the secret really was sent.
+    assert!(streamed.contains("seen"), "{streamed}");
+    assert!(!streamed.contains(SECRET), "secret leaked: {streamed}");
+    let record = server.ok("run_load", json!({ "id": run_id })).await;
+    assert!(!record.to_string().contains(SECRET));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn errors_come_back_as_the_desktop_app_sends_them() {
+    let server = start(None).await;
+    let (status, body) = server.call("no_such_command", json!({})).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = server.call("workflow_load", json!({ "id": "nope" })).await;
+    assert_eq!(status, 400);
+    assert!(body.is_string(), "{body}");
+    let (status, body) = server.call("workflow_load", json!({})).await;
+    assert_eq!(status, 400);
+    assert!(body.as_str().unwrap().contains("bad arguments"), "{body}");
+    // A graph that can't run: one problem per line, like Tauri's error.
+    let broken: Workflow = serde_json::from_value(json!({
+        "id": "broken", "name": "Broken",
+        "nodes": [{ "id": "x", "kind": "no.such.kind", "position": { "x": 0, "y": 0 }, "config": {} }],
+        "edges": []
+    }))
+    .unwrap();
+    let (status, body) = server
+        .call("run_workflow", json!({ "workflow": broken }))
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.is_string());
+    // A streamed run that isn't known here.
+    let response = server
+        .request(reqwest::Method::GET, "/api/runs/unknown/events")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_guards_every_api_route() {
+    let server = start(Some("s3cret")).await;
+    assert_eq!(server.ok("workflow_list", json!({})).await, json!([]));
+    let bare = reqwest::Client::new();
+    for (method, path) in [
+        (reqwest::Method::POST, "/api/workflow_list"),
+        (reqwest::Method::GET, "/api/events"),
+        (reqwest::Method::GET, "/api/health"),
+    ] {
+        let response = bare
+            .request(method.clone(), format!("{}{path}", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+    }
+    let by_query = bare
+        .get(format!("{}/api/health?token=s3cret", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(by_query.status(), 200);
+    // Without a token, only loopback addresses may be bound.
+    let open = flow_server::Options::default();
+    let err = flow_server::bind("0.0.0.0:0".parse().unwrap(), &open)
+        .await
+        .unwrap_err();
+    assert!(err.contains("token"), "{err}");
+}

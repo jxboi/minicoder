@@ -1,0 +1,230 @@
+// The Api over HTTP, for a UI that isn't inside Tauri but has a real
+// backend: `minicoder-cli serve --http` (flow-server). Each command is
+// `POST <base>/<command>` with the same arguments the Tauri command takes;
+// a failure rejects with the same value Tauri would reject with (a message
+// string, or a CopilotError object). Streams are SSE: a run's events from
+// `<base>/runs/<id>/events`, the desktop app's window events from
+// `<base>/events`, and the copilot's progress from its command's reply.
+// See docs/PHASE-7-SERVER.md.
+import type { Api } from "./ipc";
+import type {
+  Draft,
+  OpenWait,
+  Progress,
+  Proposal,
+  RunEvent,
+  RunSummary,
+  WorkflowTriggers,
+} from "./types";
+
+/** A token for a server started with `--token`: from `?token=` on the
+ * page's URL, kept for the tab. The dev server's proxy adds its own. */
+function pageToken(): string | null {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get("token");
+    if (fromUrl) sessionStorage.setItem("minicoder.server-token", fromUrl);
+    return fromUrl ?? sessionStorage.getItem("minicoder.server-token");
+  } catch {
+    return null;
+  }
+}
+
+/** Reads an SSE response, calling `on` per event with its name, data and
+ * id. Resolves when the stream ends. */
+async function readSse(
+  response: Response,
+  on: (name: string, data: unknown, id: string | null) => void,
+): Promise<void> {
+  if (!response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += value.replace(/\r/g, "");
+    let end: number;
+    while ((end = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, end);
+      buf = buf.slice(end + 2);
+      let name = "message";
+      let id: string | null = null;
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        else if (line.startsWith("id:")) id = line.slice(3).trim();
+      }
+      if (!data.length) continue;
+      on(name, JSON.parse(data.join("\n")), id);
+    }
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function httpApi(base: string): Api {
+  const token = pageToken();
+  const headers = (extra: Record<string, string> = {}) =>
+    token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+
+  async function post(command: string, args: object = {}): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(`${base}/${command}`, {
+        method: "POST",
+        headers: headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify(args),
+      });
+    } catch {
+      throw `Can't reach the Minicoder server at ${base}. Is \`minicoder-cli serve --http\` running?`;
+    }
+    if (!response.ok) {
+      const text = await response.text();
+      let error: unknown = text;
+      try {
+        error = JSON.parse(text);
+      } catch {
+        // Not JSON (a proxy error page): reject with the text.
+      }
+      throw error;
+    }
+    return response;
+  }
+
+  const call = async <T,>(command: string, args: object = {}): Promise<T> =>
+    (await (await post(command, args)).json()) as T;
+
+  /** A copilot command that reports progress: SSE, then a result. */
+  async function streamed<T>(command: string, args: object, onProgress: (p: Progress) => void): Promise<T> {
+    const response = await post(command, args);
+    type Outcome = { ok: true; value: T } | { ok: false; error: unknown };
+    const outcome: { last: Outcome | null } = { last: null };
+    await readSse(response, (name, data) => {
+      if (name === "progress") onProgress(data as Progress);
+      else if (name === "result") outcome.last = { ok: true, value: data as T };
+      else if (name === "error") outcome.last = { ok: false, error: data };
+    });
+    const r = outcome.last;
+    if (!r) throw "The server stopped before the copilot finished.";
+    if (!r.ok) throw r.error;
+    return r.value;
+  }
+
+  /** Follows a run's events until `runFinished`, picking up where it left
+   * off if the connection drops. */
+  async function follow(runId: string, onEvent: (e: RunEvent) => void) {
+    let last: string | null = null;
+    let finished = false;
+    for (let attempt = 0; !finished && attempt < 20; attempt++) {
+      try {
+        const response = await fetch(`${base}/runs/${encodeURIComponent(runId)}/events`, {
+          headers: headers(last === null ? {} : { "Last-Event-ID": last }),
+        });
+        if (response.status === 404) return;
+        await readSse(response, (_, data, id) => {
+          if (id !== null) last = id;
+          const event = data as RunEvent;
+          if (event.type === "runFinished") finished = true;
+          onEvent(event);
+        });
+      } catch {
+        // Dropped: try again below.
+      }
+      if (!finished) await sleep(Math.min(250 * 2 ** attempt, 3000));
+    }
+  }
+
+  // One shared stream of the desktop app's window events.
+  type Listener = (name: string, payload: unknown) => void;
+  const listeners = new Set<Listener>();
+  let open = false;
+  async function appEvents() {
+    if (open) return;
+    open = true;
+    for (let attempt = 0; listeners.size; attempt++) {
+      try {
+        const response = await fetch(`${base}/events`, { headers: headers() });
+        if (response.ok) {
+          attempt = 0;
+          // Missed events while away: tell everyone to look again.
+          listeners.forEach((l) => l("reconnected", null));
+          await readSse(response, (name, data) => listeners.forEach((l) => l(name, data)));
+        }
+      } catch {
+        // The server went away; try again.
+      }
+      await sleep(Math.min(500 * 2 ** attempt, 5000));
+    }
+    open = false;
+  }
+  const listen = (l: Listener) => {
+    listeners.add(l);
+    void appEvents();
+    return () => {
+      listeners.delete(l);
+    };
+  };
+
+  return {
+    nodeCatalog: () => call("node_catalog"),
+    listWorkflows: () => call("workflow_list"),
+    createWorkflow: (name) => call("workflow_create", { name }),
+    loadWorkflow: (id) => call("workflow_load", { id }),
+    saveWorkflow: (workflow) => call("workflow_save", { workflow }),
+    renameWorkflow: (id, name) => call("workflow_rename", { id, name }),
+    deleteWorkflow: (id) => call("workflow_delete", { id }),
+    runWorkflow: async (workflow, input, onEvent, options) => {
+      const runId = await call<string>("run_workflow", { workflow, input, options: options ?? null });
+      void follow(runId, onEvent);
+      return runId;
+    },
+    cancelRun: (runId) => call("cancel_run", { runId }),
+    listRuns: (workflowId) => call("run_list", { workflowId }),
+    loadRun: (id) => call("run_load", { id }),
+    deleteRun: (id) => call("run_delete", { id }),
+    aiSettings: () => call("ai_settings"),
+    saveAiSettings: (settings) => call("ai_save_settings", { settings }),
+    aiProviders: () => call("ai_providers"),
+    setAiKey: (provider, key) => call("ai_set_key", { provider, key }),
+    clearAiKey: (provider) => call("ai_clear_key", { provider }),
+    listConnections: () => call("connection_list"),
+    createConnection: (draft, value) =>
+      call("connection_create", {
+        name: draft.name,
+        kind: draft.kind,
+        header: draft.header ?? null,
+        hostAllowlist: draft.hostAllowlist,
+        value,
+      }),
+    updateConnection: (connection, value) => call("connection_update", { connection, value }),
+    deleteConnection: (id) => call("connection_delete", { id }),
+    listMcpServers: () => call("mcp_list"),
+    saveMcpServer: (server, previous) => call("mcp_save", { server, previous }),
+    deleteMcpServer: (name) => call("mcp_delete", { name }),
+    mcpTools: (name) => call("mcp_tools", { name }),
+    copilotValidate: (workflow) => call("copilot_validate", { workflow }),
+    copilotDescribe: (prompt, onProgress) => streamed<Draft>("copilot_describe", { prompt }, onProgress),
+    copilotEdit: (workflow, prompt, onProgress) => streamed<Proposal>("copilot_edit", { workflow, prompt }, onProgress),
+    copilotFix: (workflow, onProgress) => streamed<Proposal>("copilot_fix", { workflow }, onProgress),
+    copilotSuggest: (workflow, nodeId) => call("copilot_suggest", { workflow, nodeId }),
+    copilotExplain: (workflow, nodeId) => call("copilot_explain", { workflow, nodeId }),
+    copilotTestInputs: (workflow) => call("copilot_test_inputs", { workflow }),
+    enableTriggers: (workflowId) => call("triggers_enable", { workflowId }),
+    disableTriggers: (workflowId) => call("triggers_disable", { workflowId }),
+    triggerStatuses: () => call("triggers_status"),
+    triggerPreview: (workflowId, kind, config) => call("trigger_preview", { workflowId, kind, config }),
+    triggerSettings: () => call("trigger_settings"),
+    saveTriggerSettings: (settings) => call("trigger_save_settings", { settings }),
+    listWaits: () => call<OpenWait[]>("waits_list"),
+    answerWait: (runId, key, choice, comment) => call("run_answer", { runId, key, choice, comment: comment ?? null }),
+    onRunsChanged: async (on) =>
+      listen((name) => {
+        if (name === "run-saved" || name === "waits-changed" || name === "reconnected") on();
+      }),
+    onTriggers: async (on) =>
+      listen((name, payload) => {
+        if (name === "trigger-status") on.status(payload as WorkflowTriggers);
+        else if (name === "trigger-run") on.run(payload as RunSummary);
+      }),
+  };
+}

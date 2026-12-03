@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 flow-app.workspace = true
+flow-server.workspace = true
 flow-ai.workspace = true
 flow-core.workspace = true
 flow-engine.workspace = true

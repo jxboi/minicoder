@@ -1,6 +1,6 @@
 [package]
 name = "flow-app"
-description = "Builds the app's services (store, AI, runtime, copilot, MCP, triggers) for any adapter: the desktop app, the CLI, a future server"
+description = "Builds the app's services (store, AI, runtime, copilot, MCP, triggers) for any adapter: the desktop app, the CLI, the HTTP server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,7 @@ async-trait.workspace = true
 uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ts-rs.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]

@@ -1,0 +1,457 @@
+//! `POST /api/<command>`: the desktop app's IPC commands, by the same names
+//! and with the same arguments (a JSON object of camelCase fields). Each
+//! maps its arguments to a service call, as `src-tauri/src/commands` does.
+//!
+//! A command that answers answers `200` with its value. One that fails
+//! answers `400` with its error: a message string, or a `CopilotError`
+//! object for the copilot. An unknown command is a `404`.
+//!
+//! The commands that take a Tauri channel stream instead: `run_workflow`
+//! answers the run's id, and its events come from
+//! `GET /api/runs/<id>/events`; `copilot_describe`, `copilot_edit` and
+//! `copilot_fix` answer SSE: `progress` events, then one `result` or
+//! `error`.
+
+use std::convert::Infallible;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, Sse};
+use axum::response::{IntoResponse, Response};
+use flow_ai::{AiSettings, ProviderKind};
+use flow_app::connections::{self, NewConnection};
+use flow_copilot::{CopilotError, Progress};
+use flow_core::{Connection, ConnectionKind, McpServer, Workflow};
+use flow_engine::RunOptions;
+use flow_nodes::McpServers;
+use flow_runtime::RunRequest;
+use flow_trigger::TriggerSettings;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+use crate::Shared;
+
+/// A failed command: the status and the error value the UI receives.
+pub(crate) struct Failure(StatusCode, Value);
+
+impl Failure {
+    fn bad(error: impl Serialize) -> Self {
+        Self(
+            StatusCode::BAD_REQUEST,
+            serde_json::to_value(error).unwrap_or(Value::Null),
+        )
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::bad(message)
+    }
+}
+
+impl From<CopilotError> for Failure {
+    fn from(error: CopilotError) -> Self {
+        Self::bad(error)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        (self.0, Json(self.1)).into_response()
+    }
+}
+
+type Reply = Result<Value, Failure>;
+
+fn ok(value: impl Serialize) -> Reply {
+    serde_json::to_value(value).map_err(|e| Failure::bad(e.to_string()))
+}
+
+fn args<T: DeserializeOwned>(args: Value) -> Result<T, Failure> {
+    serde_json::from_value(args).map_err(|e| Failure::bad(format!("bad arguments: {e}")))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Id {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdName {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Name {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowId {
+    workflow_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WithWorkflow {
+    workflow: Workflow,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowNode {
+    workflow: Workflow,
+    node_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Settings<T> {
+    settings: T,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Provider {
+    provider: String,
+    #[serde(default)]
+    key: String,
+}
+
+/// `run_workflow`'s arguments. Besides the graph the desktop app sends, a
+/// saved workflow can be named by id or exact name, which is handier from
+/// `curl`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunArgs {
+    workflow: Option<Workflow>,
+    workflow_id: Option<String>,
+    input: Option<Value>,
+    options: Option<RunOptions>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    run_id: String,
+    key: String,
+    choice: String,
+    comment: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateConnection {
+    name: String,
+    kind: ConnectionKind,
+    header: Option<String>,
+    host_allowlist: Vec<String>,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateConnection {
+    connection: Connection,
+    value: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveMcp {
+    server: McpServer,
+    previous: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Prompt {
+    prompt: String,
+    workflow: Option<Workflow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Preview {
+    workflow_id: String,
+    kind: String,
+    config: Value,
+}
+
+fn provider(id: &str) -> Result<ProviderKind, Failure> {
+    ProviderKind::parse(id).ok_or_else(|| Failure::bad(format!("unknown provider `{id}`")))
+}
+
+pub(crate) async fn invoke(
+    State(app): State<Shared>,
+    Path(command): Path<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let body = body.map_or(Value::Object(Default::default()), |Json(v)| v);
+    let result = match command.as_str() {
+        "copilot_describe" | "copilot_edit" | "copilot_fix" => {
+            return copilot_stream(app, command, body).await;
+        }
+        _ => dispatch(&app, &command, body).await,
+    };
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(failure) => failure.into_response(),
+    }
+}
+
+async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
+    let s = &app.services;
+    match command {
+        // Workflows
+        "node_catalog" => ok(flow_nodes::catalog()),
+        "workflow_list" => ok(s.db.call(|s| s.list()).await?),
+        "workflow_create" => {
+            let Name { name } = args(body)?;
+            ok(s.db.call(move |s| s.create(&name)).await?)
+        }
+        "workflow_load" => {
+            let Id { id } = args(body)?;
+            ok(s.db.call(move |s| s.load(&id)).await?)
+        }
+        "workflow_save" => {
+            let WithWorkflow { workflow } = args(body)?;
+            ok(flow_app::triggers::save_workflow(&s.db, &s.triggers, workflow).await?)
+        }
+        "workflow_rename" => {
+            let IdName { id, name } = args(body)?;
+            ok(s.db.call(move |s| s.rename(&id, &name)).await?)
+        }
+        "workflow_delete" => {
+            let Id { id } = args(body)?;
+            ok(flow_app::triggers::delete_workflow(&s.db, &s.triggers, &id).await?)
+        }
+
+        // Runs
+        "run_workflow" => run_workflow(app, args(body)?).await,
+        "cancel_run" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct RunId {
+                run_id: String,
+            }
+            let RunId { run_id } = args(body)?;
+            ok(s.runtime.cancel(&run_id))
+        }
+        "run_list" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.db.call(move |s| s.list_runs(&workflow_id)).await?)
+        }
+        "run_load" => {
+            let Id { id } = args(body)?;
+            ok(s.db.call(move |s| s.load_run(&id)).await?)
+        }
+        "run_delete" => {
+            let Id { id } = args(body)?;
+            ok(s.db.call(move |s| s.delete_run(&id)).await?)
+        }
+        "waits_list" => ok(flow_app::waits::open(&s.runtime, &s.triggers).await),
+        "run_answer" => {
+            let Answer {
+                run_id,
+                key,
+                choice,
+                comment,
+            } = args(body)?;
+            ok(flow_app::waits::answer(
+                &s.runtime, &run_id, &key, choice, comment, "preview",
+            )?)
+        }
+
+        // Models. Keys go in and never come back out.
+        "ai_settings" => ok(s.ai.ai.settings()),
+        "ai_save_settings" => {
+            let Settings { settings } = args::<Settings<AiSettings>>(body)?;
+            ok(s.ai.save(settings)?)
+        }
+        "ai_providers" => ok(s.ai.ai.status().map_err(|e| e.to_string())?),
+        "ai_set_key" => {
+            let Provider { provider, key } = args(body)?;
+            s.ai.ai
+                .set_key(self::provider(&provider)?, &key)
+                .map_err(|e| e.to_string())?;
+            ok(s.ai.ai.status().map_err(|e| e.to_string())?)
+        }
+        "ai_clear_key" => {
+            let Provider { provider, .. } = args(body)?;
+            s.ai.ai
+                .clear_key(self::provider(&provider)?)
+                .map_err(|e| e.to_string())?;
+            ok(s.ai.ai.status().map_err(|e| e.to_string())?)
+        }
+
+        // Connections. Values go in and never come back out.
+        "connection_list" => ok(connections::statuses(&s.db, &s.vault)?),
+        "connection_create" => {
+            let c: CreateConnection = args(body)?;
+            let new = NewConnection {
+                name: c.name,
+                kind: c.kind,
+                header: c.header,
+                host_allowlist: c.host_allowlist,
+            };
+            ok(connections::create(&s.db, &s.vault, new, &c.value)?)
+        }
+        "connection_update" => {
+            let UpdateConnection { connection, value } = args(body)?;
+            ok(connections::update(&s.db, &s.vault, connection, value)?)
+        }
+        "connection_delete" => {
+            let Id { id } = args(body)?;
+            ok(connections::delete(&s.db, &s.vault, &id)?)
+        }
+
+        // MCP servers
+        "mcp_list" => ok(flow_app::mcp::statuses(&s.db, &s.mcp).await?),
+        "mcp_save" => {
+            let SaveMcp { server, previous } = args(body)?;
+            ok(flow_app::mcp::save(&s.db, &s.mcp, server, previous).await?)
+        }
+        "mcp_delete" => {
+            let Name { name } = args(body)?;
+            ok(flow_app::mcp::delete(&s.db, &s.mcp, name).await?)
+        }
+        "mcp_tools" => {
+            let Name { name } = args(body)?;
+            ok(s.mcp.tools(&name).await?)
+        }
+
+        // Copilot (the streaming ones are in `copilot_stream`)
+        "copilot_validate" => {
+            let WithWorkflow { workflow } = args(body)?;
+            ok(s.copilot.validate(&workflow))
+        }
+        "copilot_suggest" => {
+            let WorkflowNode { workflow, node_id } = args(body)?;
+            ok(s.copilot.suggest(&workflow, &node_id).await?)
+        }
+        "copilot_explain" => {
+            let WorkflowNode { workflow, node_id } = args(body)?;
+            ok(s.copilot.explain(&workflow, &node_id).await?)
+        }
+        "copilot_test_inputs" => {
+            let WithWorkflow { workflow } = args(body)?;
+            ok(s.copilot.test_inputs(&workflow).await?)
+        }
+
+        // Triggers
+        "triggers_enable" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(flow_app::triggers::enable(&s.db, &s.triggers, &workflow_id).await?)
+        }
+        "triggers_disable" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(flow_app::triggers::disable(&s.db, &s.triggers, &workflow_id).await?)
+        }
+        "triggers_status" => ok(s.triggers.statuses()),
+        "trigger_preview" => {
+            let Preview {
+                workflow_id,
+                kind,
+                config,
+            } = args(body)?;
+            ok(s.triggers.preview(&workflow_id, &kind, &config).await)
+        }
+        "trigger_settings" => ok(s.triggers.settings()),
+        "trigger_save_settings" => {
+            let Settings { settings } = args::<Settings<TriggerSettings>>(body)?;
+            ok(flow_app::save_trigger_settings(
+                &s.triggers,
+                s.trigger_settings_path.as_deref(),
+                settings,
+            )
+            .await?)
+        }
+        _ => Err(Failure(
+            StatusCode::NOT_FOUND,
+            Value::String(format!("there's no command `{command}`")),
+        )),
+    }
+}
+
+/// Validates and starts a run; answers its id. Validation problems come
+/// back as the error, one per line, as in the desktop app.
+async fn run_workflow(app: &Shared, args: RunArgs) -> Reply {
+    let s = &app.services;
+    let workflow = match (args.workflow, args.workflow_id) {
+        (Some(workflow), _) => workflow,
+        (None, Some(key)) => flow_runtime::WorkflowSource::load(&s.db, &key).await?,
+        (None, None) => return Err(Failure::bad("name a `workflow` or a `workflowId`")),
+    };
+    let request = RunRequest::new(workflow, args.input.unwrap_or(Value::Null))
+        .with_options(args.options.unwrap_or_default());
+    let (stream, sink) = app.runs.sink();
+    let started = s
+        .runtime
+        .start(request, sink)
+        .map_err(|e| Failure::bad(e.0.join("\n")))?;
+    app.runs.insert(&started.run_id, stream);
+    ok(started.run_id)
+}
+
+/// The copilot commands that report progress, as SSE.
+async fn copilot_stream(app: Shared, command: String, body: Value) -> Response {
+    let Prompt { prompt, workflow } = match command.as_str() {
+        "copilot_fix" => match args::<WithWorkflow>(body) {
+            Ok(WithWorkflow { workflow }) => Prompt {
+                prompt: String::new(),
+                workflow: Some(workflow),
+            },
+            Err(f) => return f.into_response(),
+        },
+        _ => match args::<Prompt>(body) {
+            Ok(p) => p,
+            Err(f) => return f.into_response(),
+        },
+    };
+    if command != "copilot_describe" && workflow.is_none() {
+        return Failure::bad("bad arguments: missing field `workflow`").into_response();
+    }
+    let (tx, rx) = mpsc::unbounded_channel::<Event>();
+    tokio::spawn(async move {
+        let progress = {
+            let tx = tx.clone();
+            move |p: Progress| {
+                if let Ok(event) = Event::default().event("progress").json_data(p) {
+                    let _ = tx.send(event);
+                }
+            }
+        };
+        let copilot = &app.services.copilot;
+        let result: Result<Value, CopilotError> = match (command.as_str(), &workflow) {
+            ("copilot_describe", _) => copilot.describe(&prompt, &progress).await.map(json),
+            ("copilot_edit", Some(wf)) => copilot.edit(wf, &prompt, &progress).await.map(json),
+            (_, Some(wf)) => copilot.fix(wf, &progress).await.map(json),
+            _ => return,
+        };
+        let event = match result {
+            Ok(value) => Event::default().event("result").json_data(value),
+            Err(error) => Event::default().event("error").json_data(error),
+        };
+        if let Ok(event) = event {
+            let _ = tx.send(event);
+        }
+    });
+    let events = futures::stream::unfold(rx, |mut rx| async move {
+        let event = rx.recv().await?;
+        Some((Ok::<_, Infallible>(event), rx))
+    });
+    Sse::new(events).into_response()
+}
+
+fn json(value: impl Serialize) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}

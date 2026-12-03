@@ -4,9 +4,21 @@ M0–M6 shipped a working builder: 23 node types, an engine with retries/timeout
 
 The aim is to move Minicoder from "can call an API and an LLM" to "can do real work on its own": reach the user's tools and data safely, compose and reuse workflows, pause for a human, and run outside the desktop window.
 
-## Where things stand
+## Status
 
-| Area | Today | Gap |
+Checked against the code on 2026-12-03 (`claude/phase-7-2-server-980203`). Phases 1–6 have shipped, as have the CLI (7.1) and the HTTP server (7.2). What's left:
+
+- **OAuth2 connections** (Phase 2.5). Bearer, basic and header connections work; there is no OAuth flow.
+- **`data.search`** (Phase 4.2, optional). No search provider node.
+- **Phase 7.3–7.4**: `.minicoder` bundles and plugin nodes. Not started.
+- **Retiring `ui/src/lib/simulate*.ts`** (from 7.2). `pnpm dev:ui:server` runs the dev UI on `flow-server`, but plain `pnpm dev:ui`, the screenshot workflow and `bench:ui` still use the simulators. See `PHASE-7-SERVER.md`.
+- **Open decisions** #1, #3 and #4. `flow-mcp` is a client only.
+
+Each phase below ends with a **Shipped** or **Status** line recording what was built and where it differs from the plan.
+
+## Where things stood at the start
+
+| Area | Then | Gap |
 |---|---|---|
 | Catalog | 19 runnable kinds | `logic.switch`, `output.write_file`, `output.notify`, `ai.embed` are palette-only (`catalog.rs` test pins the list) |
 | Secrets | AI keys in the keychain (`flow-ai/keys.rs`) | HTTP auth goes in plain `headers` config, so it's saved in SQLite and shows in traces |
@@ -41,6 +53,8 @@ Add `data.read_file` alongside `write_file`; it shares the `FsPolicy`.
 
 **Done when** the `planned` list in `catalog.rs` is empty and every kind has an executor test.
 
+**Shipped:** all five nodes. The catalog test now asserts that every built-in kind has an executor. Example: `PHASE-1-WORKFLOWS.md`.
+
 ## Phase 2: connections and secrets (M) — unlocks every integration
 
 1. **`Connection` model in `flow-core`**: `{ id, name, kind: bearer | basic | header | oauth2, host_allowlist }`. The secret value lives in the keychain under the connection id; SQLite stores only metadata.
@@ -51,6 +65,8 @@ Add `data.read_file` alongside `write_file`; it shares the `FsPolicy`.
 
 **Done when** the repo-health and HN-digest examples run with no secret in their saved graph.
 
+**Shipped** except OAuth2 (step 5): the `Connection` model (`flow-core/src/connection.rs`), keychain secrets, HTTP auth through a connection picker, `{{ secrets.* }}`, a `Redactor` that masks secrets in every run event, the Settings → Connections pane, and copilot support by name. The repo-health fixture authenticates through a connection. There is no Phase 2 walkthrough doc.
+
 ## Phase 3: composition (M) — built on `flow-runtime`
 
 1. **`flow.call` node (sub-workflow).** Picks a workflow by id, maps input, runs it through `Runtime::start` with `RunTrigger::Parent { run_id, node_id }`, and returns the child's Display outputs (or a chosen node's output). The child run is saved and linked; the trace shows "open child run". Recursion depth capped (default 8).
@@ -59,6 +75,8 @@ Add `data.read_file` alongside `write_file`; it shares the `FsPolicy`.
 4. **Loop upgrades.** "Collect results" mode (Loop + its body → array), `continue on item failure`, and a batch size.
 
 **Done when** an example agent calls two sub-workflows as tools and a failing HTTP step is handled on its error branch.
+
+**Shipped:** all four steps. The node is `logic.call_workflow`, not `flow.call`; depth is capped at 8. Loop has `batch_size`, `collect` and `continue_on_error`. Example: `PHASE-3-WORKFLOWS.md` (Trip Planner).
 
 ## Phase 4: agent reach (M–L)
 
@@ -69,6 +87,8 @@ Add `data.read_file` alongside `write_file`; it shares the `FsPolicy`.
 5. **Agent guardrails.** Per-agent max tool calls, max cost (uses existing token/cost tracking), and an "ask before calling" list that feeds Phase 5.
 
 **Done when** an agent uses one MCP server and one sub-workflow in the same run, and the trace shows each tool call.
+
+**Shipped** except `data.search`: the `flow-mcp` crate (stdio and streamable HTTP, secrets from connections), `ai.mcp_tools`, `data.mcp_call`, `data.fetch_page`, `data.list_dir`, `data.kv_get`/`data.kv_set`, image and document attachments, and `max_tool_calls`/`max_cost`. `ask_before` pauses the run through Phase 5's wait mechanism, so an answer survives a restart. Example: `PHASE-4-WORKFLOWS.md`.
 
 ## Phase 5: durable runs and human-in-the-loop (L) — the biggest engine change
 
@@ -88,32 +108,36 @@ Today a run is a future in memory. Pausing needs run state on disk.
 2. **Table output**: Display `format: table` with sort/filter in Preview; CSV export.
 3. **Local vector store**: `sqlite-vec` in the existing database. Nodes `data.index` (text → chunks → `ai.embed` → upsert into a named collection) and `data.retrieve` (query → top-k). Enough for "answer from my folder of notes" with a file-watch trigger keeping it fresh.
 
+**Shipped:** `data.parse` (CSV, PDF, DOCX, HTML), Display `format: table` with sort, filter and CSV export, and `data.index`/`data.retrieve`. Vectors are `f32` blobs in a `vector_chunks` table, and a search scores every chunk in the collection, instead of using `sqlite-vec`: loading that extension needs `unsafe` FFI, which the workspace forbids (`flow-store/src/vectors.rs`). Example: `PHASE-6-WORKFLOWS.md` (Notes Q&A).
+
 ## Phase 7: run anywhere and extend (L, incremental)
 
 1. **Headless CLI** (`minicoder run <workflow.json|id> --input ...`, `minicoder serve` for triggers). Built on `AppServices`; no new logic. Also the cheapest way to run examples in CI. *Done:* `minicoder-cli run | serve | list` on the new `flow-app` crate (`AppServices`), which the desktop app now builds on too; see `PHASE-7-CLI.md`. The binary is `minicoder-cli` because the desktop binary already owns `minicoder`.
-2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1).
+2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1). *Done:* every desktop command as `POST /api/<command>`, run events and app events over SSE, served by `minicoder-cli serve --http <port>` (localhost by default, optional token, optional `--ui dist`). `pnpm dev:ui:server` runs the dev UI on it; the simulators remain as the no-server fallback. See `PHASE-7-SERVER.md`.
 3. **Export/import**: a `.minicoder` bundle (graph + connection *names*, never values) and a templates gallery built from the `docs/` examples.
 4. **Plugin nodes via WASM** (`wasmtime` + WIT): a plugin ships a descriptor (same JSON Schema the UI already renders) and an `execute` export. Host functions limited to HTTP through connections and `FsPolicy` file access. This is the long-term answer to "add a node without rebuilding the app".
+
+**Status:** 7.1 and 7.2 shipped; 7.3–7.4 not started (no bundle format, no `wasmtime`). From 7.2, the simulators still back plain `pnpm dev:ui`.
 
 ---
 
 ## Order and size
 
-| Phase | Size | Needs | Why this position |
-|---|---|---|---|
-| 1 Finish catalog | S | — | Quick wins; establishes `FsPolicy` used later |
-| 2 Connections & secrets | M | — | Every integration and MCP server needs it; fixes secrets-in-graph today |
-| 3 Composition | M | `flow-runtime` (done) | Highest leverage per line of code |
-| 4 Agent reach | M–L | 2, 3 | MCP needs connections; workflows-as-tools needs 3 |
-| 5 Durable runs | L | 3 | Hardest; do once composition settles the run-linking model |
-| 6 Data & retrieval | M | 1 (`embed`) | Independent of 4–5; can run in parallel with them |
-| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 |
+| Phase | Size | Needs | Why this position | Status |
+|---|---|---|---|---|
+| 1 Finish catalog | S | — | Quick wins; establishes `FsPolicy` used later | Shipped |
+| 2 Connections & secrets | M | — | Every integration and MCP server needs it; fixes secrets-in-graph today | Shipped, except OAuth2 |
+| 3 Composition | M | `flow-runtime` (done) | Highest leverage per line of code | Shipped |
+| 4 Agent reach | M–L | 2, 3 | MCP needs connections; workflows-as-tools needs 3 | Shipped, except `data.search` |
+| 5 Durable runs | L | 3 | Hardest; do once composition settles the run-linking model | Shipped |
+| 6 Data & retrieval | M | 1 (`embed`) | Independent of 4–5; can run in parallel with them | Shipped |
+| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | 7.1–7.2 shipped; 7.3–7.4 not started |
 
 Phases 1 and 2 touch disjoint files and can run in parallel. 6 can run alongside 4 or 5. The CLI from 7 can start as soon as 2 lands.
 
 ## Open decisions
 
-1. **MCP scope**: client only (consume servers) or also expose Minicoder workflows *as* an MCP server so Claude Code/Desktop can call them? The server side is small once `flow.call` exists and is a strong distribution story.
+1. **MCP scope**: client only (consume servers) or also expose Minicoder workflows *as* an MCP server so Claude Code/Desktop can call them? The server side is small now that `logic.call_workflow` exists and is a strong distribution story. Today `flow-mcp` is a client only.
 2. ~~**Durable runs**: checkpoint-and-replay inside the current engine (recommended), or adopt an external durable-execution library?~~ **Resolved in Phase 5:** checkpoint-and-replay inside the current engine. See `PHASE-5-WORKFLOWS.md`.
 3. **Plugins**: WASM (safe, portable, more work) vs. "a subprocess speaking JSON over stdio" (fast to build, weaker isolation)?
 4. **Hosted build**: still desktop-first? Phase 7.2 keeps the door open either way, but OAuth redirect and approval links get simpler with a stable public URL.

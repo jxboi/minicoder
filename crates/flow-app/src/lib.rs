@@ -1,12 +1,14 @@
 //! The app's services, built once for whichever adapter runs them: the
-//! desktop app (`src-tauri`), the headless CLI (`minicoder-cli`), and later
-//! an HTTP server. Adapters map their own arguments onto these services
-//! and add no business logic of their own.
+//! desktop app (`src-tauri`), the headless CLI (`minicoder-cli`) and the
+//! HTTP server (`flow-server`). Adapters map their own arguments onto
+//! these services and add no business logic of their own.
 
 mod ai;
-mod connections;
+pub mod connections;
 mod db;
+pub mod mcp;
 pub mod triggers;
+pub mod waits;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

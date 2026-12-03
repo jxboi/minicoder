@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, KeyRound, Link2, Monitor, Moon, Plug, Plus, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
-import { api, inTauri, PROVIDER_LABELS } from "../lib/ipc";
+import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
 import type { AiSettings, ConnectionKind, ConnectionStatus, McpServerStatus, McpTransport, ProviderKind, ProviderStatus } from "../lib/types";
 import { useAi } from "../store/ai";
@@ -155,8 +155,10 @@ function AiSection() {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
-        {inTauri
-          ? "API keys are stored in your system keychain. They stay on the Rust side of the app: this window only knows whether a key is set."
+        {realBackend
+          ? transport === "server"
+            ? "API keys are stored on the Minicoder server, in its system keychain. They never come back to this page: it only knows whether a key is set."
+            : "API keys are stored in your system keychain. They stay on the Rust side of the app: this window only knows whether a key is set."
           : "Browser preview: keys aren't stored here, and AI nodes stream simulated replies. Use the desktop app for real models."}
       </p>
 
@@ -340,7 +342,7 @@ function ConnectionsSection() {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
-        {inTauri
+        {realBackend
           ? "Credentials for HTTP requests. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
           : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
       </p>
@@ -499,7 +501,7 @@ function McpSection() {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
-        {inTauri
+        {realBackend
           ? "Servers that give agents more tools. Minicoder starts each one the first time a run needs it, shares it across runs, and stops it when you quit. Wire an MCP tools node to an agent's Tools port, or call one tool with an MCP call node. Environment values may use {{ secrets.name }}; an HTTP server authenticates with a connection."
           : "Browser preview: servers are saved here but never started. Each offers sample tools so you can wire workflows; use the desktop app to run real servers."}
       </p>
@@ -780,7 +782,7 @@ function TriggersSection() {
             ? "Only this computer can reach it. Enabled workflows move to the new port right away."
             : "Use a port between 1024 and 65535."}
         </p>
-        {!inTauri && <p className="mt-1 text-[12px] text-subtle">Browser preview: webhooks arrive through the dev server instead.</p>}
+        {transport === "simulator" && <p className="mt-1 text-[12px] text-subtle">Browser preview: webhooks arrive through the dev server instead.</p>}
       </div>
     </div>
   );

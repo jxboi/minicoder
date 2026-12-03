@@ -26,6 +26,19 @@ const ALLOWED = {
     "flow-trigger",
     "flow-mcp",
   ],
+  // The HTTP adapter: maps requests onto flow-app's services. It reaches
+  // the service crates only for their types; it can't build services on
+  // its own or reach the store directly.
+  "flow-server": [
+    "flow-core",
+    "flow-ai",
+    "flow-nodes",
+    "flow-engine",
+    "flow-copilot",
+    "flow-runtime",
+    "flow-trigger",
+    "flow-app",
+  ],
   // Adapters (the desktop app, the CLI) sit on top and may use everything.
   minicoder: null,
   "minicoder-cli": null,

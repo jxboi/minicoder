@@ -48,7 +48,8 @@ enum Command {
     /// Run a workflow once and print what its Display nodes show.
     Run(run::RunArgs),
     /// Turn workflows' schedule, webhook and file triggers on and run them
-    /// until interrupted (Ctrl-C).
+    /// until interrupted (Ctrl-C). With --http, also serve the app's
+    /// commands over HTTP for the UI.
     Serve(serve::ServeArgs),
     /// List saved workflows.
     List,
@@ -106,8 +107,15 @@ fn main() -> ExitCode {
                 run::run(&services, args, cli.global.memory).await
             }
             Command::Serve(args) => {
-                let services = open(&cli.global, serve::Host::new())?;
-                serve::serve(&services, args).await
+                // With --http, the server hears what the desktop window would.
+                let events = args.http.map(|_| flow_server::Events::new());
+                let printer: Arc<dyn TriggerHost> = serve::Host::new();
+                let (host, saved) = match &events {
+                    Some(events) => (events.host(Some(printer)), Some(events.on_run_saved())),
+                    None => (printer, None),
+                };
+                let services = open_with(&cli.global, host, saved)?;
+                serve::serve(Arc::new(services), args, events).await
             }
             Command::List => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
@@ -128,13 +136,22 @@ fn main() -> ExitCode {
 
 /// Builds the services over the app's database, or an in-memory one.
 fn open(global: &Global, host: Arc<dyn TriggerHost>) -> Result<AppServices, Fail> {
+    open_with(global, host, None)
+}
+
+/// [`open`], calling `saved` after each save of a run.
+fn open_with(
+    global: &Global,
+    host: Arc<dyn TriggerHost>,
+    saved: Option<flow_app::OnRunSaved>,
+) -> Result<AppServices, Fail> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|h| !h.is_empty())
         .map(PathBuf::from);
     if global.memory {
         let store = Store::open_in_memory().map_err(|e| e.to_string())?;
         let keys = keys::EnvKeys::new(flow_ai::MemoryKeys::default());
-        return Ok(build(store, keys, None, home, host));
+        return Ok(build(store, keys, None, home, host, saved));
     }
     let dir = global
         .data_dir
@@ -146,10 +163,10 @@ fn open(global: &Global, host: Arc<dyn TriggerHost>) -> Result<AppServices, Fail
     let store = Store::open(&path).map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
     if global.no_keychain {
         let keys = keys::EnvKeys::new(flow_ai::MemoryKeys::default());
-        return Ok(build(store, keys, Some(dir), home, host));
+        return Ok(build(store, keys, Some(dir), home, host, saved));
     }
     let keys = keys::EnvKeys::new(flow_ai::Keychain::new(flow_app::APP_ID));
-    Ok(build(store, keys, Some(dir), home, host))
+    Ok(build(store, keys, Some(dir), home, host, saved))
 }
 
 fn build<K: KeyStore + SecretStore + 'static>(
@@ -158,6 +175,7 @@ fn build<K: KeyStore + SecretStore + 'static>(
     data_dir: Option<PathBuf>,
     home: Option<PathBuf>,
     host: Arc<dyn TriggerHost>,
+    on_run_saved: Option<flow_app::OnRunSaved>,
 ) -> AppServices {
     let keys = Arc::new(keys);
     AppServices::build(AppConfig {
@@ -168,7 +186,7 @@ fn build<K: KeyStore + SecretStore + 'static>(
         home,
         notifier: Some(Arc::new(print::StderrNotifier)),
         host,
-        on_run_saved: None,
+        on_run_saved,
     })
 }
 

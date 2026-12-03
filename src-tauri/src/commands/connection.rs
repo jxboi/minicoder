@@ -4,50 +4,16 @@
 
 use flow_app::Db;
 pub use flow_app::Vault;
+use flow_app::connections::{self, NewConnection};
 use flow_core::{Connection, ConnectionKind, ConnectionStatus};
 use tauri::State;
 
 use crate::CmdResult;
 
-fn statuses(db: &Db, vault: &Vault) -> CmdResult<Vec<ConnectionStatus>> {
-    db.with(|s| s.list_connections())?
-        .into_iter()
-        .map(|connection| {
-            let has_value = vault
-                .0
-                .get_secret(&connection.id)
-                .map_err(|e| e.to_string())?
-                .is_some_and(|v| !v.is_empty());
-            Ok(ConnectionStatus {
-                connection,
-                has_value,
-            })
-        })
-        .collect()
-}
-
-/// Trims hosts and drops empty ones, then checks the connection.
-fn tidy(mut c: Connection) -> CmdResult<Connection> {
-    c.name = c.name.trim().to_string();
-    c.host_allowlist = c
-        .host_allowlist
-        .iter()
-        .map(|h| h.trim().to_ascii_lowercase())
-        .filter(|h| !h.is_empty())
-        .collect();
-    if c.kind == ConnectionKind::Header {
-        c.header = c.header.map(|h| h.trim().to_string());
-    } else {
-        c.header = None;
-    }
-    c.check()?;
-    Ok(c)
-}
-
 /// Every connection and whether it has a value. Never the values.
 #[tauri::command]
 pub fn connection_list(db: State<Db>, vault: State<Vault>) -> CmdResult<Vec<ConnectionStatus>> {
-    statuses(&db, &vault)
+    connections::statuses(&db, &vault)
 }
 
 /// Adds a connection with its value and returns the updated list.
@@ -61,23 +27,13 @@ pub fn connection_create(
     host_allowlist: Vec<String>,
     value: String,
 ) -> CmdResult<Vec<ConnectionStatus>> {
-    let connection = tidy(Connection {
-        id: uuid::Uuid::new_v4().to_string(),
+    let new = NewConnection {
         name,
         kind,
         header,
         host_allowlist,
-    })?;
-    if value.is_empty() {
-        return Err("enter the connection's value".into());
-    }
-    db.with(|s| s.save_connection(&connection))?;
-    if let Err(e) = vault.0.set_secret(&connection.id, &value) {
-        // Don't leave a connection behind that can never work.
-        let _ = db.with(|s| s.delete_connection(&connection.id));
-        return Err(e.to_string());
-    }
-    statuses(&db, &vault)
+    };
+    connections::create(&db, &vault, new, &value)
 }
 
 /// Saves a connection's metadata, and its value when `value` is given
@@ -89,27 +45,15 @@ pub fn connection_update(
     connection: Connection,
     value: Option<String>,
 ) -> CmdResult<Vec<ConnectionStatus>> {
-    let connection = tidy(connection)?;
-    db.with(|s| s.connection(&connection.id))?;
-    db.with(|s| s.save_connection(&connection))?;
-    if let Some(value) = value.filter(|v| !v.is_empty()) {
-        vault
-            .0
-            .set_secret(&connection.id, &value)
-            .map_err(|e| e.to_string())?;
-    }
-    statuses(&db, &vault)
+    connections::update(&db, &vault, connection, value)
 }
 
-/// Removes a connection and its value. Workflows that use it fail with a
-/// clear error until it's added again.
+/// Removes a connection and its value.
 #[tauri::command]
 pub fn connection_delete(
     db: State<Db>,
     vault: State<Vault>,
     id: String,
 ) -> CmdResult<Vec<ConnectionStatus>> {
-    db.with(|s| s.delete_connection(&id))?;
-    vault.0.clear_secret(&id).map_err(|e| e.to_string())?;
-    statuses(&db, &vault)
+    connections::delete(&db, &vault, &id)
 }

@@ -31,9 +31,28 @@ import type {
   WorkflowSummary,
 } from "./types";
 
+import { httpApi } from "./http";
 import { createTriggerHub, type TriggerHubSim } from "./simulate-triggers";
 
 export const inTauri = isTauri();
+
+/** Where the UI's commands go: the desktop app's Rust side over Tauri IPC,
+ * a Minicoder server over HTTP (`minicoder-cli serve --http`, see
+ * docs/PHASE-7-SERVER.md), or the in-browser simulators.
+ *
+ * `pnpm dev:ui` uses the simulators unless `MINICODER_SERVER` is set
+ * (`pnpm dev:ui:server` sets it), in which case Vite proxies `/api` to that
+ * server. A production build outside Tauri is being served by the server
+ * itself (`--ui dist`), so it uses `/api` on its own origin. */
+export const transport: "tauri" | "server" | "simulator" = inTauri
+  ? "tauri"
+  : import.meta.env.VITE_MINICODER_SERVER || !import.meta.env.DEV
+    ? "server"
+    : "simulator";
+
+/** Whether commands reach the real Rust services (keys in a keychain, real
+ * runs), not the browser simulators. */
+export const realBackend = transport !== "simulator";
 
 /** A new connection, before it has an id. */
 export interface ConnectionDraft {
@@ -374,7 +393,8 @@ async function childRunner(load: (ref: string) => Workflow | undefined) {
   });
 }
 
-/** `pnpm dev:ui` in a plain browser: the catalog snapshot plus localStorage. */
+/** `pnpm dev:ui` in a plain browser with no server: the catalog snapshot
+ * plus localStorage, and runs in the simulators. */
 function browserApi(): Api {
   const KEY = "minicoder.dev.workflows";
   type Row = Workflow & { updatedAt: number };
@@ -492,10 +512,15 @@ function browserCopilot(): Pick<
   };
 }
 
-// The browser dev build's stand-in trigger hub (unused in the desktop app).
+// The browser dev build's stand-in trigger hub (simulator only).
 let triggers: TriggerHubSim;
-export const api: Api = inTauri ? tauriApi : browserApi();
-if (!inTauri) {
+export const api: Api =
+  transport === "tauri"
+    ? tauriApi
+    : transport === "server"
+      ? httpApi(import.meta.env.VITE_MINICODER_SERVER || "/api")
+      : browserApi();
+if (transport === "simulator") {
   triggers = createTriggerHub({
     loadWorkflow: (id) => api.loadWorkflow(id),
     runWorkflow: (wf, input, trigger) =>

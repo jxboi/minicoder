@@ -2,8 +2,14 @@
 //! With no workflows named it turns on the ones whose triggers were left on
 //! in the app; named workflows run for this session only, and the saved
 //! on/off switches are never changed.
+//!
+//! With `--http <port>` it also serves the app's commands over HTTP
+//! ([`flow_server`]), so the UI (`pnpm dev:ui`, or a built `dist/` passed
+//! with `--ui`) runs on this process: the desktop app without its window.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use chrono::{Local, TimeZone};
@@ -25,6 +31,25 @@ pub struct ServeArgs {
     /// left alone; 0 picks a free port).
     #[arg(long)]
     port: Option<u16>,
+    /// Also serve the app's commands over HTTP on this port (0 picks a
+    /// free one), for the UI. See docs/PHASE-7-SERVER.md.
+    #[arg(long, value_name = "PORT")]
+    pub http: Option<u16>,
+    /// The address the HTTP server listens on. Anything but a loopback
+    /// address needs --token.
+    #[arg(long, value_name = "IP", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST), requires = "http")]
+    host: IpAddr,
+    /// A token every HTTP request must carry (`Authorization: Bearer …`).
+    #[arg(
+        long,
+        env = "MINICODER_SERVER_TOKEN",
+        hide_env_values = true,
+        requires = "http"
+    )]
+    token: Option<String>,
+    /// A built UI folder (`pnpm build:ui` makes `dist/`) to serve at `/`.
+    #[arg(long, value_name = "DIR", requires = "http")]
+    ui: Option<PathBuf>,
 }
 
 /// A host for commands that start no triggers.
@@ -85,7 +110,11 @@ impl TriggerHost for Host {
     }
 }
 
-pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail> {
+pub async fn serve(
+    services: Arc<AppServices>,
+    args: ServeArgs,
+    events: Option<Arc<flow_server::Events>>,
+) -> Result<Exit, Fail> {
     let hub = &services.triggers;
     if let Some(port) = args.port {
         hub.set_settings(TriggerSettings { webhook_port: port })
@@ -95,7 +124,7 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
     flow_app::sign_approval_links(hub, &services.vault);
     // Print where to answer each wait as it opens, including the ones of
     // runs picked up below.
-    watch_waits(services);
+    watch_waits(&services);
     // Resumed runs aren't trigger-started, so the host doesn't hear them
     // finish: print them here, from their saved record.
     let finished = {
@@ -115,13 +144,13 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
     if args.workflows.is_empty() {
         for (id, result) in flow_app::triggers::restore(&services.db, hub).await {
             match result {
-                Ok(status) => enabled.push((name_of(services, &id), status)),
+                Ok(status) => enabled.push((name_of(&services, &id), status)),
                 Err(e) => eprintln!("couldn't turn on {id}: {e}"),
             }
         }
     } else {
         for arg in &args.workflows {
-            let wf = crate::run::resolve(services, arg).await?;
+            let wf = crate::run::resolve(&services, arg).await?;
             let (id, name) = (wf.id.clone(), wf.name.clone());
             let history = services.db.with(|s| s.list_runs(&id)).unwrap_or_default();
             let status = hub
@@ -131,7 +160,11 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
             enabled.push((name, status));
         }
     }
-    if enabled.is_empty() && resumed.is_empty() {
+    let http = match (args.http, events) {
+        (Some(port), Some(events)) => Some(start_http(&services, events, port, &args).await?),
+        _ => None,
+    };
+    if enabled.is_empty() && resumed.is_empty() && http.is_none() {
         return Err(Fail::usage(
             "no workflow has its triggers on; name one, e.g. `minicoder-cli serve digest.json`",
         ));
@@ -151,12 +184,65 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
         .await
         .map_err(|e| format!("couldn't wait for Ctrl-C: {e}"))?;
     eprintln!("Stopping…");
+    if let Some((stop, server)) = http {
+        let _ = stop.send(());
+        // Open event streams don't end on their own: don't wait long.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), server).await;
+    }
     for (_, status) in &enabled {
         // Not flow_app::triggers::disable: the saved switch stays as it was.
         hub.disable(&status.workflow_id).await;
     }
     services.mcp.shutdown().await;
     Ok(Exit::Ok)
+}
+
+/// Starts the HTTP server; returns its stop switch and task.
+async fn start_http(
+    services: &Arc<AppServices>,
+    events: Arc<flow_server::Events>,
+    port: u16,
+    args: &ServeArgs,
+) -> Result<
+    (
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ),
+    Fail,
+> {
+    let options = flow_server::Options {
+        token: args.token.clone().filter(|t| !t.is_empty()),
+        ui_dir: args.ui.clone(),
+    };
+    if let Some(dir) = &options.ui_dir
+        && !dir.join("index.html").is_file()
+    {
+        return Err(Fail::usage(format!(
+            "{} has no index.html; build the UI with `pnpm build:ui`",
+            dir.display()
+        )));
+    }
+    let listener = flow_server::bind(SocketAddr::new(args.host, port), &options)
+        .await
+        .map_err(Fail::usage)?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("couldn't read the server's address: {e}"))?;
+    let router = flow_server::router(services.clone(), events, options.clone());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let shutdown = async {
+            let _ = stopped.await;
+        };
+        if let Err(e) = flow_server::serve(listener, router, shutdown).await {
+            eprintln!("the HTTP server stopped: {e}");
+        }
+    });
+    eprintln!("HTTP: http://{addr}/api");
+    if options.ui_dir.is_some() {
+        eprintln!("UI:   http://{addr}/");
+    }
+    Ok((stop, server))
 }
 
 /// Prints each wait as it opens, with its approval link or webhook URL.
