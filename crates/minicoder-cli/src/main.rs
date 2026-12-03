@@ -7,6 +7,7 @@ mod bundle;
 mod keys;
 mod plugins;
 mod print;
+mod routines;
 mod run;
 mod serve;
 
@@ -60,6 +61,10 @@ enum Command {
     Serve(serve::ServeArgs),
     /// List saved workflows.
     List,
+    /// Publish a workflow: its draft becomes the revision the background
+    /// runner (`serve --published`) runs. Later edits stay drafts until
+    /// the next publish.
+    Publish(routines::PublishArgs),
     /// List, install or remove plugin nodes (WebAssembly components).
     #[command(subcommand)]
     Plugins(plugins::PluginsCommand),
@@ -125,6 +130,11 @@ fn main() -> ExitCode {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 run::run(&services, args, cli.global.memory).await
             }
+            Command::Serve(args) if args.published => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                let dir = data_dir(&cli.global)?;
+                routines::serve(Arc::new(services), dir, args.hold_dispatch).await
+            }
             Command::Serve(args) => {
                 // With --http, the server hears what the desktop window would.
                 let events = args.http.map(|_| flow_server::Events::new());
@@ -139,6 +149,10 @@ fn main() -> ExitCode {
             Command::List => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 list(&services)
+            }
+            Command::Publish(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                routines::publish(&services, args).await
             }
             Command::Plugins(command) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
@@ -186,11 +200,7 @@ fn open_with(
         let plugins = global.plugins_dir.clone();
         return Ok(build(store, keys, None, plugins, home, host, saved));
     }
-    let dir = global
-        .data_dir
-        .clone()
-        .or_else(flow_app::default_data_dir)
-        .ok_or_else(|| Fail::usage("can't tell where the data folder is; pass --data-dir"))?;
+    let dir = data_dir(global)?.expect("not --memory");
     std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     let plugins = Some(
         global
@@ -206,6 +216,19 @@ fn open_with(
     }
     let keys = keys::EnvKeys::new(flow_ai::Keychain::new(flow_app::APP_ID));
     Ok(build(store, keys, Some(dir), plugins, home, host, saved))
+}
+
+/// The data folder in use; `None` with --memory.
+fn data_dir(global: &Global) -> Result<Option<PathBuf>, Fail> {
+    if global.memory {
+        return Ok(None);
+    }
+    global
+        .data_dir
+        .clone()
+        .or_else(flow_app::default_data_dir)
+        .map(Some)
+        .ok_or_else(|| Fail::usage("can't tell where the data folder is; pass --data-dir"))
 }
 
 fn build<K: KeyStore + SecretStore + 'static>(
@@ -242,14 +265,17 @@ fn list(services: &AppServices) -> Result<Exit, Fail> {
         .map(|w| w.name.chars().count())
         .max()
         .unwrap_or(0);
+    let published = services.db.with(|s| s.published_all())?;
     for w in workflows {
-        let triggers = if w.triggers_enabled {
-            "  triggers on"
-        } else {
-            ""
-        };
+        let mut state = String::new();
+        if let Some(p) = published.iter().find(|p| p.workflow_id == w.id) {
+            state.push_str(&format!("  published r{}", p.number));
+        }
+        if w.triggers_enabled {
+            state.push_str("  triggers on");
+        }
         println!(
-            "{}  {:<width$}  {:>3} nodes{triggers}",
+            "{}  {:<width$}  {:>3} nodes{state}",
             w.id, w.name, w.node_count
         );
     }

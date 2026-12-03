@@ -208,7 +208,7 @@ impl NodeExecutor for CallWorkflow {
                 )));
             }
             RunStatus::Cancelled => return Err(NodeError(format!("“{name}” was cancelled"))),
-            RunStatus::Running | RunStatus::Waiting => {
+            RunStatus::Running | RunStatus::Waiting | RunStatus::Interrupted => {
                 return Err(NodeError(format!("“{name}” stopped before it finished")));
             }
         }

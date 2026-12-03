@@ -62,6 +62,12 @@ pub struct RunOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub resume: Option<Resume>,
+    /// The new run's id, chosen before it starts (a published routine's
+    /// queued run keeps the id it was admitted with). A fresh one if
+    /// unset. Set by the runtime, never by the UI.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub run_id: Option<String>,
 }
 
 /// A run to pick up where it stopped; see [`RunOptions::resume`].
@@ -184,7 +190,10 @@ impl Engine {
                 plan.rerun_set(start).map_err(|e| Invalid(vec![e]))?
             }
         };
-        let run_id = uuid::Uuid::new_v4().to_string();
+        let run_id = options
+            .run_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let cancel = CancellationToken::new();
         // Every event passes through here, so a secret an executor resolved
         // is masked before anyone (the UI, the recorder) sees it.

@@ -1,0 +1,263 @@
+//! Published routines headless (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 2):
+//! the built binary publishes Singapore Shift Brief and runs it with
+//! `serve --published`, with no desktop app anywhere.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use chrono::{FixedOffset, Utc};
+use flow_core::run::RunStatus;
+use flow_store::routines::QueueState;
+use serde_json::{Value, json};
+
+fn bin() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_minicoder-cli"));
+    cmd.env_remove("MINICODER_DATA_DIR")
+        .env_remove("MINICODER_PLUGINS_DIR");
+    cmd
+}
+
+fn example(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/examples/cli")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn cli(data: &str, args: &[&str]) -> Output {
+    bin()
+        .args(["--no-keychain", "--data-dir", data])
+        .args(args)
+        .output()
+        .expect("the binary runs")
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// A running `serve`, with its stderr and stdout lines as they come.
+struct Served {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+    seen: Vec<String>,
+}
+
+impl Served {
+    fn start(data: &str, args: &[&str]) -> Self {
+        let mut child = bin()
+            .args(["--no-keychain", "--data-dir", data, "serve"])
+            .args(args)
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (tx, lines) = mpsc::channel();
+        for pipe in [
+            Box::new(child.stderr.take().unwrap()) as Box<dyn std::io::Read + Send>,
+            Box::new(child.stdout.take().unwrap()),
+        ] {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                    let _ = tx.send(line);
+                }
+            });
+        }
+        Self {
+            child,
+            lines,
+            seen: Vec::new(),
+        }
+    }
+
+    fn until(&mut self, want: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let line = self
+                .lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("serve said: {:#?}", self.seen));
+            self.seen.push(line.clone());
+            if want(&line) {
+                return line;
+            }
+        }
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        // Exercise recovery after a process exit without graceful shutdown.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("minicoder-cli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// Moves a routine's publication (and cursor) back, as if the runner had
+/// been off since then.
+fn rewind(db: &Path, workflow_id: &str, by: Duration) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let by = by.as_millis() as i64;
+    conn.execute(
+        "UPDATE trigger_cursors SET cursor = cursor - ?2 WHERE workflow_id = ?1",
+        rusqlite::params![workflow_id, by],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE published SET published_at = published_at - ?2 WHERE workflow_id = ?1",
+        rusqlite::params![workflow_id, by],
+    )
+    .unwrap();
+}
+
+/// Publish, then run headless: the runner stops after admitting a run
+/// (dispatch held) and is killed; a second runner can't start while the
+/// first holds the folder; the next start dispatches the queued run under
+/// its original id and revision. The legacy `serve` refuses the published
+/// workflow.
+#[test]
+fn shift_brief_runs_published_and_headless() {
+    let dir = scratch("published");
+    let data = dir.to_string_lossy().into_owned();
+    let db = dir.join("minicoder.db");
+
+    let out = cli(&data, &["publish", &example("shift-brief.json")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("Published “M6 · Singapore Shift Brief” as revision 1"),
+        "{}",
+        stderr(&out)
+    );
+    let list = cli(&data, &["list"]);
+    assert!(
+        String::from_utf8_lossy(&list.stdout).contains("published r1"),
+        "{}",
+        String::from_utf8_lossy(&list.stdout)
+    );
+    // The runner was "off" for three minutes: one run stands for them.
+    rewind(&db, "m6-shift-brief", Duration::from_secs(180));
+
+    let mut held = Served::start(&data, &["--published", "--hold-dispatch"]);
+    let queued = held.until(|l| l.contains("queued run"));
+    assert!(queued.contains("revision 1"), "{queued}");
+    assert!(queued.contains("missed times"), "{queued}");
+
+    let mut second = Served::start(&data, &["--published"]);
+    second.until(|line| line.contains("another runner is already serving"));
+    assert_eq!(second.child.wait().unwrap().code(), Some(2));
+    drop(held);
+
+    let store = flow_store::Store::open(&db).unwrap();
+    let queue = store.queue(Some("m6-shift-brief")).unwrap();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].state, QueueState::Queued);
+    let (run_id, revision_id) = (queue[0].run_id.clone(), queue[0].revision_id.clone());
+    drop(store);
+
+    let legacy = cli(&data, &["serve", "m6-shift-brief", "--port", "0"]);
+    assert_eq!(legacy.status.code(), Some(2), "{}", stderr(&legacy));
+    assert!(
+        stderr(&legacy).contains("is published"),
+        "{}",
+        stderr(&legacy)
+    );
+
+    let edited = dir.join("edited-shift-brief.json");
+    let mut draft: Value =
+        serde_json::from_slice(&std::fs::read(example("shift-brief.json")).unwrap()).unwrap();
+    let nodes = draft["nodes"].as_array_mut().unwrap();
+    nodes.iter_mut().find(|node| node["id"] == "clock").unwrap()["config"]["cron"] =
+        json!("invalid cron");
+    nodes.iter_mut().find(|node| node["id"] == "brief").unwrap()["config"]["template"] =
+        json!("Output from revision 2");
+    std::fs::write(&edited, serde_json::to_vec(&draft).unwrap()).unwrap();
+
+    let rejected = cli(&data, &["publish", edited.to_str().unwrap()]);
+    assert_eq!(rejected.status.code(), Some(2), "{}", stderr(&rejected));
+    assert!(stderr(&rejected).contains("Invalid cron expression"));
+    let store = flow_store::Store::open(&db).unwrap();
+    let active = store.published("m6-shift-brief").unwrap().unwrap();
+    assert_eq!(active.revision_id, revision_id);
+    assert_eq!(store.revisions("m6-shift-brief").unwrap().len(), 1);
+    drop(store);
+
+    // Give revision 2 a schedule that cannot fire in the next few minutes.
+    let later = (Utc::now() + chrono::Duration::days(10))
+        .with_timezone(&FixedOffset::east_opt(8 * 3600).unwrap());
+    draft["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["id"] == "clock")
+        .unwrap()["config"]["cron"] = json!(later.format("0 0 %d %m *").to_string());
+    std::fs::write(&edited, serde_json::to_vec(&draft).unwrap()).unwrap();
+    let republished = cli(&data, &["publish", edited.to_str().unwrap()]);
+    assert_eq!(
+        republished.status.code(),
+        Some(0),
+        "{}",
+        stderr(&republished)
+    );
+    assert!(stderr(&republished).contains("as revision 2"));
+
+    let mut runner = Served::start(&data, &["--published"]);
+    let resumed = runner.until(|l| l.contains("Resuming 1 queued run"));
+    assert!(resumed.contains(&run_id[..8]), "{resumed}");
+    let done = runner.until(|l| l.contains("succeeded"));
+    assert!(done.contains(&run_id[..8]), "{done}");
+    assert!(done.contains("revision 1"), "{done}");
+    let shown = runner.until(|l| l.starts_with("Shift pulse at"));
+    assert!(shown.ends_with("+08:00 (Asia/Singapore)"), "{shown}");
+    drop(runner);
+
+    let store = flow_store::Store::open(&db).unwrap();
+    let active = store.published("m6-shift-brief").unwrap().unwrap();
+    assert_eq!(active.number, 2);
+    assert_ne!(active.revision_id, revision_id);
+    let history = store.list_runs("m6-shift-brief").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, run_id);
+    let record = store.load_run(&run_id).unwrap();
+    assert_eq!(record.status, RunStatus::Succeeded);
+    assert_eq!(record.trigger.unwrap().node, "clock");
+    let queued = store.queued_run(&run_id).unwrap().unwrap();
+    assert_eq!(queued.revision_id, revision_id);
+    assert_eq!(queued.state, QueueState::Done);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn publishing_refuses_what_the_runner_cannot_run() {
+    let dir = scratch("refused");
+    let data = dir.to_string_lossy().into_owned();
+    let out = cli(&data, &["publish", &example("approve.json")]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("no Schedule trigger"),
+        "{}",
+        stderr(&out)
+    );
+    let memory = bin()
+        .args(["--memory", "serve", "--published"])
+        .output()
+        .unwrap();
+    assert_eq!(memory.status.code(), Some(2));
+    assert!(
+        stderr(&memory).contains("needs a data folder"),
+        "{}",
+        stderr(&memory)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

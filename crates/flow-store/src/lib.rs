@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod memory;
+pub mod routines;
 mod vectors;
 
 #[derive(Debug, thiserror::Error)]
@@ -141,6 +142,7 @@ const MIGRATIONS: &[&str] = &[
         transport   TEXT NOT NULL,
         updated_at  INTEGER NOT NULL
     );",
+    routines::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -301,14 +303,20 @@ impl Store {
         self.expect_one(changed, id)
     }
 
-    /// Deletes the workflow and its run history.
+    /// Deletes the workflow, its published routine, and its run history together.
     pub fn delete(&self, id: &str) -> Result<()> {
-        let changed = self
-            .conn
-            .execute("DELETE FROM workflows WHERE id = ?1", [id])?;
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = tx.execute("DELETE FROM workflows WHERE id = ?1", [id])?;
         self.expect_one(changed, id)?;
-        self.conn
-            .execute("DELETE FROM runs WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM runs WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM run_queue WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM trigger_cursors WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM published WHERE workflow_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -388,11 +396,12 @@ impl Store {
         Ok(serde_json::from_str(&record)?)
     }
 
-    /// Runs saved as `running` or `waiting`, across workflows, oldest
-    /// first: on startup, the ones the app was in the middle of.
+    /// Runs saved as `running` or `waiting` that the app can restore,
+    /// oldest first. The background runner recovers runs in its queue.
     pub fn unfinished_runs(&self) -> Result<Vec<RunRecord>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT record FROM runs WHERE status IN ('running', 'waiting')
+             AND NOT EXISTS (SELECT 1 FROM run_queue WHERE run_id = runs.id)
              ORDER BY started_at, rowid",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -495,6 +504,7 @@ fn status_name(status: RunStatus) -> &'static str {
         RunStatus::Cancelled => "cancelled",
         RunStatus::Running => "running",
         RunStatus::Waiting => "waiting",
+        RunStatus::Interrupted => "interrupted",
     }
 }
 
@@ -504,6 +514,7 @@ fn status_from(name: &str) -> RunStatus {
         "failed" => RunStatus::Failed,
         "running" => RunStatus::Running,
         "waiting" => RunStatus::Waiting,
+        "interrupted" => RunStatus::Interrupted,
         _ => RunStatus::Cancelled,
     }
 }

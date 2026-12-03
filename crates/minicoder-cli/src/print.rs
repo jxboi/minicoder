@@ -124,6 +124,7 @@ pub fn status_word(status: RunStatus) -> &'static str {
         RunStatus::Cancelled => "cancelled",
         RunStatus::Running => "running",
         RunStatus::Waiting => "waiting",
+        RunStatus::Interrupted => "interrupted",
     }
 }
 

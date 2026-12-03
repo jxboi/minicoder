@@ -9,6 +9,7 @@ pub mod connections;
 mod db;
 pub mod mcp;
 pub mod plugins;
+pub mod routines;
 pub mod seed;
 pub mod templates;
 pub mod triggers;
@@ -164,6 +165,9 @@ impl AppServices {
             host,
             read_settings(trigger_settings_path.as_deref()),
         );
+        // Published workflows belong to the background runner: this hub
+        // checks before admitting each event.
+        triggers::guard(&db, &triggers);
 
         let copilot = Copilot::new(ai.ai.clone())
             .with_catalog_source({

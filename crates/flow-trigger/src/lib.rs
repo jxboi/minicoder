@@ -163,12 +163,20 @@ pub trait TriggerHost: Send + Sync + 'static {
     fn status_changed(&self, status: &WorkflowTriggers);
 }
 
+/// Asked before each trigger event becomes a run: `Some(reason)` refuses
+/// it. The app uses it to check, in the database, whether another process
+/// (the background runner) now owns the workflow's triggers, even while
+/// this hub still has them on.
+pub type Admission = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 #[derive(Debug)]
 pub(crate) enum FireError {
     /// Too many runs going.
     Busy,
     /// The workflow was disabled.
     Disabled,
+    /// The [`Admission`] check refused it.
+    Refused(String),
     /// The workflow can't run as it stands.
     Invalid(String),
 }
@@ -213,6 +221,7 @@ pub(crate) struct Inner {
     /// How long the server stays up after the last wait closes, so a link
     /// opened twice, or the next wait of the same run, still finds it.
     linger: Mutex<Duration>,
+    admission: Mutex<Option<Admission>>,
 }
 
 /// Every enabled workflow's triggers. Cheap to clone.
@@ -255,6 +264,7 @@ impl TriggerHub {
             web: webhook::Server::default(),
             link_secret: Mutex::new(Vec::new()),
             linger: Mutex::new(Duration::from_secs(60)),
+            admission: Mutex::new(None),
         }));
         // The server listens while any run waits, for approval links and
         // Wait for webhook nodes.
@@ -272,6 +282,12 @@ impl TriggerHub {
     /// set, links are signed with a key made up at startup.
     pub fn set_link_secret(&self, secret: &[u8]) {
         *self.0.link_secret.lock().expect("link secret") = secret.to_vec();
+    }
+
+    /// Checks every trigger event before it becomes a run; see
+    /// [`Admission`].
+    pub fn set_admission(&self, admission: Admission) {
+        *self.0.admission.lock().expect("admission") = Some(admission);
     }
 
     /// How long the server stays up once nothing waits (a minute by
@@ -751,6 +767,12 @@ impl Inner {
         detail: String,
     ) -> Result<Fired, FireError> {
         let active = self.get(workflow_id).ok_or(FireError::Disabled)?;
+        let admission = self.admission.lock().expect("admission").clone();
+        if let Some(reason) = admission.and_then(|check| check(workflow_id)) {
+            active.update(node, |s| s.error = Some(reason.clone()));
+            self.emit(&active);
+            return Err(FireError::Refused(reason));
+        }
         let Ok(permit) = active.permits.clone().try_acquire_owned() else {
             active.update(node, |s| {
                 s.error = Some("Skipped an event: too many runs in progress".into());
