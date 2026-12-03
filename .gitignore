@@ -5,3 +5,7 @@ target/
 src-tauri/gen/schemas/
 .DS_Store
 *.log
+
+# SQLite scratch files next to the test fixtures
+crates/flow-app/tests/fixtures/**/*.db-shm
+crates/flow-app/tests/fixtures/**/*.db-wal
