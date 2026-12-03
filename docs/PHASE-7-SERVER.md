@@ -92,6 +92,7 @@ Every desktop command is `POST /api/<command>`, with the same name and the same 
 | Area | Commands |
 |---|---|
 | Workflows | `node_catalog`, `workflow_list`, `workflow_create {name}`, `workflow_load {id}`, `workflow_save {workflow}`, `workflow_rename {id, name}`, `workflow_delete {id}` |
+| Bundles | `bundle_export {id, description?}` → the bundle, `bundle_import {bundle}` → an import report, `template_list`, `template_use {id}` (see `PHASE-7-BUNDLES.md`) |
 | Runs | `run_workflow {workflow \| workflowId, input?, options?}` → run id, `cancel_run {runId}` → bool, `run_list {workflowId}`, `run_load {id}`, `run_delete {id}` |
 | Paused runs | `waits_list`, `run_answer {runId, key, choice, comment?}` |
 | Models | `ai_settings`, `ai_save_settings {settings}`, `ai_providers`, `ai_set_key {provider, key}`, `ai_clear_key {provider}` |

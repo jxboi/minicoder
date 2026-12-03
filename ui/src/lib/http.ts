@@ -7,8 +7,11 @@
 // `<base>/events`, and the copilot's progress from its command's reply.
 // See docs/PHASE-7-SERVER.md.
 import type { Api } from "./ipc";
+import { download, fileStem, pickText } from "./files";
 import type {
+  Bundle,
   Draft,
+  ImportReport,
   OpenWait,
   Progress,
   Proposal,
@@ -173,6 +176,25 @@ export function httpApi(base: string): Api {
     saveWorkflow: (workflow) => call("workflow_save", { workflow }),
     renameWorkflow: (id, name) => call("workflow_rename", { id, name }),
     deleteWorkflow: (id) => call("workflow_delete", { id }),
+    exportWorkflow: async (id, name) => {
+      const bundle = await call<Bundle>("bundle_export", { id, description: null });
+      const file = `${fileStem(name)}.minicoder`;
+      download(file, JSON.stringify(bundle, null, 2) + "\n");
+      return file;
+    },
+    importWorkflow: async () => {
+      const text = await pickText(".minicoder,.json,application/json");
+      if (text === null) return null;
+      let bundle: unknown;
+      try {
+        bundle = JSON.parse(text);
+      } catch {
+        throw "This isn't a Minicoder bundle (not JSON).";
+      }
+      return call<ImportReport>("bundle_import", { bundle });
+    },
+    listTemplates: () => call("template_list"),
+    useTemplate: (id) => call("template_use", { id }),
     runWorkflow: async (workflow, input, onEvent, options) => {
       const runId = await call<string>("run_workflow", { workflow, input, options: options ?? null });
       void follow(runId, onEvent);

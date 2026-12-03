@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import clsx from "clsx";
-import { ArrowUp, Check, CircleAlert, KeyRound, Loader2, Minus, Plus, Sparkles, Wand2, X } from "lucide-react";
+import { ArrowUp, Check, CircleAlert, KeyRound, LayoutTemplate, Loader2, Minus, Plus, Sparkles, Wand2, X } from "lucide-react";
 import { PROVIDER_LABELS } from "../lib/ipc";
 import type { ChangeItem, CopilotError, Progress } from "../lib/types";
 import { useAi } from "../store/ai";
+import { useBundles } from "../store/bundles";
 import { useCopilot, useCopilotMissingKey, useIssues, type Job } from "../store/copilot";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 
@@ -375,5 +376,40 @@ export function SparkButton({ onClick, children, busy, title }: { onClick: () =>
       {busy ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
       {children}
     </button>
+  );
+}
+
+/** After "describe": the copilot found a template that already does this. */
+export function TemplateHint() {
+  const id = useCopilot((s) => s.templateHint);
+  const open = useCopilot((s) => s.open);
+  const templates = useBundles((s) => s.templates);
+  useEffect(() => {
+    if (id) void useBundles.getState().loadTemplates();
+  }, [id]);
+  const t = id ? templates?.find((x) => x.id === id) : undefined;
+  if (!t || open) return null;
+  const dismiss = () => useCopilot.setState({ templateHint: null });
+  return (
+    <div className="copilot-dock">
+      <div className="pop-up flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 shadow-pop" data-template-hint={t.id}>
+        <LayoutTemplate size={14} className="shrink-0 text-[var(--cat-ai)]" />
+        <span className="min-w-0 flex-1 text-[12.5px]">
+          The <span className="font-medium">“{t.name}”</span> template already does this.
+        </span>
+        <button
+          className="btn h-7 text-[12px]"
+          onClick={() => {
+            dismiss();
+            void useBundles.getState().useTemplate(t.id);
+          }}
+        >
+          Start from template
+        </button>
+        <button className="icon-btn" onClick={dismiss} title="Keep this draft">
+          <X size={14} />
+        </button>
+      </div>
+    </div>
   );
 }

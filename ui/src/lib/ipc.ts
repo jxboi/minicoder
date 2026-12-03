@@ -6,7 +6,9 @@ import type {
   ConnectionKind,
   ConnectionStatus,
   Draft,
+  ImportReport,
   InputSet,
+  Template,
   Issue,
   Progress,
   Proposal,
@@ -70,6 +72,16 @@ export interface Api {
   saveWorkflow(workflow: Workflow): Promise<void>;
   renameWorkflow(id: string, name: string): Promise<void>;
   deleteWorkflow(id: string): Promise<void>;
+  // `.minicoder` bundles (docs/PHASE-7-BUNDLES.md). Export asks where to
+  // save (a dialog, or a download) and resolves with where it went, or
+  // null if cancelled. Import asks for a file and resolves with the
+  // report, or null if cancelled.
+  exportWorkflow(id: string, name: string): Promise<string | null>;
+  importWorkflow(): Promise<ImportReport | null>;
+  /** The templates gallery, built from the docs/ examples. */
+  listTemplates(): Promise<Template[]>;
+  /** Saves a template as new workflows, like an import. */
+  useTemplate(id: string): Promise<ImportReport>;
   /** Starts a run and resolves with its id; events stream to `onEvent`.
    * Rejects with one validation problem per line if it can't run. The run
    * is in the history by the time `runFinished` arrives. */
@@ -164,6 +176,10 @@ const tauriApi: Api = {
   saveWorkflow: (workflow) => invoke("workflow_save", { workflow }),
   renameWorkflow: (id, name) => invoke("workflow_rename", { id, name }),
   deleteWorkflow: (id) => invoke("workflow_delete", { id }),
+  exportWorkflow: (id) => invoke("bundle_export_file", { id, description: null }),
+  importWorkflow: () => invoke("bundle_import_file"),
+  listTemplates: () => invoke("template_list"),
+  useTemplate: (id) => invoke("template_use", { id }),
   runWorkflow: (workflow, input, onEvent, options) => {
     const onEventChannel = new Channel<RunEvent>();
     onEventChannel.onmessage = onEvent;
@@ -452,6 +468,17 @@ function browserApi(): Api {
       await triggers.disable(id);
       write(read().filter((r) => r.id !== id));
       history.write(history.read().filter((r) => r.workflowId !== id));
+    },
+    // Bundles are built by flow-app in Rust; the simulators have no copy.
+    exportWorkflow: async () => {
+      throw "Export needs the server or the desktop app: run `pnpm dev:ui`.";
+    },
+    importWorkflow: async () => {
+      throw "Import needs the server or the desktop app: run `pnpm dev:ui`.";
+    },
+    listTemplates: async () => [],
+    useTemplate: async () => {
+      throw "Templates need the server or the desktop app: run `pnpm dev:ui`.";
     },
     runWorkflow: (wf, input, onEvent, options) => record(wf, input, onEvent, options),
     cancelRun: async (runId) => (await import("./simulate")).cancelSimulatedRun(runId),

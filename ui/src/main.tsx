@@ -19,11 +19,12 @@ if (import.meta.env.DEV) {
     import("./canvas/frames"),
     import("./canvas/arrange"),
     import("./store/catalog"),
-  ]).then(([graph, workflows, editor, commands, run, ai, preview, app, copilot, triggers, frames, arrange, catalog]) =>
+    import("./store/bundles"),
+  ]).then(([graph, workflows, editor, commands, run, ai, preview, app, copilot, triggers, frames, arrange, catalog, bundles]) =>
     Object.assign(window, {
       mc: {
         ...graph, ...workflows, ...editor, ...commands, ...run, ...ai, ...preview, ...app, ...copilot,
-        ...triggers, ...frames, ...arrange, ...catalog,
+        ...triggers, ...frames, ...arrange, ...catalog, ...bundles,
       },
     }),
   );

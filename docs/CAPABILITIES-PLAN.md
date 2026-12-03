@@ -6,11 +6,12 @@ The aim is to move Minicoder from "can call an API and an LLM" to "can do real w
 
 ## Status
 
-Checked against the code on 2026-12-03 (`claude/phase-7-2-server-980203`). Phases 1–6 have shipped, as have the CLI (7.1) and the HTTP server (7.2). What's left:
+Checked against the code on 2026-12-03 (`claude/phase-7-3-bundles-2926e1`). Phases 1–6 have shipped, as have the CLI (7.1), the HTTP server (7.2) and `.minicoder` bundles with the templates gallery (7.3). What's left:
 
 - **OAuth2 connections** (Phase 2.5). Bearer, basic and header connections work; there is no OAuth flow.
 - **`data.search`** (Phase 4.2, optional). No search provider node.
-- **Phase 7.3–7.4**: `.minicoder` bundles and plugin nodes. Not started.
+- **Phase 7.4**: plugin nodes (WASM). Not started.
+- **Bundles** (from 7.3): a bundle carries connection and MCP server names and kinds, not their host allowlists or commands, so the importer fills those in; templates are the `docs/examples` workflows only. See `PHASE-7-BUNDLES.md`.
 - **Retiring `ui/src/lib/simulate*.ts`** (from 7.2). `pnpm dev:ui` now runs on `flow-server` with the examples seeded (`serve --seed`), and so do the screenshot workflow and `bench:ui`. The simulators remain as `pnpm dev:ui:sim`, for AI screenshots with no keys; deleting them needs a demo AI provider. See `PHASE-7-SERVER.md`.
 - **Open decisions** #1, #3 and #4. `flow-mcp` is a client only.
 
@@ -114,10 +115,10 @@ Today a run is a future in memory. Pausing needs run state on disk.
 
 1. **Headless CLI** (`minicoder run <workflow.json|id> --input ...`, `minicoder serve` for triggers). Built on `AppServices`; no new logic. Also the cheapest way to run examples in CI. *Done:* `minicoder-cli run | serve | list` on the new `flow-app` crate (`AppServices`), which the desktop app now builds on too; see `PHASE-7-CLI.md`. The binary is `minicoder-cli` because the desktop binary already owns `minicoder`.
 2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1). *Done:* every desktop command as `POST /api/<command>`, run events and app events over SSE, served by `minicoder-cli serve --http <port>` (localhost by default, optional token, optional `--ui dist`). `pnpm dev:ui` runs the dev UI on it, with the examples seeded; the simulators remain as `pnpm dev:ui:sim` for offline AI. See `PHASE-7-SERVER.md`.
-3. **Export/import**: a `.minicoder` bundle (graph + connection *names*, never values) and a templates gallery built from the `docs/` examples.
+3. **Export/import**: a `.minicoder` bundle (graph + connection *names*, never values) and a templates gallery built from the `docs/` examples. *Done:* a versioned JSON bundle (`flow_core::Bundle`) with the workflow, the sub-workflows its Call workflow nodes run (new ids on import, calls rewritten), and the connections, MCP servers and node kinds it needs, by name. Import validates, saves, and reports what's missing without failing. `flow_app::bundle` is called by Tauri commands (with save/open dialogs), `flow-server` endpoints and `minicoder-cli export | import | templates`. The gallery is built at compile time from `docs/examples`, and the copilot can point "describe" at a template. See `PHASE-7-BUNDLES.md`.
 4. **Plugin nodes via WASM** (`wasmtime` + WIT): a plugin ships a descriptor (same JSON Schema the UI already renders) and an `execute` export. Host functions limited to HTTP through connections and `FsPolicy` file access. This is the long-term answer to "add a node without rebuilding the app".
 
-**Status:** 7.1 and 7.2 shipped; 7.3–7.4 not started (no bundle format, no `wasmtime`). Since 7.2, `pnpm dev:ui` runs on the server; the simulators remain as `pnpm dev:ui:sim` for offline AI.
+**Status:** 7.1–7.3 shipped; 7.4 not started (no `wasmtime`). Since 7.2, `pnpm dev:ui` runs on the server; the simulators remain as `pnpm dev:ui:sim` for offline AI, and have no bundles or templates.
 
 ---
 
@@ -131,7 +132,7 @@ Today a run is a future in memory. Pausing needs run state on disk.
 | 4 Agent reach | M–L | 2, 3 | MCP needs connections; workflows-as-tools needs 3 | Shipped, except `data.search` |
 | 5 Durable runs | L | 3 | Hardest; do once composition settles the run-linking model | Shipped |
 | 6 Data & retrieval | M | 1 (`embed`) | Independent of 4–5; can run in parallel with them | Shipped |
-| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | 7.1–7.2 shipped; 7.3–7.4 not started |
+| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | 7.1–7.3 shipped; 7.4 not started |
 
 Phases 1 and 2 touch disjoint files and can run in parallel. 6 can run alongside 4 or 5. The CLI from 7 can start as soon as 2 lands.
 

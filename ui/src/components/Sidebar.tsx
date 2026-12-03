@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
+import { Download, FileUp, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
+import { useBundles } from "../store/bundles";
 import { useApp, type ThemePref } from "../store/app";
 import { useWorkflows } from "../store/workflows";
 import { healthOf, useTriggers } from "../store/triggers";
@@ -43,13 +44,29 @@ export function Sidebar() {
 
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[11px] font-medium text-subtle">Workflows</span>
-        <button
-          onClick={() => void create()}
-          className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
-          title="New workflow (⌘N)"
-        >
-          <Plus size={14} />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => void useBundles.getState().importFile()}
+            className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
+            title="Import a .minicoder file"
+          >
+            <FileUp size={13} />
+          </button>
+          <button
+            onClick={() => void useBundles.getState().openGallery()}
+            className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
+            title="New from template"
+          >
+            <LayoutTemplate size={13} />
+          </button>
+          <button
+            onClick={() => void create()}
+            className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
+            title="New workflow (⌘N)"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
       </div>
 
       <nav className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
@@ -80,6 +97,16 @@ export function Sidebar() {
             ) : (
               <>
                 <span className="text-[11px] text-subtle tabular-nums group-hover:hidden">{w.nodeCount || ""}</span>
+                <button
+                  title="Export as a .minicoder file"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void useBundles.getState().exportWorkflow(w.id);
+                  }}
+                  className="hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid"
+                >
+                  <Download size={12} />
+                </button>
                 <button
                   title="Delete workflow"
                   onClick={(e) => {

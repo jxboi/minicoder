@@ -1,0 +1,86 @@
+{
+  "id": "tpl-github-issues",
+  "name": "GitHub issues digest",
+  "description": "Fetches a repository's open issues from the GitHub API with your github connection and summarizes them in a few bullet points.",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger.manual",
+      "label": "Repository",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "fields": [
+          {
+            "name": "repo",
+            "type": "text",
+            "value": "rust-lang/rust"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fetch",
+      "kind": "data.http",
+      "label": "Open issues",
+      "position": {
+        "x": 260,
+        "y": 0
+      },
+      "config": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/{{ input.repo }}/issues?state=open&per_page=20",
+        "auth": "github"
+      }
+    },
+    {
+      "id": "digest",
+      "kind": "ai.prompt",
+      "label": "Digest",
+      "position": {
+        "x": 520,
+        "y": 0
+      },
+      "config": {
+        "prompt": "Summarize these open GitHub issues in at most five bullet points, most pressing first:\n\n{{ input.body }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Digest",
+      "position": {
+        "x": 780,
+        "y": 0
+      },
+      "config": {
+        "title": "Open issues"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "start",
+      "sourcePort": "out",
+      "target": "fetch",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "fetch",
+      "sourcePort": "out",
+      "target": "digest",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "digest",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 {
   "id": "cli-greet",
   "name": "Greet",
+  "description": "Builds a greeting from a name and passes it to the Shout workflow through a Call workflow node.",
   "nodes": [
     {
       "id": "start",

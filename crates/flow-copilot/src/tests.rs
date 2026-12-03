@@ -781,3 +781,45 @@ async fn approval_branches_come_from_its_options() {
         "{system}"
     );
 }
+
+/// The templates gallery is in the prompt, and "describe" passes on the
+/// template the model points to, but only one that exists.
+#[tokio::test]
+async fn describe_can_point_to_a_template() {
+    let template = flow_core::Template {
+        id: "page-summary".into(),
+        name: "Page summary".into(),
+        description: "Summarizes a web page".into(),
+        requires: Default::default(),
+        node_count: 4,
+        sub_workflows: vec![],
+    };
+    let mut draft = summarize_draft();
+    draft["template"] = json!("page-summary");
+    let mut made_up = summarize_draft();
+    made_up["template"] = json!("not-a-template");
+    let (c, scripted) = copilot(
+        Scripted::new()
+            .text(&reply(draft))
+            .text(&reply(made_up))
+            .text(&reply(summarize_draft())),
+    );
+    let c = c.with_templates(Arc::new(move || vec![template.clone()]));
+
+    let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
+    assert_eq!(d.template.as_deref(), Some("page-summary"));
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(
+        system.contains("- `page-summary` — Page summary: Summarizes a web page"),
+        "{system}"
+    );
+    let Output::Json(schema) = &scripted.requests()[0].output else {
+        panic!("structured output expected")
+    };
+    assert!(schema["properties"]["template"].is_object());
+
+    let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
+    assert_eq!(d.template, None, "an unknown id is dropped");
+    let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
+    assert_eq!(d.template, None);
+}

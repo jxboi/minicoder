@@ -1,5 +1,6 @@
 //! Workflow graph model shared by the engine, storage and the UI (over IPC).
 
+pub mod bundle;
 pub mod check;
 pub mod connection;
 mod descriptor;
@@ -8,6 +9,10 @@ pub mod mcp;
 pub mod run;
 pub mod vector;
 
+pub use bundle::{
+    BUNDLE_EXTENSION, BUNDLE_FORMAT, BUNDLE_VERSION, Bundle, ImportReport, ImportedWorkflow,
+    NeededConnection, NeededMcpServer, Requirements, Template,
+};
 pub use check::Issue;
 pub use connection::{Connection, ConnectionKind, ConnectionStatus};
 pub use descriptor::{

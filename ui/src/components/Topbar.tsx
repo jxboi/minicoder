@@ -1,4 +1,5 @@
-import { ChevronRight, Command as CommandIcon, Play, Redo2, Square, Undo2 } from "lucide-react";
+import { ChevronRight, Command as CommandIcon, Download, Play, Redo2, Square, Undo2 } from "lucide-react";
+import { useBundles } from "../store/bundles";
 import { formatDuration } from "../canvas/FlowNode";
 import { isActive, useRun } from "../store/run";
 import { runShortcut, usePreview } from "../store/preview";
@@ -82,6 +83,13 @@ export function Topbar() {
         </IconButton>
         <IconButton title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={() => useGraph.getState().redo()}>
           <Redo2 size={14} />
+        </IconButton>
+        <IconButton
+          title="Export as a .minicoder file"
+          disabled={!currentId}
+          onClick={() => currentId && void useBundles.getState().exportWorkflow(currentId)}
+        >
+          <Download size={14} />
         </IconButton>
         <button
           onClick={() => useEditor.getState().setPaletteOpen(true)}

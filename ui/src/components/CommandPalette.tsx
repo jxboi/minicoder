@@ -2,6 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Command } from "cmdk";
 import { useReactFlow } from "@xyflow/react";
 import {
+  Download,
+  FileUp,
+  LayoutTemplate,
   Activity,
   ArrowLeftRight,
   Copy,
@@ -38,6 +41,7 @@ import { autoLayout } from "../canvas/arrange";
 import { addFrame } from "../canvas/frames";
 import { viewportCenter } from "../canvas/actions";
 import { useTriggers } from "../store/triggers";
+import { useBundles } from "../store/bundles";
 import { BACKGROUND_TRIGGERS } from "../lib/types";
 import { nodeIcon } from "../lib/icons";
 import { CATEGORY_LABELS } from "../lib/types";
@@ -257,8 +261,34 @@ export function CommandPalette() {
               <Item value="New workflow" icon={icon(FilePlus2)} shortcut="⌘N" onSelect={run(() => void useWorkflows.getState().create())}>
                 New workflow
               </Item>
+              <Item
+                value="New from template"
+                keywords={["gallery", "example", "start"]}
+                icon={icon(LayoutTemplate)}
+                onSelect={run(() => void useBundles.getState().openGallery())}
+              >
+                New from template…
+              </Item>
               <Item value="Rename workflow" icon={icon(Pencil)} onSelect={run(() => useEditor.setState({ renaming: true }))}>
                 Rename workflow…
+              </Item>
+              {currentId && (
+                <Item
+                  value="Export workflow"
+                  keywords={["bundle", "minicoder", "share", "save as", "file"]}
+                  icon={icon(Download)}
+                  onSelect={run(() => void useBundles.getState().exportWorkflow(currentId))}
+                >
+                  Export workflow…
+                </Item>
+              )}
+              <Item
+                value="Import workflow"
+                keywords={["bundle", "minicoder", "open", "file"]}
+                icon={icon(FileUp)}
+                onSelect={run(() => void useBundles.getState().importFile())}
+              >
+                Import workflow…
               </Item>
               {currentId && (hasTriggers || triggersOn) && (
                 <Item
