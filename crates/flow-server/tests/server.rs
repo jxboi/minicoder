@@ -31,6 +31,7 @@ async fn start(token: Option<&str>) -> Server {
         notifier: None,
         host: events.host(None),
         on_run_saved: Some(events.on_run_saved()),
+        plugins_dir: None,
     }));
     let options = flow_server::Options {
         token: token.map(str::to_string),
@@ -469,4 +470,78 @@ async fn a_token_guards_every_api_route() {
         .await
         .unwrap_err();
     assert!(err.contains("token"), "{err}");
+}
+
+/// Plugins install over HTTP from base64, join `node_catalog`, and run.
+#[tokio::test(flavor = "multi_thread")]
+async fn installs_a_plugin_and_runs_its_node() {
+    let server = start(None).await;
+    assert_eq!(server.ok("plugin_list", json!({})).await, json!([]));
+    let wasm = include_bytes!("../../../docs/examples/plugins/text-tools.wasm");
+    let data = base64(wasm);
+    let list = server.ok("plugin_install", json!({ "data": data })).await;
+    assert_eq!(list[0]["id"], "text-tools");
+    assert_eq!(list[0]["nodes"][0]["kind"], "plugin.text-tools.transform");
+    let catalog = server.ok("node_catalog", json!({})).await;
+    assert!(
+        catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["kind"] == "plugin.text-tools.post")
+    );
+
+    let wf: Workflow =
+        serde_json::from_str(include_str!("../../../docs/examples/plugins/headline.json")).unwrap();
+    let run_id = server
+        .ok(
+            "run_workflow",
+            json!({ "workflow": wf, "input": { "title": "a b c d" } }),
+        )
+        .await;
+    let events = server
+        .sse(&format!("/api/runs/{}/events", run_id.as_str().unwrap()))
+        .await
+        .all()
+        .await;
+    assert_eq!(events.last().unwrap()["status"], "succeeded", "{events:?}");
+    assert!(
+        serde_json::to_string(&events)
+            .unwrap()
+            .contains("/posts/a-b-c-d")
+    );
+
+    let (status, body) = server
+        .call("plugin_install", json!({ "data": "aGVsbG8=" }))
+        .await;
+    assert_eq!(status, 400);
+    assert!(
+        body.as_str().unwrap().contains("not a Minicoder plugin"),
+        "{body}"
+    );
+    assert_eq!(
+        server
+            .ok("plugin_remove", json!({ "id": "text-tools" }))
+            .await,
+        json!([])
+    );
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                ABC[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }

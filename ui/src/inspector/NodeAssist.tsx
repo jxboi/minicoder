@@ -144,7 +144,7 @@ export function NodeAssist({ id }: { id: string }) {
             suggestions.value.map((s, i) => {
               const d = byKind[s.kind];
               if (!d) return null;
-              const Icon = nodeIcon(d.icon);
+              const Icon = nodeIcon(d.icon, d.kind);
               return (
                 <button key={i} className="suggestion pop-in" style={{ animationDelay: `${i * 40}ms` }} onClick={() => applySuggestion(id, s)}>
                   <span className="flow-node-icon grid size-6 shrink-0 place-items-center rounded-md" data-category={d.category}>

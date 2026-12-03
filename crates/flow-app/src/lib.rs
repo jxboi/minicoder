@@ -7,6 +7,7 @@ mod ai;
 pub mod connections;
 mod db;
 pub mod mcp;
+pub mod plugins;
 pub mod seed;
 pub mod triggers;
 pub mod waits;
@@ -28,6 +29,7 @@ use serde::de::DeserializeOwned;
 pub use ai::AiState;
 pub use connections::{Vault, names as connection_names, secrets};
 pub use db::{AppResult, Db};
+pub use plugins::{PluginInfo, Plugins};
 
 /// The app's identifier: its data folder's name and its keychain service.
 /// Matches `identifier` in `src-tauri/tauri.conf.json`, so the desktop app
@@ -82,6 +84,9 @@ pub struct AppConfig {
     /// Called after each save of a run (each checkpoint, and the end), once
     /// it is in the database.
     pub on_run_saved: Option<OnRunSaved>,
+    /// Where plugins are installed. `None` keeps installs in memory for
+    /// this process. Usually [`plugins::default_dir`] of the data folder.
+    pub plugins_dir: Option<PathBuf>,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -94,6 +99,8 @@ pub struct AppServices {
     pub runtime: Runtime,
     pub copilot: Copilot,
     pub triggers: TriggerHub,
+    /// Plugin nodes: install, remove, and the catalog with them.
+    pub plugins: Plugins,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
 }
@@ -111,6 +118,7 @@ impl AppServices {
             notifier,
             host,
             on_run_saved,
+            plugins_dir,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -140,6 +148,7 @@ impl AppServices {
             deps = deps.with_notifier(notifier);
         }
         let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
+        let plugins = Plugins::load(plugins_dir, deps, engine.clone());
         let history = History {
             db: db.clone(),
             on_saved: on_run_saved,
@@ -155,6 +164,10 @@ impl AppServices {
         );
 
         let copilot = Copilot::new(ai.ai.clone())
+            .with_catalog_source({
+                let plugins = plugins.clone();
+                Arc::new(move || plugins.catalog())
+            })
             .with_connections({
                 let db = db.clone();
                 Arc::new(move || connections::names(&db))
@@ -180,8 +193,14 @@ impl AppServices {
             runtime,
             copilot,
             triggers,
+            plugins,
             trigger_settings_path,
         }
+    }
+
+    /// Every node type the palette offers: the built-ins and the plugins'.
+    pub fn catalog(&self) -> Vec<flow_core::NodeDescriptor> {
+        self.plugins.catalog()
     }
 }
 

@@ -8,10 +8,10 @@ use crate::CmdResult;
 use crate::commands::trigger::Triggers;
 use flow_app::Db;
 
-/// Node types the palette can offer.
+/// Node types the palette can offer: the built-ins and the plugins'.
 #[tauri::command]
-pub fn node_catalog() -> Vec<NodeDescriptor> {
-    flow_nodes::catalog()
+pub fn node_catalog(plugins: State<flow_app::Plugins>) -> Vec<NodeDescriptor> {
+    plugins.catalog()
 }
 
 #[tauri::command]

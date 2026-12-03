@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Link2, Monitor, Moon, Plug, Plus, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, KeyRound, Link2, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
@@ -8,12 +8,14 @@ import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
+import { PluginsSection } from "./PluginsSection";
 
-type Section = "ai" | "connections" | "mcp" | "triggers" | "appearance";
+type Section = "ai" | "connections" | "mcp" | "plugins" | "triggers" | "appearance";
 const TITLES: Record<Section, string> = {
   ai: "AI providers",
   connections: "Connections",
   mcp: "MCP servers",
+  plugins: "Plugins",
   triggers: "Triggers",
   appearance: "Appearance",
 };
@@ -93,6 +95,9 @@ export function Settings() {
           <NavItem active={section === "mcp"} onClick={() => setSection("mcp")} icon={<Plug size={14} />}>
             MCP servers
           </NavItem>
+          <NavItem active={section === "plugins"} onClick={() => setSection("plugins")} icon={<Puzzle size={14} />}>
+            Plugins
+          </NavItem>
           <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
             Triggers
           </NavItem>
@@ -118,6 +123,8 @@ export function Settings() {
               <ConnectionsSection />
             ) : section === "mcp" ? (
               <McpSection />
+            ) : section === "plugins" ? (
+              <PluginsSection />
             ) : section === "triggers" ? (
               <TriggersSection />
             ) : (

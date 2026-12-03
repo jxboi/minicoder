@@ -23,7 +23,7 @@ pub use call::{CallWorkflow, CallWorkflowConfig, input_schema as workflow_input_
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use dir::{ListDir, ListDirConfig};
-pub use http::{Http, HttpConfig};
+pub use http::{Http, HttpConfig, guarded_client};
 pub use logic::{
     Delay, DelayConfig, If, Loop, LoopConfig, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig,
 };

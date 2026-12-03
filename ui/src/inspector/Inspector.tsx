@@ -40,7 +40,7 @@ function NodeInspector({ id }: { id: string }) {
   const missingKey = useMissingKey(data?.kind ?? "", data?.config ?? {});
   const defaultModel = useAi((s) => (data && MODEL_KINDS.has(data.kind) ? nodeModel({ ...data.config, model: "" }, s.settings) : null));
   if (!data || !d) return null;
-  const Icon = nodeIcon(d.icon);
+  const Icon = nodeIcon(d.icon, d.kind);
 
   return (
     <div className="flex flex-col">

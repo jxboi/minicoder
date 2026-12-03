@@ -1,0 +1,126 @@
+/// A Minicoder node plugin: a WebAssembly component that adds node types.
+///
+/// The guest describes its nodes (`describe`) and runs one (`execute`).
+/// Its only reach outside the sandbox is the `host` interface: HTTP through
+/// a connection the user set up, files under the app's file policy, and
+/// lines in the run's log. There is no WASI: no sockets, no environment,
+/// no clock and no filesystem besides `read-file` and `write-file`.
+package minicoder:plugin@0.1.0;
+
+interface types {
+    /// A JSON document, as text.
+    type json = string;
+
+    /// What a port carries; see `PortType` in the app.
+    enum port-kind {
+        any,
+        text,
+        number,
+        boolean,
+        object,
+        %list,
+    }
+
+    record port {
+        /// Unique among the node's inputs (or outputs).
+        id: string,
+        label: string,
+        kind: port-kind,
+    }
+
+    /// Where the node sits in the palette. Plugins can't add triggers.
+    enum category {
+        ai,
+        logic,
+        data,
+        output,
+    }
+
+    record node {
+        /// The node's kind within the plugin, e.g. `slugify`. The app
+        /// registers it as `plugin.<plugin id>.<kind>`.
+        kind: string,
+        label: string,
+        description: string,
+        /// A lucide icon name, kebab-case; empty for the default.
+        icon: string,
+        category: category,
+        inputs: list<port>,
+        /// Empty for an `output` node, and only then.
+        outputs: list<port>,
+        /// The JSON Schema of the node's config: an `object` schema whose
+        /// fields each have a `title` and a `default`. The inspector renders
+        /// it the way it renders a built-in node's.
+        config-schema: json,
+    }
+
+    record descriptor {
+        /// Lowercase letters, digits and `-`, starting with a letter.
+        id: string,
+        name: string,
+        version: string,
+        description: string,
+        nodes: list<node>,
+    }
+
+    /// A value on one port.
+    record port-value {
+        port: string,
+        value: json,
+    }
+}
+
+interface host {
+    record http-request {
+        /// The connection (Settings → Connections) the request goes
+        /// through, by name. The host adds its auth header, and the URL's
+        /// host must be one the connection allows. The guest never sees
+        /// the connection's value.
+        connection: string,
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: string,
+    }
+
+    record http-response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        /// The body as text, with any connection value masked.
+        body: string,
+    }
+
+    http-fetch: func(request: http-request) -> result<http-response, string>;
+
+    /// Reads a text file. The path must resolve inside a folder the app's
+    /// file policy allows; a relative path starts in the default folder.
+    read-file: func(path: string) -> result<string, string>;
+
+    /// Writes a text file under the same policy, replacing it.
+    write-file: func(path: string, contents: string) -> result<_, string>;
+
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// A line in the node's log in the run trace.
+    log: func(level: level, message: string);
+}
+
+world node-plugin {
+    use types.{descriptor, port-value, json};
+
+    import host;
+
+    /// The plugin and its node types. Called once, when the plugin loads.
+    export describe: func() -> descriptor;
+
+    /// Runs one node of kind `kind` (as in `describe`, without the
+    /// `plugin.<id>.` prefix). `config` is the node's config as JSON, and
+    /// `inputs` the values on its connected input ports. Returns a value
+    /// for each output port that fires, or an error that fails the node.
+    export execute: func(kind: string, config: json, inputs: list<port-value>) -> result<list<port-value>, string>;
+}

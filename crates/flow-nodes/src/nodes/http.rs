@@ -74,7 +74,7 @@ pub(super) fn builder() -> reqwest::ClientBuilder {
 
 /// A client for a request carrying connection values: it follows a
 /// redirect only to a host every one of those connections allows.
-fn guarded_client(connections: Vec<Connection>) -> Result<reqwest::Client, NodeError> {
+pub fn guarded_client(connections: Vec<Connection>) -> Result<reqwest::Client, NodeError> {
     let policy = reqwest::redirect::Policy::custom(move |attempt| {
         let host = attempt.url().host_str().unwrap_or_default().to_string();
         if attempt.previous().len() >= 10 {

@@ -84,10 +84,12 @@ export function Palette() {
               {CATEGORY_LABELS[cat]}
             </h3>
             {items.map((n) => {
-              const Icon = nodeIcon(n.icon);
+              const Icon = nodeIcon(n.icon, n.kind);
+              const plugin = n.kind.startsWith("plugin.");
               return (
                 <div
                   key={n.kind}
+                  data-kind={n.kind}
                   title={n.description}
                   draggable
                   data-category={n.category}
@@ -105,6 +107,11 @@ export function Palette() {
                     <Icon size={12} />
                   </span>
                   <span className="truncate">{n.label}</span>
+                  {plugin && (
+                    <span className="ml-auto shrink-0 rounded px-1 text-[10px] text-subtle ring-1 ring-line" title="From a plugin (Settings → Plugins)">
+                      Plugin
+                    </span>
+                  )}
                 </div>
               );
             })}

@@ -15,7 +15,7 @@ use tauri::Manager;
 
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
-use crate::commands::{ai, connection, copilot, mcp, run, trigger, waits, workflow};
+use crate::commands::{ai, connection, copilot, mcp, plugin, run, trigger, waits, workflow};
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
@@ -47,11 +47,12 @@ fn manage_services<R: tauri::Runtime>(
         store,
         ai,
         vault,
-        data_dir: dir,
+        data_dir: dir.clone(),
         home,
         notifier: notifier.clone(),
         host: Arc::new(AppHost { app: app.clone() }),
         on_run_saved: Some(saved),
+        plugins_dir: dir.as_deref().map(flow_app::plugins::default_dir),
     });
     let AppServices {
         db,
@@ -61,6 +62,7 @@ fn manage_services<R: tauri::Runtime>(
         runtime,
         copilot,
         triggers,
+        plugins,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -71,6 +73,7 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(ai);
     app.manage(vault);
     app.manage(mcp);
+    app.manage(plugins);
     (
         db,
         Triggers {
@@ -110,6 +113,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mcp::mcp_save,
         mcp::mcp_delete,
         mcp::mcp_tools,
+        plugin::plugin_list,
+        plugin::plugin_install,
+        plugin::plugin_remove,
         copilot::copilot_validate,
         copilot::copilot_describe,
         copilot::copilot_edit,

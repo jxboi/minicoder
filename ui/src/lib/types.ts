@@ -51,6 +51,7 @@ export type { TriggerStatus } from "./bindings/TriggerStatus";
 export type { WorkflowTriggers } from "./bindings/WorkflowTriggers";
 export type { Answer } from "./bindings/Answer";
 export type { OpenWait } from "./bindings/OpenWait";
+export type { PluginInfo } from "./bindings/PluginInfo";
 export type { Wait } from "./bindings/Wait";
 export type { WaitKind } from "./bindings/WaitKind";
 
