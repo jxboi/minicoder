@@ -25,6 +25,7 @@ fn services() -> AppServices {
         vault: Vault(keys),
         data_dir: None,
         plugins_dir: None,
+        supervisor: crate::supervisor::Supervisor::off("tests"),
         home: None,
         notifier: None,
         host: Arc::new(Silent),

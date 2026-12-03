@@ -26,6 +26,7 @@ fn services(store: Store) -> AppServices {
         host: Arc::new(Silent),
         on_run_saved: None,
         plugins_dir: None,
+        supervisor: crate::supervisor::Supervisor::off("tests"),
     })
 }
 

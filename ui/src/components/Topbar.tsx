@@ -9,6 +9,7 @@ import { useEditor } from "../store/editor";
 import { useGraph } from "../store/graph";
 import { useWorkflows, type SaveState } from "../store/workflows";
 import { InlineName } from "./InlineName";
+import { RoutineButton } from "./Routine";
 import { TriggerToggle } from "./Triggers";
 
 const MODES: { value: Mode; label: string }[] = [
@@ -100,6 +101,7 @@ export function Topbar() {
           <span className="text-[12px]">K</span>
         </button>
         <TriggerToggle />
+        <RoutineButton />
         <RunControl />
       </div>
     </header>

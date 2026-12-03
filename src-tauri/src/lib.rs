@@ -16,7 +16,7 @@ use tauri::Manager;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
 use crate::commands::{
-    ai, bundle, connection, copilot, mcp, plugin, run, trigger, waits, workflow,
+    ai, bundle, connection, copilot, mcp, plugin, routine, run, trigger, waits, workflow,
 };
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
@@ -55,6 +55,11 @@ fn manage_services<R: tauri::Runtime>(
         host: Arc::new(AppHost { app: app.clone() }),
         on_run_saved: Some(saved),
         plugins_dir: dir.as_deref().map(flow_app::plugins::default_dir),
+        // Tests have no data folder, and must never touch LaunchAgents.
+        supervisor: match dir {
+            Some(_) => flow_app::supervisor::Supervisor::platform(),
+            None => flow_app::supervisor::Supervisor::off("no data folder"),
+        },
     });
     let AppServices {
         db,
@@ -65,6 +70,7 @@ fn manage_services<R: tauri::Runtime>(
         copilot,
         triggers,
         plugins,
+        routines,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -76,6 +82,7 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(vault);
     app.manage(mcp);
     app.manage(plugins);
+    app.manage(routines);
     (
         db,
         Triggers {
@@ -137,6 +144,16 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         trigger::trigger_preview,
         trigger::trigger_settings,
         trigger::trigger_save_settings,
+        routine::routine_publish,
+        routine::routine_pause,
+        routine::routine_resume,
+        routine::routine_unpublish,
+        routine::routine_status,
+        routine::routine_list,
+        routine::routine_history,
+        routine::routine_rerun,
+        routine::runner_status,
+        routine::runner_repair,
     ])
 }
 

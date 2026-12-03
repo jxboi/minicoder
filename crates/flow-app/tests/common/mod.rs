@@ -43,6 +43,7 @@ pub fn services(path: &Path, host: Arc<dyn TriggerHost>) -> AppServices {
         host,
         on_run_saved: None,
         plugins_dir: None,
+        supervisor: flow_app::supervisor::Supervisor::off("tests"),
     })
 }
 

@@ -205,6 +205,10 @@ enum Catalogs {
     Live(CatalogSource),
 }
 
+/// The names of the published workflows (routines the background runner
+/// runs), read fresh for each request.
+pub type PublishedNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// The templates gallery, which "describe" may point the user to.
 pub type TemplateList = Arc<dyn Fn() -> Vec<flow_core::Template> + Send + Sync>;
 
@@ -215,6 +219,10 @@ pub struct Copilot {
     workflows: WorkflowNames,
     mcp_servers: McpServerNames,
     templates: TemplateList,
+    /// Node kinds a published routine may use; empty if publishing isn't
+    /// offered.
+    publishable: Vec<String>,
+    published: PublishedNames,
 }
 
 impl Copilot {
@@ -231,6 +239,8 @@ impl Copilot {
             workflows: Arc::new(Vec::new),
             mcp_servers: Arc::new(Vec::new),
             templates: Arc::new(Vec::new),
+            publishable: Vec::new(),
+            published: Arc::new(Vec::new),
         }
     }
 
@@ -267,6 +277,14 @@ impl Copilot {
         self
     }
 
+    /// Tells the copilot about publishing: the node kinds a published
+    /// routine may use, and which workflows are published now.
+    pub fn with_publishing(mut self, kinds: &[&str], published: PublishedNames) -> Self {
+        self.publishable = kinds.iter().map(|k| k.to_string()).collect();
+        self.published = published;
+        self
+    }
+
     /// Lets "describe" suggest starting from one of these templates.
     pub fn with_templates(mut self, list: TemplateList) -> Self {
         self.templates = list;
@@ -283,6 +301,8 @@ impl Copilot {
                 .into_iter()
                 .map(|t| (t.id, t.name, t.description))
                 .collect(),
+            publishable: self.publishable.clone(),
+            published: (self.published)(),
         }
     }
 

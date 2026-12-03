@@ -141,17 +141,56 @@ pub(crate) struct Known {
     pub mcp_servers: Vec<String>,
     /// Templates as (id, name, description).
     pub templates: Vec<(String, String, String)>,
+    /// Node kinds a published routine may use; empty if publishing isn't
+    /// offered.
+    pub publishable: Vec<String>,
+    /// Published workflows, by name.
+    pub published: Vec<String>,
 }
 
 pub(crate) fn system(catalog: &Catalog, known: &Known, task: &str) -> String {
     format!(
-        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n{}\n\nNode types (kind — label: description, then settings):\n{}",
+        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n{}{}\n\nNode types (kind — label: description, then settings):\n{}",
         connections_text(&known.connections),
         workflows_text(&known.workflows),
         mcp_text(&known.mcp_servers),
         templates_text(&known.templates),
+        publishing_text(&known.publishable, &known.published),
         catalog_text(catalog)
     )
+}
+
+/// Publishing: what a routine may contain, and which workflows are
+/// published (so an edit to one is a draft until it's published again).
+pub(crate) fn publishing_text(kinds: &[String], published: &[String]) -> String {
+    if kinds.is_empty() {
+        return String::new();
+    }
+    let list = |v: &[String], quote: bool| {
+        v.iter()
+            .map(|n| {
+                if quote {
+                    format!("“{n}”")
+                } else {
+                    n.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut out = format!(
+        "\nPublishing: the Publish button (top bar) turns a workflow into a routine that a background runner keeps running on its schedule after Minicoder is closed (macOS keeps the runner alive with a launchd agent). It runs the published revision, a snapshot: later edits are a draft until the user publishes again, and Preview and Run always use the draft. Pause stops new runs (queued ones wait), Resume carries on from now, and Unpublish hands the workflow back to the editor's triggers. Live shows the active revision, the next run and whether the runner is online; History shows each run's trigger, revision and output, with Rerun for runs that were interrupted. A routine needs at least one trigger.schedule and may only use these node kinds for now: {}. Webhooks, AI, HTTP, files and approvals can't be published yet: when asked for a routine, keep to those kinds or say what can't be published.",
+        list(kinds, false)
+    );
+    out.push_str(&if published.is_empty() {
+        " No workflow is published yet.".to_string()
+    } else {
+        format!(
+            " Published now: {}. Editing one changes its draft, not what runs in the background.",
+            list(published, true)
+        )
+    });
+    out
 }
 
 /// The templates gallery (File → New from template), which a new

@@ -40,6 +40,9 @@ pub struct Published {
     pub revision_id: String,
     pub number: i64,
     pub published_at: i64,
+    /// When it was paused (ms since the epoch); `None` while it runs.
+    /// A paused routine admits nothing and its queued runs wait.
+    pub paused_at: Option<i64>,
 }
 
 /// Where a queued run is.
@@ -86,6 +89,8 @@ pub struct QueuedRun {
     pub scheduled_at: Option<i64>,
     pub state: QueueState,
     pub admitted_at: i64,
+    /// For a rerun: the interrupted run it reruns.
+    pub rerun_of: Option<String>,
 }
 
 /// An event a published trigger wants to admit.
@@ -110,6 +115,8 @@ pub enum Admitted {
     Coalesced { run_id: String },
     /// The workflow isn't published (anymore): nothing was written.
     NotPublished,
+    /// The routine is paused: nothing was written, and the cursor stayed.
+    Paused,
 }
 
 /// What [`Store::recover_queue`] found after a runner stopped.
@@ -196,7 +203,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT p.workflow_id, p.revision_id, r.number, p.published_at
+                "SELECT p.workflow_id, p.revision_id, r.number, p.published_at, p.paused_at
                  FROM published p JOIN workflow_revisions r ON r.id = p.revision_id
                  WHERE p.workflow_id = ?1",
                 [workflow_id],
@@ -208,7 +215,7 @@ impl Store {
     /// Every published workflow, oldest publication first.
     pub fn published_all(&self) -> Result<Vec<Published>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT p.workflow_id, p.revision_id, r.number, p.published_at
+            "SELECT p.workflow_id, p.revision_id, r.number, p.published_at, p.paused_at
              FROM published p JOIN workflow_revisions r ON r.id = p.revision_id
              ORDER BY p.published_at, p.workflow_id",
         )?;
@@ -274,16 +281,19 @@ impl Store {
     /// moves the trigger's cursor to `scheduled_at`.
     pub fn admit(&self, event: &Admission) -> Result<Admitted> {
         let tx = self.conn.unchecked_transaction()?;
-        let revision: Option<String> = tx
+        let revision: Option<(String, Option<i64>)> = tx
             .query_row(
-                "SELECT revision_id FROM published WHERE workflow_id = ?1",
+                "SELECT revision_id, paused_at FROM published WHERE workflow_id = ?1",
                 [&event.workflow_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let Some(revision_id) = revision else {
+        let Some((revision_id, paused_at)) = revision else {
             return Ok(Admitted::NotPublished);
         };
+        if paused_at.is_some() {
+            return Ok(Admitted::Paused);
+        }
         let waiting: Option<String> = tx
             .query_row(
                 "SELECT run_id FROM run_queue
@@ -336,11 +346,14 @@ impl Store {
         self.conn
             .query_row(
                 "UPDATE run_queue SET state = 'running', claimed_at = ?1, claimed_by = ?2
-                 WHERE run_id = (SELECT run_id FROM run_queue WHERE state = 'queued'
-                                 ORDER BY admitted_at, rowid LIMIT 1)
+                 WHERE run_id = (SELECT q.run_id FROM run_queue q
+                                 WHERE q.state = 'queued' AND NOT EXISTS (
+                                   SELECT 1 FROM published p
+                                   WHERE p.workflow_id = q.workflow_id AND p.paused_at IS NOT NULL)
+                                 ORDER BY q.admitted_at, q.rowid LIMIT 1)
                    AND state = 'queued'
                  RETURNING run_id, workflow_id, revision_id, node_id, kind, input, detail,
-                   scheduled_at, state, admitted_at",
+                   scheduled_at, state, admitted_at, rerun_of",
                 params![now_ms(), runner],
                 queued_row,
             )
@@ -362,7 +375,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT run_id, workflow_id, revision_id, node_id, kind, input, detail,
-                   scheduled_at, state, admitted_at FROM run_queue WHERE run_id = ?1",
+                   scheduled_at, state, admitted_at, rerun_of FROM run_queue WHERE run_id = ?1",
                 [run_id],
                 queued_row,
             )
@@ -375,7 +388,7 @@ impl Store {
     pub fn queue(&self, workflow_id: Option<&str>) -> Result<Vec<QueuedRun>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT run_id, workflow_id, revision_id, node_id, kind, input, detail,
-               scheduled_at, state, admitted_at FROM run_queue
+               scheduled_at, state, admitted_at, rerun_of FROM run_queue
              WHERE ?1 IS NULL OR workflow_id = ?1 ORDER BY admitted_at, rowid",
         )?;
         let rows = stmt.query_map([workflow_id], queued_row)?;
@@ -384,6 +397,168 @@ impl Store {
             out.push(row??);
         }
         Ok(out)
+    }
+
+    /// Pauses (or resumes) a published routine. Paused, it admits nothing
+    /// and its queued runs wait (they stay listed). Resuming moves its
+    /// schedules' cursors to `now`: times that passed while it was paused
+    /// are skipped, not run. Republishing keeps it paused.
+    pub fn set_paused(&self, workflow_id: &str, paused: bool, now: i64) -> Result<Published> {
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = if paused {
+            tx.execute(
+                "UPDATE published SET paused_at = COALESCE(paused_at, ?2) WHERE workflow_id = ?1",
+                params![workflow_id, now],
+            )?
+        } else {
+            let was_paused: bool = tx
+                .query_row(
+                    "SELECT paused_at IS NOT NULL FROM published WHERE workflow_id = ?1",
+                    [workflow_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if was_paused {
+                tx.execute(
+                    "UPDATE trigger_cursors SET cursor = MAX(cursor, ?2) WHERE workflow_id = ?1",
+                    params![workflow_id, now],
+                )?;
+            }
+            tx.execute(
+                "UPDATE published SET paused_at = NULL WHERE workflow_id = ?1",
+                [workflow_id],
+            )?
+        };
+        if changed == 0 {
+            return Err(StoreError::Invalid(not_published(workflow_id)));
+        }
+        tx.commit()?;
+        self.published(workflow_id)?
+            .ok_or_else(|| StoreError::Invalid(not_published(workflow_id)))
+    }
+
+    /// Takes a routine out of the runner: the editor's triggers own the
+    /// workflow again. Its revisions and History stay; runs still queued
+    /// are dropped (they never started), and their ids returned. A run
+    /// already going finishes.
+    pub fn unpublish(&self, workflow_id: &str) -> Result<Vec<String>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = tx.execute(
+            "DELETE FROM published WHERE workflow_id = ?1",
+            [workflow_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::Invalid(not_published(workflow_id)));
+        }
+        let dropped = {
+            let mut stmt = tx.prepare(
+                "DELETE FROM run_queue WHERE workflow_id = ?1 AND state = 'queued' RETURNING run_id",
+            )?;
+            let rows = stmt.query_map([workflow_id], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        tx.execute(
+            "DELETE FROM trigger_cursors WHERE workflow_id = ?1",
+            [workflow_id],
+        )?;
+        tx.commit()?;
+        Ok(dropped)
+    }
+
+    /// Queues a new run for an interrupted one: the same trigger, input
+    /// and pinned revision, under a new id, marked as its rerun. Refused
+    /// if the run wasn't interrupted, was rerun already, or its workflow
+    /// is no longer published.
+    pub fn rerun(&self, run_id: &str) -> Result<QueuedRun> {
+        let tx = self.conn.unchecked_transaction()?;
+        let old = self.queued_run(run_id)?.ok_or_else(|| {
+            StoreError::Invalid(format!(
+                "run `{run_id}` wasn't run by the background runner"
+            ))
+        })?;
+        if old.state != QueueState::Interrupted {
+            return Err(StoreError::Invalid(
+                "only runs that were interrupted can be rerun".into(),
+            ));
+        }
+        let taken: Option<String> = tx
+            .query_row(
+                "SELECT run_id FROM run_queue WHERE rerun_of = ?1",
+                [run_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(taken) = taken {
+            return Err(StoreError::Invalid(format!(
+                "this run was rerun already, as run {}",
+                &taken[..8.min(taken.len())]
+            )));
+        }
+        if !self.is_published(&old.workflow_id)? {
+            return Err(StoreError::Invalid(
+                "the workflow isn't published anymore: publish it to run it again".into(),
+            ));
+        }
+        let run = QueuedRun {
+            run_id: uuid::Uuid::new_v4().to_string(),
+            state: QueueState::Queued,
+            admitted_at: now_ms(),
+            rerun_of: Some(old.run_id.clone()),
+            detail: format!(
+                "rerun of {} · {}",
+                &old.run_id[..8.min(old.run_id.len())],
+                old.detail
+            ),
+            ..old
+        };
+        tx.execute(
+            "INSERT INTO run_queue (run_id, workflow_id, revision_id, node_id, kind, input,
+               detail, scheduled_at, state, admitted_at, rerun_of)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9, ?10)",
+            params![
+                run.run_id,
+                run.workflow_id,
+                run.revision_id,
+                run.node,
+                run.kind,
+                serde_json::to_string(&run.input)?,
+                run.detail,
+                run.scheduled_at,
+                run.admitted_at,
+                run.rerun_of,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(run)
+    }
+
+    /// The queue rows of these runs (runs the background runner admitted);
+    /// ids it didn't admit are left out.
+    pub fn queued_runs(&self, run_ids: &[String]) -> Result<Vec<QueuedRun>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT run_id, workflow_id, revision_id, node_id, kind, input, detail,
+               scheduled_at, state, admitted_at, rerun_of FROM run_queue
+             WHERE run_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let ids = serde_json::to_string(run_ids)?;
+        let rows = stmt.query_map([ids], queued_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row??);
+        }
+        Ok(out)
+    }
+
+    /// Which of these runs have been rerun.
+    pub fn reruns_of(&self, run_ids: &[String]) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT rerun_of FROM run_queue
+             WHERE rerun_of IN (SELECT value FROM json_each(?1))",
+        )?;
+        let ids = serde_json::to_string(run_ids)?;
+        let rows = stmt.query_map([ids], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// On a runner's start: runs it had claimed were cut off. Each is
@@ -395,7 +570,7 @@ impl Store {
         let claimed = {
             let mut stmt = tx.prepare(
                 "SELECT run_id, workflow_id, revision_id, node_id, kind, input, detail,
-                   scheduled_at, state, admitted_at FROM run_queue
+                   scheduled_at, state, admitted_at, rerun_of FROM run_queue
                  WHERE state = 'running' ORDER BY admitted_at, rowid",
             )?;
             let rows = stmt.query_map([], queued_row)?;
@@ -453,6 +628,10 @@ impl Store {
     }
 }
 
+fn not_published(workflow_id: &str) -> String {
+    format!("workflow `{workflow_id}` isn't published")
+}
+
 /// A run cut off by the runner stopping.
 fn interrupted(mut record: RunRecord) -> RunRecord {
     record.status = RunStatus::Interrupted;
@@ -472,6 +651,7 @@ fn published_row(r: &rusqlite::Row) -> rusqlite::Result<Published> {
         revision_id: r.get(1)?,
         number: r.get(2)?,
         published_at: r.get(3)?,
+        paused_at: r.get(4)?,
     })
 }
 
@@ -529,6 +709,7 @@ fn queued_row(r: &rusqlite::Row) -> rusqlite::Result<Result<QueuedRun>> {
         r.get::<_, String>(6)?,
         r.get::<_, Option<i64>>(7)?,
         r.get::<_, i64>(9)?,
+        r.get::<_, Option<String>>(10)?,
     );
     Ok(serde_json::from_str(&input)
         .map_err(StoreError::from)
@@ -543,6 +724,7 @@ fn queued_row(r: &rusqlite::Row) -> rusqlite::Result<Result<QueuedRun>> {
             scheduled_at: row.6,
             state: QueueState::from_name(&state),
             admitted_at: row.7,
+            rerun_of: row.8,
         }))
 }
 
@@ -557,6 +739,33 @@ pub struct RunnerLock {
 impl RunnerLock {
     /// The lock file's name inside a data folder.
     pub const FILE: &'static str = "routines.lock";
+
+    /// Whether a runner holds the lock on this folder now. Reads only:
+    /// it never takes the lock, so it can't keep a runner from starting
+    /// (beyond the instant of the read).
+    pub fn is_held(data_dir: &Path) -> bool {
+        let path = data_dir.join(Self::FILE);
+        let Ok(conn) = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            return false;
+        };
+        if conn.busy_timeout(std::time::Duration::ZERO).is_err() {
+            return false;
+        }
+        // The holder keeps an exclusive lock: even a read is refused.
+        match conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        }) {
+            Ok(_) => false,
+            Err(rusqlite::Error::SqliteFailure(e, _)) => matches!(
+                e.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ),
+            Err(_) => false,
+        }
+    }
 
     pub fn acquire(data_dir: &Path) -> std::result::Result<Self, String> {
         let path = data_dir.join(Self::FILE);
@@ -636,6 +845,12 @@ pub(crate) const MIGRATION: &str = "
         claimed_by   TEXT
     );
     CREATE INDEX run_queue_by_state ON run_queue (state, admitted_at);";
+
+/// Schema 8 (Phase 3): Pause, and reruns of interrupted runs.
+pub(crate) const MIGRATION_PAUSE: &str = "
+    ALTER TABLE published ADD COLUMN paused_at INTEGER;
+    ALTER TABLE run_queue ADD COLUMN rerun_of TEXT;
+    CREATE INDEX run_queue_by_rerun ON run_queue (rerun_of) WHERE rerun_of IS NOT NULL;";
 
 #[cfg(test)]
 mod tests {

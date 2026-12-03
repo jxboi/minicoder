@@ -19,6 +19,10 @@ import type {
   McpToolInfo,
   OpenWait,
   PluginInfo,
+  QueueItem,
+  RoutineRun,
+  RoutineStatus,
+  RunnerStatus,
   RunTrigger,
   TriggerPreview,
   TriggerSettings,
@@ -151,6 +155,23 @@ export interface Api {
    * opens or closes. Resolves with an unsubscribe. */
   onRunsChanged(on: () => void): Promise<() => void>;
   onTriggers(on: { status: (s: WorkflowTriggers) => void; run: (r: RunSummary) => void }): Promise<() => void>;
+  // Published routines (docs/PUBLISHED-ROUTINES-PLAN.md). The background
+  // runner is another process: nothing is pushed, so callers poll.
+  /** Publishes the saved draft as the active revision. */
+  publishRoutine(workflowId: string): Promise<RoutineStatus>;
+  pauseRoutine(workflowId: string): Promise<RoutineStatus>;
+  resumeRoutine(workflowId: string): Promise<RoutineStatus>;
+  unpublishRoutine(workflowId: string): Promise<RoutineStatus>;
+  /** Live: the active revision, unpublished edits, next run, last result,
+   * queue and runner, for any workflow (published or not). */
+  routineStatus(workflowId: string): Promise<RoutineStatus>;
+  /** The runs the background runner admitted, newest first. */
+  routineHistory(workflowId: string): Promise<RoutineRun[]>;
+  /** Queues an interrupted run again on its revision. */
+  rerunRoutine(runId: string): Promise<QueueItem>;
+  runnerStatus(): Promise<RunnerStatus>;
+  /** Installs, reloads or removes the runner's agent to match. */
+  repairRunner(): Promise<RunnerStatus>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -246,7 +267,57 @@ const tauriApi: Api = {
     ]);
     return () => stops.forEach((stop) => stop());
   },
+  publishRoutine: (workflowId) => invoke("routine_publish", { workflowId }),
+  pauseRoutine: (workflowId) => invoke("routine_pause", { workflowId }),
+  resumeRoutine: (workflowId) => invoke("routine_resume", { workflowId }),
+  unpublishRoutine: (workflowId) => invoke("routine_unpublish", { workflowId }),
+  routineStatus: (workflowId) => invoke("routine_status", { workflowId }),
+  routineHistory: (workflowId) => invoke("routine_history", { workflowId }),
+  rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
+  runnerStatus: () => invoke("runner_status"),
+  repairRunner: () => invoke("runner_repair"),
 };
+
+/** The simulators have no background runner: Live says so, and the
+ * controls ask for the real backend. */
+function browserRoutines(): Pick<
+  Api,
+  | "publishRoutine"
+  | "pauseRoutine"
+  | "resumeRoutine"
+  | "unpublishRoutine"
+  | "routineStatus"
+  | "routineHistory"
+  | "rerunRoutine"
+  | "runnerStatus"
+  | "repairRunner"
+> {
+  const why = "Publishing needs the background runner: run `pnpm dev:ui`, or the desktop app.";
+  const runner: RunnerStatus = {
+    online: false,
+    agent: { state: "unsupported", repairable: false, detail: why },
+  };
+  const refuse = async (): Promise<never> => {
+    throw why;
+  };
+  return {
+    publishRoutine: refuse,
+    pauseRoutine: refuse,
+    resumeRoutine: refuse,
+    unpublishRoutine: refuse,
+    rerunRoutine: refuse,
+    routineStatus: async (workflowId) => ({
+      workflowId,
+      unpublishedEdits: false,
+      problems: [why],
+      queue: [],
+      runner,
+    }),
+    routineHistory: async () => [],
+    runnerStatus: async () => runner,
+    repairRunner: async () => runner,
+  };
+}
 
 /** Browser dev build: settings in localStorage. Keys are never stored, only
  * whether one was "set", so the simulator can act on missing keys. */
@@ -529,6 +600,7 @@ function browserApi(): Api {
     listWaits: async () => (await import("./simulate-waits")).list(),
     answerWait: async (runId, key, choice, comment) => (await import("./simulate-waits")).answer(runId, key, choice, comment),
     onRunsChanged: async (on) => (await import("./simulate-waits")).onChange(on),
+    ...browserRoutines(),
   };
 }
 

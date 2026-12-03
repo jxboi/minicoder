@@ -59,6 +59,14 @@ export type { ImportReport } from "./bindings/ImportReport";
 export type { NeededConnection } from "./bindings/NeededConnection";
 export type { NeededMcpServer } from "./bindings/NeededMcpServer";
 export type { Template } from "./bindings/Template";
+export type { AgentState } from "./bindings/AgentState";
+export type { AgentStatus } from "./bindings/AgentStatus";
+export type { QueueItem } from "./bindings/QueueItem";
+export type { RevisionInfo } from "./bindings/RevisionInfo";
+export type { RoutineRun } from "./bindings/RoutineRun";
+export type { RoutineStatus } from "./bindings/RoutineStatus";
+export type { RunnerStatus } from "./bindings/RunnerStatus";
+export type { ShownOutput } from "./bindings/ShownOutput";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
 export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);

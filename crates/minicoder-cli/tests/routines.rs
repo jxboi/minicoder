@@ -15,8 +15,10 @@ use serde_json::{Value, json};
 
 fn bin() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_minicoder-cli"));
+    // Never install a real LaunchAgent from a test.
     cmd.env_remove("MINICODER_DATA_DIR")
-        .env_remove("MINICODER_PLUGINS_DIR");
+        .env_remove("MINICODER_PLUGINS_DIR")
+        .env("MINICODER_LAUNCH_AGENTS", "off");
     cmd
 }
 
@@ -258,6 +260,58 @@ fn publishing_refuses_what_the_runner_cannot_run() {
         stderr(&memory).contains("needs a data folder"),
         "{}",
         stderr(&memory)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Phase 3 from the command line: pause, resume, unpublish, `routines`
+/// (Live and History) and `rerun`, with no logic of their own.
+#[test]
+fn pause_resume_and_unpublish_from_the_command_line() {
+    let dir = scratch("controls");
+    let data = dir.to_string_lossy().into_owned();
+    let out = cli(&data, &["publish", &example("shift-brief.json")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("Runner: offline"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("MINICODER_LAUNCH_AGENTS=off"),
+        "{}",
+        stderr(&out)
+    );
+
+    let paused = cli(&data, &["pause", "m6-shift-brief"]);
+    assert_eq!(paused.status.code(), Some(0), "{}", stderr(&paused));
+    assert!(stderr(&paused).contains("Paused “M6 · Singapore Shift Brief”"));
+    let list = cli(&data, &["list"]);
+    assert!(String::from_utf8_lossy(&list.stdout).contains("published r1 (paused)"));
+    let live = cli(&data, &["routines", "M6 · Singapore Shift Brief"]);
+    let text = String::from_utf8_lossy(&live.stdout);
+    assert!(text.contains("Revision 1, paused since"), "{text}");
+    assert!(!text.contains("Next run"), "{text}");
+
+    let resumed = cli(&data, &["resume", "m6-shift-brief"]);
+    assert_eq!(resumed.status.code(), Some(0), "{}", stderr(&resumed));
+    let live = cli(&data, &["routines"]);
+    let text = String::from_utf8_lossy(&live.stdout);
+    assert!(text.contains("Revision 1 (published"), "{text}");
+    assert!(text.contains("Next run"), "{text}");
+
+    let rerun = cli(&data, &["rerun", "0123456789"]);
+    assert_eq!(rerun.status.code(), Some(2));
+    assert!(
+        stderr(&rerun).contains("background runner"),
+        "{}",
+        stderr(&rerun)
+    );
+
+    let gone = cli(&data, &["unpublish", "m6-shift-brief"]);
+    assert_eq!(gone.status.code(), Some(0), "{}", stderr(&gone));
+    let again = cli(&data, &["pause", "m6-shift-brief"]);
+    assert_eq!(again.status.code(), Some(2));
+    assert!(
+        stderr(&again).contains("isn't published"),
+        "{}",
+        stderr(&again)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
