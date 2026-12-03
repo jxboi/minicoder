@@ -9,7 +9,7 @@ import { NODE_WIDTH } from "../canvas/layout";
 import { api } from "../lib/ipc";
 import type { CopilotError, InputSet, Issue, Progress, Proposal, ProviderKind, Suggestion, Workflow } from "../lib/types";
 import { useAi } from "./ai";
-import { describe as describeKind } from "./catalog";
+import { describe as describeKind, useCatalog } from "./catalog";
 import { emptyDiff, fromWireEdge, fromWireNode, newId, useGraph, type Diff, type FlowEdge, type FlowNode } from "./graph";
 import { DEFAULT_NAME, useWorkflows } from "./workflows";
 
@@ -321,6 +321,10 @@ function scheduleValidation() {
 }
 useGraph.subscribe((s, prev) => {
   if (s.revision !== prev.revision || s.nodes.length !== prev.nodes.length) scheduleValidation();
+});
+// Installing or removing a plugin changes which node kinds exist.
+useCatalog.subscribe((s, prev) => {
+  if (s.list !== prev.list) scheduleValidation();
 });
 useWorkflows.subscribe((s, prev) => {
   if (s.currentId !== prev.currentId) {

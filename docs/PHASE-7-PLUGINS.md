@@ -10,8 +10,8 @@ This settles Open decision #3 in favor of WASM, as the plan recommended. A subpr
 
 | | |
 |---|---|
-| ![Settings → Plugins](media/p7-4-01-plugins.jpg) | ![A plugin that didn't load](media/p7-4-02-failed.jpg) |
-| Settings → Plugins: the example plugin and its two nodes | A file that isn't a plugin is listed with why it didn't load |
+| ![Settings → Plugins](media/p7-4-01-plugins.jpg) | ![Before the plugin is installed](media/p7-4-02-before.jpg) |
+| Settings → Plugins: a file that didn't load, with why, and the example plugin with its two nodes | Before installing, the workflow's plugin nodes are unknown and the run is blocked |
 | ![Plugin nodes in the palette](media/p7-4-03-palette.jpg) | ![The inspector renders the plugin's schema](media/p7-4-04-inspector.jpg) |
 | Plugin nodes in the palette, tagged "Plugin" | The inspector form comes from the plugin's config schema |
 | ![A run using the plugin](media/p7-4-05-run.jpg) | ![Dark theme](media/p7-4-06-dark.jpg) |
@@ -133,16 +133,19 @@ minicoder-cli --memory --plugins-dir docs/examples/plugins \
 ```
 
 ```
-Running “Headline slug” (run 1c9e04d2)
+Running “Headline slug” (run 7c72cba6)
   ✓ Manual trigger  0 ms
   ✓ Title  1 ms
-  ✓ Count words  9 ms
-  ✓ Slug it  9 ms
+  ✓ Count words  4 ms
   ✓ Show words  0 ms
+  ✓ Slug it  5 ms
   ✓ Show slug  0 ms
-succeeded in 11 ms (run 1c9e04d2)
-3
+succeeded in 8 ms (run 7c72cba6)
+== Slug
 /posts/hello-plugin-world
+
+== Words
+3
 ```
 
 `crates/minicoder-cli/tests/cli.rs` (`runs_the_plugin_example`) runs it with the built binary, so `cargo test` covers it.
