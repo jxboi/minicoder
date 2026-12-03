@@ -469,6 +469,33 @@ impl flow_nodes::WorkflowCaller for SubRuns {
     }
 }
 
+/// What one Display node showed in a finished run.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Shown {
+    pub node: String,
+    pub title: Value,
+    pub value: Value,
+}
+
+/// What the run's Display nodes showed, in graph order. Display nodes that
+/// didn't run are left out.
+pub fn shown(record: &RunRecord) -> Vec<Shown> {
+    record
+        .workflow
+        .nodes
+        .iter()
+        .filter(|n| n.kind == flow_nodes::kinds::DISPLAY)
+        .filter_map(|n| {
+            let shown = record.nodes.get(&n.id)?.outputs.as_ref()?.get("display")?;
+            Some(Shown {
+                node: n.id.clone(),
+                title: shown["title"].clone(),
+                value: shown["value"].clone(),
+            })
+        })
+        .collect()
+}
+
 /// Events after which a run's progress is saved.
 fn is_checkpoint(event: &RunEvent) -> bool {
     match event {

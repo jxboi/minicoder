@@ -10,7 +10,7 @@ use tauri::State;
 use ts_rs::TS;
 
 use crate::CmdResult;
-use crate::db::Db;
+use flow_app::Db;
 
 /// A server as Settings shows it.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -81,9 +81,4 @@ pub async fn mcp_delete(
 #[tauri::command]
 pub async fn mcp_tools(hub: State<'_, McpHub>, name: String) -> CmdResult<Vec<McpToolInfo>> {
     hub.tools(&name).await
-}
-
-/// MCP server names, for the copilot.
-pub fn names(hub: &McpHub) -> Vec<String> {
-    hub.names()
 }

@@ -2,39 +2,12 @@
 //! through `connection_create` / `connection_update` and never come back
 //! out; the UI only learns whether each connection has one.
 
-use std::sync::Arc;
-
-use flow_ai::SecretStore;
+use flow_app::Db;
+pub use flow_app::Vault;
 use flow_core::{Connection, ConnectionKind, ConnectionStatus};
-use flow_nodes::{ConnectionBook, Secrets};
 use tauri::State;
 
 use crate::CmdResult;
-use crate::db::Db;
-
-/// Where connection values live.
-pub struct Vault(pub Arc<dyn SecretStore>);
-
-/// Executors look connections up in the store, by name.
-impl ConnectionBook for Db {
-    fn find(&self, name: &str) -> Result<Option<Connection>, String> {
-        self.with(|s| s.connection_by_name(name))
-    }
-}
-
-/// What executors resolve connections through.
-pub fn secrets(db: &Db, vault: &Vault) -> Secrets {
-    Secrets::new(Arc::new(db.clone()), vault.0.clone())
-}
-
-/// Connection names, for the copilot.
-pub fn names(db: &Db) -> Vec<String> {
-    db.with(|s| s.list_connections())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| c.name)
-        .collect()
-}
 
 fn statuses(db: &Db, vault: &Vault) -> CmdResult<Vec<ConnectionStatus>> {
     db.with(|s| s.list_connections())?

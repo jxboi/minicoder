@@ -1,4 +1,5 @@
-//! The SQLite store, shared by the commands and the run history.
+//! The SQLite store, shared by the app's adapters (desktop commands, the
+//! CLI) and the run history.
 
 use std::sync::{Arc, Mutex};
 
@@ -7,7 +8,11 @@ use flow_core::run::RunRecord;
 use flow_runtime::{RunHistory, WorkflowSource};
 use flow_store::Store;
 
-use crate::CmdResult;
+use flow_core::Connection;
+use flow_nodes::ConnectionBook;
+
+/// Store errors as plain messages, for the adapters to show.
+pub type AppResult<T> = Result<T, String>;
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Store>>);
@@ -19,19 +24,19 @@ impl Db {
 
     /// Runs `f` on the calling thread. For tests and for callers that are
     /// already off the async workers.
-    pub fn with<T>(&self, f: impl FnOnce(&Store) -> flow_store::Result<T>) -> CmdResult<T> {
+    pub fn with<T>(&self, f: impl FnOnce(&Store) -> flow_store::Result<T>) -> AppResult<T> {
         let store = self.0.lock().map_err(|e| e.to_string())?;
         f(&store).map_err(|e| e.to_string())
     }
 
     /// Runs `f` on a blocking thread, so SQLite never stalls the async
-    /// workers (or, for sync commands, the main thread).
+    /// workers (or, for sync callers, the main thread).
     pub async fn call<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Store) -> flow_store::Result<T> + Send + 'static,
-    ) -> CmdResult<T> {
+    ) -> AppResult<T> {
         let db = self.clone();
-        tauri::async_runtime::spawn_blocking(move || db.with(f))
+        tokio::task::spawn_blocking(move || db.with(f))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -76,6 +81,13 @@ impl WorkflowSource for Db {
         })
         .await?
         .ok_or_else(|| format!("there's no saved workflow “{workflow}”"))
+    }
+}
+
+/// Executors look connections up in the store, by name.
+impl ConnectionBook for Db {
+    fn find(&self, name: &str) -> Result<Option<Connection>, String> {
+        self.with(|s| s.connection_by_name(name))
     }
 }
 
@@ -219,7 +231,11 @@ mod tests {
             &[("start", "out", "find")],
         );
 
-        tauri::async_runtime::block_on(async {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
             let events = run(&engine, &index).await;
             assert_eq!(output(&events, "index", "out")["chunks"], json!(3));
             let events = run(&engine, &ask).await;

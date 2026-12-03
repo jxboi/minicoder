@@ -1,29 +1,21 @@
-//! The desktop app: builds the services (store, AI, runtime, copilot,
-//! triggers), hands them to Tauri's state, and registers the IPC commands
-//! in [`commands`]. No business logic lives here.
+//! The desktop app: builds the services with [`flow_app::AppServices`],
+//! hands them to Tauri's state, and registers the IPC commands in
+//! [`commands`]. No business logic lives here.
 
 mod commands;
-mod db;
 mod notify;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use flow_copilot::Copilot;
-use flow_engine::Engine;
+use flow_app::{AiState, AppConfig, AppServices, Db, Vault};
 use flow_mcp::McpHub;
-use flow_nodes::{FsPolicy, NodeDeps, Registry};
-use flow_runtime::{Runtime, SubRuns};
 use flow_store::Store;
 use tauri::Manager;
 
-use crate::commands::ai::AiState;
-use crate::commands::connection::Vault;
 use crate::commands::copilot::CopilotState;
-use crate::commands::trigger::Triggers;
-use crate::commands::waits::AppHistory;
+use crate::commands::trigger::{AppHost, Triggers};
 use crate::commands::{ai, connection, copilot, mcp, run, trigger, waits, workflow};
-use crate::db::Db;
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
@@ -39,89 +31,53 @@ fn manage_services<R: tauri::Runtime>(
     vault: Vault,
     dir: Option<PathBuf>,
 ) -> (Db, Triggers) {
-    let db = Db::new(store);
-    // Call workflow nodes run saved workflows on the runtime built below.
-    let calls = SubRuns::new(Arc::new(db.clone()));
-    let secrets = connection::secrets(&db, &vault);
     let home = dir.as_ref().and_then(|_| app.path().home_dir().ok());
-    // MCP servers start lazily, in ~/Minicoder so relative paths in their
-    // arguments land there.
-    let hub = match &home {
-        Some(home) => {
-            let cwd = home.join("Minicoder");
-            let _ = std::fs::create_dir_all(&cwd);
-            McpHub::with_cwd(secrets.clone(), cwd)
-        }
-        None => McpHub::new(secrets.clone()),
-    }
-    .with_servers(db.with(|s| s.mcp_servers()).unwrap_or_default());
-    let mut deps = NodeDeps::new(ai.ai.clone())
-        .with_secrets(secrets)
-        .with_workflows(calls.clone())
-        .with_vectors(Arc::new(db.clone()))
-        .with_kv(Arc::new(db.clone()))
-        .with_mcp(Arc::new(hub.clone()));
-    let mut notifier: Option<Arc<dyn flow_nodes::Notifier>> = None;
-    if dir.is_some() {
-        if let Some(home) = &home {
-            deps = deps.with_fs(FsPolicy::home(home));
-        }
-        let desktop = Arc::new(notify::DesktopNotifier(app.clone()));
-        deps = deps.with_notifier(desktop.clone());
-        notifier = Some(desktop);
-    }
-    let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
-    let history = AppHistory {
-        db: db.clone(),
-        app: app.clone(),
+    let notifier = dir
+        .as_ref()
+        .map(|_| Arc::new(notify::DesktopNotifier(app.clone())) as Arc<dyn flow_nodes::Notifier>);
+    // The UI hears `run-saved` after each save (a checkpoint or the end), so
+    // history shows paused runs as they pause.
+    let saved = {
+        let app = app.clone();
+        Arc::new(move |record: &flow_core::run::RunRecord| {
+            let _ = tauri::Emitter::emit(&app, "run-saved", record.summary());
+        })
     };
-    let runtime = Runtime::new(engine, Arc::new(history));
-    calls.attach(&runtime);
+    let services = AppServices::build(AppConfig {
+        store,
+        ai,
+        vault,
+        data_dir: dir,
+        home,
+        notifier: notifier.clone(),
+        host: Arc::new(AppHost { app: app.clone() }),
+        on_run_saved: Some(saved),
+    });
+    let AppServices {
+        db,
+        ai,
+        vault,
+        mcp,
+        runtime,
+        copilot,
+        triggers,
+        trigger_settings_path,
+    } = services;
     waits::watch(app, &runtime, notifier);
-    let triggers = Triggers::new(app.clone(), runtime.clone(), dir);
-    triggers.hub.set_link_secret(&link_secret(&vault));
-    let copilot = Copilot::new(ai.ai.clone())
-        .with_connections({
-            let db = db.clone();
-            Arc::new(move || connection::names(&db))
-        })
-        .with_workflows({
-            let db = db.clone();
-            Arc::new(move || {
-                db.with(|s| s.list())
-                    .map(|list| list.into_iter().map(|w| w.name).collect())
-                    .unwrap_or_default()
-            })
-        })
-        .with_mcp_servers({
-            let hub = hub.clone();
-            Arc::new(move || mcp::names(&hub))
-        });
+    flow_app::sign_approval_links(&triggers, &vault);
     app.manage(db.clone());
     app.manage(runtime);
     app.manage(CopilotState(copilot));
     app.manage(ai);
     app.manage(vault);
-    app.manage(hub);
-    (db, triggers)
-}
-
-/// The key approval links are signed with, kept in the keychain so links
-/// sent before a restart still work. Made on first use.
-fn link_secret(vault: &Vault) -> Vec<u8> {
-    const ID: &str = "approval-links";
-    if let Ok(Some(secret)) = vault.0.get_secret(ID) {
-        return secret.into_bytes();
-    }
-    let secret = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    if let Err(e) = vault.0.set_secret(ID, &secret) {
-        eprintln!("couldn't keep the approval link key; links last until Minicoder quits: {e}");
-    }
-    secret.into_bytes()
+    app.manage(mcp);
+    (
+        db,
+        Triggers {
+            hub: triggers,
+            settings_path: trigger_settings_path,
+        },
+    )
 }
 
 /// Registers the IPC commands.
@@ -181,9 +137,9 @@ pub fn run() {
             let ai = AiState::load(Some(dir.clone()), keys.clone());
             let (db, triggers) = manage_services(app.handle(), store, ai, Vault(keys), Some(dir));
             // Runs paused when the app quit pick up where they were.
-            let runtime = app.state::<Runtime>().inner().clone();
+            let runtime = app.state::<flow_runtime::Runtime>().inner().clone();
             tauri::async_runtime::spawn(async move {
-                let restored = runtime.restore(Arc::new(|_| {}));
+                let restored = flow_app::restore_paused(&runtime, Arc::new(|_| {}));
                 if !restored.is_empty() {
                     eprintln!("picked up {} paused run(s)", restored.len());
                 }
@@ -191,16 +147,8 @@ pub fn run() {
             // Workflows left on last time start again.
             let hub = triggers.hub.clone();
             tauri::async_runtime::spawn(async move {
-                let ids = db.call(|s| s.triggers_enabled()).await.unwrap_or_default();
-                for id in ids {
-                    let key = id.clone();
-                    let Ok((wf, history)) = db
-                        .call(move |s| Ok((s.load(&key)?, s.list_runs(&key)?)))
-                        .await
-                    else {
-                        continue;
-                    };
-                    if let Err(e) = hub.enable(wf, &history).await {
+                for (id, result) in flow_app::triggers::restore(&db, &hub).await {
+                    if let Err(e) = result {
                         eprintln!("couldn't turn triggers back on for {id}: {e}");
                     }
                 }

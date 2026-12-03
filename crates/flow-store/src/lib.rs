@@ -162,6 +162,9 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // The desktop app and `minicoder-cli` may share the file: wait for
+        // the other's write instead of failing with "database is locked".
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::init(conn)
     }
 
@@ -273,6 +276,21 @@ impl Store {
             ],
         )?;
         self.expect_one(changed, &wf.id)
+    }
+
+    /// Saves a workflow under its own id, adding it if it's new (a workflow
+    /// file loaded from disk). An existing one keeps its creation time and
+    /// triggers switch.
+    pub fn import(&self, wf: &Workflow) -> Result<()> {
+        let now = now_ms();
+        self.conn.execute(
+            "INSERT INTO workflows (id, name, graph, node_count, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (id) DO UPDATE SET name = excluded.name, graph = excluded.graph,
+                 node_count = excluded.node_count, updated_at = excluded.updated_at",
+            params![wf.id, wf.name, graph_json(wf)?, wf.nodes.len() as i64, now],
+        )?;
+        Ok(())
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
@@ -562,6 +580,24 @@ mod tests {
             target: "b".into(),
             target_port: "in".into(),
         }];
+    }
+
+    #[test]
+    fn import_adds_a_workflow_under_its_id_then_updates_it() {
+        let store = Store::open_in_memory().unwrap();
+        let mut wf = Workflow {
+            id: "from-file".into(),
+            name: "From file".into(),
+            ..Default::default()
+        };
+        store.import(&wf).unwrap();
+        store.set_triggers_enabled(&wf.id, true).unwrap();
+        wf.name = "Renamed".into();
+        store.import(&wf).unwrap();
+        assert_eq!(store.load("from-file").unwrap().name, "Renamed");
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].triggers_enabled);
     }
 
     #[test]

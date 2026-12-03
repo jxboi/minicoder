@@ -4,16 +4,15 @@
 
 use std::sync::Arc;
 
-use flow_core::run::{Answer, RunRecord, Wait, WaitKind};
+use flow_core::run::{Answer, Wait, WaitKind};
 use flow_engine::WaitChange;
-use flow_runtime::{RunHistory, Runtime};
+use flow_runtime::Runtime;
 use serde::Serialize;
 use tauri::{Emitter, State};
 use ts_rs::TS;
 
 use crate::CmdResult;
 use crate::commands::trigger::Triggers;
-use crate::db::Db;
 
 /// An open wait, with where to answer it outside the app.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -31,28 +30,6 @@ pub struct OpenWait {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub url: Option<String>,
-}
-
-/// Runs are saved to the store; the UI hears `run-saved` after each save
-/// (a checkpoint or the end), so history shows paused runs as they pause.
-pub struct AppHistory<R: tauri::Runtime> {
-    pub db: Db,
-    pub app: tauri::AppHandle<R>,
-}
-
-impl<R: tauri::Runtime> RunHistory for AppHistory<R> {
-    fn save_run(&self, record: &RunRecord) {
-        self.db.save_run(record);
-        let _ = self.app.emit("run-saved", record.summary());
-    }
-
-    fn load_run(&self, id: &str) -> Option<RunRecord> {
-        self.db.load_run(id)
-    }
-
-    fn unfinished_runs(&self) -> Vec<RunRecord> {
-        self.db.unfinished_runs()
-    }
 }
 
 /// Tells the UI when waits open or close, and shows a notification for
