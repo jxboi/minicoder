@@ -312,6 +312,7 @@ async fn handle(
             );
         }
         Err(FireError::Disabled) => return problem(StatusCode::NOT_FOUND, "No webhook here"),
+        Err(FireError::Refused(reason)) => return problem(StatusCode::CONFLICT, &reason),
         Err(FireError::Invalid(msg)) => {
             return problem(StatusCode::INTERNAL_SERVER_ERROR, &msg);
         }

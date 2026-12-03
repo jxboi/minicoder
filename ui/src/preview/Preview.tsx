@@ -64,6 +64,7 @@ const RESULT = {
   cancelled: "Cancelled",
   running: "Running…",
   waiting: "Paused, waiting",
+  interrupted: "Interrupted",
 } as const;
 
 /** What's on screen: the latest run, or a past one opened from history. */

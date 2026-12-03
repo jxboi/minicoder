@@ -18,6 +18,8 @@ flow-trigger.workspace = true
 flow-mcp.workspace = true
 flow-plugins.workspace = true
 async-trait.workspace = true
+chrono.workspace = true
+tokio-util.workspace = true
 uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,7 +27,9 @@ ts-rs.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
+chrono.workspace = true
+rusqlite.workspace = true
 
 [lints]
 workspace = true

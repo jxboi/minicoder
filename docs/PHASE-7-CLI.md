@@ -25,7 +25,8 @@ The binary is `target/release/minicoder-cli`. (The desktop app's binary is alrea
 |---|---|
 | `minicoder-cli run <workflow>` | Runs once. `<workflow>` is a JSON file, or a saved workflow's id or exact name. Progress goes to stderr, and what the Display nodes showed goes to stdout. |
 | `minicoder-cli serve [workflow…]` | Turns on schedule, webhook and file triggers and keeps running until Ctrl-C. With no workflows named, it turns on the ones whose triggers are on in the app. |
-| `minicoder-cli list` | Lists saved workflows, with whether their triggers are on. |
+| `minicoder-cli list` | Lists saved workflows, with whether they're published and whether their triggers are on. |
+| `minicoder-cli publish <workflow>` | Publishes a workflow's draft as its next revision, for the background runner. See [Published routines](#published-routines-headless). |
 | `minicoder-cli export <workflow> -o <file>` | Saves a workflow and the workflows it calls as a `.minicoder` bundle. See `PHASE-7-BUNDLES.md`. |
 | `minicoder-cli import <file>` | Adds a bundle's workflows under new ids and lists what isn't set up here. `--template <id>` imports a built-in template. |
 | `minicoder-cli templates` | Lists the built-in templates. |
@@ -107,6 +108,48 @@ curl -X POST -d '{"msg":"hi"}' http://127.0.0.1:51919/hooks/echo
 ```
 {"ok":true,"outputs":[{"node":"show","title":"Reply","value":"got hi"}],"runId":"d66cd9ad-…","status":"succeeded","error":null}
 ```
+
+## Published routines, headless
+
+Phases 0–2 of [`PUBLISHED-ROUTINES-PLAN.md`](PUBLISHED-ROUTINES-PLAN.md). `publish` stores the workflow's draft as an immutable revision and makes it the active one; `serve --published` is the background runner, which runs the active revisions' schedules with the desktop app closed. Edits saved afterwards stay drafts until the next `publish`. In this release a routine may use only Schedule, Manual trigger, Transform and Display nodes (what Singapore Shift Brief needs).
+
+```bash
+minicoder-cli --data-dir demo publish docs/examples/cli/shift-brief.json
+minicoder-cli --data-dir demo list
+minicoder-cli --data-dir demo serve --published
+```
+
+Real output, with no desktop app running (`--no-keychain` omitted). The runner admits each due minute into the run queue with a new run id and the active revision, then dispatches it; stdout has what the Display node showed:
+
+```
+Published “M6 · Singapore Shift Brief” as revision 1 (8ba405d7).
+  Singapore minute tick: * * * * * (Asia/Singapore), next at 2026-12-03 16:44
+`minicoder-cli serve --published` runs it in the background.
+
+m6-shift-brief  M6 · Singapore Shift Brief    6 nodes  published r1
+
+M6 · Singapore Shift Brief (revision 1)
+  Singapore minute tick: * * * * * (Asia/Singapore), next at 2026-12-03 16:44
+Serving 1 published routine(s) from demo. Ctrl-C to stop.
+16:44:00  M6 · Singapore Shift Brief: queued run 8f7a2279 for 16:44 (revision 1)
+16:44:00  M6 · Singapore Shift Brief (revision 1, * * * * *): succeeded in 2 ms (run 8f7a2279)
+Shift pulse at 2026-12-03T16:44:00+08:00 (Asia/Singapore)
+16:45:00  M6 · Singapore Shift Brief: queued run b754f073 for 16:45 (revision 1)
+16:45:00  M6 · Singapore Shift Brief (revision 1, * * * * *): succeeded in 4 ms (run b754f073)
+Shift pulse at 2026-12-03T16:45:00+08:00 (Asia/Singapore)
+Stopping…
+```
+
+A second runner on the same data folder, started while this one served, exits 2:
+
+```
+error: another runner is already serving published routines from demo
+```
+
+- **One runner per data folder.** `serve --published` holds `routines.lock` in the data folder (an exclusive SQLite lock, released by the OS if the process dies). It can't run with `--memory`.
+- **Ownership.** Once a workflow is published, the desktop app and plain `serve` stop admitting its trigger events, even with its triggers still on in memory: each event checks the database first (a webhook answers 409). They no longer turn it on at startup, and `serve <workflow>` refuses it.
+- **Restarts.** Admitting a due time writes the queued run (its id, the pinned revision, the scheduled time) and advances the schedule's cursor in one transaction. On start, the runner dispatches queued runs under their original ids and revisions, and saves runs that were executing as **Interrupted**. It doesn't retry them. The desktop app's own recovery leaves the runner's runs alone.
+- **Missed times.** A runner that was stopped through several due times admits one run for the latest of them. Its input keeps the scheduled `time` and `timezone`, with `late: true` and `missed`, the count of earlier times it stands for. It looks back at most 7 days.
 
 ## What moved
 

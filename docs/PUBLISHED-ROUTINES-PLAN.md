@@ -31,11 +31,15 @@ Run the existing CLI and trigger integration tests for manual runs, legacy trigg
 
 **Done when** the fixture opens in the current build, its legacy workflow still runs, and the saved approval can be answered after a restart. Record the manual Preview behavior for comparison in Phase 3.
 
+**Status: shipped.** `crates/flow-app/tests/fixtures/legacy/minicoder.db` is a schema-6 database written by the pre-routines build (`write_legacy_fixture`, ignored by default): Singapore Shift Brief with its triggers on and two finished runs, and Publish note paused on its approval. `tests/legacy_fixture.rs` copies it to a temp folder and checks that it opens, the legacy workflow runs by hand and from its schedule on the paused clock, and the approval is answered after a restart. Manual Preview behavior, recorded for Phase 3: a Run starts at the Manual trigger with the form's values and the schedule branch is skipped. The stop between admission and dispatch is `RunnerOptions::hold_dispatch` (`serve --published --hold-dispatch`, hidden), added with Phase 2. The existing CLI and trigger suites run unchanged.
+
 ## Phase 1. Store immutable workflow revisions
 
 In `flow-store`, add immutable revisions and an active revision pointer. Keep the current workflow record as the draft. In `flow-app`, validate a draft and write its revision and active pointer in one transaction. Start with the schedule, manual trigger, transform, and Display node kinds used by Singapore Shift Brief. Leave the service behind an internal entry point until the runner is ready. [Store migrations (`MIGRATIONS`)](../crates/flow-store/src/lib.rs)
 
 **Done when** a draft edit leaves the stored revision intact, a successful publish advances the pointer, and a failed publish preserves the previous revision. The Phase 0 fixture keeps its history and trigger settings after migration.
+
+**Status: shipped.** Schema 7 adds `workflow_revisions` (an SQLite trigger refuses updates), `published` (the active pointer), `trigger_cursors` and `run_queue` (`flow_store::routines`). `flow_app::routines::publish` checks the draft (allowed kinds `trigger.schedule`, `trigger.manual`, `data.transform`, `output.display`, at least one valid schedule, and the engine's own check), then writes the revision and pointer in one transaction. Difference: besides the internal entry point, `minicoder-cli publish <workflow>` exposes it, so Phase 2 can be verified headless; the desktop has no UI for it yet. Deleting a workflow drops its revisions and queue.
 
 ## Phase 2. Run published schedules headless
 
@@ -44,6 +48,8 @@ Add a published-routine mode to `minicoder-cli serve`. Use a per-data-directory 
 In one SQLite transaction, queue the schedule event with its `runId` and revision, then advance the trigger cursor. Claim queued runs atomically and dispatch the pinned revision through `Runtime`. On restart, resume queued work and mark runs that were executing as **Interrupted**. Coalesce missed schedule occurrences into one run per trigger, and retain the scheduled time and timezone. [`Runtime::restore`](../crates/flow-runtime/src/lib.rs)
 
 **Done when** Singapore Shift Brief runs with Tauri closed, a second runner cannot start against the same data directory, and a restart recovers one queued run with its original ID and revision. Verify that an old trigger stops admitting work after publication and that an already executing run ends up **Interrupted** after a crash. [Singapore Shift Brief](M6-WORKFLOWS.md#singapore-shift-brief)
+
+**Status: shipped.** `minicoder-cli serve --published` runs `flow_app::routines::Runner` under a per-data-folder `RunnerLock`. `AppServices::build` installs `triggers::guard`, so the desktop app and plain `serve` check the `published` table before admitting each event (a webhook answers 409), and `triggers::restore`/`enable` skip published workflows. Runs are queued with a preassigned id (new `RunOptions::run_id`) and dispatched through `Runtime`. `RunStatus::Interrupted` is new (Preview labels it “Interrupted”); `Store::unfinished_runs` leaves queue runs out, so `Runtime::restore` neither resumes nor cancels them. Differences: while a trigger already has a run queued, later due times fold into it (cursor still advances); coalescing looks back at most 7 days; a revision that can't start is saved as a failed run. Tests: `flow-store` unit tests, `crates/flow-app/tests/routines.rs` (paused clock), and `crates/minicoder-cli/tests/routines.rs` (the built binary: publish, hold, kill, a refused second runner, and a restart that dispatches the same run id and revision). Real output is in [PHASE-7-CLI.md](PHASE-7-CLI.md#published-routines-headless).
 
 ## Phase 3. Ship desktop publishing and activity
 

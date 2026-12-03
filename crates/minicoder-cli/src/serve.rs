@@ -51,6 +51,15 @@ pub struct ServeArgs {
     /// A built UI folder (`pnpm build:ui` makes `dist/`) to serve at `/`.
     #[arg(long, value_name = "DIR", requires = "http")]
     ui: Option<PathBuf>,
+    /// Be the background runner: run the published routines' schedules
+    /// (see `minicoder-cli publish`), with the desktop app closed. One
+    /// runner per data folder; a second one refuses to start.
+    #[arg(long, conflicts_with_all = ["workflows", "http", "port"])]
+    pub published: bool,
+    /// With --published: admit runs but don't dispatch them (for tests of
+    /// stopping between the two).
+    #[arg(long, hide = true, requires = "published")]
+    pub hold_dispatch: bool,
     /// Workflow files, or folders of them, to add before serving. One is
     /// skipped if a workflow with its id or name is already saved, so
     /// later edits are kept. `pnpm dev:ui` seeds `docs/examples/cli`.
@@ -169,6 +178,12 @@ pub async fn serve(
         for arg in &args.workflows {
             let wf = crate::run::resolve(&services, arg).await?;
             let (id, name) = (wf.id.clone(), wf.name.clone());
+            let key = id.clone();
+            if services.db.call(move |s| s.is_published(&key)).await? {
+                return Err(Fail::usage(format!(
+                    "“{name}” is published: `minicoder-cli serve --published` runs it"
+                )));
+            }
             let history = services.db.with(|s| s.list_runs(&id)).unwrap_or_default();
             let status = hub
                 .enable(wf, &history)

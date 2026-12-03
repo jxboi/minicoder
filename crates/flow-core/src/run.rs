@@ -41,12 +41,19 @@ pub enum RunStatus {
     Running,
     /// Still going, and paused on at least one [`Wait`].
     Waiting,
+    /// A published routine's run that was going when the background
+    /// runner stopped. Its in-flight step may or may not have taken
+    /// effect, so it isn't retried on its own.
+    Interrupted,
 }
 
 impl RunStatus {
     /// Whether the run has ended.
     pub fn is_finished(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Cancelled | Self::Interrupted
+        )
     }
 }
 
