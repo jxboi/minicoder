@@ -168,7 +168,7 @@ Which `minicoder-cli` the agent starts (`flow_app::supervisor::find_cli`), in or
 
 1. `MINICODER_CLI`, if set.
 2. The running process, when it is `minicoder-cli` (the CLI, or `serve --http` behind `pnpm dev:ui`).
-3. A `minicoder-cli` beside the running executable. In development the desktop app and the CLI share `target/<profile>/` (`cargo build -p minicoder-cli` first). A bundled app must ship it as a sidecar: Tauri's `bundle.externalBin` puts `minicoder-cli` in `Minicoder.app/Contents/MacOS/`, next to the app.
+3. A `minicoder-cli` beside the running executable. In development the desktop app and the CLI share `target/<profile>/` (`cargo build -p minicoder-cli` first). A bundled app ships it as a sidecar: `pnpm build` (`scripts/build.mjs`) builds `minicoder-cli`, copies it to `src-tauri/binaries/minicoder-cli-<target triple>` and runs `tauri build` with `src-tauri/tauri.bundle.conf.json`, whose `bundle.externalBin` puts it in `Minicoder.app/Contents/MacOS/`, next to the app. That setting is kept out of `tauri.conf.json` because Tauri requires the file on every build of `src-tauri` once it is on, `cargo test` included. `pnpm build --debug` builds both debug. An agent installed by an app that later moves starts a path that is gone: **Live** shows it as outdated, and **Repair** points it at the new place.
 4. `minicoder-cli` on `PATH`.
 
 If none is found, **Live** says so and publishing still succeeds.

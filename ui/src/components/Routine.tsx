@@ -256,13 +256,19 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
 function RunnerRow({ runner, workflowId }: { runner: RunnerStatus; workflowId: string }) {
   const repairing = useRoutines((s) => s.repairing);
   const agent = runner.agent;
+  // Off on purpose (every routine paused) isn't a fault: grey, not red.
+  const [health, word] = runner.online
+    ? ["active", "Online"]
+    : agent.state === "idle"
+      ? ["off", "Not needed"]
+      : ["error", "Offline"];
   return (
     <div className="flex flex-col gap-1">
       <div className="routine-line">
         <span className="text-muted">Runner</span>
         <span className="flex items-center gap-1.5">
-          <span className="trigger-dot" data-health={runner.online ? "active" : "error"} />
-          {runner.online ? "Online" : "Offline"}
+          <span className="trigger-dot" data-health={health} />
+          {word}
         </span>
       </div>
       <div className="routine-agent" data-state={agent.state}>
