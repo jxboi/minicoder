@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "tauri build",
+    "build": "node scripts/build.mjs",
     "dev:ui": "node scripts/dev-ui.mjs",
     "dev:ui:sim": "vite",
     "build:ui": "vite build",

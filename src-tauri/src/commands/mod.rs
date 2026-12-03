@@ -7,6 +7,7 @@ pub mod connection;
 pub mod copilot;
 pub mod mcp;
 pub mod plugin;
+pub mod routine;
 pub mod run;
 pub mod trigger;
 pub mod waits;

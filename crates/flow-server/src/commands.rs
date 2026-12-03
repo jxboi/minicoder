@@ -426,6 +426,43 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             )
             .await?)
         }
+        // Published routines (docs/PUBLISHED-ROUTINES-PLAN.md)
+        "routine_publish" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.publish(&workflow_id).await?)
+        }
+        "routine_pause" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.pause(&workflow_id).await?)
+        }
+        "routine_resume" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.resume(&workflow_id).await?)
+        }
+        "routine_unpublish" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.unpublish(&workflow_id).await?)
+        }
+        "routine_status" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.status(&workflow_id).await?)
+        }
+        "routine_list" => ok(s.routines.statuses().await?),
+        "routine_history" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.history(&workflow_id).await?)
+        }
+        "routine_rerun" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct RunId {
+                run_id: String,
+            }
+            let RunId { run_id } = args(body)?;
+            ok(s.routines.rerun(&run_id).await?)
+        }
+        "runner_status" => ok(s.routines.runner().await),
+        "runner_repair" => ok(s.routines.repair().await),
         _ => Err(Failure(
             StatusCode::NOT_FOUND,
             Value::String(format!("there's no command `{command}`")),

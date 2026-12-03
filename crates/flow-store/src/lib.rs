@@ -143,6 +143,7 @@ const MIGRATIONS: &[&str] = &[
         updated_at  INTEGER NOT NULL
     );",
     routines::MIGRATION,
+    routines::MIGRATION_PAUSE,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

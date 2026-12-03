@@ -65,6 +65,20 @@ enum Command {
     /// runner (`serve --published`) runs. Later edits stay drafts until
     /// the next publish.
     Publish(routines::PublishArgs),
+    /// Pause a published routine: it admits no new runs, and runs already
+    /// queued wait (they stay listed) until `resume`.
+    Pause(routines::WorkflowArg),
+    /// Resume a paused routine from now (times missed while paused are
+    /// skipped).
+    Resume(routines::WorkflowArg),
+    /// Stop running a workflow in the background: its revisions and
+    /// History stay, and the editor's triggers own it again.
+    Unpublish(routines::WorkflowArg),
+    /// Published routines' Live status and the runner (with a workflow,
+    /// its History too).
+    Routines(routines::RoutinesArgs),
+    /// Queue a run that was interrupted again, on the same revision.
+    Rerun(routines::RerunArgs),
     /// List, install or remove plugin nodes (WebAssembly components).
     #[command(subcommand)]
     Plugins(plugins::PluginsCommand),
@@ -153,6 +167,26 @@ fn main() -> ExitCode {
             Command::Publish(args) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 routines::publish(&services, args).await
+            }
+            Command::Pause(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                routines::control(&services, args, routines::Control::Pause).await
+            }
+            Command::Resume(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                routines::control(&services, args, routines::Control::Resume).await
+            }
+            Command::Unpublish(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                routines::control(&services, args, routines::Control::Unpublish).await
+            }
+            Command::Routines(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                routines::routines(&services, args).await
+            }
+            Command::Rerun(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                routines::rerun(&services, args).await
             }
             Command::Plugins(command) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
@@ -251,6 +285,7 @@ fn build<K: KeyStore + SecretStore + 'static>(
         host,
         on_run_saved,
         plugins_dir,
+        supervisor: flow_app::supervisor::Supervisor::platform(),
     })
 }
 
@@ -270,6 +305,9 @@ fn list(services: &AppServices) -> Result<Exit, Fail> {
         let mut state = String::new();
         if let Some(p) = published.iter().find(|p| p.workflow_id == w.id) {
             state.push_str(&format!("  published r{}", p.number));
+            if p.paused_at.is_some() {
+                state.push_str(" (paused)");
+            }
         }
         if w.triggers_enabled {
             state.push_str("  triggers on");

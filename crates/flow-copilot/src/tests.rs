@@ -823,3 +823,49 @@ async fn describe_can_point_to_a_template() {
     let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
     assert_eq!(d.template, None);
 }
+
+/// Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 3): the
+/// copilot knows what Publish does, what a routine may contain, and which
+/// workflows are published, so it can say an edit is only a draft.
+#[tokio::test]
+async fn the_copilot_knows_about_publishing() {
+    let draft = json!({
+        "name": "Pulse",
+        "nodes": [
+            { "id": "clock", "kind": "trigger.schedule", "label": null, "config": "{\"cron\":\"0 9 * * *\",\"timezone\":\"Asia/Singapore\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [{ "source": "clock", "sourcePort": "out", "target": "show", "targetPort": "in" }]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_publishing(
+        &["trigger.schedule", "output.display"],
+        Arc::new(|| vec!["Singapore Shift Brief".to_string()]),
+    );
+    c.describe("A morning pulse that keeps running", &quiet())
+        .await
+        .unwrap();
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(
+        system.contains("Publishing: the Publish button"),
+        "{system}"
+    );
+    assert!(
+        system.contains("may only use these node kinds for now: trigger.schedule, output.display."),
+        "{system}"
+    );
+    assert!(
+        system.contains("Published now: “Singapore Shift Brief”."),
+        "{system}"
+    );
+
+    // Without publishing, nothing is said about it.
+    let scripted = Arc::new(Scripted::new().text(&reply(json!({
+        "name": "x", "nodes": [{ "id": "a", "kind": "trigger.manual", "label": null, "config": "{}" }], "edges": []
+    }))));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted.clone())));
+    let _ = c.describe("x", &quiet()).await;
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(!system.contains("Publishing:"), "{system}");
+}

@@ -10,23 +10,27 @@
 //! the next publish.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use flow_core::Workflow;
-use flow_core::run::{RunRecord, RunStatus, RunTrigger};
+use flow_core::run::{RunRecord, RunStatus, RunSummary, RunTrigger};
 use flow_engine::{Engine, RunOptions};
 use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE};
 use flow_runtime::{RunRequest, Runtime};
 use flow_store::routines::{Admission, Admitted, QueuedRun, Recovered, Revision};
 use flow_trigger::schedule::LATE_AFTER;
 use flow_trigger::{Clock, CronSpec, SystemClock};
+use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
 
+use crate::supervisor::{AgentStatus, Supervisor};
 use crate::{AppResult, Db};
 
 pub use flow_store::routines::{Published, QueueState, RunnerLock};
@@ -260,6 +264,10 @@ impl Runner {
                 let mut problems = Vec::new();
                 let mut next: Option<DateTime<Utc>> = None;
                 for p in s.published_all()? {
+                    // Paused: it admits nothing, and has no next time.
+                    if p.paused_at.is_some() {
+                        continue;
+                    }
                     let revision = match s.revision(&p.revision_id) {
                         Ok(r) => r,
                         Err(e) => {
@@ -449,4 +457,455 @@ pub async fn list(db: &Db) -> AppResult<Vec<(Published, Revision)>> {
             .collect()
     })
     .await
+}
+
+/// A routine as **Live** shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RoutineStatus {
+    pub workflow_id: String,
+    /// The active revision; `None` if the workflow isn't published.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<RevisionInfo>,
+    /// When it was paused; `None` while it runs.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused_at: Option<i64>,
+    /// Whether the draft differs from the active revision (edits that
+    /// aren't published).
+    pub unpublished_edits: bool,
+    /// Why the draft can't be published, one problem each; empty if it can.
+    pub problems: Vec<String>,
+    /// When the next scheduled run is due (ms since the epoch).
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_run: Option<i64>,
+    /// The earliest due time the runner hasn't admitted yet, if one has
+    /// passed: it was offline then.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overdue_since: Option<i64>,
+    /// The last run the runner finished (or is running).
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RoutineRun>,
+    /// Runs admitted and not started yet, or going, oldest first.
+    pub queue: Vec<QueueItem>,
+    pub runner: RunnerStatus,
+}
+
+/// An active revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RevisionInfo {
+    pub id: String,
+    #[ts(type = "number")]
+    pub number: i64,
+    #[ts(type = "number")]
+    pub published_at: i64,
+}
+
+/// A run in the queue.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct QueueItem {
+    pub run_id: String,
+    /// The revision it's pinned to.
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub detail: String,
+    /// `queued` or `running`.
+    pub state: String,
+    #[ts(type = "number")]
+    pub admitted_at: i64,
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<i64>,
+}
+
+/// Whether published routines run: the runner process, and the agent
+/// that keeps it alive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunnerStatus {
+    /// A runner holds this data folder's lock right now.
+    pub online: bool,
+    pub agent: AgentStatus,
+    /// The data folder it serves.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
+}
+
+/// One run of a routine, as **History** shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RoutineRun {
+    pub run: RunSummary,
+    /// The revision it ran.
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub revision_id: String,
+    /// For a rerun: the interrupted run it reruns.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rerun_of: Option<String>,
+    /// Whether it can be rerun now: it was interrupted, hasn't been rerun,
+    /// and the workflow is still published.
+    pub can_rerun: bool,
+    /// Whether it was rerun already.
+    pub rerun: bool,
+    /// What its Display nodes showed, in graph order.
+    pub shown: Vec<ShownOutput>,
+}
+
+/// What one Display node showed.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShownOutput {
+    pub node: String,
+    pub title: Value,
+    pub value: Value,
+}
+
+/// Runs **History** lists per routine.
+pub const HISTORY_SHOWN: usize = 50;
+
+/// Published routines for one data folder, for the adapters: publish,
+/// pause, resume, unpublish and rerun, **Live** and **History**, and the
+/// agent that keeps the runner alive ([`Supervisor`]), kept in step with
+/// them. Cheap to clone.
+#[derive(Clone)]
+pub struct Routines {
+    db: Db,
+    engine: Engine,
+    data_dir: Option<PathBuf>,
+    supervisor: Supervisor,
+}
+
+impl Routines {
+    pub fn new(db: Db, engine: Engine, data_dir: Option<PathBuf>, supervisor: Supervisor) -> Self {
+        Self {
+            db,
+            engine,
+            data_dir,
+            supervisor,
+        }
+    }
+
+    /// Publishes the draft as the active revision (see [`publish`]), and
+    /// installs the runner's agent if this is the first routine. Returns
+    /// the routine's status.
+    pub async fn publish(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        publish(&self.db, &self.engine, workflow_id).await?;
+        self.supervise().await;
+        self.status(workflow_id).await
+    }
+
+    /// Pauses a routine: it admits nothing, and its queued runs wait. The
+    /// agent goes if no other routine needs it.
+    pub async fn pause(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        self.set_paused(workflow_id, true).await
+    }
+
+    /// Resumes a paused routine from now: times missed while paused are
+    /// skipped. Its queued runs go next.
+    pub async fn resume(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        self.set_paused(workflow_id, false).await
+    }
+
+    async fn set_paused(&self, workflow_id: &str, paused: bool) -> AppResult<RoutineStatus> {
+        let id = workflow_id.to_string();
+        let now = Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.set_paused(&id, paused, now))
+            .await?;
+        self.supervise().await;
+        self.status(workflow_id).await
+    }
+
+    /// Hands the workflow back to the editor: the runner stops running it,
+    /// runs still queued are dropped, and revisions and History stay. The
+    /// agent goes if no other routine needs it.
+    pub async fn unpublish(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        let id = workflow_id.to_string();
+        self.db.call(move |s| s.unpublish(&id)).await?;
+        self.supervise().await;
+        self.status(workflow_id).await
+    }
+
+    /// Queues an interrupted run again (same input and revision, new id).
+    /// The runner dispatches it like any queued run.
+    pub async fn rerun(&self, run_id: &str) -> AppResult<QueueItem> {
+        let id = run_id.to_string();
+        let (run, number) = self
+            .db
+            .call(move |s| {
+                let run = s.rerun(&id)?;
+                let number = s.revision(&run.revision_id)?.number;
+                Ok((run, number))
+            })
+            .await?;
+        Ok(queue_item(&run, number))
+    }
+
+    /// The runner and its agent.
+    pub async fn runner(&self) -> RunnerStatus {
+        let wanted = self.wanted().await;
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.runner_now(wanted))
+            .await
+            .unwrap_or_else(|e| this_failed(&e.to_string()))
+    }
+
+    /// Makes the agent match the routines (installed and going while one
+    /// is active, gone otherwise): "Repair" in **Live**.
+    pub async fn repair(&self) -> RunnerStatus {
+        self.supervise().await;
+        self.runner().await
+    }
+
+    async fn wanted(&self) -> bool {
+        self.db
+            .call(|s| Ok(s.published_all()?.iter().any(|p| p.paused_at.is_none())))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn supervise(&self) {
+        let wanted = self.wanted().await;
+        let (supervisor, dir) = (self.supervisor.clone(), self.data_dir.clone());
+        let _ = tokio::task::spawn_blocking(move || supervisor.sync(dir.as_deref(), wanted)).await;
+    }
+
+    fn runner_now(&self, wanted: bool) -> RunnerStatus {
+        let dir = self.data_dir.as_deref();
+        RunnerStatus {
+            online: dir.is_some_and(RunnerLock::is_held),
+            agent: self.supervisor.status(dir, wanted),
+            data_dir: dir.map(|d| d.display().to_string()),
+        }
+    }
+
+    /// A routine's **Live** status (for a workflow that isn't published:
+    /// whether it could be, and the runner).
+    pub async fn status(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        let runner = self.runner().await;
+        let history = self.history(workflow_id).await?;
+        let id = workflow_id.to_string();
+        let engine = self.engine.clone();
+        self.db
+            .call(move |s| {
+                let draft = s.load(&id)?;
+                let published = s.published(&id)?;
+                let revision = match &published {
+                    Some(p) => Some(s.revision(&p.revision_id)?),
+                    None => None,
+                };
+                let mut cursors = Vec::new();
+                if let Some(r) = &revision {
+                    for node in r.workflow.nodes.iter().filter(|n| n.kind == SCHEDULE) {
+                        cursors.push((node.config.clone(), s.trigger_cursor(&id, &node.id)?));
+                    }
+                }
+                let mut queue = Vec::new();
+                for q in s.queue(Some(&id))? {
+                    if matches!(q.state, QueueState::Queued | QueueState::Running) {
+                        let number = s.revision(&q.revision_id).map(|r| r.number).unwrap_or(0);
+                        queue.push(queue_item(&q, number));
+                    }
+                }
+                let problems = match check(&engine, &draft) {
+                    Ok(()) => Vec::new(),
+                    Err(e) => e.lines().map(String::from).collect(),
+                };
+                Ok(live(LiveParts {
+                    draft,
+                    published,
+                    revision,
+                    cursors,
+                    queue,
+                    problems,
+                    last_run: history.into_iter().next(),
+                    runner,
+                    now: Utc::now(),
+                }))
+            })
+            .await
+    }
+
+    /// Every published routine's status.
+    pub async fn statuses(&self) -> AppResult<Vec<RoutineStatus>> {
+        let ids: Vec<String> = self
+            .db
+            .call(|s| {
+                Ok(s.published_all()?
+                    .into_iter()
+                    .map(|p| p.workflow_id)
+                    .collect())
+            })
+            .await?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.push(self.status(&id).await?);
+        }
+        Ok(out)
+    }
+
+    /// The runs the background runner admitted for a workflow, newest
+    /// first (at most [`HISTORY_SHOWN`]), with their revision and what
+    /// they showed. Runs started in the editor aren't listed.
+    pub async fn history(&self, workflow_id: &str) -> AppResult<Vec<RoutineRun>> {
+        let id = workflow_id.to_string();
+        self.db
+            .call(move |s| {
+                let runs = s.list_runs(&id)?;
+                let ids: Vec<String> = runs.iter().map(|r| r.id.clone()).collect();
+                let queued: std::collections::HashMap<String, QueuedRun> = s
+                    .queued_runs(&ids)?
+                    .into_iter()
+                    .map(|q| (q.run_id.clone(), q))
+                    .collect();
+                let rerun: HashSet<String> = s.reruns_of(&ids)?.into_iter().collect();
+                let published = s.is_published(&id)?;
+                let mut numbers = std::collections::HashMap::new();
+                let mut out = Vec::new();
+                for run in runs {
+                    let Some(q) = queued.get(&run.id) else {
+                        continue;
+                    };
+                    if out.len() == HISTORY_SHOWN {
+                        break;
+                    }
+                    let number = match numbers.get(&q.revision_id) {
+                        Some(n) => *n,
+                        None => {
+                            let n = s.revision(&q.revision_id).map(|r| r.number).unwrap_or(0);
+                            numbers.insert(q.revision_id.clone(), n);
+                            n
+                        }
+                    };
+                    let shown = match s.load_run(&run.id) {
+                        Ok(record) => flow_runtime::shown(&record)
+                            .into_iter()
+                            .map(|sh| ShownOutput {
+                                node: sh.node,
+                                title: sh.title,
+                                value: sh.value,
+                            })
+                            .collect(),
+                        Err(_) => Vec::new(),
+                    };
+                    let was_rerun = rerun.contains(&run.id);
+                    out.push(RoutineRun {
+                        can_rerun: published
+                            && !was_rerun
+                            && q.state == QueueState::Interrupted
+                            && run.status == RunStatus::Interrupted,
+                        rerun: was_rerun,
+                        revision: number,
+                        revision_id: q.revision_id.clone(),
+                        rerun_of: q.rerun_of.clone(),
+                        shown,
+                        run,
+                    });
+                }
+                Ok(out)
+            })
+            .await
+    }
+}
+
+fn this_failed(e: &str) -> RunnerStatus {
+    RunnerStatus {
+        online: false,
+        agent: AgentStatus {
+            state: crate::supervisor::AgentState::Unsupported,
+            repairable: false,
+            detail: format!("Couldn't check the runner: {e}"),
+            label: None,
+            plist: None,
+            program: None,
+            pid: None,
+            last_exit: None,
+        },
+        data_dir: None,
+    }
+}
+
+fn queue_item(q: &QueuedRun, revision: i64) -> QueueItem {
+    QueueItem {
+        run_id: q.run_id.clone(),
+        revision,
+        detail: q.detail.clone(),
+        state: match q.state {
+            QueueState::Running => "running".into(),
+            _ => "queued".into(),
+        },
+        admitted_at: q.admitted_at,
+        scheduled_at: q.scheduled_at,
+    }
+}
+
+struct LiveParts {
+    draft: Workflow,
+    published: Option<Published>,
+    revision: Option<Revision>,
+    /// Each schedule of the active revision: its config and cursor.
+    cursors: Vec<(Value, Option<i64>)>,
+    queue: Vec<QueueItem>,
+    problems: Vec<String>,
+    last_run: Option<RoutineRun>,
+    runner: RunnerStatus,
+    now: DateTime<Utc>,
+}
+
+fn live(p: LiveParts) -> RoutineStatus {
+    let paused_at = p.published.as_ref().and_then(|x| x.paused_at);
+    let (mut next_run, mut overdue_since) = (None::<i64>, None::<i64>);
+    if let (Some(published), None) = (&p.published, paused_at) {
+        for (config, cursor) in &p.cursors {
+            let Ok(spec) = cron_of(config) else { continue };
+            if let Some(at) = spec.next_after(p.now) {
+                let at = at.timestamp_millis();
+                next_run = Some(next_run.map_or(at, |n| n.min(at)));
+            }
+            let from = Utc
+                .timestamp_millis_opt(cursor.unwrap_or(published.published_at))
+                .single()
+                .unwrap_or(p.now)
+                .max(p.now - LOOKBACK);
+            if let Some(due) = spec.next_after(from)
+                // A grace period: a runner admits a due time within its poll.
+                && due + chrono::Duration::seconds(15) < p.now
+            {
+                let due = due.timestamp_millis();
+                overdue_since = Some(overdue_since.map_or(due, |o| o.min(due)));
+            }
+        }
+    }
+    let unpublished_edits = p.revision.as_ref().is_some_and(|r| r.workflow != p.draft);
+    RoutineStatus {
+        workflow_id: p.draft.id.clone(),
+        revision: p.published.as_ref().map(|x| RevisionInfo {
+            id: x.revision_id.clone(),
+            number: x.number,
+            published_at: x.published_at,
+        }),
+        paused_at,
+        unpublished_edits,
+        problems: p.problems,
+        next_run,
+        overdue_since,
+        last_run: p.last_run,
+        queue: p.queue,
+        runner: p.runner,
+    }
 }

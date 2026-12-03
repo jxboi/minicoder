@@ -9,3 +9,6 @@ src-tauri/gen/schemas/
 # SQLite scratch files next to the test fixtures
 crates/flow-app/tests/fixtures/**/*.db-shm
 crates/flow-app/tests/fixtures/**/*.db-wal
+
+# The CLI copied in for bundling (scripts/build.mjs)
+src-tauri/binaries/

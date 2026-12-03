@@ -510,3 +510,53 @@ fn a_paused_run_survives_quitting_the_app() {
     });
     let _ = std::fs::remove_file(&path);
 }
+
+/// Published routines over IPC: publish refuses what can't run, then
+/// publish, pause, resume and unpublish a schedule; Live and the runner
+/// (no data folder: supervision is off, and nothing touches launchd).
+#[test]
+fn routine_commands_over_ipc() {
+    let (app, _) = app_with_triggers();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let wf = call(&webview, "workflow_create", json!({ "name": "Pulse" })).unwrap();
+    let id = wf["id"].as_str().unwrap().to_string();
+    let err = call(&webview, "routine_publish", json!({ "workflowId": id })).unwrap_err();
+    assert!(err.as_str().unwrap().contains("no Schedule"), "{err}");
+
+    let graph = json!({
+        "id": id, "name": "Pulse",
+        "nodes": [
+            { "id": "clock", "kind": "trigger.schedule", "position": { "x": 0.0, "y": 0.0 }, "config": { "cron": "0 9 * * *", "timezone": "UTC" } },
+            { "id": "show", "kind": "output.display", "position": { "x": 0.0, "y": 0.0 }, "config": {} }
+        ],
+        "edges": [{ "id": "e", "source": "clock", "sourcePort": "out", "target": "show", "targetPort": "in" }]
+    });
+    call(&webview, "workflow_save", json!({ "workflow": graph })).unwrap();
+    let live = call(&webview, "routine_publish", json!({ "workflowId": id })).unwrap();
+    assert_eq!(live["revision"]["number"], 1);
+    assert_eq!(live["runner"]["agent"]["state"], "unsupported");
+    let paused = call(&webview, "routine_pause", json!({ "workflowId": id })).unwrap();
+    assert!(paused["pausedAt"].is_number());
+    let resumed = call(&webview, "routine_resume", json!({ "workflowId": id })).unwrap();
+    assert!(resumed["nextRun"].is_number());
+    let status = call(&webview, "routine_status", json!({ "workflowId": id })).unwrap();
+    assert_eq!(status["unpublishedEdits"], false);
+    assert_eq!(
+        call(&webview, "routine_list", json!({})).unwrap()[0]["workflowId"],
+        id.as_str()
+    );
+    assert_eq!(
+        call(&webview, "routine_history", json!({ "workflowId": id })).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        call(&webview, "runner_status", json!({})).unwrap()["online"],
+        false
+    );
+    call(&webview, "runner_repair", json!({})).unwrap();
+    assert!(call(&webview, "routine_rerun", json!({ "runId": "nope" })).is_err());
+    let gone = call(&webview, "routine_unpublish", json!({ "workflowId": id })).unwrap();
+    assert!(gone.get("revision").is_none());
+}

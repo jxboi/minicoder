@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod plugins;
 pub mod routines;
 pub mod seed;
+pub mod supervisor;
 pub mod templates;
 pub mod triggers;
 pub mod waits;
@@ -90,6 +91,10 @@ pub struct AppConfig {
     /// Where plugins are installed. `None` keeps installs in memory for
     /// this process. Usually [`plugins::default_dir`] of the data folder.
     pub plugins_dir: Option<PathBuf>,
+    /// What keeps the background runner alive for published routines:
+    /// [`supervisor::Supervisor::platform`], or
+    /// [`supervisor::Supervisor::off`] (tests).
+    pub supervisor: supervisor::Supervisor,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -104,6 +109,9 @@ pub struct AppServices {
     pub triggers: TriggerHub,
     /// Plugin nodes: install, remove, and the catalog with them.
     pub plugins: Plugins,
+    /// Published routines: publish, pause, **Live**, **History**, and the
+    /// runner's agent.
+    pub routines: routines::Routines,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
 }
@@ -122,6 +130,7 @@ impl AppServices {
             host,
             on_run_saved,
             plugins_dir,
+            supervisor,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -152,6 +161,8 @@ impl AppServices {
         }
         let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
         let plugins = Plugins::load(plugins_dir, deps, engine.clone());
+        let routines =
+            routines::Routines::new(db.clone(), engine.clone(), data_dir.clone(), supervisor);
         let history = History {
             db: db.clone(),
             on_saved: on_run_saved,
@@ -190,7 +201,19 @@ impl AppServices {
                 let mcp = mcp.clone();
                 Arc::new(move || mcp.names())
             })
-            .with_templates(Arc::new(templates::list));
+            .with_templates(Arc::new(templates::list))
+            .with_publishing(routines::ALLOWED_KINDS, {
+                let db = db.clone();
+                Arc::new(move || {
+                    db.with(|s| {
+                        s.published_all()?
+                            .into_iter()
+                            .map(|p| s.load(&p.workflow_id).map(|w| w.name))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+                })
+            });
 
         Self {
             db,
@@ -201,6 +224,7 @@ impl AppServices {
             copilot,
             triggers,
             plugins,
+            routines,
             trigger_settings_path,
         }
     }

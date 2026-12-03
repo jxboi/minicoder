@@ -32,6 +32,7 @@ async fn start(token: Option<&str>) -> Server {
         host: events.host(None),
         on_run_saved: Some(events.on_run_saved()),
         plugins_dir: None,
+        supervisor: flow_app::supervisor::Supervisor::off("tests"),
     }));
     let options = flow_server::Options {
         token: token.map(str::to_string),
@@ -601,4 +602,50 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Published routines over HTTP, the same commands as the desktop app:
+/// publish, Live, pause and resume, History, unpublish; errors as 400s.
+#[tokio::test(flavor = "multi_thread")]
+async fn publishes_and_pauses_a_routine() {
+    let server = start(None).await;
+    let wf = example("shift-brief");
+    server.services.db.with(|s| s.import(&wf)).unwrap();
+    let id = json!({ "workflowId": wf.id });
+
+    let before = server.ok("routine_status", id.clone()).await;
+    assert!(before.get("revision").is_none(), "{before}");
+    assert_eq!(before["problems"], json!([]));
+
+    let live = server.ok("routine_publish", id.clone()).await;
+    assert_eq!(live["revision"]["number"], 1);
+    assert_eq!(live["unpublishedEdits"], false);
+    assert!(live["nextRun"].as_i64().unwrap() > 0);
+    assert_eq!(live["runner"]["online"], false);
+    assert_eq!(live["runner"]["agent"]["state"], "unsupported");
+
+    let paused = server.ok("routine_pause", id.clone()).await;
+    assert!(paused["pausedAt"].as_i64().is_some());
+    assert!(paused.get("nextRun").is_none());
+    let resumed = server.ok("routine_resume", id.clone()).await;
+    assert!(resumed.get("pausedAt").is_none());
+
+    let all = server.ok("routine_list", json!({})).await;
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(server.ok("routine_history", id.clone()).await, json!([]));
+    let runner = server.ok("runner_status", json!({})).await;
+    assert_eq!(runner["agent"]["detail"], "tests");
+    server.ok("runner_repair", json!({})).await;
+
+    let (status, err) = server
+        .call("routine_rerun", json!({ "runId": "nope" }))
+        .await;
+    assert_eq!(status, 400);
+    assert!(err.as_str().unwrap().contains("background runner"), "{err}");
+
+    let gone = server.ok("routine_unpublish", id.clone()).await;
+    assert!(gone.get("revision").is_none());
+    let (status, err) = server.call("routine_pause", id).await;
+    assert_eq!(status, 400);
+    assert!(err.as_str().unwrap().contains("isn't published"), "{err}");
 }

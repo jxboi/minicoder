@@ -251,5 +251,14 @@ export function httpApi(base: string): Api {
         if (name === "trigger-status") on.status(payload as WorkflowTriggers);
         else if (name === "trigger-run") on.run(payload as RunSummary);
       }),
+    publishRoutine: (workflowId) => call("routine_publish", { workflowId }),
+    pauseRoutine: (workflowId) => call("routine_pause", { workflowId }),
+    resumeRoutine: (workflowId) => call("routine_resume", { workflowId }),
+    unpublishRoutine: (workflowId) => call("routine_unpublish", { workflowId }),
+    routineStatus: (workflowId) => call("routine_status", { workflowId }),
+    routineHistory: (workflowId) => call("routine_history", { workflowId }),
+    rerunRoutine: (runId) => call("routine_rerun", { runId }),
+    runnerStatus: () => call("runner_status"),
+    repairRunner: () => call("runner_repair"),
   };
 }

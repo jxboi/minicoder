@@ -11,6 +11,7 @@ use clap::Args;
 use flow_app::AppServices;
 use flow_app::routines::{AdmitReport, Runner, RunnerHost, RunnerLock, RunnerOptions};
 use flow_core::run::RunRecord;
+use flow_runtime::WorkflowSource;
 use flow_store::routines::{Admitted, QueuedRun};
 use tokio_util::sync::CancellationToken;
 
@@ -24,22 +25,27 @@ pub struct PublishArgs {
     workflow: String,
 }
 
-/// `minicoder-cli publish`: the draft becomes the active revision.
+/// `minicoder-cli publish`: the draft becomes the active revision, and
+/// the runner's agent is installed if this is the first routine.
 pub async fn publish(services: &AppServices, args: PublishArgs) -> Result<Exit, Fail> {
     let wf = crate::run::resolve(services, &args.workflow).await?;
     if PathBuf::from(&args.workflow).is_file() {
         let draft = wf.clone();
         services.db.call(move |s| s.import(&draft)).await?;
     }
-    let revision = flow_app::routines::publish(&services.db, services.runtime.engine(), &wf.id)
-        .await
-        .map_err(|e| {
-            Fail::usage(format!(
-                "couldn't publish “{}”:\n  {}",
-                wf.name,
-                e.replace('\n', "\n  ")
-            ))
-        })?;
+    let status = services.routines.publish(&wf.id).await.map_err(|e| {
+        Fail::usage(format!(
+            "couldn't publish “{}”:\n  {}",
+            wf.name,
+            e.replace('\n', "\n  ")
+        ))
+    })?;
+    let revision = status
+        .revision
+        .as_ref()
+        .ok_or_else(|| format!("“{}” isn't published", wf.name))?;
+    let id = revision.id.clone();
+    let revision = services.db.call(move |s| s.revision(&id)).await?;
     eprintln!(
         "Published “{}” as revision {} ({}).",
         revision.workflow.name,
@@ -49,8 +55,230 @@ pub async fn publish(services: &AppServices, args: PublishArgs) -> Result<Exit, 
     for line in schedules(&revision.workflow) {
         eprintln!("  {line}");
     }
-    eprintln!("`minicoder-cli serve --published` runs it in the background.");
+    if status.paused_at.is_some() {
+        eprintln!("It is paused: `minicoder-cli resume` runs it again.");
+    }
+    eprintln!("{}", runner_line(&status.runner));
     Ok(Exit::Ok)
+}
+
+#[derive(Args)]
+pub struct WorkflowArg {
+    /// A published workflow's id or name.
+    workflow: String,
+}
+
+/// What `pause`, `resume` and `unpublish` do.
+#[derive(Clone, Copy)]
+pub enum Control {
+    Pause,
+    Resume,
+    Unpublish,
+}
+
+/// `minicoder-cli pause|resume|unpublish`.
+pub async fn control(
+    services: &AppServices,
+    args: WorkflowArg,
+    what: Control,
+) -> Result<Exit, Fail> {
+    let wf = services
+        .db
+        .load(&args.workflow)
+        .await
+        .map_err(Fail::usage)?;
+    let routines = &services.routines;
+    let status = match what {
+        Control::Pause => routines.pause(&wf.id).await,
+        Control::Resume => routines.resume(&wf.id).await,
+        Control::Unpublish => routines.unpublish(&wf.id).await,
+    }
+    .map_err(Fail::usage)?;
+    let queued = status.queue.iter().filter(|q| q.state == "queued").count();
+    match what {
+        Control::Pause => eprintln!(
+            "Paused “{}”: it admits nothing new{}.",
+            wf.name,
+            match queued {
+                0 => String::new(),
+                n => format!("; {n} queued run(s) wait for Resume"),
+            }
+        ),
+        Control::Resume => eprintln!("Resumed “{}”.", wf.name),
+        Control::Unpublish => eprintln!(
+            "Unpublished “{}”: its revisions and History stay; the editor's triggers own it again.",
+            wf.name
+        ),
+    }
+    eprintln!("{}", runner_line(&status.runner));
+    Ok(Exit::Ok)
+}
+
+#[derive(Args)]
+pub struct RoutinesArgs {
+    /// Show one workflow's Live status and History.
+    workflow: Option<String>,
+    /// Install, reload or remove the runner's agent to match the routines.
+    #[arg(long)]
+    repair: bool,
+}
+
+/// `minicoder-cli routines`: Live for every routine (or one, with its
+/// History), and the runner.
+pub async fn routines(services: &AppServices, args: RoutinesArgs) -> Result<Exit, Fail> {
+    let routines = &services.routines;
+    if args.repair {
+        let runner = routines.repair().await;
+        eprintln!("{}", runner_line(&runner));
+    }
+    let statuses = match &args.workflow {
+        Some(key) => {
+            let wf = services.db.load(key).await.map_err(Fail::usage)?;
+            vec![routines.status(&wf.id).await?]
+        }
+        None => routines.statuses().await?,
+    };
+    if statuses.is_empty() {
+        eprintln!("No published routines.");
+    }
+    for status in &statuses {
+        let id = status.workflow_id.clone();
+        let name = services.db.call(move |s| s.load(&id)).await?.name;
+        println!("{name}");
+        for line in live_lines(status) {
+            println!("  {line}");
+        }
+    }
+    if let (Some(_), [status]) = (&args.workflow, statuses.as_slice()) {
+        let history = routines.history(&status.workflow_id).await?;
+        if !history.is_empty() {
+            println!("History");
+        }
+        for run in history {
+            let when = chrono::DateTime::from_timestamp_millis(run.run.started_at)
+                .map(|t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_default();
+            let detail = run
+                .run
+                .trigger
+                .as_ref()
+                .map(|t| t.detail.as_str())
+                .unwrap_or("");
+            let rerun = if run.can_rerun {
+                "  (rerun: `minicoder-cli rerun <id>`)"
+            } else {
+                ""
+            };
+            println!(
+                "  {when}  {}  r{}  {:?}  {detail}{rerun}",
+                print::short(&run.run.id),
+                run.revision,
+                run.run.status
+            );
+            for shown in &run.shown {
+                let text = match &shown.value {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                println!("      {}", text.replace('\n', "\n      "));
+            }
+        }
+    }
+    if args.workflow.is_none() && !args.repair {
+        eprintln!("{}", runner_line(&routines.runner().await));
+    }
+    Ok(Exit::Ok)
+}
+
+#[derive(Args)]
+pub struct RerunArgs {
+    /// The interrupted run's id (or its first 8 characters).
+    run: String,
+}
+
+/// `minicoder-cli rerun`: queue an interrupted run again.
+pub async fn rerun(services: &AppServices, args: RerunArgs) -> Result<Exit, Fail> {
+    let key = args.run.clone();
+    let id = services
+        .db
+        .call(move |s| {
+            let all = s.queue(None)?;
+            Ok(all
+                .into_iter()
+                .map(|q| q.run_id)
+                .find(|id| *id == key || (key.len() >= 8 && id.starts_with(&key))))
+        })
+        .await?
+        .ok_or_else(|| {
+            Fail::usage(format!(
+                "no run `{}` was run by the background runner",
+                args.run
+            ))
+        })?;
+    let queued = services.routines.rerun(&id).await.map_err(Fail::usage)?;
+    eprintln!(
+        "Queued run {} (revision {}) to rerun {}. The runner dispatches it next.",
+        print::short(&queued.run_id),
+        queued.revision,
+        print::short(&id)
+    );
+    Ok(Exit::Ok)
+}
+
+fn live_lines(s: &flow_app::routines::RoutineStatus) -> Vec<String> {
+    let at = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .map(|t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    match (&s.revision, s.paused_at) {
+        (None, _) => out.push("Not published".into()),
+        (Some(r), None) => out.push(format!(
+            "Revision {} (published {})",
+            r.number,
+            at(r.published_at)
+        )),
+        (Some(r), Some(p)) => out.push(format!("Revision {}, paused since {}", r.number, at(p))),
+    }
+    if s.unpublished_edits {
+        out.push("The draft has edits that aren't published".into());
+    }
+    if let Some(next) = s.next_run {
+        out.push(format!("Next run {}", at(next)));
+    }
+    if let Some(due) = s.overdue_since {
+        out.push(format!(
+            "Overdue since {} (the runner wasn't there)",
+            at(due)
+        ));
+    }
+    if let Some(last) = &s.last_run {
+        out.push(format!(
+            "Last run {} r{}: {:?}",
+            at(last.run.started_at),
+            last.revision,
+            last.run.status
+        ));
+    }
+    for q in &s.queue {
+        out.push(format!(
+            "{} {} r{}: {}",
+            q.state,
+            print::short(&q.run_id),
+            q.revision,
+            q.detail
+        ));
+    }
+    out
+}
+
+fn runner_line(r: &flow_app::routines::RunnerStatus) -> String {
+    format!(
+        "Runner: {}. {}",
+        if r.online { "online" } else { "offline" },
+        r.agent.detail
+    )
 }
 
 /// One line per schedule: its expression, zone and next time.
@@ -130,9 +358,7 @@ pub async fn serve(
         let (runner, cancel) = (runner.clone(), cancel.clone());
         async move { runner.run(cancel).await }
     });
-    tokio::signal::ctrl_c()
-        .await
-        .map_err(|e| format!("couldn't wait for Ctrl-C: {e}"))?;
+    stopped().await?;
     eprintln!("Stopping…");
     cancel.cancel();
     let _ = task.await;
@@ -185,7 +411,7 @@ impl RunnerHost for Printer {
                 "{when}  {name}: {due} folded into queued run {}",
                 print::short(run_id)
             ),
-            Admitted::NotPublished => {}
+            Admitted::NotPublished | Admitted::Paused => {}
         }
     }
 
@@ -214,5 +440,26 @@ impl RunnerHost for Printer {
             "" => eprintln!("  ! {message}"),
             id => eprintln!("  ! {}: {message}", self.name(id)),
         }
+    }
+}
+
+/// Waits for Ctrl-C, or (on Unix) SIGTERM, which `launchctl bootout`
+/// sends when the agent is removed.
+async fn stopped() -> Result<(), Fail> {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .map_err(|e| format!("couldn't wait for SIGTERM: {e}"))?;
+        tokio::select! {
+            r = tokio::signal::ctrl_c() => r.map_err(|e| format!("couldn't wait for Ctrl-C: {e}"))?,
+            _ = term.recv() => {}
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c()
+            .await
+            .map_err(|e| Fail::from(format!("couldn't wait for Ctrl-C: {e}")))
     }
 }
