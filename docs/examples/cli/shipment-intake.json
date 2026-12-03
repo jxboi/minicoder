@@ -1,7 +1,7 @@
 {
   "id": "cli-shipment-intake",
   "name": "Shipment Intake",
-  "description": "Validates a shipment sent to a webhook and routes it: 20 kg or heavier to manual handling. Answers after the run with what it showed. Publishable as a routine (with published webhooks on).",
+  "description": "Validates a shipment sent to a webhook and routes it: 20 kg or heavier to manual handling. Answers after the run with what it showed. Publishable as a routine; each request carries an X-Delivery-Id, so a retried delivery runs once.",
   "nodes": [
     {
       "id": "hook",
@@ -15,6 +15,7 @@
         "method": "POST",
         "path": "shipments",
         "secret": "change-me",
+        "deliveryIdHeader": "X-Delivery-Id",
         "respond": "after run",
         "testBody": "{\"id\":\"SH-42\",\"weightKg\":20}"
       }

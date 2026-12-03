@@ -1,7 +1,8 @@
-//! Phase 4 of docs/PUBLISHED-ROUTINES-PLAN.md: durable webhook admission.
-//! Shipment Intake (`docs/examples/cli/shipment-intake.json`) is published
-//! with the development setting on, and the runner serves its webhook on
-//! a free loopback port. Real HTTP, real time, an on-disk database.
+//! Phases 4 and 5 of docs/PUBLISHED-ROUTINES-PLAN.md: durable webhook
+//! admission, and deduplicated retries. Shipment Intake
+//! (`docs/examples/cli/shipment-intake.json`, which takes each delivery's
+//! id in `X-Delivery-Id`) is published, and the runner serves its webhook
+//! on a free loopback port. Real HTTP, real time, an on-disk database.
 
 mod common;
 
@@ -103,13 +104,14 @@ async fn post(port: u16, path: &str, headers: &str, body: &str) -> Reply {
 }
 
 /// A shipment, sent with the secret (and, to check they're never stored,
-/// other credentials too).
+/// other credentials too), as delivery `del-<id>`: sending the same
+/// shipment again is a retry of the same delivery.
 async fn ship(port: u16, id: &str, weight: f64) -> Reply {
     post(
         port,
         &format!("/hooks/shipments?depot=east&token={SECRET}"),
         &format!(
-            "x-webhook-secret: {SECRET}\r\nauthorization: Bearer let-me-in\r\ncookie: session=abc\r\nx-trace: kept\r\n"
+            "x-webhook-secret: {SECRET}\r\nauthorization: Bearer let-me-in\r\ncookie: session=abc\r\nx-trace: kept\r\nx-delivery-id: del-{id}\r\n"
         ),
         &json!({ "id": id, "weightKg": weight }).to_string(),
     )
@@ -298,6 +300,20 @@ fn respond_after_run_answers_with_the_display_output() {
 
         let light = ship(port, "SH-41", 19.5).await;
         assert_eq!(light.status, 200, "{:?}", light.body);
+        assert!(!light.head.contains("idempotent-replayed"));
+        // Sent again (a retry, after it ran): the same answer, from the
+        // same run, and nothing new runs.
+        let retry = ship(port, "SH-41", 19.5).await;
+        assert_eq!(retry.status, 200, "{:?}", retry.body);
+        assert!(
+            retry.head.contains("idempotent-replayed: true"),
+            "{}",
+            retry.head
+        );
+        assert_eq!(
+            (&retry.body["runId"], &retry.body["outputs"]),
+            (&light.body["runId"], &light.body["outputs"])
+        );
         assert_eq!(light.body["ok"], true);
         assert_eq!(light.body["status"], "succeeded");
         assert_eq!(
@@ -325,7 +341,13 @@ fn respond_after_run_answers_with_the_display_output() {
         assert_eq!(bad.body["status"], "failed");
 
         // No secret: refused before anything is saved.
-        let refused = post(port, "/hooks/shipments", "", r#"{"id":"x","weightKg":1}"#).await;
+        let refused = post(
+            port,
+            "/hooks/shipments",
+            "x-delivery-id: d-x\r\n",
+            r#"{"id":"x","weightKg":1}"#,
+        )
+        .await;
         assert_eq!(refused.status, 401);
         let wrong_method = post(port, "/hooks/nowhere", "", "{}").await;
         assert_eq!(wrong_method.status, 404);
@@ -374,22 +396,27 @@ fn after_run_answers_202_when_the_run_is_still_queued() {
     });
 }
 
-/// The development setting: off by default, a webhook can't be published
-/// and the runner serves nothing; on, it serves, and off again it stops.
+/// Phase 5 turned published webhooks on: on by default, a webhook
+/// publishes. Turned off, a webhook can't be published and the runner
+/// serves nothing; on again, it serves, and off again it stops.
 #[test]
-fn published_webhooks_stay_behind_the_development_setting() {
+fn published_webhooks_follow_their_setting() {
     let dir = scratch("hook-setting");
     let path = dir.join("minicoder.db");
     session(async || {
         let app = services(&path, Arc::new(Host::default()));
-        assert!(!RoutineSettings::default().published_webhooks);
+        assert!(RoutineSettings::default().published_webhooks);
         let wf = shipments("after run");
         app.db.with(|s| s.import(&wf)).unwrap();
-        let refused = routines::publish(&app.db, app.runtime.engine(), SHIPMENTS)
+        let off = RoutineSettings {
+            published_webhooks: false,
+            ..RoutineSettings::default()
+        };
+        let refused = routines::publish_with(&app.db, app.runtime.engine(), SHIPMENTS, &off)
             .await
             .unwrap_err();
         assert!(
-            refused.contains("published webhooks are a development setting"),
+            refused.contains("published webhooks are turned off"),
             "{refused}"
         );
         assert_eq!(app.db.with(|s| s.published(SHIPMENTS)).unwrap(), None);
@@ -397,6 +424,8 @@ fn published_webhooks_stay_behind_the_development_setting() {
         // The services keep it (in memory here; in the data folder's
         // routine-settings.json otherwise), and publish by it.
         assert_eq!(app.routines.settings(), RoutineSettings::default());
+        app.routines.save_settings(off.clone()).unwrap();
+        assert!(app.routines.publish(SHIPMENTS).await.is_err());
         app.routines.save_settings(settings(4)).unwrap();
         app.routines.publish(SHIPMENTS).await.unwrap();
 
@@ -492,5 +521,234 @@ fn disallowed_kinds_are_refused_at_publish() {
             refused.contains("/hooks/shipments is served by “Shipment Intake”"),
             "{refused}"
         );
+    });
+}
+
+fn run_id(reply: &Reply) -> String {
+    reply.body["runId"].as_str().unwrap().to_string()
+}
+
+/// Phase 5's acceptance test. An async (respond immediately) Shipment
+/// Intake delivery is acknowledged, and the runner stops before dispatch.
+/// A new runner starts with dispatch held; a draft that keeps the same
+/// binding (the webhook's path) is published, and the delivery is resent:
+/// it is answered with the original run, nothing new is queued, and once
+/// dispatch is released History shows that one run, with its original id
+/// and revision. A new delivery runs on the new revision.
+#[test]
+fn a_retry_across_a_restart_and_a_republish_runs_once() {
+    let dir = scratch("hook-retry");
+    let path = dir.join("minicoder.db");
+    let (first, first_revision) = session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        publish(&app, &shipments("immediately"), &settings(4)).await;
+        let runner = runner(&app, settings(4), true);
+        let cancel = start(&runner);
+        let port = port_of(&runner).await;
+        let reply = ship(port, "SH-41", 19.5).await;
+        assert_eq!(reply.status, 202, "{:?}", reply.body);
+        let id = run_id(&reply);
+        let queued = app.db.with(|s| s.queued_run(&id)).unwrap().unwrap();
+        assert_eq!(queued.state, QueueState::Queued);
+        cancel.cancel();
+        (id, queued.revision_id)
+    });
+
+    session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        let runner = runner(&app, settings(4), true);
+        let recovered = runner.recover().await.unwrap();
+        assert_eq!(recovered.queued, std::slice::from_ref(&first));
+        let cancel = start(&runner);
+        let port = port_of(&runner).await;
+
+        // A new draft, same binding: only the Display's title changes.
+        let mut draft = shipments("immediately");
+        let standard = draft.nodes.iter_mut().find(|n| n.id == "standard").unwrap();
+        standard.config["title"] = json!("Standard handling (v2)");
+        app.db.with(|s| s.save(&draft)).unwrap();
+        let second_revision =
+            routines::publish_with(&app.db, app.runtime.engine(), SHIPMENTS, &settings(4))
+                .await
+                .unwrap();
+        assert_eq!(second_revision.number, 2);
+
+        // The resend: the original run's id, marked as a replay, and still
+        // one queued run.
+        let resent = ship(port, "SH-41", 19.5).await;
+        assert_eq!(resent.status, 202, "{:?}", resent.body);
+        assert_eq!(run_id(&resent), first);
+        assert!(
+            resent.head.contains("idempotent-replayed: true"),
+            "{}",
+            resent.head
+        );
+        let queue = app.db.with(|s| s.queue(Some(SHIPMENTS))).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].revision_id, first_revision);
+
+        runner.hold(false);
+        let record = until(|| {
+            app.db
+                .with(|s| s.load_run(&first))
+                .ok()
+                .filter(|r| r.status.is_finished())
+        })
+        .await;
+        assert_eq!(record.status, RunStatus::Succeeded, "{:?}", record.error);
+        let history = app.routines.history(SHIPMENTS).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].run.id, first);
+        assert_eq!(history[0].revision_id, first_revision);
+        assert_eq!(history[0].shown[0].title, "Standard handling");
+
+        // Sent once more after it ran: still that run, still one in History.
+        let late = ship(port, "SH-41", 19.5).await;
+        assert_eq!((late.status, run_id(&late)), (202, first.clone()));
+        assert_eq!(app.routines.history(SHIPMENTS).await.unwrap().len(), 1);
+
+        // A new delivery is its own run, on the new revision.
+        let next = ship(port, "SH-50", 3.0).await;
+        assert_eq!(next.status, 202, "{:?}", next.body);
+        let next_id = run_id(&next);
+        assert_ne!(next_id, first);
+        let record = until(|| {
+            app.db
+                .with(|s| s.load_run(&next_id))
+                .ok()
+                .filter(|r| r.status.is_finished())
+        })
+        .await;
+        assert_eq!(record.status, RunStatus::Succeeded);
+        let history = app.routines.history(SHIPMENTS).await.unwrap();
+        assert_eq!(history.len(), 2);
+        let newest = history.iter().find(|h| h.run.id == next_id).unwrap();
+        assert_eq!(newest.revision_id, second_revision.id);
+        assert_eq!(newest.shown[0].title, "Standard handling (v2)");
+        cancel.cancel();
+    });
+}
+
+/// Copies of one delivery sent at once get one run between them, and a
+/// retry still gets that run's id when the queue is full (a new delivery
+/// is refused with 429 there).
+#[test]
+fn concurrent_copies_and_retries_at_capacity_get_the_same_run() {
+    let dir = scratch("hook-concurrent");
+    let path = dir.join("minicoder.db");
+    session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        publish(&app, &shipments("immediately"), &settings(1)).await;
+        let runner = runner(&app, settings(1), true);
+        let cancel = start(&runner);
+        let port = port_of(&runner).await;
+
+        const COPIES: usize = 8;
+        let copies: Vec<_> = (0..COPIES)
+            .map(|_| tokio::spawn(async move { ship(port, "SH-41", 19.5).await }))
+            .collect();
+        let mut replies = Vec::new();
+        for copy in copies {
+            replies.push(copy.await.unwrap());
+        }
+        assert!(
+            replies.iter().all(|r| r.status == 202),
+            "{:?}",
+            replies.iter().map(|r| &r.body).collect::<Vec<_>>()
+        );
+        let first = run_id(&replies[0]);
+        assert!(replies.iter().all(|r| run_id(r) == first));
+        let replayed = replies
+            .iter()
+            .filter(|r| r.head.contains("idempotent-replayed: true"))
+            .count();
+        assert_eq!(replayed, COPIES - 1);
+        assert_eq!(app.db.with(|s| s.queue(Some(SHIPMENTS))).unwrap().len(), 1);
+
+        // The queue (capacity 1) is full: a new delivery is refused, a
+        // retry of the queued one is answered with its run.
+        let full = ship(port, "SH-42", 20.0).await;
+        assert_eq!(full.status, 429, "{:?}", full.body);
+        let retry = ship(port, "SH-41", 19.5).await;
+        assert_eq!((retry.status, run_id(&retry)), (202, first.clone()));
+        assert_eq!(app.db.with(|s| s.queue(Some(SHIPMENTS))).unwrap().len(), 1);
+
+        runner.hold(false);
+        until(|| {
+            app.db
+                .with(|s| s.load_run(&first))
+                .ok()
+                .filter(|r| r.status.is_finished())
+        })
+        .await;
+        let history = app.routines.history(SHIPMENTS).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].run.id, first);
+        cancel.cancel();
+    });
+}
+
+/// A webhook with a delivery-id header requires it: without it (or with
+/// it empty) the request is refused with 400 and nothing is saved. One
+/// without the setting takes requests as before, each its own run.
+#[test]
+fn a_missing_delivery_id_is_refused_when_required() {
+    let dir = scratch("hook-missing-id");
+    let path = dir.join("minicoder.db");
+    session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        publish(&app, &shipments("immediately"), &settings(4)).await;
+        let runner = runner(&app, settings(4), true);
+        let cancel = start(&runner);
+        let port = port_of(&runner).await;
+        let body = r#"{"id":"SH-1","weightKg":1}"#;
+        for headers in [
+            format!("x-webhook-secret: {SECRET}\r\n"),
+            format!("x-webhook-secret: {SECRET}\r\nx-delivery-id:  \r\n"),
+        ] {
+            let refused = post(port, "/hooks/shipments", &headers, body).await;
+            assert_eq!(refused.status, 400, "{:?}", refused.body);
+            assert!(
+                refused.body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("x-delivery-id"),
+                "{:?}",
+                refused.body
+            );
+        }
+        let too_long = post(
+            port,
+            "/hooks/shipments",
+            &format!(
+                "x-webhook-secret: {SECRET}\r\nx-delivery-id: {}\r\n",
+                "x".repeat(201)
+            ),
+            body,
+        )
+        .await;
+        assert_eq!(too_long.status, 400);
+        assert!(
+            app.db
+                .with(|s| s.queue(Some(SHIPMENTS)))
+                .unwrap()
+                .is_empty()
+        );
+
+        // Without a delivery-id header configured: no id needed, and the
+        // same request twice is two runs.
+        let mut plain = shipments("immediately");
+        let hook = plain.nodes.iter_mut().find(|n| n.id == "hook").unwrap();
+        hook.config["deliveryIdHeader"] = json!("");
+        app.db.with(|s| s.save(&plain)).unwrap();
+        routines::publish_with(&app.db, app.runtime.engine(), SHIPMENTS, &settings(4))
+            .await
+            .unwrap();
+        let headers = format!("x-webhook-secret: {SECRET}\r\n");
+        let a = post(port, "/hooks/shipments", &headers, body).await;
+        let b = post(port, "/hooks/shipments", &headers, body).await;
+        assert_eq!((a.status, b.status), (202, 202));
+        assert_ne!(run_id(&a), run_id(&b));
+        cancel.cancel();
     });
 }

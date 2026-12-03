@@ -325,13 +325,14 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// POSTs a shipment to the runner; returns the status line and the body.
-fn ship(port: u16, secret: &str, body: &str) -> (u16, String, String) {
+/// POSTs a shipment to the runner as delivery `delivery`; returns the
+/// status, the head and the body.
+fn ship(port: u16, secret: &str, delivery: &str, body: &str) -> (u16, String, String) {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
-        "POST /hooks/shipments?depot=east HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: application/json\r\nx-webhook-secret: {secret}\r\nauthorization: Bearer let-me-in\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "POST /hooks/shipments?depot=east HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: application/json\r\nx-webhook-secret: {secret}\r\nauthorization: Bearer let-me-in\r\nx-delivery-id: {delivery}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -345,12 +346,14 @@ fn ship(port: u16, secret: &str, body: &str) -> (u16, String, String) {
     )
 }
 
-/// Phase 4 from the command line: published webhooks stay off until the
-/// development setting is turned on; then the runner saves a delivery
-/// before answering 202, answers 429 when the routine's queue is full,
-/// and after a kill the next runner dispatches the saved delivery.
+/// Phases 4 and 5 from the command line: with published webhooks turned
+/// off a webhook can't be published; on (the default), the runner saves a
+/// delivery before answering 202 and answers 429 when the routine's queue
+/// is full. After a kill, a runner with dispatch held answers a resent
+/// delivery, after a republish that keeps the path, with its first run;
+/// the next runner dispatches that one run.
 #[test]
-fn published_webhooks_are_saved_before_they_are_answered() {
+fn published_webhooks_are_saved_and_retries_run_once() {
     const SECRET: &str = "cli-phase-4-secret";
     let dir = scratch("webhooks");
     let data = dir.to_string_lossy().into_owned();
@@ -369,10 +372,12 @@ fn published_webhooks_are_saved_before_they_are_answered() {
     hook["config"]["respond"] = json!("immediately");
     std::fs::write(&file, serde_json::to_vec(&wf).unwrap()).unwrap();
 
+    let turned_off = cli(&data, &["routines", "--published-webhooks", "off"]);
+    assert_eq!(turned_off.status.code(), Some(0), "{}", stderr(&turned_off));
     let off = cli(&data, &["publish", file.to_str().unwrap()]);
     assert_eq!(off.status.code(), Some(2), "{}", stderr(&off));
     assert!(
-        stderr(&off).contains("published webhooks are a development setting"),
+        stderr(&off).contains("published webhooks are turned off"),
         "{}",
         stderr(&off)
     );
@@ -392,37 +397,61 @@ fn published_webhooks_are_saved_before_they_are_answered() {
     );
     assert_eq!(on.status.code(), Some(0), "{}", stderr(&on));
     assert!(
-        stderr(&on).contains("Published webhooks (development): on"),
+        stderr(&on).contains("Published webhooks: on"),
         "{}",
         stderr(&on)
     );
     let out = cli(&data, &["publish", file.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
-        stderr(&out).contains(&format!("POST http://127.0.0.1:{port}/hooks/shipments")),
+        stderr(&out).contains(&format!(
+            "POST http://127.0.0.1:{port}/hooks/shipments (retries deduplicated by X-Delivery-Id)"
+        )),
         "{}",
         stderr(&out)
     );
 
     let mut held = Served::start(&data, &["--published", "--hold-dispatch"]);
     held.until(|l| l.contains("Serving published webhooks"));
-    let (status, _, body) = ship(port, SECRET, r#"{"id":"SH-41","weightKg":19.5}"#);
+    let (status, _, body) = ship(port, SECRET, "d-41", r#"{"id":"SH-41","weightKg":19.5}"#);
     assert_eq!(status, 202, "{body}");
     let run_id = serde_json::from_str::<Value>(&body).unwrap()["runId"]
         .as_str()
         .unwrap()
         .to_string();
     held.until(|l| l.contains("saved, queued run"));
-    let (status, head, body) = ship(port, SECRET, r#"{"id":"SH-42","weightKg":20}"#);
+    let (status, head, body) = ship(port, SECRET, "d-42", r#"{"id":"SH-42","weightKg":20}"#);
     assert_eq!(status, 429, "{body}");
     assert!(
         head.to_ascii_lowercase().contains("retry-after: 5"),
         "{head}"
     );
     held.until(|l| l.contains("refused (429)"));
-    let (status, _, _) = ship(port, "wrong", "{}");
+    let (status, _, _) = ship(port, "wrong", "d-0", "{}");
     assert_eq!(status, 401);
     drop(held); // killed between admission and dispatch
+
+    // Restarted with dispatch held; a draft that keeps the path is
+    // published; the first delivery is sent again: the same run, replayed.
+    let mut held = Served::start(&data, &["--published", "--hold-dispatch"]);
+    held.until(|l| l.contains("Serving published webhooks"));
+    wf["description"] = json!("Revision 2: same webhook path");
+    std::fs::write(&file, serde_json::to_vec(&wf).unwrap()).unwrap();
+    let out = cli(&data, &["publish", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let (status, head, body) = ship(port, SECRET, "d-41", r#"{"id":"SH-41","weightKg":19.5}"#);
+    assert_eq!(status, 202, "{body}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("idempotent-replayed: true"),
+        "{head}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["runId"],
+        json!(run_id)
+    );
+    held.until(|l| l.contains("a retry of delivery d-41"));
+    drop(held);
 
     let store = flow_store::Store::open(&db).unwrap();
     let queue = store.queue(Some("cli-shipment-intake")).unwrap();
@@ -430,6 +459,16 @@ fn published_webhooks_are_saved_before_they_are_answered() {
     assert_eq!(
         (queue[0].run_id.as_str(), queue[0].state),
         (run_id.as_str(), QueueState::Queued)
+    );
+    // Pinned to the first revision; the second is the active one.
+    assert_eq!(store.revision(&queue[0].revision_id).unwrap().number, 1);
+    assert_eq!(
+        store
+            .published("cli-shipment-intake")
+            .unwrap()
+            .unwrap()
+            .number,
+        2
     );
     let stored = serde_json::to_string(&queue[0].input).unwrap();
     assert!(
@@ -445,7 +484,7 @@ fn published_webhooks_are_saved_before_they_are_answered() {
     assert!(done.contains("POST /hooks/shipments"), "{done}");
     runner.until(|l| l.contains("SH-41"));
     // Room again: a new delivery is accepted.
-    let (status, _, body) = ship(port, SECRET, r#"{"id":"SH-42","weightKg":20}"#);
+    let (status, _, body) = ship(port, SECRET, "d-42", r#"{"id":"SH-42","weightKg":20}"#);
     assert_eq!(status, 202, "{body}");
     runner.until(|l| l.contains("SH-42"));
     drop(runner);

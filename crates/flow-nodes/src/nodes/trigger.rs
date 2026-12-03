@@ -330,6 +330,13 @@ cfg(
                     ),
                 ),
                 (
+                    "deliveryIdHeader",
+                    about(
+                        placeholder(text("Delivery ID header", "", None), "None"),
+                        "Published routines: the header that carries each delivery's id, e.g. X-Delivery-Id. Requests without it are refused (400); a retry with an id already received in the last 7 days gets the first run's answer and runs nothing.",
+                    ),
+                ),
+                (
                     "respond",
                     about(
                         choice("Respond", &["immediately", "after run"], "immediately"),

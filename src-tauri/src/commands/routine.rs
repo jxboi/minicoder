@@ -82,7 +82,7 @@ pub async fn runner_repair(routines: State<'_, Routines>) -> CmdResult<RunnerSta
     Ok(routines.repair().await)
 }
 
-/// The development settings for published routines (published webhooks,
+/// The settings for published routines (published webhooks,
 /// the runner's webhook port, the queue's capacity).
 #[tauri::command]
 pub fn routine_settings(routines: State<'_, Routines>) -> RoutineSettings {

@@ -125,6 +125,13 @@
     ],
     "configSchema": {
       "properties": {
+        "deliveryIdHeader": {
+          "default": "",
+          "description": "Published routines: the header that carries each delivery's id, e.g. X-Delivery-Id. Requests without it are refused (400); a retry with an id already received in the last 7 days gets the first run's answer and runs nothing.",
+          "title": "Delivery ID header",
+          "type": "string",
+          "x-placeholder": "None"
+        },
         "method": {
           "default": "POST",
           "enum": [
@@ -189,6 +196,7 @@
         "method",
         "path",
         "secret",
+        "deliveryIdHeader",
         "respond",
         "responseStatus",
         "responseBody",

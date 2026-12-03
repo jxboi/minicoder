@@ -857,11 +857,14 @@ async fn the_copilot_knows_about_publishing() {
         ),
         "{system}"
     );
-    // Phase 4: published webhooks, behind their development setting.
+    // Phases 4 and 5: published webhooks, on by default, and retries
+    // deduplicated by the delivery-id header.
     assert!(
-        system.contains("Settings → Developer → Published webhooks"),
+        system.contains("Settings → Routines → Published webhooks is on (the default)"),
         "{system}"
     );
+    assert!(system.contains("deliveryIdHeader"), "{system}");
+    assert!(!system.contains("development"), "{system}");
     assert!(system.contains("answers 429"), "{system}");
     assert!(
         system.contains("Call workflow, AI and its tools"),

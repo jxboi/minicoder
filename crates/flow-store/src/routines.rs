@@ -15,15 +15,22 @@
 //! Finished queue rows are kept exactly as long as their run is in History
 //! ([`Store::prune_queue`], called when [`Store::save_run`] prunes runs):
 //! nothing else refers to them. Queued and running rows are never pruned.
-//! Anything that must outlive History (Phase 5's webhook delivery keys,
-//! with a deduplication window of their own) belongs in a table of its own
-//! that this pruning doesn't touch.
+//!
+//! Phase 5: a delivery that carries a delivery id ([`DeliveryKey`]) also
+//! writes a row to `delivery_keys`, keyed by the workflow, the webhook's
+//! binding (its path) and the id, in the same transaction as its queued
+//! run. A retry of it inside the key's window is answered with the
+//! original run ([`Admitted::Duplicate`]) before anything else is looked
+//! at, so even a paused routine or a full queue gives the retry its run id.
+//! Keys live for their window, whatever History or the queue pruning does:
+//! only a later admission (once they've expired) or deleting the workflow
+//! drops them.
 
 use std::path::Path;
 
 use flow_core::Workflow;
 use flow_core::run::{NodeStatus, RunRecord, RunStatus, RunTrigger};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -121,6 +128,23 @@ pub struct Admission {
     /// Refuse the event ([`Admitted::Full`]) when the routine already has
     /// this many runs queued or going. `None`: no limit.
     pub capacity: Option<usize>,
+    /// A delivery's id: a second delivery with the same key, inside its
+    /// window, is the same delivery ([`Admitted::Duplicate`]).
+    pub key: Option<DeliveryKey>,
+}
+
+/// What makes two webhook deliveries the same one (Phase 5): the same id,
+/// from the configured delivery-id header, sent to the same binding of the
+/// same workflow within `window_ms` of the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryKey {
+    /// The webhook binding: the path it is served at, below `/hooks/`. It
+    /// stays the same when a draft that keeps the path is republished.
+    pub binding: String,
+    /// The delivery id the sender gave.
+    pub id: String,
+    /// How long the key is remembered (ms) after the first delivery.
+    pub window_ms: i64,
 }
 
 impl Admission {
@@ -143,6 +167,7 @@ impl Admission {
             scheduled_at: Some(scheduled_at),
             coalesce: true,
             capacity: None,
+            key: None,
         }
     }
 
@@ -165,7 +190,14 @@ impl Admission {
             scheduled_at: None,
             coalesce: false,
             capacity: Some(capacity),
+            key: None,
         }
+    }
+
+    /// Deduplicates the delivery by `key`.
+    pub fn keyed(mut self, key: Option<DeliveryKey>) -> Self {
+        self.key = key;
+        self
     }
 }
 
@@ -184,6 +216,10 @@ pub enum Admitted {
     /// The routine already has this many runs queued or going (its
     /// [`Admission::capacity`]): nothing was written. Retry later.
     Full { waiting: usize },
+    /// The delivery's key was admitted already, inside its window: this is
+    /// a retry, and that run (with the revision it was pinned to) stands
+    /// for it. Nothing was written.
+    Duplicate { run_id: String, revision_id: String },
 }
 
 /// What [`Store::recover_queue`] found after a runner stopped.
@@ -348,8 +384,17 @@ impl Store {
     /// which then stands for this event too), and moves the trigger's
     /// cursor to `scheduled_at`. When it returns `Queued`, all of that is
     /// committed: the event survives the runner stopping.
+    ///
+    /// A keyed delivery ([`Admission::key`]) is looked up first, before
+    /// the pause and capacity checks: a retry gets its original run back
+    /// even from a paused routine or a full queue. The transaction takes
+    /// the write lock up front (`BEGIN IMMEDIATE`) and the key is unique
+    /// (`delivery_keys`' primary key), so of two copies sent at once, from
+    /// this connection or another, exactly one is queued and the other is
+    /// its duplicate.
     pub fn admit(&self, event: &Admission) -> Result<Admitted> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let now = now_ms();
         let revision: Option<(String, Option<i64>)> = tx
             .query_row(
                 "SELECT revision_id, paused_at FROM published WHERE workflow_id = ?1",
@@ -360,6 +405,16 @@ impl Store {
         let Some((revision_id, paused_at)) = revision else {
             return Ok(Admitted::NotPublished);
         };
+        if let Some(key) = &event.key {
+            if let Some(duplicate) = delivered(&tx, &event.workflow_id, key, now - key.window_ms)? {
+                return Ok(duplicate);
+            }
+            // Expired keys of this workflow (this one's, if it had one) go.
+            tx.execute(
+                "DELETE FROM delivery_keys WHERE workflow_id = ?1 AND received_at <= ?2",
+                params![event.workflow_id, now - key.window_ms],
+            )?;
+        }
         if paused_at.is_some() {
             return Ok(Admitted::Paused);
         }
@@ -393,6 +448,29 @@ impl Store {
             Some(run_id) => Admitted::Coalesced { run_id },
             None => {
                 let run_id = uuid::Uuid::new_v4().to_string();
+                if let Some(key) = &event.key {
+                    let inserted = tx.execute(
+                        "INSERT INTO delivery_keys
+                           (workflow_id, binding, delivery_id, run_id, revision_id, received_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                         ON CONFLICT DO NOTHING",
+                        params![
+                            event.workflow_id,
+                            key.binding,
+                            key.id,
+                            run_id,
+                            revision_id,
+                            now
+                        ],
+                    )?;
+                    if inserted == 0 {
+                        // Taken since the lookup (the unique key backs up
+                        // the write lock): that delivery stands for this one.
+                        return delivered(&tx, &event.workflow_id, key, i64::MIN)?.ok_or_else(
+                            || StoreError::Invalid("a delivery key conflicted".into()),
+                        );
+                    }
+                }
                 tx.execute(
                     "INSERT INTO run_queue (run_id, workflow_id, revision_id, node_id, kind, input,
                        detail, scheduled_at, state, admitted_at)
@@ -406,7 +484,7 @@ impl Store {
                         serde_json::to_string(&event.input)?,
                         event.detail,
                         event.scheduled_at,
-                        now_ms(),
+                        now,
                     ],
                 )?;
                 Admitted::Queued {
@@ -728,6 +806,28 @@ impl Store {
     }
 }
 
+/// The run a delivery key admitted, if it was admitted after `since`.
+fn delivered(
+    tx: &Transaction,
+    workflow_id: &str,
+    key: &DeliveryKey,
+    since: i64,
+) -> Result<Option<Admitted>> {
+    Ok(tx
+        .query_row(
+            "SELECT run_id, revision_id FROM delivery_keys
+             WHERE workflow_id = ?1 AND binding = ?2 AND delivery_id = ?3 AND received_at > ?4",
+            params![workflow_id, key.binding, key.id, since],
+            |r| {
+                Ok(Admitted::Duplicate {
+                    run_id: r.get(0)?,
+                    revision_id: r.get(1)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 fn not_published(workflow_id: &str) -> String {
     format!("workflow `{workflow_id}` isn't published")
 }
@@ -945,6 +1045,21 @@ pub(crate) const MIGRATION: &str = "
         claimed_by   TEXT
     );
     CREATE INDEX run_queue_by_state ON run_queue (state, admitted_at);";
+
+/// Schema 9 (Phase 5): webhook delivery keys, one per delivery that
+/// carried a delivery id, kept for their deduplication window
+/// independently of History and of the queue's pruning.
+pub(crate) const MIGRATION_DELIVERY_KEYS: &str = "
+    CREATE TABLE delivery_keys (
+        workflow_id TEXT NOT NULL,
+        binding     TEXT NOT NULL,
+        delivery_id TEXT NOT NULL,
+        run_id      TEXT NOT NULL,
+        revision_id TEXT NOT NULL,
+        received_at INTEGER NOT NULL,
+        PRIMARY KEY (workflow_id, binding, delivery_id)
+    );
+    CREATE INDEX delivery_keys_by_age ON delivery_keys (workflow_id, received_at);";
 
 /// Schema 8 (Phase 3): Pause, and reruns of interrupted runs.
 pub(crate) const MIGRATION_PAUSE: &str = "
@@ -1269,6 +1384,201 @@ mod tests {
         assert!(store.revisions("w").unwrap().is_empty());
         assert!(store.queue(None).unwrap().is_empty());
         assert_eq!(store.trigger_cursor("w", "tick").unwrap(), None);
+    }
+
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+
+    fn keyed(workflow_id: &str, binding: &str, id: &str, capacity: usize) -> Admission {
+        delivery(workflow_id, 0, capacity).keyed(Some(DeliveryKey {
+            binding: binding.into(),
+            id: id.into(),
+            window_ms: DAY,
+        }))
+    }
+
+    fn queued(admitted: Admitted) -> String {
+        match admitted {
+            Admitted::Queued { run_id, .. } => run_id,
+            other => panic!("not queued: {other:?}"),
+        }
+    }
+
+    /// Phase 5: a delivery id seen before on the same binding is the same
+    /// delivery, whatever else has happened since: the original run, with
+    /// its revision, and nothing written. Another binding or id is new.
+    #[test]
+    fn a_retried_delivery_gets_its_first_run_back() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = scheduled(&store, "w");
+        let first_rev = store.publish(&wf, &[], 0).unwrap();
+        let first = queued(store.admit(&keyed("w", "hooks", "d-1", 1)).unwrap());
+        let duplicate = Admitted::Duplicate {
+            run_id: first.clone(),
+            revision_id: first_rev.id.clone(),
+        };
+        assert_eq!(
+            store.admit(&keyed("w", "hooks", "d-1", 1)).unwrap(),
+            duplicate
+        );
+        // Looked up before capacity: the queue is full (1), still the run.
+        assert_eq!(
+            store.admit(&keyed("w", "hooks", "d-2", 1)).unwrap(),
+            Admitted::Full { waiting: 1 }
+        );
+        // Republished: the key still names the first run and revision.
+        store.publish(&wf, &[], 1).unwrap();
+        assert_eq!(
+            store.admit(&keyed("w", "hooks", "d-1", 1)).unwrap(),
+            duplicate
+        );
+        // And before the pause check too.
+        store.set_paused("w", true, 2).unwrap();
+        assert_eq!(
+            store.admit(&keyed("w", "hooks", "d-1", 1)).unwrap(),
+            duplicate
+        );
+        assert_eq!(
+            store.admit(&keyed("w", "hooks", "d-2", 1)).unwrap(),
+            Admitted::Paused
+        );
+        store.set_paused("w", false, 3).unwrap();
+        assert_eq!(store.queue(Some("w")).unwrap().len(), 1);
+
+        // Another binding, or a delivery without an id, is its own run.
+        store.finish_queued(&first).unwrap();
+        let other = queued(store.admit(&keyed("w", "other", "d-1", 9)).unwrap());
+        assert_ne!(other, first);
+        let unkeyed = queued(store.admit(&delivery("w", 1, 9)).unwrap());
+        assert_ne!(unkeyed, first);
+    }
+
+    /// A key is remembered for its window, then forgotten: the same id
+    /// later is a new delivery.
+    #[test]
+    fn delivery_keys_expire_after_their_window() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = scheduled(&store, "w");
+        store.publish(&wf, &[], 0).unwrap();
+        let first = queued(store.admit(&keyed("w", "hooks", "d-1", 9)).unwrap());
+        let age = |by: i64| {
+            store
+                .conn
+                .execute(
+                    "UPDATE delivery_keys SET received_at = received_at - ?1",
+                    [by],
+                )
+                .unwrap()
+        };
+        // Just inside the window: still the same delivery.
+        age(DAY - 60_000);
+        assert!(matches!(
+            store.admit(&keyed("w", "hooks", "d-1", 9)).unwrap(),
+            Admitted::Duplicate { run_id, .. } if run_id == first
+        ));
+        // Past it: a new run, and the key now names that one.
+        age(120_000);
+        let second = queued(store.admit(&keyed("w", "hooks", "d-1", 9)).unwrap());
+        assert_ne!(second, first);
+        let keys: i64 = store
+            .conn
+            .query_row("SELECT count(*) FROM delivery_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(keys, 1);
+        assert!(matches!(
+            store.admit(&keyed("w", "hooks", "d-1", 9)).unwrap(),
+            Admitted::Duplicate { run_id, .. } if run_id == second
+        ));
+    }
+
+    /// Keys outlive History and the queue's pruning: a retry still finds
+    /// its run's id after the run has left both.
+    #[test]
+    fn delivery_keys_survive_history_and_queue_pruning() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = scheduled(&store, "w");
+        let rev = store.publish(&wf, &[], 0).unwrap();
+        let first = queued(store.admit(&keyed("w", "hooks", "d-1", 9)).unwrap());
+        let record = |id: &str, at: i64| RunRecord {
+            id: id.into(),
+            workflow_id: "w".into(),
+            started_at: at,
+            duration_ms: 1,
+            status: RunStatus::Succeeded,
+            error: None,
+            input: Value::Null,
+            from_node: None,
+            trigger: None,
+            workflow: wf.clone(),
+            nodes: Default::default(),
+            waits: Vec::new(),
+        };
+        store.claim_next("r").unwrap().unwrap();
+        store.save_run(&record(&first, 1)).unwrap();
+        store.finish_queued(&first).unwrap();
+        for i in 0..crate::RUNS_KEPT {
+            let at = now_ms() + 60_000 + i as i64;
+            store.save_run(&record(&format!("editor-{i}"), at)).unwrap();
+        }
+        assert!(store.load_run(&first).is_err(), "pruned from History");
+        assert_eq!(store.queued_run(&first).unwrap(), None, "and the queue");
+        assert_eq!(
+            store.admit(&keyed("w", "hooks", "d-1", 9)).unwrap(),
+            Admitted::Duplicate {
+                run_id: first,
+                revision_id: rev.id
+            }
+        );
+        // Deleting the workflow drops them.
+        store.delete("w").unwrap();
+        let keys: i64 = store
+            .conn
+            .query_row("SELECT count(*) FROM delivery_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(keys, 0);
+    }
+
+    /// Copies of one delivery admitted at once, each through its own
+    /// connection to the same file (as separate processes would): exactly
+    /// one run is queued, and every copy gets its id.
+    #[test]
+    fn concurrent_copies_of_a_delivery_queue_one_run() {
+        let dir = std::env::temp_dir().join(format!("flow-store-dedup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minicoder.db");
+        let store = Store::open(&path).unwrap();
+        let wf = scheduled(&store, "w");
+        store.publish(&wf, &[], 0).unwrap();
+        const COPIES: usize = 8;
+        let start = std::sync::Arc::new(std::sync::Barrier::new(COPIES));
+        let threads: Vec<_> = (0..COPIES)
+            .map(|_| {
+                let (path, start) = (path.clone(), start.clone());
+                std::thread::spawn(move || {
+                    let store = Store::open(&path).unwrap();
+                    start.wait();
+                    store.admit(&keyed("w", "hooks", "same", 2)).unwrap()
+                })
+            })
+            .collect();
+        let answers: Vec<Admitted> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let ids: std::collections::HashSet<String> = answers
+            .iter()
+            .map(|a| match a {
+                Admitted::Queued { run_id, .. } | Admitted::Duplicate { run_id, .. } => {
+                    run_id.clone()
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(ids.len(), 1, "{answers:?}");
+        let fresh = answers
+            .iter()
+            .filter(|a| matches!(a, Admitted::Queued { .. }))
+            .count();
+        assert_eq!(fresh, 1);
+        assert_eq!(store.queue(Some("w")).unwrap().len(), 1);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

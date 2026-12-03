@@ -173,8 +173,8 @@ export interface Api {
   runnerStatus(): Promise<RunnerStatus>;
   /** Installs, reloads or removes the runner's agent to match. */
   repairRunner(): Promise<RunnerStatus>;
-  /** Development settings for published routines: published webhooks
-   * (off by default), the runner's webhook port, the queue's capacity. */
+  /** Settings for published routines: published webhooks (on by
+   * default), the runner's webhook port, the queue's capacity. */
   routineSettings(): Promise<RoutineSettings>;
   saveRoutineSettings(settings: RoutineSettings): Promise<void>;
 }
@@ -326,7 +326,7 @@ function browserRoutines(): Pick<
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {
-      const defaults: RoutineSettings = { publishedWebhooks: false, webhookPort: 8788, queueCapacity: 32 };
+      const defaults: RoutineSettings = { publishedWebhooks: true, webhookPort: 8788, queueCapacity: 32 };
       try {
         return { ...defaults, ...JSON.parse(localStorage.getItem(ROUTINE_SETTINGS) ?? "{}") };
       } catch {

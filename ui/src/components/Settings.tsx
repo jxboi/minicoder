@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, FlaskConical, KeyRound, Link2, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, CloudUpload, KeyRound, Link2, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
@@ -27,7 +27,7 @@ const TITLES: Record<Section, string> = {
   mcp: "MCP servers",
   plugins: "Plugins",
   triggers: "Triggers",
-  developer: "Developer",
+  routines: "Routines",
   appearance: "Appearance",
 };
 
@@ -113,8 +113,8 @@ export function Settings() {
           <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
             Triggers
           </NavItem>
-          <NavItem active={section === "developer"} onClick={() => setSection("developer")} icon={<FlaskConical size={14} />}>
-            Developer
+          <NavItem active={section === "routines"} onClick={() => setSection("routines")} icon={<CloudUpload size={14} />}>
+            Routines
           </NavItem>
           <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
             Appearance
@@ -142,8 +142,8 @@ export function Settings() {
               <PluginsSection />
             ) : section === "triggers" ? (
               <TriggersSection />
-            ) : section === "developer" ? (
-              <DeveloperSection />
+            ) : section === "routines" ? (
+              <RoutinesSection />
             ) : (
               <AppearanceSection />
             )}
@@ -826,9 +826,9 @@ function TriggersSection() {
   );
 }
 
-/** Development settings for published routines (docs/PUBLISHED-ROUTINES-PLAN.md,
- * Phase 4). The background runner reads them within a few seconds. */
-function DeveloperSection() {
+/** Settings for published routines (docs/PUBLISHED-ROUTINES-PLAN.md,
+ * Phases 4 and 5). The background runner reads them within a few seconds. */
+function RoutinesSection() {
   const [settings, setSettings] = useState<RoutineSettings | null>(null);
   const [port, setPort] = useState("");
   const [capacity, setCapacity] = useState("");
@@ -864,8 +864,7 @@ function DeveloperSection() {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
-        Features of published routines that are still in development. They change what the background runner does, so they're
-        off until they're ready.
+        How the background runner serves published routines. It reads these within a few seconds.
       </p>
       <div>
         <div className="flex items-center justify-between gap-4">
@@ -883,8 +882,9 @@ function DeveloperSection() {
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-subtle">
           Lets a workflow with a Webhook trigger be published. The runner saves each request before answering it, so it runs even if
-          the runner stops first, and answers 429 when the routine's queue is full. Retried requests aren't recognised yet: one
-          sent twice runs twice.
+          the runner stops first, and answers 429 when the routine's queue is full. Give the Webhook a{" "}
+          <span className="font-medium text-muted">Delivery ID header</span> (such as X-Delivery-Id) and a retried request is answered
+          with its first run instead of running again, for 7 days.
         </p>
       </div>
       <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>

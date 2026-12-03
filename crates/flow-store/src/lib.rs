@@ -144,6 +144,7 @@ const MIGRATIONS: &[&str] = &[
     );",
     routines::MIGRATION,
     routines::MIGRATION_PAUSE,
+    routines::MIGRATION_DELIVERY_KEYS,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -313,6 +314,7 @@ impl Store {
         tx.execute("DELETE FROM run_queue WHERE workflow_id = ?1", [id])?;
         tx.execute("DELETE FROM trigger_cursors WHERE workflow_id = ?1", [id])?;
         tx.execute("DELETE FROM published WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM delivery_keys WHERE workflow_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
             [id],
