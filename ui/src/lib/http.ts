@@ -260,5 +260,7 @@ export function httpApi(base: string): Api {
     rerunRoutine: (runId) => call("routine_rerun", { runId }),
     runnerStatus: () => call("runner_status"),
     repairRunner: () => call("runner_repair"),
+    routineSettings: () => call("routine_settings"),
+    saveRoutineSettings: (settings) => call("routine_save_settings", { settings }),
   };
 }

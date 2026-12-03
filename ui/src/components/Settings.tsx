@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Link2, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, FlaskConical, KeyRound, Link2, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
-import type { AiSettings, ConnectionKind, ConnectionStatus, McpServerStatus, McpTransport, ProviderKind, ProviderStatus } from "../lib/types";
+import type {
+  AiSettings,
+  ConnectionKind,
+  ConnectionStatus,
+  McpServerStatus,
+  McpTransport,
+  ProviderKind,
+  ProviderStatus,
+  RoutineSettings,
+} from "../lib/types";
 import { useAi, type SettingsSection } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
 import { PluginsSection } from "./PluginsSection";
+import { Switch } from "./Triggers";
 
 type Section = SettingsSection;
 const TITLES: Record<Section, string> = {
@@ -17,6 +27,7 @@ const TITLES: Record<Section, string> = {
   mcp: "MCP servers",
   plugins: "Plugins",
   triggers: "Triggers",
+  developer: "Developer",
   appearance: "Appearance",
 };
 
@@ -102,6 +113,9 @@ export function Settings() {
           <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
             Triggers
           </NavItem>
+          <NavItem active={section === "developer"} onClick={() => setSection("developer")} icon={<FlaskConical size={14} />}>
+            Developer
+          </NavItem>
           <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
             Appearance
           </NavItem>
@@ -128,6 +142,8 @@ export function Settings() {
               <PluginsSection />
             ) : section === "triggers" ? (
               <TriggersSection />
+            ) : section === "developer" ? (
+              <DeveloperSection />
             ) : (
               <AppearanceSection />
             )}
@@ -806,6 +822,113 @@ function TriggersSection() {
         </p>
         {transport === "simulator" && <p className="mt-1 text-[12px] text-subtle">Browser preview: webhooks arrive through the dev server instead.</p>}
       </div>
+    </div>
+  );
+}
+
+/** Development settings for published routines (docs/PUBLISHED-ROUTINES-PLAN.md,
+ * Phase 4). The background runner reads them within a few seconds. */
+function DeveloperSection() {
+  const [settings, setSettings] = useState<RoutineSettings | null>(null);
+  const [port, setPort] = useState("");
+  const [capacity, setCapacity] = useState("");
+  useEffect(() => {
+    void api.routineSettings().then((s) => {
+      setSettings(s);
+      setPort(String(s.webhookPort));
+      setCapacity(String(s.queueCapacity));
+    });
+  }, []);
+  if (!settings) return <div className="h-40" />;
+  const portValue = Number(port);
+  const portValid = Number.isInteger(portValue) && portValue >= 1024 && portValue <= 65535;
+  const capacityValue = Number(capacity);
+  const capacityValid = Number.isInteger(capacityValue) && capacityValue >= 1 && capacityValue <= 10000;
+  const save = async (next: RoutineSettings, message: string) => {
+    try {
+      await api.saveRoutineSettings(next);
+      setSettings(next);
+      toast(message);
+    } catch (e) {
+      toast(`Couldn't save: ${e}`);
+    }
+  };
+  const savePort = () => {
+    if (portValid && portValue !== settings.webhookPort)
+      void save({ ...settings, webhookPort: portValue }, `Published webhooks now use port ${portValue}`);
+  };
+  const saveCapacity = () => {
+    if (capacityValid && capacityValue !== settings.queueCapacity)
+      void save({ ...settings, queueCapacity: capacityValue }, `Routines now queue at most ${capacityValue} runs`);
+  };
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        Features of published routines that are still in development. They change what the background runner does, so they're
+        off until they're ready.
+      </p>
+      <div>
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="section-title !mb-0">Published webhooks</h3>
+          <Switch
+            on={settings.publishedWebhooks}
+            title={settings.publishedWebhooks ? "Turn published webhooks off" : "Turn published webhooks on"}
+            onClick={() =>
+              void save(
+                { ...settings, publishedWebhooks: !settings.publishedWebhooks },
+                settings.publishedWebhooks ? "Published webhooks are off" : "Published webhooks are on",
+              )
+            }
+          />
+        </div>
+        <p className="mt-2 text-[12px] leading-relaxed text-subtle">
+          Lets a workflow with a Webhook trigger be published. The runner saves each request before answering it, so it runs even if
+          the runner stops first, and answers 429 when the routine's queue is full. Retried requests aren't recognised yet: one
+          sent twice runs twice.
+        </p>
+      </div>
+      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+        <h3 className="section-title">Runner's webhook port</h3>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] text-subtle">http://127.0.0.1:</span>
+          <input
+            value={port}
+            onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))}
+            onBlur={savePort}
+            onKeyDown={(e) => e.key === "Enter" && savePort()}
+            inputMode="numeric"
+            aria-label="Runner's webhook port"
+            className="field w-24 font-mono text-[12px]"
+          />
+          <span className="font-mono text-[12px] text-subtle">/hooks/…</span>
+        </div>
+        <p className={clsx("mt-2 text-[12px]", portValid ? "text-subtle" : "text-[var(--danger)]")}>
+          {portValid
+            ? "Not the editor's webhook port (Triggers): the app and the runner can listen at the same time."
+            : "Use a port between 1024 and 65535."}
+        </p>
+      </div>
+      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+        <h3 className="section-title">Queue per routine</h3>
+        <div className="flex items-center gap-2">
+          <input
+            value={capacity}
+            onChange={(e) => setCapacity(e.target.value.replace(/\D/g, "").slice(0, 5))}
+            onBlur={saveCapacity}
+            onKeyDown={(e) => e.key === "Enter" && saveCapacity()}
+            inputMode="numeric"
+            aria-label="Queue per routine"
+            className="field w-20 font-mono text-[12px]"
+          />
+          <span className="text-[12px] text-subtle">runs waiting or going</span>
+        </div>
+        <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")}>
+          {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
+        </p>
+      </div>
+      {transport === "simulator" && (
+        <p className="text-[12px] text-subtle">Browser preview: there's no background runner here, so these are only remembered.</p>
+      )}
     </div>
   );
 }

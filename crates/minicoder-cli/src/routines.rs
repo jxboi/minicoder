@@ -9,10 +9,13 @@ use std::sync::Arc;
 use chrono::Local;
 use clap::Args;
 use flow_app::AppServices;
-use flow_app::routines::{AdmitReport, Runner, RunnerHost, RunnerLock, RunnerOptions};
+use flow_app::routines::{
+    AdmitReport, RoutineSettings, Runner, RunnerHost, RunnerLock, RunnerOptions,
+};
 use flow_core::run::RunRecord;
 use flow_runtime::WorkflowSource;
 use flow_store::routines::{Admitted, QueuedRun};
+use flow_trigger::admission::Delivery;
 use tokio_util::sync::CancellationToken;
 
 use crate::print;
@@ -52,7 +55,7 @@ pub async fn publish(services: &AppServices, args: PublishArgs) -> Result<Exit, 
         revision.number,
         print::short(&revision.id)
     );
-    for line in schedules(&revision.workflow) {
+    for line in triggers(&revision.workflow, &services.routines.settings()) {
         eprintln!("  {line}");
     }
     if status.paused_at.is_some() {
@@ -121,12 +124,69 @@ pub struct RoutinesArgs {
     /// Install, reload or remove the runner's agent to match the routines.
     #[arg(long)]
     repair: bool,
+    /// Development: let the runner serve published Webhook triggers (on)
+    /// or not (off, the default until retried deliveries are
+    /// deduplicated). Saved in the data folder; a running runner picks it
+    /// up within 5 seconds.
+    #[arg(long, value_name = "on|off", value_parser = on_off)]
+    published_webhooks: Option<bool>,
+    /// The runner's webhook port on 127.0.0.1 (saved; default 8788).
+    #[arg(long, value_name = "PORT")]
+    webhook_port: Option<u16>,
+    /// Runs a routine may have queued or going before webhook requests
+    /// are refused with 429 (saved; default 32).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    queue_capacity: Option<u32>,
+}
+
+fn on_off(text: &str) -> Result<bool, String> {
+    match text {
+        "on" | "true" | "1" => Ok(true),
+        "off" | "false" | "0" => Ok(false),
+        _ => Err("expected on or off".into()),
+    }
+}
+
+/// Saves the settings flags given, and says what they are now.
+fn settings(services: &AppServices, args: &RoutinesArgs) -> Result<bool, Fail> {
+    if args.published_webhooks.is_none()
+        && args.webhook_port.is_none()
+        && args.queue_capacity.is_none()
+    {
+        return Ok(false);
+    }
+    let mut s = services.routines.settings();
+    if let Some(on) = args.published_webhooks {
+        s.published_webhooks = on;
+    }
+    if let Some(port) = args.webhook_port {
+        s.webhook_port = port;
+    }
+    if let Some(n) = args.queue_capacity {
+        s.queue_capacity = n;
+    }
+    services
+        .routines
+        .save_settings(s.clone())
+        .map_err(Fail::usage)?;
+    eprintln!("{}", settings_line(&s));
+    Ok(true)
+}
+
+fn settings_line(s: &RoutineSettings) -> String {
+    format!(
+        "Published webhooks (development): {}; the runner's port {}, at most {} run(s) queued per routine.",
+        if s.published_webhooks { "on" } else { "off" },
+        s.webhook_port,
+        s.queue_capacity
+    )
 }
 
 /// `minicoder-cli routines`: Live for every routine (or one, with its
 /// History), and the runner.
 pub async fn routines(services: &AppServices, args: RoutinesArgs) -> Result<Exit, Fail> {
     let routines = &services.routines;
+    let changed = settings(services, &args)?;
     if args.repair {
         let runner = routines.repair().await;
         eprintln!("{}", runner_line(&runner));
@@ -186,6 +246,9 @@ pub async fn routines(services: &AppServices, args: RoutinesArgs) -> Result<Exit
     }
     if args.workflow.is_none() && !args.repair {
         eprintln!("{}", runner_line(&routines.runner().await));
+        if !changed {
+            eprintln!("{}", settings_line(&routines.settings()));
+        }
     }
     Ok(Exit::Ok)
 }
@@ -281,6 +344,30 @@ fn runner_line(r: &flow_app::routines::RunnerStatus) -> String {
     )
 }
 
+/// One line per trigger: a schedule's expression, zone and next time; a
+/// webhook's URL on the runner's port.
+fn triggers(workflow: &flow_core::Workflow, settings: &RoutineSettings) -> Vec<String> {
+    let mut out = schedules(workflow);
+    for n in workflow
+        .nodes
+        .iter()
+        .filter(|n| n.kind == flow_trigger::WEBHOOK)
+    {
+        let name = n.label.as_deref().unwrap_or(&n.id);
+        let path = flow_trigger::route_path(n.config["path"].as_str().unwrap_or(""), &workflow.id);
+        let method = n.config["method"].as_str().unwrap_or("POST").to_uppercase();
+        out.push(if settings.published_webhooks {
+            format!(
+                "{name}: {method} {}",
+                flow_trigger::webhook_url(settings.webhook_port, &path)
+            )
+        } else {
+            format!("{name}: /hooks/{path} (published webhooks are off)")
+        });
+    }
+    out
+}
+
 /// One line per schedule: its expression, zone and next time.
 fn schedules(workflow: &flow_core::Workflow) -> Vec<String> {
     workflow
@@ -323,6 +410,7 @@ pub async fn serve(
         Arc::new(Printer(services.clone())),
         RunnerOptions {
             hold_dispatch,
+            settings: services.routines.settings_source(),
             ..RunnerOptions::default()
         },
     );
@@ -338,9 +426,10 @@ pub async fn serve(
         eprintln!("Resuming {} queued run(s): {}", ids.len(), ids.join(", "));
     }
     let routines = flow_app::routines::list(&services.db).await?;
+    let settings = services.routines.settings();
     for (published, revision) in &routines {
         eprintln!("{} (revision {})", revision.workflow.name, published.number);
-        for line in schedules(&revision.workflow) {
+        for line in triggers(&revision.workflow, &settings) {
             eprintln!("  {line}");
         }
     }
@@ -411,7 +500,30 @@ impl RunnerHost for Printer {
                 "{when}  {name}: {due} folded into queued run {}",
                 print::short(run_id)
             ),
-            Admitted::NotPublished | Admitted::Paused => {}
+            Admitted::NotPublished | Admitted::Paused | Admitted::Full { .. } => {}
+        }
+    }
+
+    fn delivered(&self, delivery: &Delivery, admitted: &Admitted) {
+        let when = Local::now().format("%H:%M:%S");
+        let name = self.name(&delivery.workflow_id);
+        let what = match admitted {
+            Admitted::Queued { run_id, .. } | Admitted::Coalesced { run_id } => {
+                format!("saved, queued run {}", print::short(run_id))
+            }
+            Admitted::Full { waiting } => format!("refused (429): {waiting} run(s) already queued"),
+            Admitted::Paused => "refused (503): paused".into(),
+            Admitted::NotPublished => "refused (404): not published".into(),
+        };
+        eprintln!("{when}  {name}: {} {what}", delivery.detail);
+    }
+
+    fn webhooks(&self, port: Option<u16>) {
+        match port {
+            Some(port) => {
+                eprintln!("Serving published webhooks on http://127.0.0.1:{port}/hooks/…")
+            }
+            None => eprintln!("Stopped serving published webhooks (the setting is off)."),
         }
     }
 

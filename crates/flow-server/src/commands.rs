@@ -461,6 +461,12 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let RunId { run_id } = args(body)?;
             ok(s.routines.rerun(&run_id).await?)
         }
+        "routine_settings" => ok(s.routines.settings()),
+        "routine_save_settings" => {
+            let Settings { settings } =
+                args::<Settings<flow_app::routines::RoutineSettings>>(body)?;
+            ok(s.routines.save_settings(settings)?)
+        }
         "runner_status" => ok(s.routines.runner().await),
         "runner_repair" => ok(s.routines.repair().await),
         _ => Err(Failure(

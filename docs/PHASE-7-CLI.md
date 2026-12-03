@@ -28,7 +28,7 @@ The binary is `target/release/minicoder-cli`. (The desktop app's binary is alrea
 | `minicoder-cli list` | Lists saved workflows, with whether they're published and whether their triggers are on. |
 | `minicoder-cli publish <workflow>` | Publishes a workflow's draft as its next revision, for the background runner. See [Published routines](#published-routines-headless). |
 | `minicoder-cli pause\|resume\|unpublish <workflow>` | Pauses a routine (no new runs; queued ones wait), resumes it from now, or hands it back to the editor's triggers. See [Desktop publishing](#desktop-publishing-and-the-runners-agent). |
-| `minicoder-cli routines [workflow] [--repair]` | Live status of every routine and the runner; with a workflow, its History too. `--repair` installs, reloads or removes the runner's agent to match. |
+| `minicoder-cli routines [workflow] [--repair]` | Live status of every routine and the runner; with a workflow, its History too. `--repair` installs, reloads or removes the runner's agent to match. `--published-webhooks on\|off`, `--webhook-port` and `--queue-capacity` change the development settings of [published webhooks](#published-webhooks-development). |
 | `minicoder-cli rerun <run>` | Queues an interrupted run again on its revision. |
 | `minicoder-cli export <workflow> -o <file>` | Saves a workflow and the workflows it calls as a `.minicoder` bundle. See `PHASE-7-BUNDLES.md`. |
 | `minicoder-cli import <file>` | Adds a bundle's workflows under new ids and lists what isn't set up here. `--template <id>` imports a built-in template. |
@@ -172,6 +172,101 @@ Which `minicoder-cli` the agent starts (`flow_app::supervisor::find_cli`), in or
 4. `minicoder-cli` on `PATH`.
 
 If none is found, **Live** says so and publishing still succeeds.
+
+## Published webhooks (development)
+
+Phase 4 of [`PUBLISHED-ROUTINES-PLAN.md`](PUBLISHED-ROUTINES-PLAN.md). With the development setting on (desktop: **Settings → Developer → Published webhooks**; CLI: `routines --published-webhooks on`; server: `routine_save_settings`), a workflow with a Webhook trigger can be published, and `serve --published` serves it on its own port, `8788` by default, which isn't the editor's webhook port (both may listen at once). The setting is off by default until Phase 5 deduplicates retried deliveries, and it lives in `routine-settings.json` in the data folder, where a running runner rereads it every 5 seconds.
+
+- **Saved before it's answered.** Each request is checked the way the editor's webhooks check it (method, `X-Webhook-Secret`), then the event, the pinned active revision and a queued run are written in one transaction. Only then does the caller get its acknowledgement (the node's response status and body, `202 {ok, runId}` by default). The run comes later from the queue, under that id, even if the runner is killed first.
+- **Full queue.** A routine may have `queueCapacity` runs queued or going (32 by default). A request beyond that gets `429` with `Retry-After: 5`, and nothing is saved. A paused routine answers `503` with `Retry-After: 60`.
+- **After run.** "After run" webhooks wait for the admitted run and answer with its Display output (`200`, or `500` for a failed run), like the editor's. If the run hasn't ended within 30 seconds (dispatch is behind or held), the answer is `202` with the `runId` and `"status": "queued"`: the request is saved and will run, so it shouldn't be sent again.
+- **Nothing secret is stored.** The stored event (the run's input) keeps no authentication header (`X-Webhook-Secret`, `Authorization`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-Hub-Signature[-256]`), and no header or query value that contains the webhook's secret.
+- **What a routine may contain.** Schedule, Webhook and Manual triggers, Transform, Code (Rhai, sandboxed: no files, network, processes or imports), If and Display. Call workflow, AI nodes and their tools, HTTP, files, plugins and approvals are refused at publish. Two published routines can't serve the same `/hooks/<path>`.
+
+Real output (`--no-keychain` and `MINICODER_LAUNCH_AGENTS=off` omitted; [`shipment-intake.json`](examples/cli/shipment-intake.json) with its secret set to `demo-secret`):
+
+```
+$ minicoder-cli --data-dir demo publish demo/shipment-intake.json
+error: couldn't publish “Shipment Intake”:
+  “Shipment request”: published webhooks are a development setting, off (Settings → Developer → Published webhooks)
+
+$ minicoder-cli --data-dir demo routines --published-webhooks on --queue-capacity 1
+Published webhooks (development): on; the runner's port 8788, at most 1 run(s) queued per routine.
+
+$ minicoder-cli --data-dir demo publish demo/shipment-intake.json
+Published “Shipment Intake” as revision 1 (cf98c410).
+  Shipment request: POST http://127.0.0.1:8788/hooks/shipments
+
+$ minicoder-cli --data-dir demo serve --published --hold-dispatch
+Shipment Intake (revision 1)
+  Shipment request: POST http://127.0.0.1:8788/hooks/shipments
+Dispatch is held: runs are admitted and stay queued.
+Serving 1 published routine(s) from demo. Ctrl-C to stop.
+Serving published webhooks on http://127.0.0.1:8788/hooks/…
+21:42:38  Shipment Intake: POST /hooks/shipments saved, queued run 25ad1737
+21:43:08  Shipment Intake: POST /hooks/shipments refused (429): 1 run(s) already queued
+```
+
+Meanwhile, from another shell (dispatch is held, so the "after run" answer gives up after 30 s):
+
+```
+$ curl -si "http://127.0.0.1:8788/hooks/shipments?depot=east" -H "X-Webhook-Secret: demo-secret" \
+    -H "Authorization: Bearer not-stored" -H "Content-Type: application/json" -d '{"id":"SH-41","weightKg":19.5}'
+HTTP/1.1 202 Accepted
+content-type: application/json
+
+{"message":"Saved; the run hasn't finished yet","ok":true,"runId":"25ad1737-b2fa-4f28-8dda-1e39e2acd995","status":"queued"}
+
+$ curl -si "http://127.0.0.1:8788/hooks/shipments?depot=east" -H "X-Webhook-Secret: demo-secret" \
+    -H "Content-Type: application/json" -d '{"id":"SH-42","weightKg":20}'
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+retry-after: 5
+
+{"error":"This routine's queue is full; try again shortly","ok":false}
+```
+
+The runner is then killed (`kill -9`). The queue still holds the request, with no secret or `Authorization` header:
+
+```
+$ sqlite3 demo/minicoder.db "select substr(run_id,1,8), state, input from run_queue"
+25ad1737|queued|{"body":{"id":"SH-41","weightKg":19.5},"headers":{"accept":"*/*","content-length":"30","content-type":"application/json","host":"127.0.0.1:8788","user-agent":"curl/8.7.1"},"method":"POST","path":"/hooks/shipments","query":{"depot":"east"},"receivedAt":"2026-12-03T21:42:38+08:00"}
+```
+
+The next runner dispatches it under its id and revision, and has room for new requests again:
+
+```
+$ minicoder-cli --data-dir demo serve --published
+Resuming 1 queued run(s): 25ad1737
+…
+21:43:08  Shipment Intake (revision 1, POST /hooks/shipments): succeeded in 3 ms (run 25ad1737)
+{
+  "depot": "east",
+  "id": "SH-41",
+  "weightKg": 19.5
+}
+21:43:08  Shipment Intake: POST /hooks/shipments saved, queued run 55986a80
+21:43:08  Shipment Intake (revision 1, POST /hooks/shipments): succeeded in 4 ms (run 55986a80)
+
+$ curl -si "http://127.0.0.1:8788/hooks/shipments?depot=east" -H "X-Webhook-Secret: demo-secret" \
+    -H "Content-Type: application/json" -d '{"id":"SH-42","weightKg":20}'
+HTTP/1.1 200 OK
+content-type: application/json
+
+{"error":null,"ok":true,"outputs":[{"node":"review","title":"Manual handling","value":{"depot":"east","id":"SH-42","weightKg":20}}],"runId":"55986a80-8598-42c9-a69e-7a0f174d7886","status":"succeeded"}
+
+$ minicoder-cli --data-dir demo routines "Shipment Intake"
+Shipment Intake
+  Revision 1 (published 2026-12-03 21:42)
+  Last run 2026-12-03 21:43 r1: Succeeded
+History
+  2026-12-03 21:43  55986a80  r1  Succeeded  POST /hooks/shipments
+      {"depot":"east","id":"SH-42","weightKg":20}
+  2026-12-03 21:43  25ad1737  r1  Succeeded  POST /hooks/shipments
+      {"depot":"east","id":"SH-41","weightKg":19.5}
+```
+
+**Queue cleanup.** A finished queue row (done or interrupted) is kept exactly as long as its run is in History: when saving a run prunes History to the newest 100 runs per workflow (`RUNS_KEPT`), the queue rows of the runs it dropped go too (`Store::prune_queue`). Queued and running rows are never pruned. Phase 5's delivery keys will live in a table of their own, with their own retention window, which this pruning doesn't touch.
 
 ## What moved
 

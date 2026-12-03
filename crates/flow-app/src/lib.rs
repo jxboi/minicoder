@@ -303,13 +303,13 @@ pub async fn save_trigger_settings(
 }
 
 /// A settings file's contents, or the defaults if it's missing or unreadable.
-fn read_settings<T: DeserializeOwned + Default>(path: Option<&Path>) -> T {
+pub(crate) fn read_settings<T: DeserializeOwned + Default>(path: Option<&Path>) -> T {
     path.and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-fn write_settings<T: Serialize>(path: Option<&Path>, settings: &T) -> AppResult<()> {
+pub(crate) fn write_settings<T: Serialize>(path: Option<&Path>, settings: &T) -> AppResult<()> {
     if let Some(path) = path {
         let json = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
         std::fs::write(path, json).map_err(|e| e.to_string())?;

@@ -7,6 +7,17 @@
 //! revision. Publishing writes a revision and moves the pointer in one
 //! transaction; admitting a scheduled run writes its queue row (with its
 //! run id and pinned revision) and advances the cursor in one transaction.
+//! A webhook delivery (Phase 4) is admitted the same way, with the event as
+//! the run's input, before its request is answered; the queue refuses it
+//! when the routine already has [`Admission::capacity`] runs waiting or
+//! going.
+//!
+//! Finished queue rows are kept exactly as long as their run is in History
+//! ([`Store::prune_queue`], called when [`Store::save_run`] prunes runs):
+//! nothing else refers to them. Queued and running rows are never pruned.
+//! Anything that must outlive History (Phase 5's webhook delivery keys,
+//! with a deduplication window of their own) belongs in a table of its own
+//! that this pruning doesn't touch.
 
 use std::path::Path;
 
@@ -103,6 +114,59 @@ pub struct Admission {
     pub detail: String,
     /// For a schedule: the due time this admits; the cursor moves here.
     pub scheduled_at: Option<i64>,
+    /// Fold this event into a run of the same trigger that is still
+    /// queued, instead of queuing another (schedules: missed times are one
+    /// run). Webhook deliveries are each their own run.
+    pub coalesce: bool,
+    /// Refuse the event ([`Admitted::Full`]) when the routine already has
+    /// this many runs queued or going. `None`: no limit.
+    pub capacity: Option<usize>,
+}
+
+impl Admission {
+    /// A schedule's due time: folded into a run still queued, never
+    /// refused for capacity (it is one run however many times pass).
+    pub fn schedule(
+        workflow_id: &str,
+        node: &str,
+        kind: &str,
+        input: Value,
+        detail: String,
+        scheduled_at: i64,
+    ) -> Self {
+        Self {
+            workflow_id: workflow_id.into(),
+            node: node.into(),
+            kind: kind.into(),
+            input,
+            detail,
+            scheduled_at: Some(scheduled_at),
+            coalesce: true,
+            capacity: None,
+        }
+    }
+
+    /// A delivery (a webhook request): its own run, refused when the
+    /// routine has `capacity` runs queued or going.
+    pub fn delivery(
+        workflow_id: &str,
+        node: &str,
+        kind: &str,
+        input: Value,
+        detail: String,
+        capacity: usize,
+    ) -> Self {
+        Self {
+            workflow_id: workflow_id.into(),
+            node: node.into(),
+            kind: kind.into(),
+            input,
+            detail,
+            scheduled_at: None,
+            coalesce: false,
+            capacity: Some(capacity),
+        }
+    }
 }
 
 /// What [`Store::admit`] did.
@@ -117,6 +181,9 @@ pub enum Admitted {
     NotPublished,
     /// The routine is paused: nothing was written, and the cursor stayed.
     Paused,
+    /// The routine already has this many runs queued or going (its
+    /// [`Admission::capacity`]): nothing was written. Retry later.
+    Full { waiting: usize },
 }
 
 /// What [`Store::recover_queue`] found after a runner stopped.
@@ -276,9 +343,11 @@ impl Store {
     }
 
     /// Admits a trigger event in one transaction: pins the workflow's
-    /// active revision, queues a run with a new id (unless the trigger
-    /// already has one queued, which then stands for this event too), and
-    /// moves the trigger's cursor to `scheduled_at`.
+    /// active revision, queues a run with a new id and the event as its
+    /// input (unless it coalesces and the trigger already has one queued,
+    /// which then stands for this event too), and moves the trigger's
+    /// cursor to `scheduled_at`. When it returns `Queued`, all of that is
+    /// committed: the event survives the runner stopping.
     pub fn admit(&self, event: &Admission) -> Result<Admitted> {
         let tx = self.conn.unchecked_transaction()?;
         let revision: Option<(String, Option<i64>)> = tx
@@ -294,15 +363,32 @@ impl Store {
         if paused_at.is_some() {
             return Ok(Admitted::Paused);
         }
-        let waiting: Option<String> = tx
-            .query_row(
+        let waiting: Option<String> = if event.coalesce {
+            tx.query_row(
                 "SELECT run_id FROM run_queue
                  WHERE workflow_id = ?1 AND node_id = ?2 AND state = 'queued'
                  ORDER BY admitted_at LIMIT 1",
                 [&event.workflow_id, &event.node],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        } else {
+            None
+        };
+        if let (None, Some(capacity)) = (&waiting, event.capacity) {
+            let unfinished: i64 = tx.query_row(
+                "SELECT count(*) FROM run_queue
+                 WHERE workflow_id = ?1 AND state IN ('queued', 'running')",
+                [&event.workflow_id],
+                |r| r.get(0),
+            )?;
+            let unfinished = usize::try_from(unfinished).unwrap_or(usize::MAX);
+            if unfinished >= capacity {
+                return Ok(Admitted::Full {
+                    waiting: unfinished,
+                });
+            }
+        }
         let admitted = match waiting {
             Some(run_id) => Admitted::Coalesced { run_id },
             None => {
@@ -368,6 +454,20 @@ impl Store {
             [run_id],
         )?;
         Ok(())
+    }
+
+    /// Drops a workflow's finished queue rows (done or interrupted) whose
+    /// run is no longer in History: a queue row is kept as long as its run
+    /// is listed, and not longer. Queued and running rows always stay.
+    /// [`Store::save_run`] calls it after pruning History. Returns how
+    /// many rows went.
+    pub fn prune_queue(&self, workflow_id: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM run_queue WHERE workflow_id = ?1
+               AND state IN ('done', 'interrupted')
+               AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = run_queue.run_id)",
+            [workflow_id],
+        )?)
     }
 
     /// A queued run, by its run id.
@@ -873,14 +973,25 @@ mod tests {
     }
 
     fn tick(workflow_id: &str, at: i64) -> Admission {
-        Admission {
-            workflow_id: workflow_id.into(),
-            node: "tick".into(),
-            kind: "trigger.schedule".into(),
-            input: json!({ "time": at }),
-            detail: "* * * * *".into(),
-            scheduled_at: Some(at),
-        }
+        Admission::schedule(
+            workflow_id,
+            "tick",
+            "trigger.schedule",
+            json!({ "time": at }),
+            "* * * * *".into(),
+            at,
+        )
+    }
+
+    fn delivery(workflow_id: &str, n: u32, capacity: usize) -> Admission {
+        Admission::delivery(
+            workflow_id,
+            "hook",
+            "trigger.webhook",
+            json!({ "body": { "n": n } }),
+            "POST /hooks/w".into(),
+            capacity,
+        )
     }
 
     #[test]
@@ -1042,6 +1153,109 @@ mod tests {
         running.status = RunStatus::Running;
         store.save_run(&running).unwrap();
         assert!(store.unfinished_runs().unwrap().is_empty());
+    }
+
+    /// Phase 4: each delivery is its own run, stored with its event,
+    /// until the routine has `capacity` runs queued or going; then it is
+    /// refused (nothing written) until one finishes.
+    #[test]
+    fn deliveries_queue_up_to_capacity() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = scheduled(&store, "w");
+        store.publish(&wf, &[], 0).unwrap();
+        let queued = |n| match store.admit(&delivery("w", n, 2)).unwrap() {
+            Admitted::Queued { run_id, .. } => run_id,
+            other => panic!("not queued: {other:?}"),
+        };
+        let first = queued(1);
+        let second = queued(2);
+        assert_ne!(first, second, "deliveries don't coalesce");
+        assert_eq!(
+            store.queued_run(&second).unwrap().unwrap().input,
+            json!({ "body": { "n": 2 } })
+        );
+        assert_eq!(
+            store.admit(&delivery("w", 3, 2)).unwrap(),
+            Admitted::Full { waiting: 2 }
+        );
+        assert_eq!(store.queue(Some("w")).unwrap().len(), 2);
+        // A schedule still folds in (or queues) whatever the capacity.
+        assert!(matches!(
+            store.admit(&tick("w", 60_000)).unwrap(),
+            Admitted::Queued { .. }
+        ));
+        // Running still counts; finished doesn't.
+        let claimed = store.claim_next("r").unwrap().unwrap();
+        assert_eq!(claimed.run_id, first);
+        assert!(matches!(
+            store.admit(&delivery("w", 4, 3)).unwrap(),
+            Admitted::Full { waiting: 3 }
+        ));
+        store.finish_queued(&first).unwrap();
+        assert!(matches!(
+            store.admit(&delivery("w", 5, 3)).unwrap(),
+            Admitted::Queued { .. }
+        ));
+    }
+
+    /// Finished queue rows go when their run leaves History; queued and
+    /// running ones never do.
+    #[test]
+    fn the_queue_is_pruned_with_history() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = scheduled(&store, "w");
+        store.publish(&wf, &[], 0).unwrap();
+        let record = |id: &str, at: i64| RunRecord {
+            id: id.into(),
+            workflow_id: "w".into(),
+            started_at: at,
+            duration_ms: 1,
+            status: RunStatus::Succeeded,
+            error: None,
+            input: Value::Null,
+            from_node: None,
+            trigger: None,
+            workflow: wf.clone(),
+            nodes: Default::default(),
+            waits: Vec::new(),
+        };
+        let admit = |n| match store.admit(&delivery("w", n, usize::MAX)).unwrap() {
+            Admitted::Queued { run_id, .. } => run_id,
+            other => panic!("{other:?}"),
+        };
+        // One finished run, one interrupted, one going, one queued.
+        let done = admit(1);
+        store.claim_next("r").unwrap();
+        store.save_run(&record(&done, 1)).unwrap();
+        store.finish_queued(&done).unwrap();
+        let cut = admit(2);
+        store.claim_next("r").unwrap();
+        store.recover_queue().unwrap();
+        let going = admit(3);
+        store.claim_next("r").unwrap();
+        let waiting = admit(4);
+        assert_eq!(store.prune_queue("w").unwrap(), 0, "all in History");
+
+        // Enough newer runs (from the editor) push both finished ones out
+        // of History, and their queue rows with them.
+        for i in 0..crate::RUNS_KEPT {
+            store
+                .save_run(&record(
+                    &format!("editor-{i}"),
+                    now_ms() + 60_000 + i as i64,
+                ))
+                .unwrap();
+        }
+        assert!(store.load_run(&done).is_err());
+        assert_eq!(store.queued_run(&done).unwrap(), None);
+        assert_eq!(store.queued_run(&cut).unwrap(), None);
+        let left: Vec<String> = store
+            .queue(Some("w"))
+            .unwrap()
+            .into_iter()
+            .map(|q| q.run_id)
+            .collect();
+        assert_eq!(left, [going, waiting]);
     }
 
     #[test]

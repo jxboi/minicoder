@@ -119,8 +119,8 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
   return (
     <div className="flex flex-col gap-2.5 px-3 pb-3">
       <p className="text-[12px] leading-relaxed text-muted">
-        Publishing saves this draft as a revision that the background runner keeps running on its schedule, even with Minicoder
-        closed. Later edits stay a draft until you publish again; Preview always runs the draft.
+        Publishing saves this draft as a revision that the background runner keeps running, on its schedule or as its webhook is
+        called, even with Minicoder closed. Later edits stay a draft until you publish again; Preview always runs the draft.
       </p>
       {blocked && (
         <ul className="routine-problems">
@@ -290,7 +290,7 @@ function RunnerRow({ runner, workflowId }: { runner: RunnerStatus; workflowId: s
 
 function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] }) {
   if (!runs.length)
-    return <p className="px-3 pb-3 text-[12px] text-muted">No runs yet. Scheduled runs show here with the revision they ran.</p>;
+    return <p className="px-3 pb-3 text-[12px] text-muted">No runs yet. Runs from its schedule or webhook show here with the revision they ran.</p>;
   return (
     <div className="routine-history">
       {runs.map((r) => (

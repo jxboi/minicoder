@@ -21,6 +21,7 @@ import type {
   PluginInfo,
   QueueItem,
   RoutineRun,
+  RoutineSettings,
   RoutineStatus,
   RunnerStatus,
   RunTrigger,
@@ -172,6 +173,10 @@ export interface Api {
   runnerStatus(): Promise<RunnerStatus>;
   /** Installs, reloads or removes the runner's agent to match. */
   repairRunner(): Promise<RunnerStatus>;
+  /** Development settings for published routines: published webhooks
+   * (off by default), the runner's webhook port, the queue's capacity. */
+  routineSettings(): Promise<RoutineSettings>;
+  saveRoutineSettings(settings: RoutineSettings): Promise<void>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -276,6 +281,8 @@ const tauriApi: Api = {
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
+  routineSettings: () => invoke("routine_settings"),
+  saveRoutineSettings: (settings) => invoke("routine_save_settings", { settings }),
 };
 
 /** The simulators have no background runner: Live says so, and the
@@ -291,6 +298,8 @@ function browserRoutines(): Pick<
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
+  | "routineSettings"
+  | "saveRoutineSettings"
 > {
   const why = "Publishing needs the background runner: run `pnpm dev:ui`, or the desktop app.";
   const runner: RunnerStatus = {
@@ -316,8 +325,19 @@ function browserRoutines(): Pick<
     routineHistory: async () => [],
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
+    routineSettings: async () => {
+      const defaults: RoutineSettings = { publishedWebhooks: false, webhookPort: 8788, queueCapacity: 32 };
+      try {
+        return { ...defaults, ...JSON.parse(localStorage.getItem(ROUTINE_SETTINGS) ?? "{}") };
+      } catch {
+        return defaults;
+      }
+    },
+    saveRoutineSettings: async (settings) => localStorage.setItem(ROUTINE_SETTINGS, JSON.stringify(settings)),
   };
 }
+
+const ROUTINE_SETTINGS = "minicoder.dev.routine-settings";
 
 /** Browser dev build: settings in localStorage. Keys are never stored, only
  * whether one was "set", so the simulator can act on missing keys. */

@@ -324,6 +324,8 @@ impl Store {
     /// Saves a run (replacing one with the same id): a finished one, or a
     /// checkpoint of one still going. Then drops the workflow's finished
     /// runs beyond the newest [`RUNS_KEPT`]; unfinished ones are kept.
+    /// Finished rows of the background runner's queue go with their runs
+    /// ([`Store::prune_queue`]).
     pub fn save_run(&self, run: &RunRecord) -> Result<()> {
         let status = status_name(run.status);
         self.conn.execute(
@@ -351,6 +353,8 @@ impl Store {
                ORDER BY started_at DESC, rowid DESC LIMIT ?2)",
             params![run.workflow_id, RUNS_KEPT as i64],
         )?;
+        // The runner's queue rows go with their runs.
+        self.prune_queue(&run.workflow_id)?;
         Ok(())
     }
 

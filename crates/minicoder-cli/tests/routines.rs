@@ -247,7 +247,7 @@ fn publishing_refuses_what_the_runner_cannot_run() {
     let out = cli(&data, &["publish", &example("approve.json")]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert!(
-        stderr(&out).contains("no Schedule trigger"),
+        stderr(&out).contains("no Schedule or Webhook trigger"),
         "{}",
         stderr(&out)
     );
@@ -313,5 +313,145 @@ fn pause_resume_and_unpublish_from_the_command_line() {
         "{}",
         stderr(&again)
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A free loopback port (bound and released).
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// POSTs a shipment to the runner; returns the status line and the body.
+fn ship(port: u16, secret: &str, body: &str) -> (u16, String, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "POST /hooks/shipments?depot=east HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: application/json\r\nx-webhook-secret: {secret}\r\nauthorization: Bearer let-me-in\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    (
+        raw[9..12].parse().unwrap(),
+        head.to_string(),
+        body.to_string(),
+    )
+}
+
+/// Phase 4 from the command line: published webhooks stay off until the
+/// development setting is turned on; then the runner saves a delivery
+/// before answering 202, answers 429 when the routine's queue is full,
+/// and after a kill the next runner dispatches the saved delivery.
+#[test]
+fn published_webhooks_are_saved_before_they_are_answered() {
+    const SECRET: &str = "cli-phase-4-secret";
+    let dir = scratch("webhooks");
+    let data = dir.to_string_lossy().into_owned();
+    let db = dir.join("minicoder.db");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("shipment-intake.json");
+    let mut wf: Value =
+        serde_json::from_slice(&std::fs::read(example("shipment-intake.json")).unwrap()).unwrap();
+    let hook = wf["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|n| n["id"] == "hook")
+        .unwrap();
+    hook["config"]["secret"] = json!(SECRET);
+    hook["config"]["respond"] = json!("immediately");
+    std::fs::write(&file, serde_json::to_vec(&wf).unwrap()).unwrap();
+
+    let off = cli(&data, &["publish", file.to_str().unwrap()]);
+    assert_eq!(off.status.code(), Some(2), "{}", stderr(&off));
+    assert!(
+        stderr(&off).contains("published webhooks are a development setting"),
+        "{}",
+        stderr(&off)
+    );
+
+    let port = free_port();
+    let on = cli(
+        &data,
+        &[
+            "routines",
+            "--published-webhooks",
+            "on",
+            "--webhook-port",
+            &port.to_string(),
+            "--queue-capacity",
+            "1",
+        ],
+    );
+    assert_eq!(on.status.code(), Some(0), "{}", stderr(&on));
+    assert!(
+        stderr(&on).contains("Published webhooks (development): on"),
+        "{}",
+        stderr(&on)
+    );
+    let out = cli(&data, &["publish", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(&format!("POST http://127.0.0.1:{port}/hooks/shipments")),
+        "{}",
+        stderr(&out)
+    );
+
+    let mut held = Served::start(&data, &["--published", "--hold-dispatch"]);
+    held.until(|l| l.contains("Serving published webhooks"));
+    let (status, _, body) = ship(port, SECRET, r#"{"id":"SH-41","weightKg":19.5}"#);
+    assert_eq!(status, 202, "{body}");
+    let run_id = serde_json::from_str::<Value>(&body).unwrap()["runId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    held.until(|l| l.contains("saved, queued run"));
+    let (status, head, body) = ship(port, SECRET, r#"{"id":"SH-42","weightKg":20}"#);
+    assert_eq!(status, 429, "{body}");
+    assert!(
+        head.to_ascii_lowercase().contains("retry-after: 5"),
+        "{head}"
+    );
+    held.until(|l| l.contains("refused (429)"));
+    let (status, _, _) = ship(port, "wrong", "{}");
+    assert_eq!(status, 401);
+    drop(held); // killed between admission and dispatch
+
+    let store = flow_store::Store::open(&db).unwrap();
+    let queue = store.queue(Some("cli-shipment-intake")).unwrap();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(
+        (queue[0].run_id.as_str(), queue[0].state),
+        (run_id.as_str(), QueueState::Queued)
+    );
+    let stored = serde_json::to_string(&queue[0].input).unwrap();
+    assert!(
+        !stored.contains(SECRET) && !stored.contains("let-me-in"),
+        "{stored}"
+    );
+    drop(store);
+
+    let mut runner = Served::start(&data, &["--published"]);
+    let resumed = runner.until(|l| l.contains("Resuming 1 queued run"));
+    assert!(resumed.contains(&run_id[..8]), "{resumed}");
+    let done = runner.until(|l| l.contains("succeeded"));
+    assert!(done.contains("POST /hooks/shipments"), "{done}");
+    runner.until(|l| l.contains("SH-41"));
+    // Room again: a new delivery is accepted.
+    let (status, _, body) = ship(port, SECRET, r#"{"id":"SH-42","weightKg":20}"#);
+    assert_eq!(status, 202, "{body}");
+    runner.until(|l| l.contains("SH-42"));
+    drop(runner);
+
+    let live = cli(&data, &["routines", "Shipment Intake"]);
+    let text = String::from_utf8_lossy(&live.stdout);
+    assert!(text.contains("POST /hooks/shipments"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

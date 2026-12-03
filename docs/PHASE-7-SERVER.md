@@ -100,7 +100,7 @@ Every desktop command is `POST /api/<command>`, with the same name and the same 
 | MCP servers | `mcp_list`, `mcp_save {server, previous?}`, `mcp_delete {name}`, `mcp_tools {name}` |
 | Copilot | `copilot_validate {workflow}`, `copilot_describe {prompt}`, `copilot_edit {workflow, prompt}`, `copilot_fix {workflow}`, `copilot_suggest {workflow, nodeId}`, `copilot_explain {workflow, nodeId}`, `copilot_test_inputs {workflow}` |
 | Triggers | `triggers_enable {workflowId}`, `triggers_disable {workflowId}`, `triggers_status`, `trigger_preview {workflowId, kind, config}`, `trigger_settings`, `trigger_save_settings {settings}` |
-| Routines | `routine_publish {workflowId}`, `routine_pause {workflowId}`, `routine_resume {workflowId}`, `routine_unpublish {workflowId}`, `routine_status {workflowId}`, `routine_list`, `routine_history {workflowId}`, `routine_rerun {runId}`, `runner_status`, `runner_repair` (see `PUBLISHED-ROUTINES-PLAN.md`) |
+| Routines | `routine_publish {workflowId}`, `routine_pause {workflowId}`, `routine_resume {workflowId}`, `routine_unpublish {workflowId}`, `routine_status {workflowId}`, `routine_list`, `routine_history {workflowId}`, `routine_rerun {runId}`, `routine_settings`, `routine_save_settings {settings}`, `runner_status`, `runner_repair` (see `PUBLISHED-ROUTINES-PLAN.md`) |
 
 `run_workflow` also takes `workflowId`, a saved workflow's id or exact name, in place of the graph the UI sends. This makes it usable from `curl`.
 
