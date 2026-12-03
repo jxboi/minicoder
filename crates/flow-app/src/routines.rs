@@ -1,4 +1,4 @@
-//! Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phases 1–2).
+//! Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phases 1–4).
 //!
 //! [`publish`] checks a workflow's draft and stores it as the workflow's
 //! next immutable revision, making that the active one. From then on the
@@ -8,25 +8,35 @@
 //! the [`Runtime`]. The editor's hub stops admitting work for a published
 //! workflow (see [`crate::triggers::guard`]), and edits stay drafts until
 //! the next publish.
+//!
+//! Phase 4: with the development setting [`RoutineSettings::published_webhooks`]
+//! on, the runner also serves published Webhook triggers on its own port
+//! ([`flow_trigger::admission`]). Each request is saved (its event, the
+//! pinned revision and a queued run, in one transaction) before it is
+//! answered, so an acknowledged request runs even if the runner stops
+//! first; a routine with [`RoutineSettings::queue_capacity`] runs waiting
+//! or going answers 429. Off by default until Phase 5 deduplicates
+//! retried deliveries.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use flow_core::Workflow;
 use flow_core::run::{RunRecord, RunStatus, RunSummary, RunTrigger};
 use flow_engine::{Engine, RunOptions};
-use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE};
+use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE, WEBHOOK};
 use flow_runtime::{RunRequest, Runtime};
 use flow_store::routines::{Admission, Admitted, QueuedRun, Recovered, Revision};
+use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery};
 use flow_trigger::schedule::LATE_AFTER;
-use flow_trigger::{Clock, CronSpec, SystemClock};
-use serde::Serialize;
+use flow_trigger::{Clock, CronSpec, Route, SystemClock, route_path};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
@@ -36,11 +46,64 @@ use crate::{AppResult, Db};
 pub use flow_store::routines::{Published, QueueState, RunnerLock};
 
 const TRANSFORM: &str = "data.transform";
+const IF: &str = "logic.if";
+/// The sandboxed Rhai executor (`flow_nodes::nodes::Code`): no file
+/// system, network, processes or module imports, and bounded operations,
+/// time, memory and call depth. Its only effects are its output and log
+/// lines, so it may run unattended.
+const CODE: &str = "logic.code";
 
 /// The node kinds a published routine may use in this release: what
-/// Singapore Shift Brief needs. Everything else stays in the editor until
-/// the runner can run it unattended (see the plan's later phases).
-pub const ALLOWED_KINDS: &[&str] = &[SCHEDULE, MANUAL, TRANSFORM, DISPLAY];
+/// Singapore Shift Brief (schedule, manual, transform, Display) and
+/// Shipment Intake (webhook, code, if) need. Everything else stays in the
+/// editor until the runner can run it unattended: Call workflow, AI and
+/// its tools, HTTP, files, plugins and approvals (see the plan's later
+/// phases).
+pub const ALLOWED_KINDS: &[&str] = &[SCHEDULE, WEBHOOK, MANUAL, TRANSFORM, CODE, IF, DISPLAY];
+
+/// Development settings for published routines, kept in the data folder
+/// (`routine-settings.json`), where the runner reads them as it goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct RoutineSettings {
+    /// Development: the runner serves published Webhook triggers. Off by
+    /// default until retried deliveries are deduplicated (Phase 5); while
+    /// off, a workflow with a Webhook trigger can't be published.
+    pub published_webhooks: bool,
+    /// The runner's webhook port on 127.0.0.1. Not the editor's (Settings
+    /// → Triggers): the app and the runner may both listen at once.
+    pub webhook_port: u16,
+    /// Runs a routine may have queued or going; a webhook request beyond
+    /// that is answered 429 (with `Retry-After`) and not saved.
+    pub queue_capacity: u32,
+}
+
+impl Default for RoutineSettings {
+    fn default() -> Self {
+        Self {
+            published_webhooks: false,
+            webhook_port: 8788,
+            queue_capacity: 32,
+        }
+    }
+}
+
+impl RoutineSettings {
+    /// The settings file inside a data folder.
+    pub const FILE: &'static str = "routine-settings.json";
+
+    /// The settings saved in `data_dir`, or the defaults.
+    pub fn read(data_dir: &Path) -> Self {
+        crate::read_settings(Some(&data_dir.join(Self::FILE)))
+    }
+}
+
+/// Where a runner reads its settings from, each time round.
+pub type SettingsSource = Arc<dyn Fn() -> RoutineSettings + Send + Sync>;
+
+/// How long a caller refused for a full queue is told to wait.
+pub const FULL_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Runs one routine may have going at once.
 pub const MAX_CONCURRENT_RUNS: usize = flow_trigger::MAX_CONCURRENT_RUNS;
@@ -51,8 +114,9 @@ pub const LOOKBACK: chrono::Duration = chrono::Duration::days(7);
 
 /// What stops a draft from being published, one problem per line; `Ok`
 /// if nothing does.
-pub fn check(engine: &Engine, workflow: &Workflow) -> AppResult<()> {
+pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -> AppResult<()> {
     let mut problems = Vec::new();
+    let mut paths = HashSet::new();
     for node in &workflow.nodes {
         let name = node.label.as_deref().unwrap_or(&node.id);
         if !ALLOWED_KINDS.contains(&node.kind.as_str()) {
@@ -64,10 +128,26 @@ pub fn check(engine: &Engine, workflow: &Workflow) -> AppResult<()> {
             && let Err(e) = cron_of(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == WEBHOOK {
+            if !settings.published_webhooks {
+                problems.push(format!(
+                    "“{name}”: published webhooks are a development setting, off \
+                     (Settings → Developer → Published webhooks)"
+                ));
+            }
+            if !paths.insert(webhook_path(&workflow.id, &node.config)) {
+                problems.push(format!(
+                    "“{name}”: another Webhook trigger here has the same path"
+                ));
+            }
         }
     }
-    if !workflow.nodes.iter().any(|n| n.kind == SCHEDULE) {
-        problems.push("It has no Schedule trigger to run on".into());
+    if !workflow
+        .nodes
+        .iter()
+        .any(|n| n.kind == SCHEDULE || n.kind == WEBHOOK)
+    {
+        problems.push("It has no Schedule or Webhook trigger to run on".into());
     }
     if let Err(invalid) = engine.check(workflow) {
         problems.extend(invalid.0);
@@ -80,12 +160,58 @@ pub fn check(engine: &Engine, workflow: &Workflow) -> AppResult<()> {
 }
 
 /// Publishes a workflow's draft as its next revision and makes that the
-/// active one, in one transaction. A draft that fails [`check`] (or a
-/// write that fails) leaves the active revision as it was.
+/// active one, in one transaction, with the default settings (published
+/// webhooks off). See [`publish_with`].
 pub async fn publish(db: &Db, engine: &Engine, workflow_id: &str) -> AppResult<Revision> {
+    publish_with(db, engine, workflow_id, &RoutineSettings::default()).await
+}
+
+/// Publishes a workflow's draft as its next revision and makes that the
+/// active one, in one transaction. A draft that fails [`check`], whose
+/// webhook path another published routine serves, or whose write fails
+/// leaves the active revision as it was.
+pub async fn publish_with(
+    db: &Db,
+    engine: &Engine,
+    workflow_id: &str,
+    settings: &RoutineSettings,
+) -> AppResult<Revision> {
     let id = workflow_id.to_string();
-    let draft = db.call(move |s| s.load(&id)).await?;
-    check(engine, &draft)?;
+    let (draft, taken) = db
+        .call(move |s| {
+            let draft = s.load(&id)?;
+            let mut taken = HashMap::new();
+            for p in s.published_all()? {
+                if p.workflow_id == id {
+                    continue;
+                }
+                let revision = s.revision(&p.revision_id)?;
+                for n in revision.workflow.nodes.iter().filter(|n| n.kind == WEBHOOK) {
+                    taken.insert(
+                        webhook_path(&p.workflow_id, &n.config),
+                        revision.workflow.name.clone(),
+                    );
+                }
+            }
+            Ok((draft, taken))
+        })
+        .await?;
+    let mut problems = match check(engine, &draft, settings) {
+        Ok(()) => Vec::new(),
+        Err(e) => vec![e],
+    };
+    for n in draft.nodes.iter().filter(|n| n.kind == WEBHOOK) {
+        let path = webhook_path(&draft.id, &n.config);
+        if let Some(other) = taken.get(&path) {
+            problems.push(format!(
+                "“{}”: /hooks/{path} is served by “{other}”, published already",
+                n.label.as_deref().unwrap_or(&n.id)
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
     let schedules: Vec<String> = draft
         .nodes
         .iter()
@@ -94,6 +220,11 @@ pub async fn publish(db: &Db, engine: &Engine, workflow_id: &str) -> AppResult<R
         .collect();
     let now = Utc::now().timestamp_millis();
     db.call(move |s| s.publish(&draft, &schedules, now)).await
+}
+
+/// Where a Webhook trigger is served, below `/hooks/`.
+fn webhook_path(workflow_id: &str, config: &Value) -> String {
+    route_path(config["path"].as_str().unwrap_or(""), workflow_id)
 }
 
 fn cron_of(config: &Value) -> Result<CronSpec, String> {
@@ -108,6 +239,12 @@ pub trait RunnerHost: Send + Sync + 'static {
     /// A trigger event was admitted (`coalesced` earlier due times were
     /// folded into it), or folded into a run already queued.
     fn admitted(&self, _admitted: &AdmitReport) {}
+    /// A webhook request was saved and its run queued (or refused: full,
+    /// paused, not published).
+    fn delivered(&self, _delivery: &Delivery, _admitted: &Admitted) {}
+    /// The runner started (or stopped) serving published webhooks: the
+    /// port, or `None`.
+    fn webhooks(&self, _port: Option<u16>) {}
     /// A dispatched run ended; its record is saved.
     fn finished(&self, _run: &QueuedRun, _record: &RunRecord) {}
     /// Something a routine needs fixing (an expression that no longer
@@ -143,6 +280,12 @@ pub struct RunnerOptions {
     /// Admit work but don't dispatch it, until [`Runner::hold`] releases
     /// it. For tests that stop the runner between the two.
     pub hold_dispatch: bool,
+    /// The development settings (published webhooks, their port, the
+    /// queue's capacity), read each time round.
+    pub settings: SettingsSource,
+    /// How long an "after run" webhook waits for its run before it is
+    /// answered 202 (saved, still to run).
+    pub after_run_timeout: Duration,
 }
 
 impl Default for RunnerOptions {
@@ -153,6 +296,8 @@ impl Default for RunnerOptions {
             poll: Duration::from_secs(5),
             max_concurrent: MAX_CONCURRENT_RUNS,
             hold_dispatch: false,
+            settings: Arc::new(RoutineSettings::default),
+            after_run_timeout: flow_trigger::AFTER_RUN_TIMEOUT,
         }
     }
 }
@@ -169,6 +314,12 @@ struct Inner {
     permits: Arc<Semaphore>,
     wake: Notify,
     told: Mutex<HashSet<(String, String)>>,
+    settings: SettingsSource,
+    after_run_timeout: Duration,
+    /// Serves published webhooks while the setting is on.
+    hooks: AdmissionServer,
+    /// "After run" requests waiting for their run to end.
+    waiters: Mutex<HashMap<String, Vec<oneshot::Sender<RunRecord>>>>,
 }
 
 /// The background runner: admits due schedule times of published
@@ -184,7 +335,7 @@ impl Runner {
         host: Arc<dyn RunnerHost>,
         options: RunnerOptions,
     ) -> Self {
-        Self(Arc::new(Inner {
+        Self(Arc::new_cyclic(|weak: &Weak<Inner>| Inner {
             db,
             runtime,
             host,
@@ -196,7 +347,51 @@ impl Runner {
             permits: Arc::new(Semaphore::new(options.max_concurrent.max(1))),
             wake: Notify::new(),
             told: Mutex::default(),
+            settings: options.settings,
+            after_run_timeout: options.after_run_timeout,
+            hooks: AdmissionServer::new(Arc::new(Hooks(weak.clone()))),
+            waiters: Mutex::default(),
         }))
+    }
+
+    /// Starts or stops serving published webhooks to match the settings
+    /// (and moves to a new port). The run loop does it each time round.
+    pub async fn serve_webhooks(&self) {
+        let settings = (self.0.settings)();
+        let before = self.0.hooks.port().await;
+        if !settings.published_webhooks {
+            if before.is_some() {
+                self.0.hooks.stop().await;
+                self.0.host.webhooks(None);
+            }
+            return;
+        }
+        match self.0.hooks.listen(settings.webhook_port).await {
+            Ok(port) => {
+                if before != Some(port) {
+                    self.0.host.webhooks(Some(port));
+                }
+            }
+            Err(e) => self.tell("", &format!("Published webhooks: {e}")),
+        }
+    }
+
+    /// The port published webhooks are served on, while they are.
+    pub async fn webhook_port(&self) -> Option<u16> {
+        self.0.hooks.port().await
+    }
+
+    /// Says a problem once.
+    fn tell(&self, workflow_id: &str, message: &str) {
+        let first = self
+            .0
+            .told
+            .lock()
+            .map(|mut told| told.insert((workflow_id.to_string(), message.to_string())))
+            .unwrap_or(true);
+        if first {
+            self.0.host.problem(workflow_id, message);
+        }
     }
 
     /// Call once on start, before [`Runner::run`]: runs that were going
@@ -217,6 +412,7 @@ impl Runner {
     /// sleeps until the next due time (or `poll`), and again.
     pub async fn run(&self, cancel: CancellationToken) {
         loop {
+            self.serve_webhooks().await;
             let next = match self.admit_due().await {
                 Ok(next) => next,
                 Err(e) => {
@@ -234,7 +430,10 @@ impl Runner {
                 .map(|at| (at - now).to_std().unwrap_or_default())
                 .map_or(self.0.poll, |d| d.min(self.0.poll));
             tokio::select! {
-                _ = cancel.cancelled() => return,
+                _ = cancel.cancelled() => {
+                    self.0.hooks.stop().await;
+                    return;
+                }
                 _ = tokio::time::sleep(wait) => {}
                 _ = self.0.wake.notified() => {}
             }
@@ -317,14 +516,14 @@ impl Runner {
                             0 => spec.expr.clone(),
                             n => format!("{} (1 run for {} missed times)", spec.expr, n + 1),
                         };
-                        let admitted = s.admit(&Admission {
-                            workflow_id: p.workflow_id.clone(),
-                            node: node.id.clone(),
-                            kind: SCHEDULE.into(),
+                        let admitted = s.admit(&Admission::schedule(
+                            &p.workflow_id,
+                            &node.id,
+                            SCHEDULE,
                             input,
                             detail,
-                            scheduled_at: Some(at.timestamp_millis()),
-                        })?;
+                            at.timestamp_millis(),
+                        ))?;
                         reports.push(AdmitReport {
                             workflow_id: p.workflow_id.clone(),
                             node: node.id.clone(),
@@ -338,15 +537,7 @@ impl Runner {
             })
             .await?;
         for (workflow_id, message) in problems {
-            let first = self
-                .0
-                .told
-                .lock()
-                .map(|mut told| told.insert((workflow_id.clone(), message.clone())))
-                .unwrap_or(true);
-            if first {
-                self.0.host.problem(&workflow_id, &message);
-            }
+            self.tell(&workflow_id, &message);
         }
         for report in &reports {
             self.0.host.admitted(report);
@@ -398,6 +589,7 @@ impl Runner {
                         let id = run.run_id.clone();
                         let _ = inner.db.call(move |s| s.finish_queued(&id)).await;
                         if let Some(record) = record {
+                            inner.ended(&record);
                             inner.host.finished(&run, &record);
                         }
                         drop(permit);
@@ -416,11 +608,119 @@ impl Runner {
                             s.finish_queued(&id)
                         })
                         .await?;
+                    self.0.ended(&record);
                     self.0.host.finished(&run, &record);
                 }
             }
         }
         Ok(started)
+    }
+}
+
+impl Inner {
+    /// Answers the "after run" requests waiting for this run. Called once
+    /// its queue row is marked done (see [`Hooks::wait`]).
+    fn ended(&self, record: &RunRecord) {
+        let waiting = self
+            .waiters
+            .lock()
+            .ok()
+            .and_then(|mut w| w.remove(&record.id))
+            .unwrap_or_default();
+        for tx in waiting {
+            let _ = tx.send(record.clone());
+        }
+    }
+}
+
+/// The runner, as its webhook server sees it.
+struct Hooks(Weak<Inner>);
+
+impl Admitter for Hooks {
+    fn route(&self, path: &str) -> Option<Route> {
+        let inner = self.0.upgrade()?;
+        if !(inner.settings)().published_webhooks {
+            return None;
+        }
+        inner
+            .db
+            .with(|s| {
+                for p in s.published_all()? {
+                    let revision = s.revision(&p.revision_id)?;
+                    for n in revision.workflow.nodes.iter().filter(|n| n.kind == WEBHOOK) {
+                        if webhook_path(&p.workflow_id, &n.config) == path {
+                            return Ok(Some(Route::from_config(&p.workflow_id, &n.id, &n.config)));
+                        }
+                    }
+                }
+                Ok(None)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn admit(&self, delivery: Delivery) -> Admit {
+        let Some(inner) = self.0.upgrade() else {
+            return Admit::Failed("the runner is stopping".into());
+        };
+        let capacity = (inner.settings)().queue_capacity.max(1) as usize;
+        let event = Admission::delivery(
+            &delivery.workflow_id,
+            &delivery.node,
+            WEBHOOK,
+            delivery.event.clone(),
+            delivery.detail.clone(),
+            capacity,
+        );
+        let admitted = match inner.db.with(|s| s.admit(&event)) {
+            Ok(a) => a,
+            Err(e) => return Admit::Failed(e),
+        };
+        inner.host.delivered(&delivery, &admitted);
+        match admitted {
+            Admitted::Queued { run_id, .. } | Admitted::Coalesced { run_id } => {
+                inner.wake.notify_one();
+                Admit::Queued { run_id }
+            }
+            Admitted::Full { .. } => Admit::Full {
+                retry_after: FULL_RETRY_AFTER,
+            },
+            Admitted::Paused => Admit::Paused,
+            Admitted::NotPublished => Admit::NotPublished,
+        }
+    }
+
+    fn after_run_timeout(&self) -> Duration {
+        self.0
+            .upgrade()
+            .map_or(flow_trigger::AFTER_RUN_TIMEOUT, |i| i.after_run_timeout)
+    }
+
+    fn wait(&self, run_id: &str) -> oneshot::Receiver<RunRecord> {
+        let (tx, rx) = oneshot::channel();
+        let Some(inner) = self.0.upgrade() else {
+            return rx;
+        };
+        // Checked under the lock: a run marked done before this finds its
+        // record here; one marked done after finds this waiter.
+        let Ok(mut waiters) = inner.waiters.lock() else {
+            return rx;
+        };
+        let ended = inner
+            .db
+            .with(|s| match s.queued_run(run_id)? {
+                Some(q) if q.state == QueueState::Done => s.load_run(run_id).map(Some),
+                _ => Ok(None),
+            })
+            .ok()
+            .flatten();
+        match ended {
+            Some(record) => {
+                let _ = tx.send(record);
+            }
+            None => waiters.entry(run_id.to_string()).or_default().push(tx),
+        }
+        rx
     }
 }
 
@@ -588,6 +888,8 @@ pub struct Routines {
     engine: Engine,
     data_dir: Option<PathBuf>,
     supervisor: Supervisor,
+    /// The settings, when there's no data folder to keep them in.
+    memory: Arc<Mutex<RoutineSettings>>,
 }
 
 impl Routines {
@@ -597,14 +899,44 @@ impl Routines {
             engine,
             data_dir,
             supervisor,
+            memory: Arc::default(),
         }
     }
 
-    /// Publishes the draft as the active revision (see [`publish`]), and
-    /// installs the runner's agent if this is the first routine. Returns
-    /// the routine's status.
+    /// The development settings: saved in the data folder (where the
+    /// runner reads them), else kept for this process.
+    pub fn settings(&self) -> RoutineSettings {
+        match &self.data_dir {
+            Some(dir) => RoutineSettings::read(dir),
+            None => self.memory.lock().map(|s| s.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Saves the development settings. A runner picks them up within its
+    /// poll (5 s): it starts or stops serving published webhooks.
+    pub fn save_settings(&self, settings: RoutineSettings) -> AppResult<()> {
+        match &self.data_dir {
+            Some(dir) => crate::write_settings(Some(&dir.join(RoutineSettings::FILE)), &settings),
+            None => {
+                if let Ok(mut s) = self.memory.lock() {
+                    *s = settings;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The settings as a runner reads them, each time round.
+    pub fn settings_source(&self) -> SettingsSource {
+        let this = self.clone();
+        Arc::new(move || this.settings())
+    }
+
+    /// Publishes the draft as the active revision (see [`publish_with`]),
+    /// and installs the runner's agent if this is the first routine.
+    /// Returns the routine's status.
     pub async fn publish(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
-        publish(&self.db, &self.engine, workflow_id).await?;
+        publish_with(&self.db, &self.engine, workflow_id, &self.settings()).await?;
         self.supervise().await;
         self.status(workflow_id).await
     }
@@ -701,6 +1033,7 @@ impl Routines {
         let history = self.history(workflow_id).await?;
         let id = workflow_id.to_string();
         let engine = self.engine.clone();
+        let settings = self.settings();
         self.db
             .call(move |s| {
                 let draft = s.load(&id)?;
@@ -722,7 +1055,7 @@ impl Routines {
                         queue.push(queue_item(&q, number));
                     }
                 }
-                let problems = match check(&engine, &draft) {
+                let problems = match check(&engine, &draft, &settings) {
                     Ok(()) => Vec::new(),
                     Err(e) => e.lines().map(String::from).collect(),
                 };

@@ -143,7 +143,10 @@ fn revisions_are_published_from_drafts_and_survive_edits() {
         let refused = routines::publish(&app.db, &engine, APPROVE)
             .await
             .unwrap_err();
-        assert!(refused.contains("no Schedule trigger"), "{refused}");
+        assert!(
+            refused.contains("no Schedule or Webhook trigger"),
+            "{refused}"
+        );
         assert!(refused.contains("logic.approve"), "{refused}");
     });
 }
@@ -353,14 +356,14 @@ fn an_executing_run_ends_interrupted_after_a_crash() {
         let admitted = app
             .db
             .with(|s| {
-                s.admit(&Admission {
-                    workflow_id: "slow".into(),
-                    node: "tick".into(),
-                    kind: "trigger.schedule".into(),
-                    input: json!({ "time": "2026-12-03T09:00:00+00:00" }),
-                    detail: "0 9 * * *".into(),
-                    scheduled_at: Some(1),
-                })
+                s.admit(&Admission::schedule(
+                    "slow",
+                    "tick",
+                    "trigger.schedule",
+                    json!({ "time": "2026-12-03T09:00:00+00:00" }),
+                    "0 9 * * *".into(),
+                    1,
+                ))
             })
             .unwrap();
         let Admitted::Queued { run_id, .. } = admitted else {

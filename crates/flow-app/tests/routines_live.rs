@@ -212,14 +212,14 @@ fn pause_holds_admissions_and_queued_work() {
         let admitted = app
             .db
             .with(|s| {
-                s.admit(&flow_store::routines::Admission {
-                    workflow_id: SHIFT.into(),
-                    node: "clock".into(),
-                    kind: "trigger.schedule".into(),
-                    input: json!({}),
-                    detail: "by hand".into(),
-                    scheduled_at: Some(clock.now().timestamp_millis()),
-                })
+                s.admit(&flow_store::routines::Admission::schedule(
+                    SHIFT,
+                    "clock",
+                    "trigger.schedule",
+                    json!({}),
+                    "by hand".into(),
+                    clock.now().timestamp_millis(),
+                ))
             })
             .unwrap();
         assert_eq!(admitted, Admitted::Paused);

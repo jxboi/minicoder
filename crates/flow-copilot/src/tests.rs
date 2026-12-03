@@ -840,7 +840,7 @@ async fn the_copilot_knows_about_publishing() {
     let scripted = Arc::new(Scripted::new().text(&reply(draft)));
     let ai = Arc::new(Ai::with_provider(scripted.clone()));
     let c = Copilot::new(ai).with_publishing(
-        &["trigger.schedule", "output.display"],
+        &["trigger.schedule", "trigger.webhook", "output.display"],
         Arc::new(|| vec!["Singapore Shift Brief".to_string()]),
     );
     c.describe("A morning pulse that keeps running", &quiet())
@@ -852,7 +852,19 @@ async fn the_copilot_knows_about_publishing() {
         "{system}"
     );
     assert!(
-        system.contains("may only use these node kinds for now: trigger.schedule, output.display."),
+        system.contains(
+            "may only use these node kinds for now: trigger.schedule, trigger.webhook, output.display."
+        ),
+        "{system}"
+    );
+    // Phase 4: published webhooks, behind their development setting.
+    assert!(
+        system.contains("Settings → Developer → Published webhooks"),
+        "{system}"
+    );
+    assert!(system.contains("answers 429"), "{system}");
+    assert!(
+        system.contains("Call workflow, AI and its tools"),
         "{system}"
     );
     assert!(

@@ -30,6 +30,13 @@ impl Default for CodeLimits {
 /// Runs a sandboxed Rhai script: no file system, no imports, bounded
 /// operations, time, memory and recursion. `input` and `nodes` are in scope;
 /// the value of the last expression is the output.
+///
+/// It has no host I/O, which is why published routines may run it
+/// unattended (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 4): Rhai's standard
+/// packages have no file, network, process or environment functions; the
+/// module resolver is a dummy, so `import` finds nothing; `print` and
+/// `debug` go to the node's log; and no host function is registered. A
+/// script's only effects are its output and its log lines.
 #[derive(Default)]
 pub struct Code {
     pub limits: CodeLimits,
@@ -188,6 +195,34 @@ mod tests {
         assert!(
             err.0.starts_with("script error:"),
             "imports are disabled: {err}"
+        );
+    }
+
+    /// Phase 4 allows this node in published routines: a script can't
+    /// reach the host. Each of these fails as an unknown function or
+    /// module, and printing only logs.
+    #[tokio::test]
+    async fn scripts_have_no_host_io() {
+        let code = Code::default();
+        for script in [
+            "open_file(\"/etc/passwd\")",
+            "read_file(\"/etc/passwd\")",
+            "write_file(\"/tmp/x\", \"y\")",
+            "File::open(\"/etc/passwd\")",
+            "system(\"ls\")",
+            "exec(\"ls\")",
+            "env(\"HOME\")",
+            "http_get(\"https://example.com\")",
+            "import \"std::fs\" as fs; fs::read(\"/etc/passwd\")",
+        ] {
+            let err = run(&code, script, json!(null)).await.unwrap_err();
+            assert!(err.0.starts_with("script error:"), "{script}: {err}");
+        }
+        assert_eq!(
+            run(&code, "print(\"hi\"); debug(1); 2", json!(null))
+                .await
+                .unwrap(),
+            json!(2)
         );
     }
 
