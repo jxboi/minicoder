@@ -24,6 +24,7 @@ fn services(store: Store) -> AppServices {
         home: None,
         notifier: None,
         host: Arc::new(Silent),
+        on_run_saved: None,
     })
 }
 

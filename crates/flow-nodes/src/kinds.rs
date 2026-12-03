@@ -9,6 +9,8 @@ pub const AGENT: &str = "ai.agent";
 pub const LOOP: &str = "logic.loop";
 pub const CALL_WORKFLOW: &str = "logic.call_workflow";
 pub const DISPLAY: &str = "output.display";
+pub const APPROVE: &str = "logic.approve";
+pub const WAIT_FOR_WEBHOOK: &str = "logic.wait_for_webhook";
 
 /// Every constant above.
 pub const ALL: &[&str] = &[
@@ -20,4 +22,6 @@ pub const ALL: &[&str] = &[
     LOOP,
     CALL_WORKFLOW,
     DISPLAY,
+    APPROVE,
+    WAIT_FOR_WEBHOOK,
 ];

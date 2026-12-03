@@ -3,4 +3,4 @@
 /**
  * How a node's run ended.
  */
-export type NodeStatus = "done" | "failed" | "skipped" | "cancelled";
+export type NodeStatus = "done" | "failed" | "skipped" | "cancelled" | "waiting";

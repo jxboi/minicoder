@@ -14,6 +14,7 @@ const STATUS_TEXT: Record<NodeRun["status"], string> = {
   failed: "Failed",
   skipped: "Skipped",
   cancelled: "Cancelled",
+  waiting: "Waiting…",
 };
 
 /** The selected node's part of the last run: status, timing, the values it

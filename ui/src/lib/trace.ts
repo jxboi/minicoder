@@ -18,6 +18,7 @@ export class Recorder {
       input,
       workflow: structuredClone(workflow),
       nodes: {},
+      waits: [],
     };
     if (fromNode) this.record.fromNode = fromNode;
     if (trigger) this.record.trigger = trigger;
@@ -76,15 +77,30 @@ export class Recorder {
         n.origin = e.origin;
         break;
       }
+      case "nodeWaiting":
+        this.node(e.node).status = "waiting";
+        this.record.waits = [...this.record.waits.filter((w) => w.key !== e.wait.key), e.wait];
+        break;
+      case "nodeResumed":
+        this.record.waits = this.record.waits.filter((w) => w.key !== e.key);
+        break;
       case "runFinished":
         Object.assign(this.record, { id: e.runId, status: e.status, durationMs: e.durationMs, error: e.error });
-        if (e.status === "cancelled") {
-          for (const n of Object.values(this.record.nodes)) {
-            if (n.startedMs !== undefined && n.durationMs === undefined) n.status = "cancelled";
-          }
+        this.record.waits = [];
+        for (const n of Object.values(this.record.nodes)) {
+          const cutOff = e.status === "cancelled" && n.startedMs !== undefined && n.durationMs === undefined;
+          if (n.status === "waiting" || cutOff) n.status = "cancelled";
         }
         break;
     }
+  }
+
+  /** The run so far, as `waiting` while a wait is open, else `running`. */
+  checkpoint(): RunRecord {
+    const r = structuredClone(this.record);
+    r.status = r.waits.length ? "waiting" : "running";
+    r.durationMs = Math.round(performance.now() - this.t0);
+    return r;
   }
 
   finish(): RunRecord {

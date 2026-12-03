@@ -62,6 +62,8 @@ pub(crate) struct Run {
     /// Already applied by `sink`; executors add the secrets they resolve.
     pub sink: EventSink,
     pub redactor: Redactor,
+    /// Where nodes that pause open their waits.
+    pub waits: flow_nodes::Waits,
 }
 
 /// Everything a set can read: what settled outside it, plus its own results.
@@ -411,6 +413,17 @@ impl Run {
                         input_tokens,
                         output_tokens,
                     },
+                    NodeSignal::Waiting(wait) => RunEvent::NodeWaiting {
+                        node: id.clone(),
+                        iteration,
+                        wait,
+                    },
+                    NodeSignal::Resumed { key, answer } => RunEvent::NodeResumed {
+                        node: id.clone(),
+                        iteration,
+                        key,
+                        answer,
+                    },
                 })
             })
         };
@@ -425,6 +438,8 @@ impl Run {
         .with_redactor(self.redactor.clone())
         .with_parent(self.parent.clone())
         .with_workflow(self.workflow_id.clone())
+        .with_iteration(iteration)
+        .with_waits(self.waits.clone())
     }
 
     /// The tools an agent node may call: one per node on its tools port,
@@ -571,7 +586,7 @@ impl Run {
             let work = node.executor.execute(inputs.clone(), &node.config, ctx);
             let timed = async {
                 match policy.timeout {
-                    Some(limit) => tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+                    Some(limit) => within(limit, &ctx.paused, work).await.unwrap_or_else(|| {
                         Err(flow_nodes::NodeError(format!(
                             "timed out after {}",
                             human(limit)
@@ -904,6 +919,34 @@ fn brief(v: &Value) -> String {
         format!("{}…", s.chars().take(160).collect::<String>())
     } else {
         s
+    }
+}
+
+/// Runs `work` for up to `limit`, not counting time it spends paused on a
+/// wait. `None` if it ran out of time.
+async fn within<F: std::future::Future>(
+    limit: Duration,
+    clock: &flow_nodes::PauseClock,
+    work: F,
+) -> Option<F::Output> {
+    let start = tokio::time::Instant::now();
+    let paused_before = clock.total();
+    let mut work = std::pin::pin!(work);
+    loop {
+        let paused = clock.total().saturating_sub(paused_before);
+        let used = start.elapsed().saturating_sub(paused);
+        let left = if clock.is_paused() {
+            // The clock is stopped; look again in a while.
+            Duration::from_secs(1)
+        } else if used >= limit {
+            return None;
+        } else {
+            limit - used
+        };
+        tokio::select! {
+            out = &mut work => return Some(out),
+            _ = tokio::time::sleep(left) => {}
+        }
     }
 }
 

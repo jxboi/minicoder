@@ -11,6 +11,7 @@ mod mcp;
 mod memory;
 mod output;
 mod parse;
+mod pause;
 mod retrieval;
 mod trigger;
 mod web;
@@ -30,6 +31,9 @@ pub use mcp::{McpCall, McpCallConfig, McpTools, McpToolsConfig};
 pub use memory::{KvGet, KvGetConfig, KvSet, KvSetConfig};
 pub use output::{Display, DisplayConfig, Notify, NotifyConfig, WriteFile, WriteFileConfig};
 pub use parse::{Parse, ParseConfig};
+pub use pause::{
+    Approve, ApproveConfig, CHOICE_PORT_PREFIX, TIMEOUT_PORT, WaitForWebhook, WaitForWebhookConfig,
+};
 pub use retrieval::{Index, IndexConfig, Retrieve, RetrieveConfig, chunk_text};
 pub use trigger::{
     FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
@@ -46,6 +50,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         mcp::builtins(),
         logic::builtins(),
         call::builtins(),
+        pause::builtins(),
         code::builtins(),
         http::builtins(),
         data::builtins(),

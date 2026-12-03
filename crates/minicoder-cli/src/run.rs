@@ -7,7 +7,7 @@ use std::sync::Arc;
 use clap::Args;
 use flow_app::AppServices;
 use flow_core::Workflow;
-use flow_core::run::RunStatus;
+use flow_core::run::{RunStatus, Wait, WaitKind};
 use flow_engine::RunEvent;
 use flow_runtime::{RunRequest, WorkflowSource};
 use serde_json::{Map, Value};
@@ -43,7 +43,7 @@ pub struct RunArgs {
     verbose: bool,
 }
 
-pub async fn run(services: &AppServices, args: RunArgs) -> Result<Exit, Fail> {
+pub async fn run(services: &AppServices, args: RunArgs, memory: bool) -> Result<Exit, Fail> {
     for file in &args.with {
         let wf = read_workflow(Path::new(file))?;
         services.db.with(|s| s.import(&wf))?;
@@ -60,9 +60,15 @@ pub async fn run(services: &AppServices, args: RunArgs) -> Result<Exit, Fail> {
 
     let labels = print::labels(&workflow);
     let name = workflow.name.clone();
+    // A run that pauses (an approval, a webhook wait) can't be answered from
+    // here: the sink says so, and the run stops waiting in this process.
+    let (paused_tx, mut paused_rx) = tokio::sync::mpsc::unbounded_channel();
     let sink = Arc::new(move |event: RunEvent| {
         if let Some(line) = print::progress(&event, &labels, detail) {
             eprintln!("{line}");
+        }
+        if let RunEvent::NodeWaiting { node, wait, .. } = &event {
+            let _ = paused_tx.send((node.clone(), wait.clone()));
         }
     });
     let runtime = &services.runtime;
@@ -79,6 +85,10 @@ pub async fn run(services: &AppServices, args: RunArgs) -> Result<Exit, Fail> {
     let mut interrupted = false;
     let record = tokio::select! {
         record = &mut wait => record,
+        Some((node, wait)) = paused_rx.recv() => {
+            services.mcp.shutdown().await;
+            return paused(services, &run_id, &node, &wait, &args, memory);
+        }
         _ = tokio::signal::ctrl_c() => {
             interrupted = true;
             eprintln!("Stopping…");
@@ -107,6 +117,49 @@ pub async fn run(services: &AppServices, args: RunArgs) -> Result<Exit, Fail> {
         RunStatus::Cancelled if interrupted => Exit::Interrupted,
         _ => Exit::Failed,
     })
+}
+
+/// The run paused. Its checkpoint is saved, so whatever next opens this
+/// database (the desktop app, or `minicoder-cli serve`) picks it up and
+/// takes the answer. Exits 3.
+fn paused(
+    services: &AppServices,
+    run_id: &str,
+    node: &str,
+    wait: &Wait,
+    args: &RunArgs,
+    memory: bool,
+) -> Result<Exit, Fail> {
+    let record = services.runtime.history_run(run_id);
+    let label = record
+        .as_ref()
+        .map(|r| print::labels(&r.workflow))
+        .and_then(|l| l.get(node).cloned())
+        .unwrap_or_else(|| node.to_string());
+    let what = match wait.kind {
+        WaitKind::Approval => "an approval",
+        WaitKind::Webhook => "a webhook request",
+    };
+    eprintln!(
+        "paused at “{label}”, waiting for {what} (run {})",
+        print::short(run_id)
+    );
+    if memory {
+        eprintln!("--memory keeps nothing, so this run ends here.");
+    } else {
+        eprintln!(
+            "The run is saved. Answer it in the desktop app's Preview, or run \
+             `minicoder-cli serve` to pick it up and print its approval link."
+        );
+    }
+    if args.json {
+        if let Some(record) = &record {
+            let mut result = print::result_json(record, &flow_runtime::shown(record));
+            result["waits"] = serde_json::to_value(&record.waits).unwrap_or_default();
+            println!("{result}");
+        }
+    }
+    Ok(Exit::Paused)
 }
 
 /// A file if one exists at that path (or it ends in `.json`), else a saved

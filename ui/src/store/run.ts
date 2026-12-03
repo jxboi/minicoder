@@ -1,12 +1,12 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { JsonValue, NodeTrace, Origin, RunEvent, RunOptions, RunStatus, TokenUsage } from "../lib/types";
+import type { JsonValue, NodeTrace, Origin, RunEvent, RunOptions, RunStatus, TokenUsage, Wait } from "../lib/types";
 import { useGraph } from "./graph";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
 
 export type Ports = { [port: string]: JsonValue };
-export type NodeRunStatus = "queued" | "running" | "done" | "failed" | "skipped" | "cancelled";
+export type NodeRunStatus = "queued" | "running" | "done" | "failed" | "skipped" | "cancelled" | "waiting";
 
 export interface NodeRun {
   status: NodeRunStatus;
@@ -74,6 +74,8 @@ interface RunState {
   /** What the current (or last) run was started with. */
   input: JsonValue;
   fromNode: string | null;
+  /** What the run is paused on (approvals, webhooks). */
+  waits: Wait[];
 
   start: (opts?: StartOptions) => Promise<void>;
   cancel: () => Promise<void>;
@@ -85,7 +87,7 @@ let current = 0;
 
 const blank = (status: NodeRunStatus): NodeRun => ({ status, itemsDone: 0, retries: 0, logs: [], tokens: "" });
 
-export const isActive = (s: RunState["status"]) => s === "starting" || s === "running";
+export const isActive = (s: RunState["status"]) => s === "starting" || s === "running" || s === "waiting";
 
 export const useRun = create<RunState>()((set, get) => ({
   runId: null,
@@ -97,6 +99,7 @@ export const useRun = create<RunState>()((set, get) => ({
   edges: {},
   input: null,
   fromNode: null,
+  waits: [],
 
   start: async (opts = {}) => {
     if (isActive(get().status)) return;
@@ -117,6 +120,7 @@ export const useRun = create<RunState>()((set, get) => ({
       edges: {},
       input,
       fromNode: opts.from ?? null,
+      waits: [],
     });
     // Events from a run that was cleared (another workflow opened) are dropped.
     const onEvent = (e: RunEvent) => ticket === current && push(e);
@@ -140,7 +144,7 @@ export const useRun = create<RunState>()((set, get) => ({
   clear: () => {
     current++;
     queue.length = 0;
-    set({ runId: null, status: "idle", error: null, nodes: {}, edges: {} });
+    set({ runId: null, status: "idle", error: null, nodes: {}, edges: {}, waits: [] });
   },
 }));
 
@@ -171,6 +175,7 @@ function reduce(s: RunState, events: RunEvent[]): Partial<RunState> {
   const nodes = { ...s.nodes };
   const edges = { ...s.edges };
   const patch: Partial<RunState> = {};
+  let waits = s.waits;
   const touch = (id: string) => (nodes[id] = { ...(nodes[id] ?? blank("queued")) });
 
   for (const e of events) {
@@ -239,20 +244,34 @@ function reduce(s: RunState, events: RunEvent[]): Partial<RunState> {
         }
         break;
       }
+      case "nodeWaiting":
+        touch(e.node).status = "waiting";
+        waits = [...waits.filter((w) => w.key !== e.wait.key), e.wait];
+        patch.status = "waiting";
+        break;
+      case "nodeResumed": {
+        waits = waits.filter((w) => w.key !== e.key);
+        const n = touch(e.node);
+        if (n.status === "waiting" && !waits.some((w) => w.node === e.node)) n.status = "running";
+        if (!waits.length) patch.status = "running";
+        break;
+      }
       case "runFinished":
+        waits = [];
         patch.status = e.status;
         patch.durationMs = e.durationMs;
         patch.error = e.error ?? null;
         for (const [id, n] of Object.entries(nodes)) {
-          if (n.status === "running" || n.status === "queued") {
-            nodes[id] = { ...n, status: n.status === "running" || e.status === "cancelled" ? "cancelled" : "skipped" };
+          if (n.status === "running" || n.status === "queued" || n.status === "waiting") {
+            const cut = n.status !== "queued" || e.status === "cancelled";
+            nodes[id] = { ...n, status: cut ? "cancelled" : "skipped" };
           }
         }
         for (const [id, state] of Object.entries(edges)) if (state === "flowing") edges[id] = "done";
         break;
     }
   }
-  return { ...patch, nodes, edges };
+  return { ...patch, nodes, edges, waits };
 }
 
 // A run belongs to the workflow it started in.

@@ -1519,6 +1519,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -1651,10 +1652,12 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "ts-rs",
+ "uuid",
 ]
 
 [[package]]
@@ -3039,6 +3042,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
+ "tokio",
  "ts-rs",
  "uuid",
 ]

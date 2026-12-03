@@ -312,14 +312,11 @@ impl Store {
         Ok(())
     }
 
-    /// Saves a finished run (replacing one with the same id) and drops the
-    /// workflow's runs beyond the newest [`RUNS_KEPT`].
+    /// Saves a run (replacing one with the same id): a finished one, or a
+    /// checkpoint of one still going. Then drops the workflow's finished
+    /// runs beyond the newest [`RUNS_KEPT`]; unfinished ones are kept.
     pub fn save_run(&self, run: &RunRecord) -> Result<()> {
-        let status = match run.status {
-            RunStatus::Succeeded => "succeeded",
-            RunStatus::Failed => "failed",
-            RunStatus::Cancelled => "cancelled",
-        };
+        let status = status_name(run.status);
         self.conn.execute(
             "INSERT OR REPLACE INTO runs
                (id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, record, trigger)
@@ -339,7 +336,8 @@ impl Store {
             ],
         )?;
         self.conn.execute(
-            "DELETE FROM runs WHERE workflow_id = ?1 AND id NOT IN (
+            "DELETE FROM runs WHERE workflow_id = ?1
+               AND status NOT IN ('running', 'waiting') AND id NOT IN (
                SELECT id FROM runs WHERE workflow_id = ?1
                ORDER BY started_at DESC, rowid DESC LIMIT ?2)",
             params![run.workflow_id, RUNS_KEPT as i64],
@@ -360,11 +358,7 @@ impl Store {
                     workflow_id: r.get(1)?,
                     started_at: r.get(2)?,
                     duration_ms: r.get::<_, i64>(3)? as u64,
-                    status: match r.get::<_, String>(4)?.as_str() {
-                        "succeeded" => RunStatus::Succeeded,
-                        "failed" => RunStatus::Failed,
-                        _ => RunStatus::Cancelled,
-                    },
+                    status: status_from(&r.get::<_, String>(4)?),
                     error: r.get(5)?,
                     input: serde_json::Value::Null,
                     from_node: r.get(7)?,
@@ -392,6 +386,21 @@ impl Store {
             .optional()?;
         let record = record.ok_or_else(|| StoreError::RunNotFound(id.to_string()))?;
         Ok(serde_json::from_str(&record)?)
+    }
+
+    /// Runs saved as `running` or `waiting`, across workflows, oldest
+    /// first: on startup, the ones the app was in the middle of.
+    pub fn unfinished_runs(&self) -> Result<Vec<RunRecord>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT record FROM runs WHERE status IN ('running', 'waiting')
+             ORDER BY started_at, rowid",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(serde_json::from_str(&row?)?);
+        }
+        Ok(out)
     }
 
     pub fn delete_run(&self, id: &str) -> Result<()> {
@@ -476,6 +485,26 @@ impl Store {
             0 => Err(StoreError::NotFound(id.to_string())),
             _ => Ok(()),
         }
+    }
+}
+
+fn status_name(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Succeeded => "succeeded",
+        RunStatus::Failed => "failed",
+        RunStatus::Cancelled => "cancelled",
+        RunStatus::Running => "running",
+        RunStatus::Waiting => "waiting",
+    }
+}
+
+fn status_from(name: &str) -> RunStatus {
+    match name {
+        "succeeded" => RunStatus::Succeeded,
+        "failed" => RunStatus::Failed,
+        "running" => RunStatus::Running,
+        "waiting" => RunStatus::Waiting,
+        _ => RunStatus::Cancelled,
     }
 }
 
@@ -799,6 +828,43 @@ mod tests {
         assert_eq!(list.len(), RUNS_KEPT);
         assert_eq!(list[0].id, format!("r{}", RUNS_KEPT + 4));
         assert_eq!(list.last().unwrap().id, "r5");
+    }
+
+    #[test]
+    fn unfinished_runs_are_listed_and_never_pruned() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = store.create("Paused").unwrap();
+        let mut waiting = record(&wf, "w", 0, RunStatus::Succeeded);
+        waiting.status = RunStatus::Waiting;
+        store.save_run(&waiting).unwrap();
+        let mut running = record(&wf, "g", 1, RunStatus::Succeeded);
+        running.status = RunStatus::Running;
+        store.save_run(&running).unwrap();
+        for i in 0..RUNS_KEPT + 2 {
+            store
+                .save_run(&record(
+                    &wf,
+                    &format!("r{i}"),
+                    10 + i as i64,
+                    RunStatus::Failed,
+                ))
+                .unwrap();
+        }
+        let unfinished: Vec<String> = store
+            .unfinished_runs()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(unfinished, ["w", "g"], "oldest first, and kept");
+        let list = store.list_runs(&wf.id).unwrap();
+        assert_eq!(list.len(), RUNS_KEPT + 2);
+        assert!(list.iter().any(|r| r.status == RunStatus::Waiting));
+
+        // Finishing it makes it an ordinary run.
+        waiting.status = RunStatus::Succeeded;
+        store.save_run(&waiting).unwrap();
+        assert_eq!(store.unfinished_runs().unwrap().len(), 1);
     }
 
     #[test]

@@ -37,6 +37,10 @@ struct Global {
     /// from or saved to disk. Model keys come from the environment.
     #[arg(long, global = true, conflicts_with = "data_dir")]
     memory: bool,
+    /// Don't use the OS keychain: model keys come from the environment, and
+    /// connections that need a stored value fail. For CI and servers.
+    #[arg(long, global = true)]
+    no_keychain: bool,
 }
 
 #[derive(Subcommand)]
@@ -52,12 +56,13 @@ enum Command {
 
 /// Exit codes: 0 the run succeeded, 1 it failed, 2 the command couldn't
 /// start it (bad arguments, an unknown workflow, a graph that can't run),
-/// 130 it was interrupted.
+/// 3 it paused to wait for an answer, 130 it was interrupted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
     Ok = 0,
     Failed = 1,
     Usage = 2,
+    Paused = 3,
     Interrupted = 130,
 }
 
@@ -98,7 +103,7 @@ fn main() -> ExitCode {
         match cli.command {
             Command::Run(args) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
-                run::run(&services, args).await
+                run::run(&services, args, cli.global.memory).await
             }
             Command::Serve(args) => {
                 let services = open(&cli.global, serve::Host::new())?;
@@ -139,6 +144,10 @@ fn open(global: &Global, host: Arc<dyn TriggerHost>) -> Result<AppServices, Fail
     std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     let path = flow_app::database_path(&dir);
     let store = Store::open(&path).map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
+    if global.no_keychain {
+        let keys = keys::EnvKeys::new(flow_ai::MemoryKeys::default());
+        return Ok(build(store, keys, Some(dir), home, host));
+    }
     let keys = keys::EnvKeys::new(flow_ai::Keychain::new(flow_app::APP_ID));
     Ok(build(store, keys, Some(dir), home, host))
 }
@@ -159,6 +168,7 @@ fn build<K: KeyStore + SecretStore + 'static>(
         home,
         notifier: Some(Arc::new(print::StderrNotifier)),
         host,
+        on_run_saved: None,
     })
 }
 

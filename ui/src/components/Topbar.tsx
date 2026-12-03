@@ -129,6 +129,19 @@ function RunControl() {
           <span className="text-subtle tabular-nums">{formatDuration(durationMs)}</span>
         </button>
       )}
+      {status === "waiting" && (
+        <button
+          onClick={() => {
+            useApp.getState().setMode("preview");
+            usePreview.setState({ opened: null, comparing: null });
+          }}
+          title="The run is paused on an approval or a webhook; answer it in Preview"
+          className="run-result pop-in flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-hover"
+        >
+          <span className="run-mark" data-status="waiting" />
+          Waiting
+        </button>
+      )}
       {running ? (
         <button
           onClick={() => void useRun.getState().cancel()}

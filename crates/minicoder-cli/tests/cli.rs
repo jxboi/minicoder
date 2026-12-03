@@ -107,6 +107,7 @@ fn a_data_folder_keeps_workflows_and_runs() {
     let first = cli(&[
         "--data-dir",
         &data,
+        "--no-keychain",
         "run",
         &path("greet.json"),
         "--with",
@@ -119,6 +120,7 @@ fn a_data_folder_keeps_workflows_and_runs() {
     let by_name = cli(&[
         "--data-dir",
         &data,
+        "--no-keychain",
         "run",
         "Shout",
         "--set",
@@ -127,7 +129,7 @@ fn a_data_folder_keeps_workflows_and_runs() {
     ]);
     assert_eq!(stdout(&by_name).trim(), "AGAIN!", "{}", stderr(&by_name));
 
-    let list = cli(&["--data-dir", &data, "list"]);
+    let list = cli(&["--no-keychain", "--data-dir", &data, "list"]);
     assert!(stdout(&list).contains("cli-shout"), "{}", stdout(&list));
 
     let store = flow_store::Store::open(dir.join("minicoder.db")).unwrap();
@@ -142,4 +144,104 @@ fn serve_with_nothing_on_says_what_to_do() {
     let out = cli(&["--memory", "serve"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("no workflow has its triggers on"));
+}
+
+/// A run that pauses for approval exits 3 with its checkpoint saved; `serve`
+/// picks it up, prints its approval link, and answering the link finishes it.
+#[test]
+fn a_paused_run_is_picked_up_and_answered_through_serve() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = std::env::temp_dir().join(format!("minicoder-cli-approve-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data = dir.to_string_lossy().into_owned();
+
+    let paused = cli(&[
+        "--no-keychain",
+        "--data-dir",
+        &data,
+        "run",
+        &path("approve.json"),
+        "--json",
+    ]);
+    assert_eq!(paused.status.code(), Some(3), "{}", stderr(&paused));
+    assert!(
+        stderr(&paused).contains("paused at “Approve note”"),
+        "{}",
+        stderr(&paused)
+    );
+    let result: Value = serde_json::from_str(&stdout(&paused)).unwrap();
+    assert_eq!(result["status"], "waiting");
+    assert_eq!(result["waits"][0]["kind"], "approval");
+    let run_id = result["runId"].as_str().unwrap().to_string();
+
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_minicoder-cli"))
+        .args(["--no-keychain", "--data-dir", &data, "serve", "--port", "0"])
+        .env_remove("MINICODER_DATA_DIR")
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let err = serve.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(err).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let mut seen = Vec::new();
+    let mut next = |want: &dyn Fn(&str) -> bool| -> String {
+        loop {
+            let line = rx
+                .recv_timeout(Duration::from_secs(20))
+                .unwrap_or_else(|_| panic!("serve said: {seen:#?}"));
+            seen.push(line.clone());
+            if want(&line) {
+                return line;
+            }
+        }
+    };
+    let link = next(&|l: &str| l.trim_start().starts_with("http://127.0.0.1:"));
+    let link = link.trim();
+    assert!(link.contains(&format!("/approve/{run_id}/")), "{link}");
+
+    // Answer the link as its page's Approve button does.
+    let rest = link.strip_prefix("http://").unwrap();
+    let (host, target) = rest.split_at(rest.find('/').unwrap());
+    let body = "choice=Approve";
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    write!(
+        stream,
+        "POST {target} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+
+    let done = next(&|l: &str| l.contains("Publish note") && l.contains("succeeded"));
+    assert!(done.contains(&run_id[..8]), "{done}");
+    let _ = serve.kill();
+    let _ = serve.wait();
+
+    let store = flow_store::Store::open(dir.join("minicoder.db")).unwrap();
+    let record = store.load_run(&run_id).unwrap();
+    assert_eq!(record.status, flow_core::run::RunStatus::Succeeded);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_paused_run_in_memory_says_it_ends_there() {
+    let out = cli(&["--memory", "run", &path("approve.json")]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("--memory keeps nothing"),
+        "{}",
+        stderr(&out)
+    );
 }

@@ -2,6 +2,7 @@
 import type { NodeTrace } from "./NodeTrace";
 import type { RunStatus } from "./RunStatus";
 import type { RunTrigger } from "./RunTrigger";
+import type { Wait } from "./Wait";
 import type { Workflow } from "./Workflow";
 import type { JsonValue } from "./serde_json/JsonValue";
 
@@ -28,4 +29,8 @@ trigger?: RunTrigger,
 /**
  * The workflow as it was when the run started.
  */
-workflow: Workflow, nodes: { [key in string]: NodeTrace }, };
+workflow: Workflow, nodes: { [key in string]: NodeTrace }, 
+/**
+ * The waits still open: what a `waiting` run is paused on.
+ */
+waits: Array<Wait>, };

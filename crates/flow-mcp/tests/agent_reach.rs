@@ -19,9 +19,12 @@ use serde_json::{Value, json};
 #[derive(Default)]
 struct History(Mutex<Vec<RunRecord>>);
 
+/// Finished runs, in the order they finished (checkpoints are left out).
 impl RunHistory for History {
     fn save_run(&self, record: &RunRecord) {
-        self.0.lock().unwrap().push(record.clone());
+        if record.status.is_finished() {
+            self.0.lock().unwrap().push(record.clone());
+        }
     }
 }
 

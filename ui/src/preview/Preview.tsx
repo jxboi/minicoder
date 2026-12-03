@@ -10,6 +10,7 @@ import { InputForm } from "./InputForm";
 import { Outputs } from "./Outputs";
 import { TracePanel } from "./Trace";
 import { useViewGraph, useViewSummary } from "./view";
+import { Waits } from "./Waits";
 
 /** The Preview page: run the workflow the way its user would (a form in,
  * results out) and look inside each run. */
@@ -42,6 +43,7 @@ export function Preview() {
         ) : (
           <>
             <RunBar />
+            <Waits />
             <div className="relative h-[44%] min-h-[220px] shrink-0 border-b border-line">
               <ExecutionMap />
             </div>
@@ -56,7 +58,13 @@ export function Preview() {
   );
 }
 
-const RESULT = { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled" } as const;
+const RESULT = {
+  succeeded: "Succeeded",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  running: "Running…",
+  waiting: "Paused, waiting",
+} as const;
 
 /** What's on screen: the latest run, or a past one opened from history. */
 function RunBar() {
@@ -71,6 +79,7 @@ function RunBar() {
   const number = opened ? runs.length - runs.findIndex((r) => r.id === opened.record.id) : null;
   const status = summary.status;
   const mark = status === "succeeded" ? "done" : status === "starting" ? "running" : status;
+  const going = status === "starting" || status === "running" || status === "waiting";
 
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface px-4 text-[12px]">
@@ -91,7 +100,7 @@ function RunBar() {
             ? hasNodes
               ? "Ready to run"
               : "Add nodes in the editor first"
-            : status === "starting" || status === "running"
+            : status === "starting"
               ? "Running…"
               : RESULT[status]}
       </span>
@@ -108,7 +117,7 @@ function RunBar() {
           {RESULT[opened.record.status]}
         </span>
       )}
-      {status !== "idle" && status !== "starting" && status !== "running" && (
+      {status !== "idle" && !going && (
         <span className="tabular-nums text-subtle">{formatDuration(summary.durationMs)}</span>
       )}
       {fromName && <span className="history-tag">re-run from {fromName}</span>}

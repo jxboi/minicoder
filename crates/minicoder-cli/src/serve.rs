@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use chrono::{Local, TimeZone};
 use clap::Args;
 use flow_app::AppServices;
-use flow_core::run::RunRecord;
+use flow_core::run::{RunRecord, WaitKind};
+use flow_nodes::WaitChange;
 use flow_trigger::{TriggerHost, TriggerSettings, TriggerState, WorkflowTriggers};
 
 use crate::print;
@@ -91,6 +92,25 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
             .await;
     }
 
+    flow_app::sign_approval_links(hub, &services.vault);
+    // Print where to answer each wait as it opens, including the ones of
+    // runs picked up below.
+    watch_waits(services);
+    // Resumed runs aren't trigger-started, so the host doesn't hear them
+    // finish: print them here, from their saved record.
+    let finished = {
+        let runtime = services.runtime.clone();
+        let host = Host::new();
+        Arc::new(move |event: flow_engine::RunEvent| {
+            if let flow_engine::RunEvent::RunFinished { run_id, .. } = &event
+                && let Some(record) = runtime.history_run(run_id)
+            {
+                host.run_finished(&record);
+            }
+        })
+    };
+    let resumed = flow_app::restore_paused(&services.runtime, finished);
+
     let mut enabled: Vec<(String, WorkflowTriggers)> = Vec::new();
     if args.workflows.is_empty() {
         for (id, result) in flow_app::triggers::restore(&services.db, hub).await {
@@ -111,7 +131,7 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
             enabled.push((name, status));
         }
     }
-    if enabled.is_empty() {
+    if enabled.is_empty() && resumed.is_empty() {
         return Err(Fail::usage(
             "no workflow has its triggers on; name one, e.g. `minicoder-cli serve digest.json`",
         ));
@@ -121,6 +141,9 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
         for line in describe(status) {
             eprintln!("  {line}");
         }
+    }
+    if !resumed.is_empty() {
+        eprintln!("Picked up {} paused run(s).", resumed.len());
     }
     eprintln!("Serving {} workflow(s). Ctrl-C to stop.", enabled.len());
 
@@ -134,6 +157,52 @@ pub async fn serve(services: &AppServices, args: ServeArgs) -> Result<Exit, Fail
     }
     services.mcp.shutdown().await;
     Ok(Exit::Ok)
+}
+
+/// Prints each wait as it opens, with its approval link or webhook URL.
+fn watch_waits(services: &AppServices) {
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let runtime = services.runtime.clone();
+    let hub = services.triggers.clone();
+    services.runtime.waits().subscribe(move |change| {
+        let WaitChange::Opened { run_id, wait } = change else {
+            return;
+        };
+        let (runtime, hub, run_id, wait) =
+            (runtime.clone(), hub.clone(), run_id.clone(), wait.clone());
+        rt.spawn(async move {
+            let name = runtime
+                .history_run(&run_id)
+                .map(|r| r.workflow.name)
+                .unwrap_or_else(|| "A workflow".into());
+            // The hub starts its server when a wait opens; give it a moment.
+            let mut url = None;
+            for _ in 0..20 {
+                url = match wait.kind {
+                    WaitKind::Approval => hub.approval_url(&run_id, &wait.key).await,
+                    WaitKind::Webhook => {
+                        hub.wait_url(wait.correlation.as_deref().unwrap_or_default())
+                            .await
+                    }
+                };
+                if url.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let when = Local::now().format("%H:%M:%S");
+            let what = match wait.kind {
+                WaitKind::Approval => "needs approval",
+                WaitKind::Webhook => "waits for a request",
+            };
+            eprintln!("{when}  {name} {what}: {}", wait.message);
+            if let Some(url) = url {
+                eprintln!("          {url}");
+            }
+        });
+    });
 }
 
 fn name_of(services: &AppServices, id: &str) -> String {

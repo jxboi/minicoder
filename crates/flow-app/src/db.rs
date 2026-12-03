@@ -51,6 +51,17 @@ impl RunHistory for Db {
             eprintln!("couldn't save run {}: {e}", record.id);
         }
     }
+
+    fn load_run(&self, id: &str) -> Option<RunRecord> {
+        self.with(|s| s.load_run(id)).ok()
+    }
+
+    fn unfinished_runs(&self) -> Vec<RunRecord> {
+        self.with(|s| s.unfinished_runs()).unwrap_or_else(|e| {
+            eprintln!("couldn't read unfinished runs: {e}");
+            Vec::new()
+        })
+    }
 }
 
 /// Call workflow nodes load saved workflows from here: by id, else by

@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flow_copilot::Copilot;
+use flow_core::run::RunRecord;
 use flow_engine::Engine;
 use flow_mcp::McpHub;
 use flow_nodes::{FsPolicy, McpServers, NodeDeps, Notifier, Registry};
-use flow_runtime::{Runtime, SubRuns};
+use flow_runtime::{RunHistory, Runtime, SubRuns};
 use flow_store::Store;
 use flow_trigger::{TriggerHost, TriggerHub, TriggerSettings};
 use serde::Serialize;
@@ -56,6 +57,9 @@ pub fn database_path(data_dir: &Path) -> PathBuf {
     data_dir.join("minicoder.db")
 }
 
+/// Called after each save of a run.
+pub type OnRunSaved = Arc<dyn Fn(&RunRecord) + Send + Sync>;
+
 /// What an adapter supplies to build the services.
 pub struct AppConfig {
     pub store: Store,
@@ -72,6 +76,9 @@ pub struct AppConfig {
     pub notifier: Option<Arc<dyn Notifier>>,
     /// Hears about trigger-started runs and trigger status changes.
     pub host: Arc<dyn TriggerHost>,
+    /// Called after each save of a run (each checkpoint, and the end), once
+    /// it is in the database.
+    pub on_run_saved: Option<OnRunSaved>,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -100,6 +107,7 @@ impl AppServices {
             home,
             notifier,
             host,
+            on_run_saved,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -129,7 +137,11 @@ impl AppServices {
             deps = deps.with_notifier(notifier);
         }
         let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
-        let runtime = Runtime::new(engine, Arc::new(db.clone()));
+        let history = History {
+            db: db.clone(),
+            on_saved: on_run_saved,
+        };
+        let runtime = Runtime::new(engine, Arc::new(history));
         calls.attach(&runtime);
 
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
@@ -168,6 +180,62 @@ impl AppServices {
             trigger_settings_path,
         }
     }
+}
+
+/// Picks up runs that were paused (or still going) when the last process
+/// using this database stopped. Paused runs wait again; runs cut off
+/// mid-step are saved as cancelled. The resumed runs' events go to
+/// `on_event`. Returns their ids.
+pub fn restore_paused(runtime: &Runtime, on_event: flow_engine::EventSink) -> Vec<String> {
+    runtime.restore(on_event)
+}
+
+/// Runs go to the database; the adapter hears about each save.
+struct History {
+    db: Db,
+    on_saved: Option<OnRunSaved>,
+}
+
+impl RunHistory for History {
+    fn save_run(&self, record: &RunRecord) {
+        self.db.save_run(record);
+        if let Some(on_saved) = &self.on_saved {
+            on_saved(record);
+        }
+    }
+
+    fn load_run(&self, id: &str) -> Option<RunRecord> {
+        self.db.load_run(id)
+    }
+
+    fn unfinished_runs(&self) -> Vec<RunRecord> {
+        self.db.unfinished_runs()
+    }
+}
+
+/// Signs approval links with the key kept in the vault, so links sent
+/// before a restart still work, and a link sent by the desktop app works
+/// when the CLI serves it (and the other way round). Call it where links
+/// are served: it reads the vault (the OS keychain), which may prompt.
+pub fn sign_approval_links(hub: &TriggerHub, vault: &Vault) {
+    hub.set_link_secret(&link_secret(vault));
+}
+
+/// The approval-link key from the vault, made on first use.
+fn link_secret(vault: &Vault) -> Vec<u8> {
+    const ID: &str = "approval-links";
+    if let Ok(Some(secret)) = vault.0.get_secret(ID) {
+        return secret.into_bytes();
+    }
+    let secret = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    if let Err(e) = vault.0.set_secret(ID, &secret) {
+        eprintln!("couldn't keep the approval link key; links last until this process stops: {e}");
+    }
+    secret.into_bytes()
 }
 
 /// Saves trigger settings (if there's a file for them) and applies them.

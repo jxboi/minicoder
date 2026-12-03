@@ -1,0 +1,30 @@
+{
+  "id": "cli-approve",
+  "name": "Publish note",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger.manual",
+      "position": { "x": 0, "y": 0 },
+      "config": { "fields": [{ "name": "note", "type": "text", "value": "Release 0.2 is out" }] }
+    },
+    {
+      "id": "ask",
+      "kind": "logic.approve",
+      "label": "Approve note",
+      "position": { "x": 260, "y": 0 },
+      "config": { "message": "Publish “{{ input.note }}”?", "options": ["Approve", "Reject"] }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Published",
+      "position": { "x": 520, "y": 0 },
+      "config": { "title": "Published" }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start", "sourcePort": "out", "target": "ask", "targetPort": "in" },
+    { "id": "e2", "source": "ask", "sourcePort": "choice:Approve", "target": "show", "targetPort": "in" }
+  ]
+}

@@ -222,6 +222,18 @@ export async function edit(wf: Workflow, prompt: string, onProgress: (p: Progres
       said.push("summarize before showing the result");
     }
   }
+  if (has(text, "approv", "sign off", "sign-off", "confirm", "review") && !after.nodes.some((n) => n.kind === "logic.approve")) {
+    const e = lastNonOutput(after);
+    if (e) {
+      const n = node(freeId(after, "approve"), "logic.approve", "Approve", {
+        message: "Go ahead with this?\n\n{{ input }}",
+        options: ["Approve", "Reject"],
+        timeoutMinutes: 0,
+      });
+      insertOn(after, e, n, "in", "choice:Approve");
+      said.push("pause for your approval before the result (answer it in Preview)");
+    }
+  }
   if (has(text, "notify", "notification", "alert", "ping")) {
     const e = lastNonOutput(after);
     if (e) {

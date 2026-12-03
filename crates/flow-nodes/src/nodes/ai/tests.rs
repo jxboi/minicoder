@@ -437,7 +437,7 @@ async fn agent_stops_past_its_cost_limit() {
 }
 
 #[tokio::test]
-async fn tools_on_the_ask_before_list_fail_instead_of_running() {
+async fn tools_on_the_ask_before_list_wait_for_approval() {
     let (model, ai) = scripted(
         Scripted::new()
             .reply(vec![
@@ -452,31 +452,75 @@ async fn tools_on_the_ask_before_list_fail_instead_of_running() {
                     input: json!({ "input": "Oslo" }),
                 },
             ])
-            .text("I couldn't delete anything without approval."),
+            .tool_call("c", "delete_files", json!({ "input": "/tmp/cache" }))
+            .text("Kept / and cleared the cache."),
     );
     let ran = Arc::new(Mutex::new(Vec::new()));
     let (r1, r2) = (ran.clone(), ran.clone());
-    let ctx = ctx(Arc::default()).with_tools(vec![
-        tool("delete_files", move |_| {
-            r1.lock().unwrap().push("delete");
-            Ok(json!("deleted"))
-        }),
-        tool("weather", move |_| {
-            r2.lock().unwrap().push("weather");
-            Ok(json!("sunny"))
-        }),
-    ]);
+    let waits = crate::Waits::new();
+    let ctx = ctx(Arc::default())
+        .with_waits(waits.clone())
+        .with_tools(vec![
+            tool("delete_files", move |v| {
+                r1.lock().unwrap().push(format!("delete {v}"));
+                Ok(json!("deleted"))
+            }),
+            tool("weather", move |_| {
+                r2.lock().unwrap().push("weather".into());
+                Ok(json!("sunny"))
+            }),
+        ]);
     let config = json!({ "askBefore": ["Delete files"] });
-    let ports = Agent::new(ai)
-        .execute(out("in", json!("tidy up")), &config, &ctx)
-        .await
+    let agent = Agent::new(ai);
+    let run = tokio::spawn(async move {
+        agent
+            .execute(out("in", json!("tidy up")), &config, &ctx)
+            .await
+    });
+    let next = || async {
+        loop {
+            if let Some(w) = waits.open().into_iter().next() {
+                return w;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let pick = |choice: &str, comment: &str| flow_core::Answer {
+        choice: Some(choice.into()),
+        comment: Some(comment.into()),
+        via: "test".into(),
+        data: Value::Null,
+    };
+
+    // The listed tool waits; the other one runs meanwhile.
+    let (run_id, first) = next().await;
+    assert!(
+        first.key.starts_with("node/tool:delete_files:"),
+        "{}",
+        first.key
+    );
+    assert!(
+        first.message.contains("`delete_files`"),
+        "{}",
+        first.message
+    );
+    assert_eq!(first.options, vec!["Allow", "Deny"]);
+    waits
+        .answer(&run_id, &first.key, pick("Deny", "not the root"))
         .unwrap();
-    assert_eq!(ports["out"], "I couldn't delete anything without approval.");
-    assert_eq!(*ran.lock().unwrap(), ["weather"]);
+    let (_, second) = next().await;
+    assert_ne!(second.key, first.key, "other arguments ask again");
+    waits
+        .answer(&run_id, &second.key, pick("Allow", ""))
+        .unwrap();
+
+    let ports = run.await.unwrap().unwrap();
+    assert_eq!(ports["out"], "Kept / and cleared the cache.");
+    assert_eq!(*ran.lock().unwrap(), ["weather", "delete \"/tmp/cache\""]);
     let results = &model.requests()[1].messages[2].parts;
     assert!(
         matches!(&results[0], Part::ToolResult { is_error: true, content, .. }
-            if content.contains("needs approval") && content.contains("Ask before calling")),
+            if content.contains("didn't allow") && content.contains("not the root")),
         "{results:?}"
     );
     assert!(matches!(

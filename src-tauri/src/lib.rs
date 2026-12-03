@@ -15,7 +15,7 @@ use tauri::Manager;
 
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
-use crate::commands::{ai, connection, copilot, mcp, run, trigger, workflow};
+use crate::commands::{ai, connection, copilot, mcp, run, trigger, waits, workflow};
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
@@ -35,14 +35,23 @@ fn manage_services<R: tauri::Runtime>(
     let notifier = dir
         .as_ref()
         .map(|_| Arc::new(notify::DesktopNotifier(app.clone())) as Arc<dyn flow_nodes::Notifier>);
+    // The UI hears `run-saved` after each save (a checkpoint or the end), so
+    // history shows paused runs as they pause.
+    let saved = {
+        let app = app.clone();
+        Arc::new(move |record: &flow_core::run::RunRecord| {
+            let _ = tauri::Emitter::emit(&app, "run-saved", record.summary());
+        })
+    };
     let services = AppServices::build(AppConfig {
         store,
         ai,
         vault,
         data_dir: dir,
         home,
-        notifier,
+        notifier: notifier.clone(),
         host: Arc::new(AppHost { app: app.clone() }),
+        on_run_saved: Some(saved),
     });
     let AppServices {
         db,
@@ -54,6 +63,8 @@ fn manage_services<R: tauri::Runtime>(
         triggers,
         trigger_settings_path,
     } = services;
+    waits::watch(app, &runtime, notifier);
+    flow_app::sign_approval_links(&triggers, &vault);
     app.manage(db.clone());
     app.manage(runtime);
     app.manage(CopilotState(copilot));
@@ -84,6 +95,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         run::run_list,
         run::run_load,
         run::run_delete,
+        waits::waits_list,
+        waits::run_answer,
         ai::ai_settings,
         ai::ai_save_settings,
         ai::ai_providers,
@@ -123,6 +136,14 @@ pub fn run() {
             let keys = Arc::new(flow_ai::Keychain::new(app.config().identifier.clone()));
             let ai = AiState::load(Some(dir.clone()), keys.clone());
             let (db, triggers) = manage_services(app.handle(), store, ai, Vault(keys), Some(dir));
+            // Runs paused when the app quit pick up where they were.
+            let runtime = app.state::<flow_runtime::Runtime>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                let restored = flow_app::restore_paused(&runtime, Arc::new(|_| {}));
+                if !restored.is_empty() {
+                    eprintln!("picked up {} paused run(s)", restored.len());
+                }
+            });
             // Workflows left on last time start again.
             let hub = triggers.hub.clone();
             tauri::async_runtime::spawn(async move {

@@ -37,13 +37,15 @@ The binary is `target/release/minicoder-cli`. (The desktop app's binary is alrea
 | `--json` | Prints `{ ok, runId, workflowId, status, error, durationMs, tokens, outputs }`. `outputs` has the same shape as the webhook's "after run" reply. |
 | `-q, --quiet` / `-v, --verbose` | `--quiet` hides progress, but a failure is still reported. `--verbose` adds node logs and skipped nodes. |
 
-Exit codes: `0` the run succeeded, `1` it failed, `2` it couldn't start (bad arguments, an unknown workflow, a graph that doesn't validate), `130` Ctrl-C cancelled it.
+Exit codes: `0` the run succeeded, `1` it failed, `2` it couldn't start (bad arguments, an unknown workflow, a graph that doesn't validate), `3` it paused, `130` Ctrl-C cancelled it.
+
+**Paused runs.** A run that reaches an Approve or Wait for webhook node can't be answered from `run`, so the command stops there and exits `3`. The run stays saved as waiting: the desktop app's Preview can answer it, or `minicoder-cli serve` picks it up and prints its approval link. With `--json`, the result also lists the open `waits`. Under `--memory` nothing is saved, so the run ends there.
 
 ### `serve`
 
-`--port <n>` sets the webhook port for this session only, and `0` picks a free one. Each trigger prints where it listens or when it fires next, and each run prints a line as it finishes. Workflows named on the command line run for this session only: `serve` never changes a workflow's saved on/off switch.
+`--port <n>` sets the webhook port for this session only, and `0` picks a free one. On start, `serve` also picks up runs that were paused when the app or a CLI run stopped. It prints each wait as it opens, with its approval link (or, for a webhook wait, the URL that resumes it), and a line when a picked-up run finishes. Approval links are signed with the same key the desktop app uses, so a link works whichever of the two is serving. Each trigger prints where it listens or when it fires next, and each run prints a line as it finishes. Workflows named on the command line run for this session only: `serve` never changes a workflow's saved on/off switch.
 
-Don't `serve` the same workflows while the desktop app has their triggers on. Both would fire, and the second webhook server can't bind the port.
+Don't `serve` the same workflows while the desktop app has their triggers on, or while it holds paused runs. Both would fire, and the second webhook server can't bind the port.
 
 ## Where data comes from
 
@@ -54,10 +56,13 @@ Don't `serve` the same workflows while the desktop app has their triggers on. Bo
 | Connection values | The OS keychain, as set in the app | |
 | File nodes | Under your home folder, as in the app | |
 | `output.notify` | A `notify:` line on stderr | |
+| Approval link key | The OS keychain, shared with the app | |
 
-`--memory` uses an empty in-memory database and no keychain, so nothing is read from or written to disk. This mode is for CI and one-off runs. Both commands share the database safely: SQLite waits up to 5 s for the other's writes.
+`--memory` uses an empty in-memory database and no keychain, so nothing is read from or written to disk. This mode is for CI and one-off runs. `--no-keychain` keeps the data folder but never reads the system keychain; keys then come only from environment variables. This mode is for CI machines where a keychain prompt would block. Both commands share the database safely: SQLite waits up to 5 s for the other's writes.
 
 ## Example: two workflows, one calling the other
+
+`docs/examples/cli/approve.json` asks for approval before showing a note; the CLI's tests use it for the paused-run path.
 
 `docs/examples/cli/greet.json` builds a greeting from its `name` field and passes it to `shout.json` through a Call workflow node. `shout.json` upper-cases its `text` field.
 
@@ -106,3 +111,4 @@ curl -X POST -d '{"msg":"hi"}' http://127.0.0.1:51919/hooks/echo
 - **`flow_runtime::shown(record)`** returns what each Display node showed. The webhook's "after run" reply and the CLI share it.
 - **`Store::import(&workflow)`** saves a workflow under its own id, adding it if it is new. Phase 7.3 import will need it too.
 - **`Store::open`** sets a 5 s busy timeout.
+- **Phase 5's startup wiring** moved into `flow-app` too: the approval-link key (`link_secret`), the run history with a per-save hook (the desktop app emits `run-saved` from it), and `restore_paused`.

@@ -73,6 +73,8 @@ pub fn progress(
                     None => format!("  - {}  skipped", label(node)),
                 }),
                 NodeStatus::Skipped => None,
+                // A finished node never reports Waiting; NodeWaiting covers it.
+                NodeStatus::Waiting => None,
             }
         }
         RunEvent::NodeError {
@@ -88,6 +90,17 @@ pub fn progress(
             )
         } else {
             format!("  ! {}: {message}", label(node))
+        }),
+        RunEvent::NodeWaiting { node, wait, .. } => {
+            Some(format!("  ⏸ {}  waiting: {}", label(node), wait.message))
+        }
+        RunEvent::NodeResumed { node, answer, .. } => Some(match answer {
+            Some(a) => format!(
+                "  ▶ {}  answered: {}",
+                label(node),
+                a.choice.as_deref().unwrap_or("(no choice)")
+            ),
+            None => format!("  ▶ {}  timed out", label(node)),
         }),
         RunEvent::NodeLog { node, line, .. } if detail == Detail::Verbose => {
             Some(format!("    {} | {line}", label(node)))
@@ -109,6 +122,8 @@ pub fn status_word(status: RunStatus) -> &'static str {
         RunStatus::Succeeded => "succeeded",
         RunStatus::Failed => "failed",
         RunStatus::Cancelled => "cancelled",
+        RunStatus::Running => "running",
+        RunStatus::Waiting => "waiting",
     }
 }
 
