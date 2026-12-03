@@ -166,7 +166,7 @@ function Review() {
           <button className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={!canSave} onClick={() => void save()}>
+          <button className="btn-primary gap-1.5" disabled={!canSave} onClick={() => void save()}>
             <FlaskConical size={12} /> Save test
           </button>
         </footer>
