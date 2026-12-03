@@ -124,9 +124,8 @@ pub struct RoutinesArgs {
     /// Install, reload or remove the runner's agent to match the routines.
     #[arg(long)]
     repair: bool,
-    /// Development: let the runner serve published Webhook triggers (on)
-    /// or not (off, the default until retried deliveries are
-    /// deduplicated). Saved in the data folder; a running runner picks it
+    /// Let the runner serve published Webhook triggers (on, the default)
+    /// or not (off). Saved in the data folder; a running runner picks it
     /// up within 5 seconds.
     #[arg(long, value_name = "on|off", value_parser = on_off)]
     published_webhooks: Option<bool>,
@@ -175,7 +174,7 @@ fn settings(services: &AppServices, args: &RoutinesArgs) -> Result<bool, Fail> {
 
 fn settings_line(s: &RoutineSettings) -> String {
     format!(
-        "Published webhooks (development): {}; the runner's port {}, at most {} run(s) queued per routine.",
+        "Published webhooks: {}; the runner's port {}, at most {} run(s) queued per routine.",
         if s.published_webhooks { "on" } else { "off" },
         s.webhook_port,
         s.queue_capacity
@@ -356,9 +355,15 @@ fn triggers(workflow: &flow_core::Workflow, settings: &RoutineSettings) -> Vec<S
         let name = n.label.as_deref().unwrap_or(&n.id);
         let path = flow_trigger::route_path(n.config["path"].as_str().unwrap_or(""), &workflow.id);
         let method = n.config["method"].as_str().unwrap_or("POST").to_uppercase();
+        let dedup = n.config["deliveryIdHeader"]
+            .as_str()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(|h| format!(" (retries deduplicated by {h})"))
+            .unwrap_or_default();
         out.push(if settings.published_webhooks {
             format!(
-                "{name}: {method} {}",
+                "{name}: {method} {}{dedup}",
                 flow_trigger::webhook_url(settings.webhook_port, &path)
             )
         } else {
@@ -500,7 +505,10 @@ impl RunnerHost for Printer {
                 "{when}  {name}: {due} folded into queued run {}",
                 print::short(run_id)
             ),
-            Admitted::NotPublished | Admitted::Paused | Admitted::Full { .. } => {}
+            Admitted::NotPublished
+            | Admitted::Paused
+            | Admitted::Full { .. }
+            | Admitted::Duplicate { .. } => {}
         }
     }
 
@@ -511,6 +519,11 @@ impl RunnerHost for Printer {
             Admitted::Queued { run_id, .. } | Admitted::Coalesced { run_id } => {
                 format!("saved, queued run {}", print::short(run_id))
             }
+            Admitted::Duplicate { run_id, .. } => format!(
+                "a retry of delivery {}: answered with run {}",
+                delivery.delivery_id.as_deref().unwrap_or("?"),
+                print::short(run_id)
+            ),
             Admitted::Full { waiting } => format!("refused (429): {waiting} run(s) already queued"),
             Admitted::Paused => "refused (503): paused".into(),
             Admitted::NotPublished => "refused (404): not published".into(),

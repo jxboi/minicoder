@@ -16,6 +16,14 @@
 //!
 //! The stored event keeps no authentication header ([`AUTH_HEADERS`]) and
 //! no header or query value that contains the route's secret.
+//!
+//! Phase 5: a webhook with a delivery-id header ([`Route::delivery_header`])
+//! requires it (400 without it) and deduplicates by it. A retry whose id
+//! the routine admitted within the deduplication window gets the original
+//! run's answer: the same acknowledgement and `runId` (with
+//! `Idempotent-Replayed: true`), or, for "after run", that run's output.
+//! It is never queued again, even when the queue is full or the routine is
+//! paused.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,6 +52,10 @@ pub struct Delivery {
     pub event: Value,
     /// A one-line description for History (`POST /hooks/<path>`).
     pub detail: String,
+    /// The path it was sent to, below `/hooks/`: the webhook's binding.
+    pub path: String,
+    /// Its id, from the route's delivery-id header, when it has one.
+    pub delivery_id: Option<String>,
 }
 
 /// What an [`Admitter`] did with a delivery.
@@ -51,6 +63,8 @@ pub struct Delivery {
 pub enum Admit {
     /// Saved, with its run queued: it will run, whatever happens next.
     Queued { run_id: String },
+    /// A retry: its delivery id was admitted already, as this run.
+    Duplicate { run_id: String },
     /// The routine's queue is full: nothing saved. Retry after a while.
     Full { retry_after: Duration },
     /// The routine is paused: nothing saved.
@@ -77,6 +91,12 @@ pub trait Admitter: Send + Sync + 'static {
         AFTER_RUN_TIMEOUT
     }
 }
+
+/// The longest delivery id accepted.
+pub const DELIVERY_ID_MAX: usize = 200;
+
+/// The header a replayed (duplicate) delivery's answer carries.
+pub const REPLAYED: &str = "idempotent-replayed";
 
 /// How long a paused routine's caller is told to wait.
 pub const PAUSED_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -163,12 +183,37 @@ async fn handle(
     if let Some(refused) = refusal(&route, &method, &headers) {
         return refused;
     }
+    let delivery_id = match &route.delivery_header {
+        None => None,
+        Some(name) => {
+            let id = headers
+                .get(name.as_str())
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .unwrap_or_default();
+            if id.is_empty() {
+                return problem(
+                    StatusCode::BAD_REQUEST,
+                    &format!("Missing the {name} header: this webhook needs each delivery's id"),
+                );
+            }
+            if id.len() > DELIVERY_ID_MAX {
+                return problem(
+                    StatusCode::BAD_REQUEST,
+                    &format!("The {name} header is longer than {DELIVERY_ID_MAX} characters"),
+                );
+            }
+            Some(id.to_string())
+        }
+    };
     let (event, detail) = event(&path, &method, &headers, &uri, &body, Some(&route.secret));
     let delivery = Delivery {
         workflow_id: route.workflow.clone(),
         node: route.node.clone(),
         event,
         detail,
+        path: path.clone(),
+        delivery_id,
     };
     let admitted = {
         let admitter = admitter.clone();
@@ -176,8 +221,9 @@ async fn handle(
             .await
             .unwrap_or_else(|e| Admit::Failed(e.to_string()))
     };
-    let run_id = match admitted {
-        Admit::Queued { run_id } => run_id,
+    let (run_id, replayed) = match admitted {
+        Admit::Queued { run_id } => (run_id, false),
+        Admit::Duplicate { run_id } => (run_id, true),
         Admit::Full { retry_after: after } => {
             return retry_after(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -201,10 +247,23 @@ async fn handle(
             );
         }
     };
+    let mut answer = answer(admitter.as_ref(), &route, &run_id, replayed).await;
+    if replayed {
+        answer
+            .headers_mut()
+            .insert(REPLAYED, HeaderValue::from_static("true"));
+    }
+    answer
+}
+
+/// The answer for an admitted delivery (or a retry of one).
+async fn answer(admitter: &dyn Admitter, route: &Route, run_id: &str, replayed: bool) -> Response {
     if route.after_run {
-        let done = admitter.wait(&run_id);
+        let done = admitter.wait(run_id);
         return match tokio::time::timeout(admitter.after_run_timeout(), done).await {
             Ok(Ok(record)) => after_run(&record),
+            // A retry of a run that has left History: its id is all there is.
+            Ok(Err(_)) if replayed => acknowledge(route, run_id),
             _ => (
                 StatusCode::ACCEPTED,
                 axum::Json(json!({
@@ -217,5 +276,5 @@ async fn handle(
                 .into_response(),
         };
     }
-    acknowledge(&route, &run_id)
+    acknowledge(route, run_id)
 }

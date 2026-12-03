@@ -9,14 +9,15 @@
 //! workflow (see [`crate::triggers::guard`]), and edits stay drafts until
 //! the next publish.
 //!
-//! Phase 4: with the development setting [`RoutineSettings::published_webhooks`]
-//! on, the runner also serves published Webhook triggers on its own port
-//! ([`flow_trigger::admission`]). Each request is saved (its event, the
-//! pinned revision and a queued run, in one transaction) before it is
+//! Phases 4 and 5: with [`RoutineSettings::published_webhooks`] on (the
+//! default), the runner also serves published Webhook triggers on its own
+//! port ([`flow_trigger::admission`]). Each request is saved (its event,
+//! the pinned revision and a queued run, in one transaction) before it is
 //! answered, so an acknowledged request runs even if the runner stops
 //! first; a routine with [`RoutineSettings::queue_capacity`] runs waiting
-//! or going answers 429. Off by default until Phase 5 deduplicates
-//! retried deliveries.
+//! or going answers 429. A Webhook with a delivery-id header requires it,
+//! and a retry with an id it admitted within [`DEDUP_WINDOW`] gets the
+//! first delivery's run back instead of a new one.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ use flow_core::run::{RunRecord, RunStatus, RunSummary, RunTrigger};
 use flow_engine::{Engine, RunOptions};
 use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE, WEBHOOK};
 use flow_runtime::{RunRequest, Runtime};
-use flow_store::routines::{Admission, Admitted, QueuedRun, Recovered, Revision};
+use flow_store::routines::{Admission, Admitted, DeliveryKey, QueuedRun, Recovered, Revision};
 use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery};
 use flow_trigger::schedule::LATE_AFTER;
 use flow_trigger::{Clock, CronSpec, Route, SystemClock, route_path};
@@ -61,15 +62,15 @@ const CODE: &str = "logic.code";
 /// phases).
 pub const ALLOWED_KINDS: &[&str] = &[SCHEDULE, WEBHOOK, MANUAL, TRANSFORM, CODE, IF, DISPLAY];
 
-/// Development settings for published routines, kept in the data folder
+/// Settings for published routines, kept in the data folder
 /// (`routine-settings.json`), where the runner reads them as it goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct RoutineSettings {
-    /// Development: the runner serves published Webhook triggers. Off by
-    /// default until retried deliveries are deduplicated (Phase 5); while
-    /// off, a workflow with a Webhook trigger can't be published.
+    /// The runner serves published Webhook triggers (on by default since
+    /// Phase 5). While off, a workflow with a Webhook trigger can't be
+    /// published and the runner listens on nothing.
     pub published_webhooks: bool,
     /// The runner's webhook port on 127.0.0.1. Not the editor's (Settings
     /// → Triggers): the app and the runner may both listen at once.
@@ -82,7 +83,7 @@ pub struct RoutineSettings {
 impl Default for RoutineSettings {
     fn default() -> Self {
         Self {
-            published_webhooks: false,
+            published_webhooks: true,
             webhook_port: 8788,
             queue_capacity: 32,
         }
@@ -101,6 +102,14 @@ impl RoutineSettings {
 
 /// Where a runner reads its settings from, each time round.
 pub type SettingsSource = Arc<dyn Fn() -> RoutineSettings + Send + Sync>;
+
+/// How long the runner remembers a webhook delivery's id (Phase 5): a
+/// retry with the same id, to the same webhook path, within 7 days of the
+/// first delivery gets the first delivery's run instead of a new one.
+/// Delivery keys are kept this long whatever happens to History or the
+/// queue; after it, the same id is a new delivery. Senders retry for hours
+/// to a few days (GitHub, Stripe), so a week covers them.
+pub const DEDUP_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// How long a caller refused for a full queue is told to wait.
 pub const FULL_RETRY_AFTER: Duration = Duration::from_secs(5);
@@ -131,8 +140,8 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
         } else if node.kind == WEBHOOK {
             if !settings.published_webhooks {
                 problems.push(format!(
-                    "“{name}”: published webhooks are a development setting, off \
-                     (Settings → Developer → Published webhooks)"
+                    "“{name}”: published webhooks are turned off \
+                     (Settings → Routines → Published webhooks)"
                 ));
             }
             if !paths.insert(webhook_path(&workflow.id, &node.config)) {
@@ -160,8 +169,8 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
 }
 
 /// Publishes a workflow's draft as its next revision and makes that the
-/// active one, in one transaction, with the default settings (published
-/// webhooks off). See [`publish_with`].
+/// active one, in one transaction, with the default settings. See
+/// [`publish_with`].
 pub async fn publish(db: &Db, engine: &Engine, workflow_id: &str) -> AppResult<Revision> {
     publish_with(db, engine, workflow_id, &RoutineSettings::default()).await
 }
@@ -280,12 +289,14 @@ pub struct RunnerOptions {
     /// Admit work but don't dispatch it, until [`Runner::hold`] releases
     /// it. For tests that stop the runner between the two.
     pub hold_dispatch: bool,
-    /// The development settings (published webhooks, their port, the
+    /// The routine settings (published webhooks, their port, the
     /// queue's capacity), read each time round.
     pub settings: SettingsSource,
     /// How long an "after run" webhook waits for its run before it is
     /// answered 202 (saved, still to run).
     pub after_run_timeout: Duration,
+    /// How long a webhook delivery's id is remembered ([`DEDUP_WINDOW`]).
+    pub dedup_window: Duration,
 }
 
 impl Default for RunnerOptions {
@@ -298,6 +309,7 @@ impl Default for RunnerOptions {
             hold_dispatch: false,
             settings: Arc::new(RoutineSettings::default),
             after_run_timeout: flow_trigger::AFTER_RUN_TIMEOUT,
+            dedup_window: DEDUP_WINDOW,
         }
     }
 }
@@ -316,6 +328,7 @@ struct Inner {
     told: Mutex<HashSet<(String, String)>>,
     settings: SettingsSource,
     after_run_timeout: Duration,
+    dedup_window: Duration,
     /// Serves published webhooks while the setting is on.
     hooks: AdmissionServer,
     /// "After run" requests waiting for their run to end.
@@ -349,6 +362,7 @@ impl Runner {
             told: Mutex::default(),
             settings: options.settings,
             after_run_timeout: options.after_run_timeout,
+            dedup_window: options.dedup_window,
             hooks: AdmissionServer::new(Arc::new(Hooks(weak.clone()))),
             waiters: Mutex::default(),
         }))
@@ -663,7 +677,13 @@ impl Admitter for Hooks {
         let Some(inner) = self.0.upgrade() else {
             return Admit::Failed("the runner is stopping".into());
         };
-        let capacity = (inner.settings)().queue_capacity.max(1) as usize;
+        let settings = (inner.settings)();
+        let capacity = settings.queue_capacity.max(1) as usize;
+        let key = delivery.delivery_id.as_ref().map(|id| DeliveryKey {
+            binding: delivery.path.clone(),
+            id: id.clone(),
+            window_ms: inner.dedup_window.as_millis() as i64,
+        });
         let event = Admission::delivery(
             &delivery.workflow_id,
             &delivery.node,
@@ -671,7 +691,8 @@ impl Admitter for Hooks {
             delivery.event.clone(),
             delivery.detail.clone(),
             capacity,
-        );
+        )
+        .keyed(key);
         let admitted = match inner.db.with(|s| s.admit(&event)) {
             Ok(a) => a,
             Err(e) => return Admit::Failed(e),
@@ -682,6 +703,7 @@ impl Admitter for Hooks {
                 inner.wake.notify_one();
                 Admit::Queued { run_id }
             }
+            Admitted::Duplicate { run_id, .. } => Admit::Duplicate { run_id },
             Admitted::Full { .. } => Admit::Full {
                 retry_after: FULL_RETRY_AFTER,
             },
@@ -706,19 +728,25 @@ impl Admitter for Hooks {
         let Ok(mut waiters) = inner.waiters.lock() else {
             return rx;
         };
-        let ended = inner
+        // Queued or going: wait. Otherwise (done, interrupted, or a retry's
+        // run that has left the queue) answer with its record now, or, if
+        // History no longer has it, drop the sender: there's nothing to wait
+        // for.
+        let going = inner
             .db
-            .with(|s| match s.queued_run(run_id)? {
-                Some(q) if q.state == QueueState::Done => s.load_run(run_id).map(Some),
-                _ => Ok(None),
+            .with(|s| {
+                Ok(match s.queued_run(run_id)? {
+                    Some(q) if matches!(q.state, QueueState::Queued | QueueState::Running) => None,
+                    _ => Some(s.load_run(run_id).ok().filter(|r| r.status.is_finished())),
+                })
             })
-            .ok()
-            .flatten();
-        match ended {
-            Some(record) => {
+            .unwrap_or(None);
+        match going {
+            None => waiters.entry(run_id.to_string()).or_default().push(tx),
+            Some(Some(record)) => {
                 let _ = tx.send(record);
             }
-            None => waiters.entry(run_id.to_string()).or_default().push(tx),
+            Some(None) => {}
         }
         rx
     }
@@ -903,7 +931,7 @@ impl Routines {
         }
     }
 
-    /// The development settings: saved in the data folder (where the
+    /// The routine settings: saved in the data folder (where the
     /// runner reads them), else kept for this process.
     pub fn settings(&self) -> RoutineSettings {
         match &self.data_dir {
@@ -912,7 +940,7 @@ impl Routines {
         }
     }
 
-    /// Saves the development settings. A runner picks them up within its
+    /// Saves the routine settings. A runner picks them up within its
     /// poll (5 s): it starts or stops serving published webhooks.
     pub fn save_settings(&self, settings: RoutineSettings) -> AppResult<()> {
         match &self.data_dir {

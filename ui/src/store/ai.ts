@@ -6,7 +6,7 @@ import { toast } from "./toast";
 /** Node kinds that call a model through a provider. */
 export const MODEL_KINDS = new Set(["ai.prompt", "ai.agent", "ai.classify", "ai.extract", "ai.summarize"]);
 
-export type SettingsSection = "ai" | "connections" | "mcp" | "plugins" | "triggers" | "developer" | "appearance";
+export type SettingsSection = "ai" | "connections" | "mcp" | "plugins" | "triggers" | "routines" | "appearance";
 
 interface AiState {
   settings: AiSettings;

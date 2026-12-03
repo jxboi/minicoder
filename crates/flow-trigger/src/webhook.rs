@@ -37,6 +37,11 @@ pub struct Route {
     pub after_run: bool,
     pub status: u16,
     pub body: String,
+    /// Published routines (Phase 5): the request header (lower case) that
+    /// carries each delivery's id. When set, the runner requires it and
+    /// answers a retry with the same id with its first run. The editor's
+    /// webhooks don't use it.
+    pub delivery_header: Option<String>,
 }
 
 impl Route {
@@ -54,6 +59,8 @@ impl Route {
                 .filter(|s| (200..300).contains(s))
                 .unwrap_or(202),
             body: text("responseBody", ""),
+            delivery_header: Some(text("deliveryIdHeader", "").trim().to_ascii_lowercase())
+                .filter(|h| !h.is_empty()),
         }
     }
 }
