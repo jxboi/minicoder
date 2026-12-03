@@ -6,7 +6,7 @@ A workflow can leave the machine it was built on as a `.minicoder` bundle: one J
 
 [Full-quality MP4](media/p7-3-walkthrough.mp4)
 
-The walkthrough and the images below come from `pnpm dev:ui -- --memory`, the dev UI on `flow-server`, captured with headless Chrome. Every export, import and template in them goes through the server's commands.
+The walkthrough and the images below come from `pnpm dev:ui -- --memory`, the dev UI on `flow-server`, captured with headless Chrome. Every export, import and template in them goes through the server's commands. The copilot's template hint isn't shown: it needs AI keys.
 
 | | |
 |---|---|
@@ -16,6 +16,8 @@ The walkthrough and the images below come from `pnpm dev:ui -- --memory`, the de
 | "Add in Settings" opens Connections with a new connection named `github` | Export from the top bar or the workflow list downloads `Greet.minicoder` |
 | ![Import a bundle](media/p7-3-05-import.jpg) | ![Dark theme](media/p7-3-06-dark.jpg) |
 | Importing it again: Greet arrives with the Shout workflow it calls | The gallery in the dark theme |
+| ![Dark theme, created from a template](media/p7-3-07-dark-summary.jpg) | |
+| Capital day trip in the dark theme: it brings City weather along and needs the `atlas` MCP server | |
 
 ## The format
 
