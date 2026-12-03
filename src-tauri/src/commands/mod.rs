@@ -2,6 +2,7 @@
 //! the services themselves live in the flow-* crates.
 
 pub mod ai;
+pub mod bundle;
 pub mod connection;
 pub mod copilot;
 pub mod mcp;

@@ -53,6 +53,11 @@ export type { Answer } from "./bindings/Answer";
 export type { OpenWait } from "./bindings/OpenWait";
 export type { Wait } from "./bindings/Wait";
 export type { WaitKind } from "./bindings/WaitKind";
+export type { Bundle } from "./bindings/Bundle";
+export type { ImportReport } from "./bindings/ImportReport";
+export type { NeededConnection } from "./bindings/NeededConnection";
+export type { NeededMcpServer } from "./bindings/NeededMcpServer";
+export type { Template } from "./bindings/Template";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
 export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);

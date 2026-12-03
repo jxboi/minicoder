@@ -14,4 +14,9 @@ notes: Array<string>,
 /**
  * Model calls made (2 when the first reply needed another try).
  */
-attempts: number, };
+attempts: number, 
+/**
+ * The id of a template that already does what was asked, which the
+ * user may start from instead.
+ */
+template: string | null, };

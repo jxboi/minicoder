@@ -4,12 +4,12 @@ import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
 import type { AiSettings, ConnectionKind, ConnectionStatus, McpServerStatus, McpTransport, ProviderKind, ProviderStatus } from "../lib/types";
-import { useAi } from "../store/ai";
+import { useAi, type SettingsSection } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
 
-type Section = "ai" | "connections" | "mcp" | "triggers" | "appearance";
+type Section = SettingsSection;
 const TITLES: Record<Section, string> = {
   ai: "AI providers",
   connections: "Connections",
@@ -59,7 +59,8 @@ const PROVIDERS: {
  * appearance. Opens from the sidebar, ⌘, or ⌘K. */
 export function Settings() {
   const open = useAi((s) => s.open);
-  const [section, setSection] = useState<Section>("ai");
+  const section = useAi((s) => s.section);
+  const setSection = (section: Section) => useAi.setState({ section, prefill: null });
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -334,7 +335,8 @@ const CONNECTION_KINDS: { value: ConnectionKind; label: string; hint: string }[]
 function ConnectionsSection() {
   const list = useConnections((s) => s.list);
   const loaded = useConnections((s) => s.loaded);
-  const [adding, setAdding] = useState(false);
+  const prefill = useAi((s) => s.prefill);
+  const [adding, setAdding] = useState(prefill !== null);
   useEffect(() => {
     void useConnections.getState().load();
   }, []);
@@ -351,7 +353,13 @@ function ConnectionsSection() {
           <ConnectionCard key={c.id} status={c} />
         ))}
         {adding ? (
-          <ConnectionCard onDone={() => setAdding(false)} />
+          <ConnectionCard
+            initialName={prefill ?? ""}
+            onDone={() => {
+              setAdding(false);
+              useAi.setState({ prefill: null });
+            }}
+          />
         ) : (
           <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
             <Plus size={14} /> Add connection
@@ -363,9 +371,9 @@ function ConnectionsSection() {
 }
 
 /** One connection, or (without `status`) the form for a new one. */
-function ConnectionCard({ status, onDone }: { status?: ConnectionStatus; onDone?: () => void }) {
+function ConnectionCard({ status, onDone, initialName = "" }: { status?: ConnectionStatus; onDone?: () => void; initialName?: string }) {
   const { create, update, remove } = useConnections.getState();
-  const [name, setName] = useState(status?.name ?? "");
+  const [name, setName] = useState(status?.name ?? initialName);
   const [kind, setKind] = useState<ConnectionKind>(status?.kind ?? "bearer");
   const [header, setHeader] = useState(status?.header ?? "X-Api-Key");
   const [hosts, setHosts] = useState((status?.hostAllowlist ?? []).join(", "));
@@ -492,7 +500,8 @@ function ConnectionCard({ status, onDone }: { status?: ConnectionStatus; onDone?
 function McpSection() {
   const list = useMcp((s) => s.list);
   const loaded = useMcp((s) => s.loaded);
-  const [adding, setAdding] = useState(false);
+  const prefill = useAi((s) => s.prefill);
+  const [adding, setAdding] = useState(prefill !== null);
   useEffect(() => {
     void useMcp.getState().load();
     void useConnections.getState().load();
@@ -510,7 +519,13 @@ function McpSection() {
           <McpServerCard key={s.name} status={s} />
         ))}
         {adding ? (
-          <McpServerCard onDone={() => setAdding(false)} />
+          <McpServerCard
+            initialName={prefill ?? ""}
+            onDone={() => {
+              setAdding(false);
+              useAi.setState({ prefill: null });
+            }}
+          />
         ) : (
           <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
             <Plus size={14} /> Add MCP server
@@ -524,12 +539,12 @@ function McpSection() {
 const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
 /** One MCP server, or (without `status`) the form for a new one. */
-function McpServerCard({ status, onDone }: { status?: McpServerStatus; onDone?: () => void }) {
+function McpServerCard({ status, onDone, initialName = "" }: { status?: McpServerStatus; onDone?: () => void; initialName?: string }) {
   const { save, remove, loadTools } = useMcp.getState();
   const tools = useMcp((s) => (status ? s.tools[status.name] : undefined));
   const connections = useConnections((s) => s.list);
   const t = status?.transport;
-  const [name, setName] = useState(status?.name ?? "");
+  const [name, setName] = useState(status?.name ?? initialName);
   const [type, setType] = useState<McpTransport["type"]>(t?.type ?? "stdio");
   const [command, setCommand] = useState(t?.type === "stdio" ? t.command : "");
   const [args, setArgs] = useState(t?.type === "stdio" ? t.args.join("\n") : "");

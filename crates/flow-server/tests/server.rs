@@ -470,3 +470,60 @@ async fn a_token_guards_every_api_route() {
         .unwrap_err();
     assert!(err.contains("token"), "{err}");
 }
+
+/// `bundle_export` on one server, `bundle_import` on another: the
+/// sub-workflow comes along, and the imported Greet runs. Templates list
+/// and import the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn exports_and_imports_bundles_and_templates() {
+    let here = start(None).await;
+    for wf in [example("shout"), example("greet")] {
+        here.services.db.with(|s| s.import(&wf)).unwrap();
+    }
+    let bundle = here
+        .ok(
+            "bundle_export",
+            json!({ "id": "Greet", "description": "Hi" }),
+        )
+        .await;
+    assert_eq!(bundle["format"], "minicoder-bundle");
+    assert_eq!(bundle["workflows"][0]["name"], "Shout");
+
+    let there = start(None).await;
+    let report = there.ok("bundle_import", json!({ "bundle": bundle })).await;
+    assert_eq!(report["name"], "Greet");
+    assert_eq!(report["imported"].as_array().unwrap().len(), 2);
+    let id = report["workflowId"].as_str().unwrap();
+    let run = there
+        .ok(
+            "run_workflow",
+            json!({ "workflowId": id, "input": { "name": "http" } }),
+        )
+        .await;
+    let events = there
+        .sse(&format!("/api/runs/{}/events", run.as_str().unwrap()))
+        .await
+        .all()
+        .await;
+    let last = events.last().unwrap();
+    assert_eq!(last["status"], "succeeded", "{last}");
+
+    let (status, err) = there
+        .call("bundle_import", json!({ "bundle": { "id": "w" } }))
+        .await;
+    assert_eq!(status, 400);
+    assert!(err.as_str().unwrap().contains("isn't a Minicoder bundle"));
+
+    let templates = there.ok("template_list", json!({})).await;
+    let digest = templates
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "github-issues-digest")
+        .unwrap();
+    assert_eq!(digest["requires"]["connections"][0]["name"], "github");
+    let report = there
+        .ok("template_use", json!({ "id": "github-issues-digest" }))
+        .await;
+    assert_eq!(report["missingConnections"][0]["name"], "github");
+}

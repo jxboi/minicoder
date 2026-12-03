@@ -91,6 +91,13 @@ struct RawEdge {
     target_port: String,
 }
 
+/// The template a "describe" reply points to, if any.
+pub(crate) fn draft_template(text: &str) -> Option<String> {
+    let value = json_reply(text).ok()?;
+    let id = value["template"].as_str()?.trim();
+    (!id.is_empty()).then(|| id.to_string())
+}
+
 /// A new workflow from a "describe" reply, checked and repaired.
 pub(crate) fn build_draft(
     text: &str,

@@ -1,0 +1,64 @@
+{
+  "id": "tpl-city-weather",
+  "name": "City weather",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger.manual",
+      "label": "City",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "fields": [
+          {
+            "name": "city",
+            "type": "text",
+            "value": "Paris"
+          }
+        ]
+      }
+    },
+    {
+      "id": "report",
+      "kind": "data.transform",
+      "label": "Report",
+      "position": {
+        "x": 260,
+        "y": 0
+      },
+      "config": {
+        "template": "Sunny and 21°C in {{ input.city }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Show",
+      "position": {
+        "x": 520,
+        "y": 0
+      },
+      "config": {
+        "title": "Weather"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "start",
+      "sourcePort": "out",
+      "target": "report",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "report",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

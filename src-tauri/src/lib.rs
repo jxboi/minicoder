@@ -15,7 +15,7 @@ use tauri::Manager;
 
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
-use crate::commands::{ai, connection, copilot, mcp, run, trigger, waits, workflow};
+use crate::commands::{ai, bundle, connection, copilot, mcp, run, trigger, waits, workflow};
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
 type CmdResult<T> = Result<T, String>;
@@ -90,6 +90,12 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         workflow::workflow_save,
         workflow::workflow_rename,
         workflow::workflow_delete,
+        bundle::bundle_export,
+        bundle::bundle_import,
+        bundle::bundle_export_file,
+        bundle::bundle_import_file,
+        bundle::template_list,
+        bundle::template_use,
         run::run_workflow,
         run::cancel_run,
         run::run_list,
@@ -129,6 +135,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
 pub fn run() {
     with_commands(tauri::Builder::default())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;

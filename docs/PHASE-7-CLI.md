@@ -26,6 +26,9 @@ The binary is `target/release/minicoder-cli`. (The desktop app's binary is alrea
 | `minicoder-cli run <workflow>` | Runs once. `<workflow>` is a JSON file, or a saved workflow's id or exact name. Progress goes to stderr, and what the Display nodes showed goes to stdout. |
 | `minicoder-cli serve [workflow…]` | Turns on schedule, webhook and file triggers and keeps running until Ctrl-C. With no workflows named, it turns on the ones whose triggers are on in the app. |
 | `minicoder-cli list` | Lists saved workflows, with whether their triggers are on. |
+| `minicoder-cli export <workflow> -o <file>` | Saves a workflow and the workflows it calls as a `.minicoder` bundle. See `PHASE-7-BUNDLES.md`. |
+| `minicoder-cli import <file>` | Adds a bundle's workflows under new ids and lists what isn't set up here. `--template <id>` imports a built-in template. |
+| `minicoder-cli templates` | Lists the built-in templates. |
 
 ### `run`
 

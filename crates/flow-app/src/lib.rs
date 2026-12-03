@@ -4,10 +4,12 @@
 //! these services and add no business logic of their own.
 
 mod ai;
+pub mod bundle;
 pub mod connections;
 mod db;
 pub mod mcp;
 pub mod seed;
+pub mod templates;
 pub mod triggers;
 pub mod waits;
 
@@ -170,7 +172,8 @@ impl AppServices {
             .with_mcp_servers({
                 let mcp = mcp.clone();
                 Arc::new(move || mcp.names())
-            });
+            })
+            .with_templates(Arc::new(templates::list));
 
         Self {
             db,
