@@ -448,3 +448,63 @@ fn lists_and_imports_templates() {
     let report: Value = serde_json::from_slice(&import.stdout).unwrap();
     assert_eq!(report["missingConnections"][0]["name"], "github");
 }
+
+/// Saved workflow tests (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 6): a run
+/// saved with `test --save`, passing against the draft, then failing with
+/// exit code 1 and the route it took once the draft's threshold is 21 kg.
+/// Test runs leave History alone.
+#[test]
+fn saved_tests_pass_then_catch_a_changed_threshold() {
+    let dir = std::env::temp_dir().join(format!("minicoder-cli-tests-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = dir.join("data").to_string_lossy().into_owned();
+    let with = |args: &[&str]| {
+        let mut all = vec!["--no-keychain", "--data-dir", data.as_str()];
+        all.extend_from_slice(args);
+        cli(&all)
+    };
+    let workflow = path("shipment-intake.json");
+    let run = with(&["run", &workflow, "--json", "-q"]);
+    let run_id = serde_json::from_str::<serde_json::Value>(&stdout(&run)).unwrap()["runId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let saved = with(&[
+        "test", &workflow, "--save", &run_id, "--name", "20 kg", "--redact", "/body/id",
+    ]);
+    assert_eq!(saved.status.code(), Some(0), "{}", stderr(&saved));
+    assert!(
+        stdout(&saved).contains("threshold takes “true”"),
+        "{}",
+        stdout(&saved)
+    );
+    assert!(
+        stdout(&saved).contains("redacted: /body/id"),
+        "{}",
+        stdout(&saved)
+    );
+
+    let pass = with(&["test", "Shipment Intake"]);
+    assert_eq!(pass.status.code(), Some(0), "{}", stderr(&pass));
+    assert!(stdout(&pass).contains("PASS 20 kg"), "{}", stdout(&pass));
+
+    let raised = dir.join("21.json");
+    let text = std::fs::read_to_string(&workflow).unwrap();
+    std::fs::write(&raised, text.replace("weightKg >= 20", "weightKg >= 21")).unwrap();
+    let fail = with(&["test", &raised.to_string_lossy()]);
+    assert_eq!(fail.status.code(), Some(1), "{}", stderr(&fail));
+    let out = stdout(&fail);
+    assert!(out.contains("FAIL 20 kg"), "{out}");
+    assert!(
+        out.contains("“20 kg or heavier?” took “false”, expected “true”"),
+        "{out}"
+    );
+    assert!(out.contains("“Standard handling” showed instead"), "{out}");
+
+    let store = flow_store::Store::open(dir.join("data/minicoder.db")).unwrap();
+    assert_eq!(store.list_runs("cli-shipment-intake").unwrap().len(), 1);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}

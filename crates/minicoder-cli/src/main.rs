@@ -10,6 +10,7 @@ mod print;
 mod routines;
 mod run;
 mod serve;
+mod tests_cmd;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -79,6 +80,10 @@ enum Command {
     Routines(routines::RoutinesArgs),
     /// Queue a run that was interrupted again, on the same revision.
     Rerun(routines::RerunArgs),
+    /// Run a workflow's saved tests against its draft (exit 1 if one
+    /// fails), or list, save (from a History run) and delete them. Test
+    /// runs are never saved to History or queued.
+    Test(tests_cmd::TestArgs),
     /// List, install or remove plugin nodes (WebAssembly components).
     #[command(subcommand)]
     Plugins(plugins::PluginsCommand),
@@ -187,6 +192,10 @@ fn main() -> ExitCode {
             Command::Rerun(args) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 routines::rerun(&services, args).await
+            }
+            Command::Test(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                tests_cmd::test(&services, args).await
             }
             Command::Plugins(command) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;

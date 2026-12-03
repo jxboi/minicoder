@@ -883,4 +883,25 @@ async fn the_copilot_knows_about_publishing() {
     let _ = c.describe("x", &quiet()).await;
     let system = scripted.requests()[0].system.clone().unwrap();
     assert!(!system.contains("Publishing:"), "{system}");
+    assert!(!system.contains("Saved tests:"), "{system}");
+}
+
+/// Saved workflow tests (Phase 6): the copilot knows what they are and
+/// which workflows have them, so it can say to run them after an edit.
+#[tokio::test]
+async fn the_copilot_knows_about_saved_tests() {
+    let scripted = Arc::new(Scripted::new().text(&reply(json!({
+        "name": "x", "nodes": [{ "id": "a", "kind": "trigger.manual", "label": null, "config": "{}" }], "edges": []
+    }))));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted.clone())))
+        .with_tests(Arc::new(|| vec![("Shipment Intake".to_string(), 2)]));
+    let _ = c.describe("x", &quiet()).await;
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("Saved tests: Save as test"), "{system}");
+    assert!(system.contains("minicoder-cli test <workflow>"), "{system}");
+    assert!(system.contains("nothing goes to History"), "{system}");
+    assert!(
+        system.contains("With saved tests: “Shipment Intake” (2)."),
+        "{system}"
+    );
 }

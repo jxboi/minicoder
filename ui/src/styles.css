@@ -2000,3 +2000,116 @@ select.field {
 .routine-run-head { display: flex; width: 100%; align-items: center; gap: 7px; min-width: 0; font-size: 12px; text-align: left; }
 .routine-run .routine-shown { margin-top: 6px; max-height: 54px; }
 .routine-run-error { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+
+/* Saved workflow tests (Phase 6): the Save as test review, and the Tests
+   section in Preview. */
+.test-code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--hover);
+  font: 11px var(--font-mono);
+}
+.test-fields {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.test-field {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.test-field + .test-field { border-top: 1px solid var(--line); }
+.test-field:hover { background: var(--hover); }
+.test-path {
+  overflow: hidden;
+  font: 11.5px var(--font-mono);
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.test-value {
+  overflow: hidden;
+  font: 11.5px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.test-field.is-redacted .test-value { color: var(--subtle); font-style: italic; }
+.test-field.is-redacted { background: color-mix(in srgb, var(--cat-logic) 7%, transparent); }
+.test-redact {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--subtle);
+}
+.test-field.is-redacted .test-redact { color: var(--text); }
+.test-redact input,
+.test-check input { accent-color: var(--accent); }
+.test-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.test-check:hover { background: var(--hover); }
+.test-row.is-failing > .history-row { background: color-mix(in srgb, var(--danger) 7%, transparent); }
+.test-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 4px 6px 28px;
+  font-size: 11.5px;
+}
+.test-assert {
+  padding: 5px 8px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--muted);
+}
+.test-assert[data-ok] { border-left-color: var(--ok); }
+.test-assert[data-failed] {
+  border-left-color: var(--danger);
+  color: var(--text);
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
+}
+.test-diff {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  margin-top: 4px;
+}
+.test-diff dt { color: var(--subtle); }
+.test-diff dd {
+  overflow: hidden;
+  font: 11px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.test-diff dd:last-of-type { color: var(--danger); }
+.test-error {
+  padding: 5px 8px;
+  border-left: 2px solid var(--danger);
+  color: var(--danger);
+}
+.test-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--cat-logic);
+}
+.test-chip {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--cat-logic);
+  background: color-mix(in srgb, var(--cat-logic) 14%, transparent);
+}

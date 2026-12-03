@@ -5,6 +5,7 @@ import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
 import type { JsonValue, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
+import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
 import { useWorkflows } from "../store/workflows";
@@ -308,7 +309,7 @@ function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] 
           </button>
           {r.run.error && r.run.status !== "succeeded" && <p className="routine-run-error">{r.run.error}</p>}
           {r.shown.length > 0 && <ShownText run={r} />}
-          {(r.canRerun || r.rerun || r.rerunOf) && (
+          {(r.canRerun || r.rerun || r.rerunOf || r.run.status === "succeeded") && (
             <div className="flex items-center gap-2 pt-1 text-[11px] text-subtle">
               {r.rerunOf && <span>Rerun of {r.rerunOf.slice(0, 8)}</span>}
               {r.rerun && <span>Rerun already</span>}
@@ -316,6 +317,9 @@ function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] 
                 <button className="routine-rerun" onClick={() => void useRoutines.getState().rerun(workflowId, r.run.id)}>
                   <RotateCcw size={11} /> Rerun on r{r.revision}
                 </button>
+              )}
+              {r.run.status === "succeeded" && (
+                <SaveTestButton runId={r.run.id} className="routine-rerun ml-auto" label="Save as test" />
               )}
             </div>
           )}

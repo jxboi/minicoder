@@ -649,3 +649,86 @@ async fn publishes_and_pauses_a_routine() {
     assert_eq!(status, 400);
     assert!(err.as_str().unwrap().contains("isn't published"), "{err}");
 }
+
+/// Saved workflow tests over HTTP (Phase 6), the desktop app's commands:
+/// a run saved as a test (redacted), listed, run against the draft, a
+/// changed draft failing it, and deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_and_runs_workflow_tests() {
+    let server = start(None).await;
+    let wf = example("shipment-intake");
+    server.services.db.with(|s| s.import(&wf)).unwrap();
+    let run_id = server
+        .ok(
+            "run_workflow",
+            json!({ "workflowId": wf.id, "input": null }),
+        )
+        .await;
+    let run_id = run_id.as_str().unwrap().to_string();
+    server
+        .sse(&format!("/api/runs/{run_id}/events"))
+        .await
+        .all()
+        .await;
+
+    let draft = server.ok("test_capture", json!({ "runId": run_id })).await;
+    assert_eq!(draft["triggerNode"], "hook");
+    assert_eq!(draft["expectations"][0]["kind"], "branch");
+    let saved = server
+        .ok(
+            "test_save",
+            json!({ "case": {
+                "workflowId": wf.id,
+                "name": "20 kg",
+                "triggerNode": draft["triggerNode"],
+                "input": draft["input"],
+                "redact": ["/body/id"],
+                "expectations": draft["expectations"],
+                "sourceRunId": run_id,
+            } }),
+        )
+        .await;
+    assert_eq!(saved["input"]["body"]["id"], "[redacted]");
+    assert_eq!(saved["redacted"], json!(["/body/id"]));
+    let id = json!({ "workflowId": wf.id });
+    let list = server.ok("test_list", id.clone()).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    let report = server.ok("test_run", id.clone()).await;
+    assert_eq!(
+        (report["passed"].as_u64(), report["failed"].as_u64()),
+        (Some(1), Some(0)),
+        "{report}"
+    );
+    let mut changed = wf.clone();
+    let threshold = changed
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "threshold")
+        .unwrap();
+    threshold.config["condition"] = json!("{{ input.weightKg >= 21 }}");
+    server.services.db.with(|s| s.save(&changed)).unwrap();
+    let report = server
+        .ok(
+            "test_run",
+            json!({ "workflowId": wf.id, "testIds": [saved["id"]] }),
+        )
+        .await;
+    assert_eq!(report["failed"], 1, "{report}");
+    assert_eq!(report["cases"][0]["assertions"][0]["actual"], "false");
+    let runs = server.ok("run_list", id.clone()).await;
+    assert_eq!(
+        runs.as_array().unwrap().len(),
+        1,
+        "test runs aren't in History"
+    );
+
+    server
+        .ok("test_delete", json!({ "testId": saved["id"] }))
+        .await;
+    assert_eq!(server.ok("test_list", id).await, json!([]));
+    let (status, _) = server
+        .call("test_capture", json!({ "runId": "nope" }))
+        .await;
+    assert_eq!(status, 400);
+}

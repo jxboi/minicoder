@@ -209,6 +209,10 @@ enum Catalogs {
 /// runs), read fresh for each request.
 pub type PublishedNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
+/// Workflows with saved tests, by name, and how many each has; read
+/// fresh for each request.
+pub type TestedWorkflows = Arc<dyn Fn() -> Vec<(String, usize)> + Send + Sync>;
+
 /// The templates gallery, which "describe" may point the user to.
 pub type TemplateList = Arc<dyn Fn() -> Vec<flow_core::Template> + Send + Sync>;
 
@@ -223,6 +227,8 @@ pub struct Copilot {
     /// offered.
     publishable: Vec<String>,
     published: PublishedNames,
+    /// `None` if saved tests aren't offered.
+    tested: Option<TestedWorkflows>,
 }
 
 impl Copilot {
@@ -241,6 +247,7 @@ impl Copilot {
             templates: Arc::new(Vec::new),
             publishable: Vec::new(),
             published: Arc::new(Vec::new),
+            tested: None,
         }
     }
 
@@ -285,6 +292,13 @@ impl Copilot {
         self
     }
 
+    /// Tells the copilot about saved workflow tests, and which workflows
+    /// have them.
+    pub fn with_tests(mut self, tested: TestedWorkflows) -> Self {
+        self.tested = Some(tested);
+        self
+    }
+
     /// Lets "describe" suggest starting from one of these templates.
     pub fn with_templates(mut self, list: TemplateList) -> Self {
         self.templates = list;
@@ -303,6 +317,7 @@ impl Copilot {
                 .collect(),
             publishable: self.publishable.clone(),
             published: (self.published)(),
+            tested: self.tested.as_ref().map(|t| t()),
         }
     }
 

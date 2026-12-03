@@ -101,6 +101,12 @@ struct WorkflowId {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RunId {
+    run_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WithWorkflow {
     workflow: Workflow,
 }
@@ -269,11 +275,6 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         // Runs
         "run_workflow" => run_workflow(app, args(body)?).await,
         "cancel_run" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct RunId {
-                run_id: String,
-            }
             let RunId { run_id } = args(body)?;
             ok(s.runtime.cancel(&run_id))
         }
@@ -453,11 +454,6 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             ok(s.routines.history(&workflow_id).await?)
         }
         "routine_rerun" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct RunId {
-                run_id: String,
-            }
             let RunId { run_id } = args(body)?;
             ok(s.routines.rerun(&run_id).await?)
         }
@@ -469,6 +465,48 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         }
         "runner_status" => ok(s.routines.runner().await),
         "runner_repair" => ok(s.routines.repair().await),
+        // Saved workflow tests (Phase 6)
+        "test_capture" => {
+            let RunId { run_id } = args(body)?;
+            ok(s.routines.capture_test(&run_id).await?)
+        }
+        "test_save" => {
+            #[derive(Deserialize)]
+            struct Case {
+                case: flow_app::cases::NewCase,
+            }
+            let Case { case } = args(body)?;
+            ok(s.routines.save_test(case).await?)
+        }
+        "test_list" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.tests(&workflow_id).await?)
+        }
+        "test_delete" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct TestId {
+                test_id: String,
+            }
+            let TestId { test_id } = args(body)?;
+            ok(s.routines.delete_test(&test_id).await?)
+        }
+        "test_run" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct TestRun {
+                workflow_id: String,
+                #[serde(default)]
+                test_ids: Option<Vec<String>>,
+            }
+            let TestRun {
+                workflow_id,
+                test_ids,
+            } = args(body)?;
+            ok(s.routines
+                .run_tests(&workflow_id, test_ids.as_deref())
+                .await?)
+        }
         _ => Err(Failure(
             StatusCode::NOT_FOUND,
             Value::String(format!("there's no command `{command}`")),

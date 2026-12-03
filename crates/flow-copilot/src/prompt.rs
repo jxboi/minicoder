@@ -146,16 +146,20 @@ pub(crate) struct Known {
     pub publishable: Vec<String>,
     /// Published workflows, by name.
     pub published: Vec<String>,
+    /// Workflows with saved tests and how many; `None` if tests aren't
+    /// offered.
+    pub tested: Option<Vec<(String, usize)>>,
 }
 
 pub(crate) fn system(catalog: &Catalog, known: &Known, task: &str) -> String {
     format!(
-        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n{}{}\n\nNode types (kind — label: description, then settings):\n{}",
+        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n{}{}{}\n\nNode types (kind — label: description, then settings):\n{}",
         connections_text(&known.connections),
         workflows_text(&known.workflows),
         mcp_text(&known.mcp_servers),
         templates_text(&known.templates),
         publishing_text(&known.publishable, &known.published),
+        tests_text(known.tested.as_deref()),
         catalog_text(catalog)
     )
 }
@@ -188,6 +192,28 @@ pub(crate) fn publishing_text(kinds: &[String], published: &[String]) -> String 
         format!(
             " Published now: {}. Editing one changes its draft, not what runs in the background.",
             list(published, true)
+        )
+    });
+    out
+}
+
+/// Saved workflow tests: what they are, and which workflows have them
+/// (so an edit that changes a route can say to run them).
+pub(crate) fn tests_text(tested: Option<&[(String, usize)]>) -> String {
+    let Some(tested) = tested else {
+        return String::new();
+    };
+    let mut out = "\nSaved tests: Save as test on a run in Preview's History (or a routine's History) keeps that run as a test case: its trigger node, the input it got (the user reviews it and may redact values, which are replaced by \"[redacted]\" in the input and in the expected outputs) and what it did: the branch each logic.if took and what each output.display showed. The Tests section in Preview (or `minicoder-cli test <workflow>`) runs a workflow's saved tests against its saved draft in isolation: nothing goes to History or the routine's queue, and the draft may only use the node kinds a published routine may. A failure names the case, the node, and the expected and actual value; an assertion on a node that was deleted is flagged. Tests outlive the History runs they came from. You can't create or run tests yourself; when an edit changes a branch condition, the route or a Display of a workflow with saved tests, tell the user to run its tests.".to_string();
+    out.push_str(&if tested.is_empty() {
+        " No workflow has saved tests yet.".to_string()
+    } else {
+        format!(
+            " With saved tests: {}.",
+            tested
+                .iter()
+                .map(|(name, n)| format!("“{name}” ({n})"))
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     });
     out

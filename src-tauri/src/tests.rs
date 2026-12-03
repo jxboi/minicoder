@@ -559,4 +559,22 @@ fn routine_commands_over_ipc() {
     assert!(call(&webview, "routine_rerun", json!({ "runId": "nope" })).is_err());
     let gone = call(&webview, "routine_unpublish", json!({ "workflowId": id })).unwrap();
     assert!(gone.get("revision").is_none());
+
+    // Saved tests (Phase 6): none yet, and a missing run can't be saved.
+    assert_eq!(
+        call(&webview, "test_list", json!({ "workflowId": id })).unwrap(),
+        json!([])
+    );
+    let report = call(
+        &webview,
+        "test_run",
+        json!({ "workflowId": id, "testIds": null }),
+    )
+    .unwrap();
+    assert_eq!(
+        (report["passed"].as_u64(), report["failed"].as_u64()),
+        (Some(0), Some(0))
+    );
+    assert!(call(&webview, "test_capture", json!({ "runId": "nope" })).is_err());
+    assert!(call(&webview, "test_delete", json!({ "testId": "nope" })).is_err());
 }
