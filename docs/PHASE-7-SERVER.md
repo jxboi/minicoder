@@ -7,7 +7,20 @@ It does two jobs:
 - **The dev UI runs on real Rust.** `pnpm dev:ui:server` starts the server and the Vite dev server, and the UI's API layer (`ui/src/lib/ipc.ts`) talks to it over HTTP instead of the in-browser simulators. Real runs, real validation, real history, real keys.
 - **The base for a hosted build** (Open decision #4). The server can serve a built UI (`--ui dist`) next to the API on one origin, and a token can guard it.
 
-![The dev UI running a workflow on flow-server](media/p7-2-walkthrough.gif)
+![The dev UI running workflows on flow-server](media/p7-2-walkthrough.gif)
+
+The walkthrough (`media/p7-2-walkthrough.mp4`, `media/p7-2-walkthrough.gif`) and the images below come from `pnpm dev:ui:server -- --memory`, captured with headless Chrome. The workflows were saved through the API (`workflow_create`, `workflow_save`). Every run in them is a real run on the server: Greet calls the saved Shout workflow, the Nightly report's 30 s Delay is stopped from the toolbar, and the approval is answered in Preview.
+
+| | |
+|---|---|
+| ![A real run: Greet calls Shout on the server](media/p7-2-01-run.jpg) | ![A run in progress, streamed over SSE](media/p7-2-02-running.jpg) |
+| Greet calls Shout through a Call workflow node, on the server | A run in progress, its events streamed over SSE |
+| ![Stopped from the toolbar](media/p7-2-03-cancelled.jpg) | ![Paused on an approval](media/p7-2-04-approval.jpg) |
+| Stop sends `cancel_run`, and the stream ends with a cancelled `runFinished` | Paused on an Approve node: `waits_list`, with the server's signed approval link |
+| ![Answered in Preview](media/p7-2-05-history.jpg) | ![Settings → Connections](media/p7-2-06-connections.jpg) |
+| Answered with `run_answer`, and the run finishes | A connection created over the API: "Value saved", and the value never comes back |
+
+![Dark theme](media/p7-2-07-dark.jpg)
 
 ## Running it
 
@@ -153,7 +166,7 @@ To keep the server free of logic, the few command bodies in `src-tauri` that did
 ## What remains
 
 - **The simulators stay** as the fallback for plain `pnpm dev:ui`. The screenshot workflow in `CLAUDE.md`, which seeds `localStorage` and needs no keys or network, and `pnpm bench:ui` both use them. Retiring them means moving those to `dev:ui:server -- --memory` with seeded workflows (a `--seed <dir>` option, or `workflow_save` calls from the capture script). After that, `simulate*.ts`, `browserApi` and the Vite webhook plugin can go, along with the "browser preview" wording in Settings.
-- **Webhooks in server mode** go to the trigger hub's own port (`--port`), not through Vite. The webhook URLs Settings shows point there.
+- **Webhooks in server mode** go to the trigger hub's own port (`--port`, 8787 by default), not through Vite's `/hooks` plugin, which is off when `MINICODER_SERVER` is set.
 - **Hosted build.** There is a single shared token, no users, and no TLS (put a proxy in front). Approval links and OAuth redirects still use the local webhook server's address. A stable public URL is the open part of decision #4.
 - **Generated bindings.** `http.ts` and `commands.rs` both list the commands by hand, like `ipc.ts` does for Tauri. A generated command table (architecture step 4, "Generate command bindings") would cover all three.
 - **CORS.** The API has none, because the UI reaches it on its own origin (through the Vite proxy, or `--ui`). A UI on another origin would need it.
