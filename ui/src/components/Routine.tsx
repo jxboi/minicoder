@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CloudUpload, Pause, Play, RotateCcw, Wrench } from "lucide-react";
+import { ChevronDown, CloudUpload, FlaskConical, Pause, Play, RotateCcw, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
-import type { JsonValue, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
+import type { JsonValue, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
 import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
@@ -45,6 +45,7 @@ export function RoutineButton() {
   const id = useWorkflows((s) => s.currentId);
   const status = useRoutines((s) => (id ? s.byWorkflow[id] : undefined));
   const busy = useRoutines((s) => (id ? s.busy[id] : undefined));
+  const testing = useRoutines((s) => (id ? s.testing[id] : undefined));
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   usePoll(id, open);
@@ -68,7 +69,7 @@ export function RoutineButton() {
         title={published ? "Live status and History of this routine" : "Publish: keep this workflow running in the background"}
       >
         {published ? <span className="trigger-dot" data-health={dotHealth(health)} /> : <CloudUpload size={13} />}
-        {busy === "publish" ? "Publishing…" : HEALTH_LABEL[health]}
+        {busy === "publish" ? (testing ? "Testing…" : "Publishing…") : HEALTH_LABEL[health]}
         {published && <span className="routine-rev">r{status!.revision!.number}</span>}
         {status?.unpublishedEdits && <span className="routine-edits" title="The draft has edits that aren't published" />}
         <ChevronDown size={12} className={clsx("text-subtle transition-transform", open && "rotate-180")} />
@@ -116,6 +117,8 @@ function RoutinePanel({ workflowId, status }: { workflowId: string; status: Rout
 /** Not published yet: what Publish does, and what stops it. */
 function Unpublished({ workflowId, status }: { workflowId: string; status: RoutineStatus }) {
   const busy = useRoutines((s) => s.busy[workflowId]);
+  const check = useRoutines((s) => s.checks[workflowId]);
+  const testing = useRoutines((s) => s.testing[workflowId]);
   const blocked = status.problems.length > 0;
   return (
     <div className="flex flex-col gap-2.5 px-3 pb-3">
@@ -131,14 +134,104 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
         </ul>
       )}
       <RunnerRow runner={status.runner} workflowId={workflowId} />
+      <PublishProgress workflowId={workflowId} />
+      {check && !testing ? (
+        <CheckResult workflowId={workflowId} check={check} status={status} />
+      ) : (
+        <button
+          className="routine-primary"
+          disabled={blocked || !!busy}
+          onClick={() => void useRoutines.getState().publish(workflowId)}
+          title={blocked ? "Fix what's listed first" : "Publish the draft as revision 1"}
+        >
+          <CloudUpload size={13} />
+          {busy === "publish" ? "Publishing…" : "Publish"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** While Publish runs the saved tests: how many, against the draft. */
+function PublishProgress({ workflowId }: { workflowId: string }) {
+  const testing = useRoutines((s) => s.testing[workflowId]);
+  if (!testing) return null;
+  return (
+    <div className="routine-progress" role="status">
+      <FlaskConical size={12} />
+      <span>
+        Running {testing} saved test{testing === 1 ? "" : "s"} against the draft… it publishes only if they pass.
+      </span>
+      <span className="routine-progress-bar" />
+    </div>
+  );
+}
+
+/** A publish that its saved tests stopped (Phase 7): which test failed,
+ * or what changed while they ran, and a retry. */
+function CheckResult({ workflowId, check, status }: { workflowId: string; check: PublishCheck; status: RoutineStatus }) {
+  const busy = useRoutines((s) => s.busy[workflowId]);
+  const testing = useRoutines((s) => s.testing[workflowId]);
+  const { report } = check;
+  const total = report.cases.length;
+  const title =
+    check.outcome === "failed"
+      ? `Not published: ${report.failed} of ${total} saved test${total === 1 ? "" : "s"} failed`
+      : check.draftChanged && check.testsChanged
+        ? "Not published: the draft and its tests changed"
+        : check.testsChanged
+          ? "Not published: the tests changed"
+          : "Not published: the draft changed";
+  const active = status.revision ? `Revision ${status.revision.number} stays active.` : "Nothing is published yet.";
+  return (
+    <div className="routine-check" data-outcome={check.outcome} role="alert">
+      <div className="routine-check-head">
+        <span>{title}</span>
+        <button title="Dismiss" aria-label="Dismiss" onClick={() => useRoutines.getState().dismissCheck(workflowId)}>
+          <X size={12} />
+        </button>
+      </div>
+      {check.outcome === "failed" ? (
+        <ul>
+          {report.cases
+            .filter((c) => !c.passed)
+            .map((c) => (
+              <li key={c.testId}>
+                <span className="font-medium">{c.name}</span>
+                {c.error && <span className="routine-check-why">{c.error}</span>}
+                {c.assertions
+                  .filter((a) => !a.passed)
+                  .map((a, i) => (
+                    <span key={i} className="routine-check-why">
+                      {a.message}
+                    </span>
+                  ))}
+              </li>
+            ))}
+        </ul>
+      ) : (
+        <p>
+          {check.draftChanged && check.testsChanged
+            ? "The draft and its saved tests were edited while the tests ran"
+            : check.testsChanged
+              ? "A saved test was added, edited or deleted while the tests ran"
+              : "The draft was saved again while its tests ran"}
+          , so what passed isn't what's there now{report.cases.length ? ` (${report.passed} passed on the earlier version)` : ""}.
+        </p>
+      )}
+      <p className="text-subtle">
+        {active}{" "}
+        {check.outcome === "failed"
+          ? "Fix the draft, or save a new test from a run if the new behavior is right, then try again."
+          : "Check again to test what's there now."}
+      </p>
       <button
         className="routine-primary"
-        disabled={blocked || !!busy}
+        disabled={!!busy || status.problems.length > 0}
         onClick={() => void useRoutines.getState().publish(workflowId)}
-        title={blocked ? "Fix what's listed first" : "Publish the draft as revision 1"}
       >
-        <CloudUpload size={13} />
-        {busy === "publish" ? "Publishing…" : "Publish"}
+        <RotateCcw size={12} />
+        {busy === "publish" ? (testing ? "Running tests…" : "Publishing…") : check.outcome === "failed" ? "Run tests and publish" : "Check again and publish"}
       </button>
     </div>
   );
@@ -147,6 +240,8 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
 function Live({ workflowId, status }: { workflowId: string; status: RoutineStatus }) {
   const now = useNow();
   const busy = useRoutines((s) => s.busy[workflowId]);
+  const check = useRoutines((s) => s.checks[workflowId]);
+  const testing = useRoutines((s) => s.testing[workflowId]);
   const rev = status.revision!;
   const paused = status.pausedAt != null;
   const last = status.lastRun;
@@ -160,7 +255,10 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             <span className="ml-1.5 text-subtle">published {relativeTime(rev.publishedAt)}</span>
           </span>
         </div>
-        {status.unpublishedEdits && (
+        <PublishProgress workflowId={workflowId} />
+        {testing ? null : check ? (
+          <CheckResult workflowId={workflowId} check={check} status={status} />
+        ) : status.unpublishedEdits && (
           <div className="routine-note" data-tone="edits">
             <span>The draft has edits that aren't published.</span>
             <button disabled={!!busy || status.problems.length > 0} onClick={() => void useRoutines.getState().publish(workflowId)}>

@@ -76,6 +76,9 @@ export type { InputField } from "./bindings/InputField";
 export type { NewCase } from "./bindings/NewCase";
 export type { TestCase } from "./bindings/TestCase";
 export type { TestReport } from "./bindings/TestReport";
+export type { CheckOutcome } from "./bindings/CheckOutcome";
+export type { PublishCheck } from "./bindings/PublishCheck";
+export type { PublishResult } from "./bindings/PublishResult";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
 export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);

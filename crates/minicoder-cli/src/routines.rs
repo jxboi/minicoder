@@ -1,5 +1,6 @@
 //! Published routines from the command line (docs/PUBLISHED-ROUTINES-PLAN.md):
-//! `publish` stores a workflow's draft as its active revision, and
+//! `publish` stores a workflow's draft as its active revision (once its
+//! saved tests pass on it: exit 1 and nothing published if one fails), and
 //! `serve --published` is the background runner that runs published
 //! schedules with the desktop app closed. One runner per data folder.
 
@@ -10,7 +11,7 @@ use chrono::Local;
 use clap::Args;
 use flow_app::AppServices;
 use flow_app::routines::{
-    AdmitReport, RoutineSettings, Runner, RunnerHost, RunnerLock, RunnerOptions,
+    AdmitReport, CheckOutcome, RoutineSettings, Runner, RunnerHost, RunnerLock, RunnerOptions,
 };
 use flow_core::run::RunRecord;
 use flow_runtime::WorkflowSource;
@@ -36,13 +37,42 @@ pub async fn publish(services: &AppServices, args: PublishArgs) -> Result<Exit, 
         let draft = wf.clone();
         services.db.call(move |s| s.import(&draft)).await?;
     }
-    let status = services.routines.publish(&wf.id).await.map_err(|e| {
+    let tests = services.routines.tests(&wf.id).await?.len();
+    if tests > 0 {
+        eprintln!(
+            "Running {tests} saved test{} against the draft of “{}”…",
+            if tests == 1 { "" } else { "s" },
+            wf.name
+        );
+    }
+    let result = services.routines.publish(&wf.id).await.map_err(|e| {
         Fail::usage(format!(
             "couldn't publish “{}”:\n  {}",
             wf.name,
             e.replace('\n', "\n  ")
         ))
     })?;
+    if let Some(check) = &result.check {
+        if check.outcome == CheckOutcome::Failed {
+            for case in &check.report.cases {
+                crate::tests_cmd::print_result(case);
+            }
+        }
+        if !result.published {
+            // A failed test or an edit during the check: the active
+            // revision stays, and the message says how to retry.
+            return Err(Fail(
+                Exit::Failed,
+                format!(
+                    "didn't publish “{}”:\n  {}",
+                    wf.name,
+                    check.message.replace('\n', "\n  ")
+                ),
+            ));
+        }
+        eprintln!("{}.", check.message);
+    }
+    let status = result.status;
     let revision = status
         .revision
         .as_ref()

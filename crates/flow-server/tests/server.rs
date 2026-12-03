@@ -617,7 +617,13 @@ async fn publishes_and_pauses_a_routine() {
     assert!(before.get("revision").is_none(), "{before}");
     assert_eq!(before["problems"], json!([]));
 
-    let live = server.ok("routine_publish", id.clone()).await;
+    let published = server.ok("routine_publish", id.clone()).await;
+    assert_eq!(published["published"], true);
+    assert!(
+        published.get("check").is_none(),
+        "no saved tests: {published}"
+    );
+    let live = &published["status"];
     assert_eq!(live["revision"]["number"], 1);
     assert_eq!(live["unpublishedEdits"], false);
     assert!(live["nextRun"].as_i64().unwrap() > 0);
@@ -716,6 +722,21 @@ async fn saves_and_runs_workflow_tests() {
         .await;
     assert_eq!(report["failed"], 1, "{report}");
     assert_eq!(report["cases"][0]["assertions"][0]["actual"], "false");
+    // Phase 7: publish runs the tests first, and the failing draft isn't
+    // published; the answer says which test failed.
+    let blocked = server.ok("routine_publish", id.clone()).await;
+    assert_eq!(blocked["published"], false, "{blocked}");
+    assert_eq!(blocked["check"]["outcome"], "failed");
+    assert_eq!(blocked["check"]["draftChanged"], false);
+    assert_eq!(blocked["check"]["report"]["failed"], 1);
+    assert!(
+        blocked["check"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("“20 kg”: “20 kg or heavier?” took “false”"),
+        "{blocked}"
+    );
+    assert!(blocked["status"].get("revision").is_none());
     let runs = server.ok("run_list", id.clone()).await;
     assert_eq!(
         runs.as_array().unwrap().len(),

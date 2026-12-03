@@ -26,7 +26,7 @@ The binary is `target/release/minicoder-cli`. (The desktop app's binary is alrea
 | `minicoder-cli run <workflow>` | Runs once. `<workflow>` is a JSON file, or a saved workflow's id or exact name. Progress goes to stderr, and what the Display nodes showed goes to stdout. |
 | `minicoder-cli serve [workflow…]` | Turns on schedule, webhook and file triggers and keeps running until Ctrl-C. With no workflows named, it turns on the ones whose triggers are on in the app. |
 | `minicoder-cli list` | Lists saved workflows, with whether they're published and whether their triggers are on. |
-| `minicoder-cli publish <workflow>` | Publishes a workflow's draft as its next revision, for the background runner. See [Published routines](#published-routines-headless). |
+| `minicoder-cli publish <workflow>` | Publishes a workflow's draft as its next revision, for the background runner. A workflow with saved tests publishes only if they pass on the draft (exit 1 otherwise). See [Published routines](#published-routines-headless) and [Publish checks](#publish-checks). |
 | `minicoder-cli pause\|resume\|unpublish <workflow>` | Pauses a routine (no new runs; queued ones wait), resumes it from now, or hands it back to the editor's triggers. See [Desktop publishing](#desktop-publishing-and-the-runners-agent). |
 | `minicoder-cli routines [workflow] [--repair]` | Live status of every routine and the runner; with a workflow, its History too. `--repair` installs, reloads or removes the runner's agent to match. `--published-webhooks on\|off`, `--webhook-port` and `--queue-capacity` change the settings of [published webhooks](#published-webhooks). |
 | `minicoder-cli rerun <run>` | Queues an interrupted run again on its revision. |
@@ -271,6 +271,35 @@ History
 ```
 
 **Queue cleanup.** A finished queue row (done or interrupted) is kept exactly as long as its run is in History: when saving a run prunes History to the newest 100 runs per workflow (`RUNS_KEPT`), the queue rows of the runs it dropped go too (`Store::prune_queue`). Queued and running rows are never pruned. Delivery keys (`delivery_keys`) are a table of their own, kept for their 7-day window, which this pruning doesn't touch.
+
+## Publish checks
+
+Phase 7 of [`PUBLISHED-ROUTINES-PLAN.md`](PUBLISHED-ROUTINES-PLAN.md). When a workflow has saved tests (`minicoder-cli test`), `publish` runs them against the draft first. It publishes that checked snapshot only if every test passes and, in the publish transaction itself, the draft and the tests are still the ones checked. A failure prints each failed test (on stdout, as `test` does), says why on stderr and exits 1; the active revision stays. Real output, with Shipment Intake published as revision 1 and one saved test (the 20 kg delivery), then the 21 kg draft and the fixed one:
+
+```
+$ minicoder-cli --data-dir demo publish shipment-intake-21kg.json
+Running 1 saved test against the draft of “Shipment Intake”…
+FAIL 20 kg goes to manual handling  (0 ms)
+    “20 kg or heavier?” took “false”, expected “true”
+      expected: true
+      actual:   false
+    “Manual handling” didn't run; “Standard handling” showed instead
+      expected: {"title":"Manual handling","value":{"depot":"east","id":"SH-42","weightKg":20}}
+      actual:   (nothing: it didn't run)
+error: didn't publish “Shipment Intake”:
+  1 of 1 saved test failed, so nothing was published, and revision 1 stays active.
+  “20 kg goes to manual handling”: “20 kg or heavier?” took “false”, expected “true”
+  Fix the draft (or the test, if the new behavior is right) and publish again.
+$ echo $?
+1
+$ minicoder-cli --data-dir demo publish docs/examples/cli/shipment-intake.json
+Running 1 saved test against the draft of “Shipment Intake”…
+1 saved test passed.
+Published “Shipment Intake” as revision 2 (c49552fb).
+  Shipment request: POST http://127.0.0.1:8788/hooks/shipments (retries deduplicated by X-Delivery-Id)
+```
+
+If the draft or a test is saved while the tests run (by the desktop app, say), the publish stops the same way with “The draft changed while its tests ran, so nothing was published, and revision 1 stays active. Publish again to check what's there now.” and exit 1. A workflow without saved tests publishes as before. The server's `routine_publish` answers `{ "published", "check", "status" }`: `check` is `{ "outcome": "passed" | "failed" | "changed", "draftChanged", "testsChanged", "report", "message" }`, absent with no saved tests.
 
 ## What moved
 

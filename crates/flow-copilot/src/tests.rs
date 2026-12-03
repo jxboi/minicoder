@@ -852,6 +852,10 @@ async fn the_copilot_knows_about_publishing() {
         "{system}"
     );
     assert!(
+        system.contains("Publish first runs them against the draft"),
+        "{system}"
+    );
+    assert!(
         system.contains(
             "may only use these node kinds for now: trigger.schedule, trigger.webhook, output.display."
         ),
@@ -898,6 +902,10 @@ async fn the_copilot_knows_about_saved_tests() {
     let _ = c.describe("x", &quiet()).await;
     let system = scripted.requests()[0].system.clone().unwrap();
     assert!(system.contains("Saved tests: Save as test"), "{system}");
+    assert!(
+        system.contains("Publish won't publish the edit while a test fails"),
+        "{system}"
+    );
     assert!(system.contains("minicoder-cli test <workflow>"), "{system}");
     assert!(system.contains("nothing goes to History"), "{system}");
     assert!(

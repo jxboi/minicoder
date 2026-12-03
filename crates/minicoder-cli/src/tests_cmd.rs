@@ -188,7 +188,8 @@ fn print_case(t: &TestCase) {
     }
 }
 
-fn print_result(c: &CaseResult) {
+/// One case's outcome, with each failed check (also `publish`'s).
+pub(crate) fn print_result(c: &CaseResult) {
     println!(
         "{} {}  ({})",
         if c.passed { "PASS" } else { "FAIL" },
