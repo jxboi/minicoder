@@ -7,6 +7,7 @@ mod ai;
 pub mod connections;
 mod db;
 pub mod mcp;
+pub mod seed;
 pub mod triggers;
 pub mod waits;
 

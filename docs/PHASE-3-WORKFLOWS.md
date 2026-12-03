@@ -65,7 +65,7 @@ With continue off, the first failure fails the loop ("item 2 failed at “Check�
 
 ![Trip Planner in the editor](media/p3-01-trip-planner.jpg)
 
-The images and the walkthrough (`media/p3-walkthrough.mp4`, `media/p3-walkthrough.gif`) come from the browser-only dev build (`pnpm dev:ui`), not the Tauri window. That build runs workflows in `ui/src/lib/simulate.ts`, which runs Call workflow nodes as recorded child runs from its localStorage store, routes failures to error outputs, and has agents fill a workflow tool's form from the task. Its agent and Prompt replies are canned, and it doesn't run loops per item. The simulator has no script engine, so in the media the agent's second tool is **Local tips** (Manual → Prompt → Display) instead of the Fahrenheit converter.
+The images and the walkthrough (`media/p3-walkthrough.mp4`, `media/p3-walkthrough.gif`) come from the browser-only dev build (`pnpm dev:ui`, now `pnpm dev:ui:sim`), not the Tauri window. That build runs workflows in `ui/src/lib/simulate.ts`, which runs Call workflow nodes as recorded child runs from its localStorage store, routes failures to error outputs, and has agents fill a workflow tool's form from the task. Its agent and Prompt replies are canned, and it doesn't run loops per item. The simulator has no script engine, so in the media the agent's second tool is **Local tips** (Manual → Prompt → Display) instead of the Fahrenheit converter.
 
 | | |
 |---|---|

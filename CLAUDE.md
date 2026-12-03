@@ -7,7 +7,8 @@ Every PR includes screenshots and a short video of what it changes, and has Auto
 ### Screenshots and video
 
 - Capture what the PR changes or adds: new nodes in the inspector, new Settings panes, a run that uses the feature, and the dark theme when the PR touches the UI.
-- Take them from `pnpm dev:ui` (the browser preview), so they need no keys or network. Seed `localStorage` with example workflows (`minicoder.dev.workflows`) and anything else the feature reads, the way `ui/src/lib/ipc.ts` and `ui/src/lib/simulate*.ts` expect. If the preview can't show the change, capture the desktop app (`pnpm dev`) instead and say so.
+- Take them from `pnpm dev:ui -- --memory`, the browser preview on the real Rust backend, with an empty database plus the examples in `docs/examples/cli`. Add any other workflows, connections or settings the feature needs through the server's API (`POST /api/<command>`, the same commands as the desktop app; see `docs/PHASE-7-SERVER.md`).
+- AI nodes and the copilot need keys there. To show them with no keys or network, use `pnpm dev:ui:sim` instead: the in-browser simulators, seeded through `localStorage` (`minicoder.dev.workflows`) the way `ui/src/lib/ipc.ts` and `ui/src/lib/simulate*.ts` expect. Say in the PR which one each shot comes from. If neither can show the change, capture the desktop app (`pnpm dev`) instead and say so.
 - Use a 1440×810 viewport and `deviceScaleFactor: 2`, and save JPEGs at quality about 85. Fit the canvas with the toolbar's **Fit view (F)** button before each shot, and look at every image before using it.
 - The video is a 20–40 second walkthrough of the main flow. Save it as an MP4 (H.264, `+faststart`) and a GIF of about 960 px wide at 10 fps, each under about 2 MB.
   - Playwright's `recordVideo` needs its own ffmpeg build, which may be missing. Recording frames with the DevTools screencast (`Page.startScreencast`) and joining them with the system `ffmpeg` works.
