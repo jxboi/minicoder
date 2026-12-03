@@ -68,6 +68,14 @@ export type { RoutineSettings } from "./bindings/RoutineSettings";
 export type { RoutineStatus } from "./bindings/RoutineStatus";
 export type { RunnerStatus } from "./bindings/RunnerStatus";
 export type { ShownOutput } from "./bindings/ShownOutput";
+export type { AssertionResult } from "./bindings/AssertionResult";
+export type { CaseDraft } from "./bindings/CaseDraft";
+export type { CaseResult } from "./bindings/CaseResult";
+export type { Expectation } from "./bindings/Expectation";
+export type { InputField } from "./bindings/InputField";
+export type { NewCase } from "./bindings/NewCase";
+export type { TestCase } from "./bindings/TestCase";
+export type { TestReport } from "./bindings/TestReport";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
 export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);

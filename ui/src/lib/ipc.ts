@@ -2,6 +2,10 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
+  CaseDraft,
+  NewCase,
+  TestCase,
+  TestReport,
   Connection,
   ConnectionKind,
   ConnectionStatus,
@@ -177,6 +181,15 @@ export interface Api {
    * default), the runner's webhook port, the queue's capacity. */
   routineSettings(): Promise<RoutineSettings>;
   saveRoutineSettings(settings: RoutineSettings): Promise<void>;
+  // Saved workflow tests (Phase 6).
+  /** Save as test, first step: a History run as a case to review. */
+  captureTest(runId: string): Promise<CaseDraft>;
+  /** Saves a reviewed case; values at `redact` are replaced first. */
+  saveTest(testCase: NewCase): Promise<TestCase>;
+  listTests(workflowId: string): Promise<TestCase[]>;
+  deleteTest(testId: string): Promise<void>;
+  /** Runs saved tests against the saved draft; nothing goes to History. */
+  runTests(workflowId: string, testIds?: string[]): Promise<TestReport>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -283,6 +296,11 @@ const tauriApi: Api = {
   repairRunner: () => invoke("runner_repair"),
   routineSettings: () => invoke("routine_settings"),
   saveRoutineSettings: (settings) => invoke("routine_save_settings", { settings }),
+  captureTest: (runId) => invoke("test_capture", { runId }),
+  saveTest: (testCase) => invoke("test_save", { case: testCase }),
+  listTests: (workflowId) => invoke("test_list", { workflowId }),
+  deleteTest: (testId) => invoke("test_delete", { testId }),
+  runTests: (workflowId, testIds) => invoke("test_run", { workflowId, testIds: testIds ?? null }),
 };
 
 /** The simulators have no background runner: Live says so, and the
@@ -300,6 +318,11 @@ function browserRoutines(): Pick<
   | "repairRunner"
   | "routineSettings"
   | "saveRoutineSettings"
+  | "captureTest"
+  | "saveTest"
+  | "listTests"
+  | "deleteTest"
+  | "runTests"
 > {
   const why = "Publishing needs the background runner: run `pnpm dev:ui`, or the desktop app.";
   const runner: RunnerStatus = {
@@ -334,6 +357,14 @@ function browserRoutines(): Pick<
       }
     },
     saveRoutineSettings: async (settings) => localStorage.setItem(ROUTINE_SETTINGS, JSON.stringify(settings)),
+    // Saved tests replay runs in the backend's runtime.
+    captureTest: async () => {
+      throw "Saved tests need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    saveTest: refuse,
+    listTests: async () => [],
+    deleteTest: refuse,
+    runTests: refuse,
   };
 }
 

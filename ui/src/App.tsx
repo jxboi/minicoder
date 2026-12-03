@@ -8,6 +8,7 @@ import { Preview } from "./preview/Preview";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
+import { SaveTestDialog } from "./preview/SaveTest";
 import { Topbar } from "./components/Topbar";
 import { Inspector } from "./inspector/Inspector";
 import { useShortcuts } from "./lib/shortcuts";
@@ -43,6 +44,7 @@ function Shell() {
       </main>
       <CommandPalette />
       <Settings />
+      <SaveTestDialog />
       <TemplateGallery />
       <ImportSummary />
       <Toasts />
