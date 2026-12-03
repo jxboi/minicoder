@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { Canvas } from "./canvas/Canvas";
+import { ImportSummary, TemplateGallery } from "./components/Bundles";
 import { CommandPalette } from "./components/CommandPalette";
 import { Palette } from "./components/Palette";
 import { Preview } from "./preview/Preview";
@@ -42,6 +43,8 @@ function Shell() {
       </main>
       <CommandPalette />
       <Settings />
+      <TemplateGallery />
+      <ImportSummary />
       <Toasts />
     </div>
   );

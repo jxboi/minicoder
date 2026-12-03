@@ -148,7 +148,7 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
       edges: [edge("start", "think"), edge("think", "show")],
     };
   }
-  return { ...draft, notes: [], attempts: 1 };
+  return { ...draft, notes: [], attempts: 1, template: null };
 }
 
 // ── Edit and fix ────────────────────────────────────────────────────

@@ -6,6 +6,8 @@ import { toast } from "./toast";
 /** Node kinds that call a model through a provider. */
 export const MODEL_KINDS = new Set(["ai.prompt", "ai.agent", "ai.classify", "ai.extract", "ai.summarize"]);
 
+export type SettingsSection = "ai" | "connections" | "mcp" | "plugins" | "triggers" | "appearance";
+
 interface AiState {
   settings: AiSettings;
   providers: ProviderStatus[];
@@ -13,6 +15,12 @@ interface AiState {
   /** The Settings dialog. */
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** The Settings page showing. */
+  section: SettingsSection;
+  /** A name to start a new connection or MCP server with (from an
+   * import's "not set up here" list). */
+  prefill: string | null;
+  openSettings: (section: SettingsSection, prefill?: string) => void;
   load: () => Promise<void>;
   update: (patch: Partial<AiSettings>) => void;
   setKey: (provider: ProviderKind, key: string) => Promise<boolean>;
@@ -27,8 +35,14 @@ export const useAi = create<AiState>()((set, get) => ({
   loaded: false,
   open: false,
   setOpen: (open) => {
-    set({ open });
+    set(open ? { open } : { open, prefill: null });
     if (open) void get().load();
+  },
+  section: "ai",
+  prefill: null,
+  openSettings: (section, prefill) => {
+    set({ section, prefill: prefill ?? null });
+    get().setOpen(true);
   },
 
   load: async () => {

@@ -3,6 +3,7 @@
 //! as the app ([`flow_app::AppServices`]) over the same database and
 //! keychain, so a workflow saved in the app runs here by name.
 
+mod bundle;
 mod keys;
 mod plugins;
 mod print;
@@ -62,6 +63,15 @@ enum Command {
     /// List, install or remove plugin nodes (WebAssembly components).
     #[command(subcommand)]
     Plugins(plugins::PluginsCommand),
+    /// Save a workflow, and the workflows it calls, as a `.minicoder`
+    /// bundle. Connections and MCP servers go in by name only, never their
+    /// values.
+    Export(bundle::ExportArgs),
+    /// Add the workflows in a `.minicoder` bundle (or a template), under
+    /// new ids, and say what they need that isn't set up here.
+    Import(bundle::ImportArgs),
+    /// List the built-in templates `import --template` takes.
+    Templates,
 }
 
 /// Exit codes: 0 the run succeeded, 1 it failed, 2 the command couldn't
@@ -134,6 +144,15 @@ fn main() -> ExitCode {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 plugins::run(&services, command)
             }
+            Command::Export(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                bundle::export(&services, args).await
+            }
+            Command::Import(args) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                bundle::import(&services, args).await
+            }
+            Command::Templates => bundle::templates(),
         }
     });
     // Don't wait on stragglers (a hung MCP server, a slow HTTP call).

@@ -37,6 +37,9 @@ pub struct Draft {
     pub notes: Vec<String>,
     /// Model calls made (2 when the first reply needed another try).
     pub attempts: u32,
+    /// The id of a template that already does what was asked, which the
+    /// user may start from instead.
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -202,12 +205,16 @@ enum Catalogs {
     Live(CatalogSource),
 }
 
+/// The templates gallery, which "describe" may point the user to.
+pub type TemplateList = Arc<dyn Fn() -> Vec<flow_core::Template> + Send + Sync>;
+
 pub struct Copilot {
     ai: Arc<Ai>,
     catalog: Catalogs,
     connections: ConnectionNames,
     workflows: WorkflowNames,
     mcp_servers: McpServerNames,
+    templates: TemplateList,
 }
 
 impl Copilot {
@@ -223,6 +230,7 @@ impl Copilot {
             connections: Arc::new(Vec::new),
             workflows: Arc::new(Vec::new),
             mcp_servers: Arc::new(Vec::new),
+            templates: Arc::new(Vec::new),
         }
     }
 
@@ -259,12 +267,22 @@ impl Copilot {
         self
     }
 
+    /// Lets "describe" suggest starting from one of these templates.
+    pub fn with_templates(mut self, list: TemplateList) -> Self {
+        self.templates = list;
+        self
+    }
+
     /// The names the model may use, read fresh.
     fn known(&self) -> prompt::Known {
         prompt::Known {
             connections: (self.connections)(),
             workflows: (self.workflows)(),
             mcp_servers: (self.mcp_servers)(),
+            templates: (self.templates)()
+                .into_iter()
+                .map(|t| (t.id, t.name, t.description))
+                .collect(),
         }
     }
 
@@ -396,27 +414,31 @@ impl Copilot {
         if description.is_empty() {
             return Err(bad("Describe the workflow you want."));
         }
+        let known = self.known();
         let system = prompt::system(
             &catalog,
-            &self.known(),
+            &known,
             "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can.",
         );
-        let ((name, wf, report), attempts) = self
+        let (((name, wf, report), template), attempts) = self
             .ask(
                 ModelUse::Default,
                 system,
                 description.to_string(),
                 prompt::draft_schema(&catalog),
                 progress,
-                |text| ops::build_draft(text, &catalog),
+                |text| ops::build_draft(text, &catalog).map(|d| (d, ops::draft_template(text))),
             )
             .await?;
+        // Only a template that exists.
+        let template = template.filter(|id| known.templates.iter().any(|t| &t.0 == id));
         Ok(Draft {
             name,
             nodes: wf.nodes,
             edges: wf.edges,
             notes: report.notes,
             attempts,
+            template,
         })
     }
 

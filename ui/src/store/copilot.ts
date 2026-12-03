@@ -62,6 +62,8 @@ interface CopilotState {
   appear: Record<string, number>;
   /** Bumps when the canvas should fit the graph (after accepting). */
   fitRequest: number;
+  /** A template the copilot said already does what was described. */
+  templateHint: string | null;
 
   openComposer: (mode?: ComposerMode, text?: string) => void;
   close: () => void;
@@ -109,6 +111,7 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     hover: null,
     appear: {},
     fitRequest: 0,
+    templateHint: null,
 
     openComposer: (mode, text) => {
       if (get().review) return;
@@ -138,7 +141,7 @@ export const useCopilot = create<CopilotState>()((set, get) => {
           const draft = await api.copilotDescribe(prompt, job.onProgress);
           if (!job.live()) return null;
           await placeDraft(draft.name, draft.nodes, draft.edges);
-          set({ busy: null, open: false, text: "" });
+          set({ busy: null, open: false, text: "", templateHint: draft.template });
           return "draft";
         }
         const proposal = await api.copilotEdit(currentWorkflow(), prompt, job.onProgress);

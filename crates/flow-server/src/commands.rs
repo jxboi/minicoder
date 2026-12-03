@@ -140,6 +140,19 @@ struct RunArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct BundleExport {
+    id: String,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BundleImport {
+    bundle: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Answer {
     run_id: String,
     key: String,
@@ -233,6 +246,24 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "workflow_delete" => {
             let Id { id } = args(body)?;
             ok(flow_app::triggers::delete_workflow(&s.db, &s.triggers, &id).await?)
+        }
+
+        // Bundles and templates. Over HTTP a bundle travels as JSON; the UI
+        // downloads and uploads the `.minicoder` file itself.
+        "bundle_export" => {
+            let BundleExport { id, description } = args(body)?;
+            let description = description.unwrap_or_default();
+            ok(flow_app::bundle::export(&s.db, &id, &description).await?)
+        }
+        "bundle_import" => {
+            let BundleImport { bundle } = args(body)?;
+            let bundle = flow_app::bundle::from_value(bundle)?;
+            ok(flow_app::bundle::import(&s.db, bundle).await?)
+        }
+        "template_list" => ok(flow_app::templates::list()),
+        "template_use" => {
+            let Id { id } = args(body)?;
+            ok(flow_app::templates::use_template(&s.db, &id).await?)
         }
 
         // Runs

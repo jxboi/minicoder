@@ -341,3 +341,110 @@ fn a_paused_run_in_memory_says_it_ends_there() {
         stderr(&out)
     );
 }
+
+/// `export` from one data folder, `import` into another: Greet and the
+/// Shout it calls arrive under new ids and run there by name.
+#[test]
+fn exports_and_imports_a_bundle() {
+    let dir = std::env::temp_dir().join(format!("minicoder-cli-bundle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (
+        dir.join("a").to_string_lossy().into_owned(),
+        dir.join("b").to_string_lossy().into_owned(),
+    );
+    let file = dir.join("greet.minicoder").to_string_lossy().into_owned();
+    let saved = cli(&[
+        "--no-keychain",
+        "--data-dir",
+        &a,
+        "run",
+        &path("greet.json"),
+        "--with",
+        &path("shout.json"),
+        "--with",
+        &path("greet.json"),
+        "-q",
+    ]);
+    assert_eq!(saved.status.code(), Some(0), "{}", stderr(&saved));
+
+    let export = cli(&[
+        "--no-keychain",
+        "--data-dir",
+        &a,
+        "export",
+        "Greet",
+        "-o",
+        &file,
+    ]);
+    assert_eq!(export.status.code(), Some(0), "{}", stderr(&export));
+    assert!(
+        stderr(&export).contains("and the workflow it calls"),
+        "{}",
+        stderr(&export)
+    );
+    let bundle: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(bundle["format"], "minicoder-bundle");
+    assert_eq!(bundle["workflows"][0]["name"], "Shout");
+
+    let import = cli(&["--no-keychain", "--data-dir", &b, "import", &file]);
+    assert_eq!(import.status.code(), Some(0), "{}", stderr(&import));
+    assert!(
+        stdout(&import).contains("Imported “Greet”"),
+        "{}",
+        stdout(&import)
+    );
+    assert!(
+        stdout(&import).contains("with “Shout”"),
+        "{}",
+        stdout(&import)
+    );
+    let run = cli(&[
+        "--no-keychain",
+        "--data-dir",
+        &b,
+        "run",
+        "Greet",
+        "--set",
+        "name=b",
+        "-q",
+    ]);
+    assert_eq!(stdout(&run).trim(), "HELLO, B!", "{}", stderr(&run));
+    // New ids: the example's own id isn't there.
+    let list = cli(&["--no-keychain", "--data-dir", &b, "list"]);
+    assert!(!stdout(&list).contains("cli-greet"), "{}", stdout(&list));
+
+    let bad = cli(&["--memory", "import", &path("greet.json")]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(
+        stderr(&bad).contains("isn't a Minicoder bundle"),
+        "{}",
+        stderr(&bad)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lists_and_imports_templates() {
+    let list = cli(&["templates"]);
+    assert!(
+        stdout(&list).contains("github-issues-digest"),
+        "{}",
+        stdout(&list)
+    );
+    assert!(
+        stdout(&list).contains("needs connection `github`"),
+        "{}",
+        stdout(&list)
+    );
+    let import = cli(&[
+        "--memory",
+        "import",
+        "--template",
+        "github-issues-digest",
+        "--json",
+    ]);
+    assert_eq!(import.status.code(), Some(0), "{}", stderr(&import));
+    let report: Value = serde_json::from_slice(&import.stdout).unwrap();
+    assert_eq!(report["missingConnections"][0]["name"], "github");
+}

@@ -1,6 +1,7 @@
 {
   "id": "cli-echo-hook",
   "name": "Echo hook",
+  "description": "A webhook that replies with what it was sent, after the run finishes.",
   "nodes": [
     {
       "id": "hook",

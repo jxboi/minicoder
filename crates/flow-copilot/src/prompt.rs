@@ -139,15 +139,34 @@ pub(crate) struct Known {
     pub connections: Vec<String>,
     pub workflows: Vec<String>,
     pub mcp_servers: Vec<String>,
+    /// Templates as (id, name, description).
+    pub templates: Vec<(String, String, String)>,
 }
 
 pub(crate) fn system(catalog: &Catalog, known: &Known, task: &str) -> String {
     format!(
-        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n\nNode types (kind — label: description, then settings):\n{}",
+        "You are the copilot inside Minicoder, a desktop workflow builder. {task}\n\n{RULES}\n\n{}\n{}\n{}\n{}\n\nNode types (kind — label: description, then settings):\n{}",
         connections_text(&known.connections),
         workflows_text(&known.workflows),
         mcp_text(&known.mcp_servers),
+        templates_text(&known.templates),
         catalog_text(catalog)
+    )
+}
+
+/// The templates gallery (File → New from template), which a new
+/// workflow may start from instead of a blank canvas.
+pub(crate) fn templates_text(templates: &[(String, String, String)]) -> String {
+    if templates.is_empty() {
+        return "Templates: none.".into();
+    }
+    let lines: Vec<String> = templates
+        .iter()
+        .map(|(id, name, description)| format!("- `{id}` — {name}: {description}"))
+        .collect();
+    format!(
+        "Templates the user can start from (New from template), by id:\n{}\nWhen designing a new workflow and one of these already does what the user asks, set `template` to its id; still return your own workflow.",
+        lines.join("\n")
     )
 }
 
@@ -257,6 +276,7 @@ pub(crate) fn draft_schema(catalog: &Catalog) -> Value {
             "config": config_field(),
         })) },
         "edges": { "type": "array", "items": edge_object() },
+        "template": { "type": ["string", "null"], "description": "The id of a listed template that already does what the user asks, or null" },
     }))
 }
 
