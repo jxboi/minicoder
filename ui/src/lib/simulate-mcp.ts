@@ -1,4 +1,4 @@
-// `pnpm dev:ui` stand-ins for the agent-reach nodes: MCP servers (a
+// `pnpm dev:ui:sim` stand-ins for the agent-reach nodes: MCP servers (a
 // canned tool list per server, kept in localStorage like the desktop
 // app's SQLite table), Recall/Remember (localStorage), Fetch page (a
 // sample page: browsers block most cross-site reads) and List folder.

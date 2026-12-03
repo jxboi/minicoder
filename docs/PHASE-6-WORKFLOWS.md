@@ -93,7 +93,7 @@ Layering stays as `scripts/check-layers.mjs` describes:
 4. Build **Keep notes fresh** and turn its triggers on. The watcher's folder is `~/Minicoder/notes`, with subfolders included and created, changed and removed files all on. Saving a note re-indexes it, and deleting one removes it.
 5. Build **Ask my notes**, then ask questions in Preview. The answer shows as text and the matches show as a table you can sort, filter and export.
 
-The browser-only build (`pnpm dev:ui`) simulates the three nodes. Parse returns sample content for paths, Index keeps collections in memory for the session, and Retrieve ranks by shared words.
+The simulator build (`pnpm dev:ui:sim`) simulates the three nodes. Parse returns sample content for paths, Index keeps collections in memory for the session, and Retrieve ranks by shared words.
 
 ## Limits
 

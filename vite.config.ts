@@ -56,7 +56,8 @@ function devWebhooks(): Plugin {
  * With `MINICODER_SERVER` set (a running `minicoder-cli serve --http`, e.g.
  * `http://127.0.0.1:4317`), the dev UI talks to it: `/api` is proxied
  * there, adding `MINICODER_SERVER_TOKEN` as a bearer token if set, and the
- * in-browser simulators stay off. `pnpm dev:ui:server` starts both.
+ * in-browser simulators stay off. `pnpm dev:ui` starts both; without it
+ * (`pnpm dev:ui:sim`) the UI runs on the simulators.
  */
 const server = process.env.MINICODER_SERVER?.replace(/\/+$/, "");
 const token = process.env.MINICODER_SERVER_TOKEN;

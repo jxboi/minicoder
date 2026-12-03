@@ -40,7 +40,7 @@ Request (Manual: order, amount) ─→ Manager OK (Approve: Approve / Reject, 24
 
 The webhook server listens while any wait is open, not only while a workflow has a Webhook trigger. After the last wait closes it keeps listening for another minute, so a link opened a moment late still gets an answer.
 
-In `pnpm dev:ui` (no Rust engine), both nodes and agent asks pause in the simulator. Answer from the Preview card. To resume a webhook wait, run `(await import("/src/lib/simulate-waits.ts")).deliver("refund-A-42", { paid: true })` in the dev console.
+In `pnpm dev:ui:sim` (no Rust engine), both nodes and agent asks pause in the simulator. Answer from the Preview card. To resume a webhook wait, run `(await import("/src/lib/simulate-waits.ts")).deliver("refund-A-42", { paid: true })` in the dev console.
 
 ## How it works
 

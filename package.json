@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tauri build",
-    "dev:ui": "vite",
-    "dev:ui:server": "node scripts/dev-ui-server.mjs",
+    "dev:ui": "node scripts/dev-ui.mjs",
+    "dev:ui:sim": "vite",
     "build:ui": "vite build",
     "typecheck": "tsc --noEmit",
     "bench:ui": "node scripts/bench-ui.mjs",

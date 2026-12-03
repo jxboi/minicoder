@@ -1,4 +1,4 @@
-// `pnpm dev:ui` has no Rust engine. This stand-in walks the graph in
+// `pnpm dev:ui:sim` has no Rust engine. This stand-in walks the graph in
 // topological order with small delays so the live run UI can be developed
 // and screenshotted in a plain browser. Templates support plain
 // `{{ path.to.value }}` lookups only; real runs use the Rust engine.

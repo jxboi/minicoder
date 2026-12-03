@@ -12,7 +12,7 @@ It also times how long a newly added node takes to appear.
 The window is 1440×900 at 2×.
 
 ```
-pnpm dev:ui                       # terminal 1
+pnpm dev:ui -- --memory           # terminal 1 (or dev:ui:sim)
 pnpm bench:ui -- --url http://localhost:1420 --out bench.json
 ```
 

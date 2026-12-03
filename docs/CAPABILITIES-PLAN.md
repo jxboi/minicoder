@@ -11,7 +11,7 @@ Checked against the code on 2026-12-03 (`claude/phase-7-2-server-980203`). Phase
 - **OAuth2 connections** (Phase 2.5). Bearer, basic and header connections work; there is no OAuth flow.
 - **`data.search`** (Phase 4.2, optional). No search provider node.
 - **Phase 7.3–7.4**: `.minicoder` bundles and plugin nodes. Not started.
-- **Retiring `ui/src/lib/simulate*.ts`** (from 7.2). `pnpm dev:ui:server` runs the dev UI on `flow-server`, but plain `pnpm dev:ui`, the screenshot workflow and `bench:ui` still use the simulators. See `PHASE-7-SERVER.md`.
+- **Retiring `ui/src/lib/simulate*.ts`** (from 7.2). `pnpm dev:ui` now runs on `flow-server` with the examples seeded (`serve --seed`), and so do the screenshot workflow and `bench:ui`. The simulators remain as `pnpm dev:ui:sim`, for AI screenshots with no keys; deleting them needs a demo AI provider. See `PHASE-7-SERVER.md`.
 - **Open decisions** #1, #3 and #4. `flow-mcp` is a client only.
 
 Each phase below ends with a **Shipped** or **Status** line recording what was built and where it differs from the plan.
@@ -113,11 +113,11 @@ Today a run is a future in memory. Pausing needs run state on disk.
 ## Phase 7: run anywhere and extend (L, incremental)
 
 1. **Headless CLI** (`minicoder run <workflow.json|id> --input ...`, `minicoder serve` for triggers). Built on `AppServices`; no new logic. Also the cheapest way to run examples in CI. *Done:* `minicoder-cli run | serve | list` on the new `flow-app` crate (`AppServices`), which the desktop app now builds on too; see `PHASE-7-CLI.md`. The binary is `minicoder-cli` because the desktop binary already owns `minicoder`.
-2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1). *Done:* every desktop command as `POST /api/<command>`, run events and app events over SSE, served by `minicoder-cli serve --http <port>` (localhost by default, optional token, optional `--ui dist`). `pnpm dev:ui:server` runs the dev UI on it; the simulators remain as the no-server fallback. See `PHASE-7-SERVER.md`.
+2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1). *Done:* every desktop command as `POST /api/<command>`, run events and app events over SSE, served by `minicoder-cli serve --http <port>` (localhost by default, optional token, optional `--ui dist`). `pnpm dev:ui` runs the dev UI on it, with the examples seeded; the simulators remain as `pnpm dev:ui:sim` for offline AI. See `PHASE-7-SERVER.md`.
 3. **Export/import**: a `.minicoder` bundle (graph + connection *names*, never values) and a templates gallery built from the `docs/` examples.
 4. **Plugin nodes via WASM** (`wasmtime` + WIT): a plugin ships a descriptor (same JSON Schema the UI already renders) and an `execute` export. Host functions limited to HTTP through connections and `FsPolicy` file access. This is the long-term answer to "add a node without rebuilding the app".
 
-**Status:** 7.1 and 7.2 shipped; 7.3–7.4 not started (no bundle format, no `wasmtime`). From 7.2, the simulators still back plain `pnpm dev:ui`.
+**Status:** 7.1 and 7.2 shipped; 7.3–7.4 not started (no bundle format, no `wasmtime`). Since 7.2, `pnpm dev:ui` runs on the server; the simulators remain as `pnpm dev:ui:sim` for offline AI.
 
 ---
 

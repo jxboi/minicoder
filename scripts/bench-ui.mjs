@@ -5,7 +5,7 @@
 // long a dropped node takes to appear, against docs/PLAN.md §7:
 //   pan / zoom / drag with 500 nodes: 60 fps · node drop → rendered: < 16 ms
 //
-//   pnpm dev:ui                      # in another terminal
+//   pnpm dev:ui -- --memory          # in another terminal (or dev:ui:sim)
 //   pnpm bench:ui [-- --url http://localhost:1420 --nodes 500 --out bench.json]
 //
 // Headless Chrome isn't the app's WKWebView, and a laptop on battery is

@@ -127,7 +127,7 @@ mod tests {
         }
     }
 
-    /// The browser-only dev build (`pnpm dev:ui`) has no Rust backend, so it
+    /// The simulator dev build (`pnpm dev:ui:sim`) has no Rust backend, so it
     /// reads the catalog from this snapshot. CI fails if it is stale.
     #[test]
     fn export_catalog_snapshot() {
