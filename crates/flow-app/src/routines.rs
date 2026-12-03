@@ -41,6 +41,7 @@ use tokio::sync::{Notify, Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
+use crate::cases::{self, CaseDraft, NewCase, TestCase, TestReport};
 use crate::supervisor::{AgentStatus, Supervisor};
 use crate::{AppResult, Db};
 
@@ -1181,6 +1182,38 @@ impl Routines {
                 Ok(out)
             })
             .await
+    }
+}
+
+impl Routines {
+    /// **Save as test**, first step: a History run as a test case to
+    /// review (Phase 6, [`crate::cases`]).
+    pub async fn capture_test(&self, run_id: &str) -> AppResult<CaseDraft> {
+        cases::capture(&self.db, run_id).await
+    }
+
+    /// Saves a reviewed test case, its redacted values replaced first.
+    pub async fn save_test(&self, case: NewCase) -> AppResult<TestCase> {
+        cases::save(&self.db, case).await
+    }
+
+    /// A workflow's saved tests, flagged with nodes the draft lost.
+    pub async fn tests(&self, workflow_id: &str) -> AppResult<Vec<TestCase>> {
+        cases::list(&self.db, workflow_id).await
+    }
+
+    pub async fn delete_test(&self, test_id: &str) -> AppResult<()> {
+        cases::delete(&self.db, test_id).await
+    }
+
+    /// Runs a workflow's saved tests (all, or `only` these) against its
+    /// saved draft, with the runner's node kinds and nothing saved.
+    pub async fn run_tests(
+        &self,
+        workflow_id: &str,
+        only: Option<&[String]>,
+    ) -> AppResult<TestReport> {
+        cases::run(&self.db, &self.engine, workflow_id, only).await
     }
 }
 

@@ -6,6 +6,7 @@ import { formatTokens } from "../lib/pricing";
 import type { JsonValue, RunSummary } from "../lib/types";
 import { replay, usePreview } from "../store/preview";
 import { triggerKindLabel } from "../store/triggers";
+import { SaveTestButton } from "./Tests";
 
 /** "just now", "4m ago", "3h ago", else a date. Re-renders each minute. */
 export function useRelativeTime(at: number): string {
@@ -126,6 +127,7 @@ const HistoryRow = memo(function HistoryRow({ run, number }: { run: RunSummary; 
         </div>
       </div>
       <div className="history-tools">
+        {run.status === "succeeded" && !run.fromNode && <SaveTestButton runId={run.id} />}
         <button
           title="Replay with the same input"
           onClick={(e) => {

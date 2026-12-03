@@ -1,6 +1,8 @@
 //! Published routines: publish, pause, resume, unpublish, rerun, and the
-//! **Live** and **History** views (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 3).
+//! **Live** and **History** views (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 3),
+//! and saved workflow tests (Phase 6).
 
+use flow_app::cases::{CaseDraft, NewCase, TestCase, TestReport};
 use flow_app::routines::{
     QueueItem, RoutineRun, RoutineSettings, RoutineStatus, Routines, RunnerStatus,
 };
@@ -96,4 +98,40 @@ pub fn routine_save_settings(
     settings: RoutineSettings,
 ) -> CmdResult<()> {
     routines.save_settings(settings)
+}
+
+/// **Save as test**: a History run as a test case to review.
+#[tauri::command]
+pub async fn test_capture(routines: State<'_, Routines>, run_id: String) -> CmdResult<CaseDraft> {
+    routines.capture_test(&run_id).await
+}
+
+/// Saves a reviewed test case (redacted values replaced first).
+#[tauri::command]
+pub async fn test_save(routines: State<'_, Routines>, case: NewCase) -> CmdResult<TestCase> {
+    routines.save_test(case).await
+}
+
+/// A workflow's saved tests.
+#[tauri::command]
+pub async fn test_list(
+    routines: State<'_, Routines>,
+    workflow_id: String,
+) -> CmdResult<Vec<TestCase>> {
+    routines.tests(&workflow_id).await
+}
+
+#[tauri::command]
+pub async fn test_delete(routines: State<'_, Routines>, test_id: String) -> CmdResult<()> {
+    routines.delete_test(&test_id).await
+}
+
+/// Runs a workflow's saved tests (all, or `testIds`) against its draft.
+#[tauri::command]
+pub async fn test_run(
+    routines: State<'_, Routines>,
+    workflow_id: String,
+    test_ids: Option<Vec<String>>,
+) -> CmdResult<TestReport> {
+    routines.run_tests(&workflow_id, test_ids.as_deref()).await
 }

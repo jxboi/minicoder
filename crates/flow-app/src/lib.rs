@@ -5,6 +5,7 @@
 
 mod ai;
 pub mod bundle;
+pub mod cases;
 pub mod connections;
 mod db;
 pub mod mcp;
@@ -209,6 +210,18 @@ impl AppServices {
                         s.published_all()?
                             .into_iter()
                             .map(|p| s.load(&p.workflow_id).map(|w| w.name))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+                })
+            })
+            .with_tests({
+                let db = db.clone();
+                Arc::new(move || {
+                    db.with(|s| {
+                        s.case_counts()?
+                            .into_iter()
+                            .map(|(id, n)| s.load(&id).map(|w| (w.name, n)))
                             .collect()
                     })
                     .unwrap_or_default()

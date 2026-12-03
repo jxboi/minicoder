@@ -7,6 +7,7 @@ import { Compare } from "./Compare";
 import { ExecutionMap } from "./ExecutionMap";
 import { History } from "./History";
 import { InputForm } from "./InputForm";
+import { SaveTestButton, Tests } from "./Tests";
 import { Outputs } from "./Outputs";
 import { TracePanel } from "./Trace";
 import { useViewGraph, useViewSummary } from "./view";
@@ -35,6 +36,7 @@ export function Preview() {
     <div className="flex min-h-0 flex-1">
       <aside className="flex w-[284px] shrink-0 flex-col border-r border-line bg-surface">
         <InputForm />
+        <Tests />
         <History />
       </aside>
       <main className="flex min-w-0 flex-1 flex-col bg-bg">
@@ -137,6 +139,7 @@ function RunBar() {
           <CornerLeftUp size={11} /> Parent run
         </button>
       )}
+      {opened?.record.status === "succeeded" && !opened.record.fromNode && <SaveTestButton runId={opened.record.id} className="btn h-7" label="Save as test" />}
       {opened && (
         <button className="btn h-7" onClick={() => void replay(opened.record.id)} title="Run again with this run's input">
           <Play size={11} /> Replay

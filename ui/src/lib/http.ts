@@ -262,5 +262,10 @@ export function httpApi(base: string): Api {
     repairRunner: () => call("runner_repair"),
     routineSettings: () => call("routine_settings"),
     saveRoutineSettings: (settings) => call("routine_save_settings", { settings }),
+    captureTest: (runId) => call("test_capture", { runId }),
+    saveTest: (testCase) => call("test_save", { case: testCase }),
+    listTests: (workflowId) => call("test_list", { workflowId }),
+    deleteTest: (testId) => call("test_delete", { testId }),
+    runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
   };
 }
