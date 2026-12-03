@@ -6,11 +6,12 @@ The aim is to move Minicoder from "can call an API and an LLM" to "can do real w
 
 ## Status
 
-Checked against the code on 2026-12-03 (`cap/phase-7-cli`). Phases 1–6 have shipped, as has the CLI from 7.1. What's left:
+Checked against the code on 2026-12-03 (`claude/phase-7-2-server-980203`). Phases 1–6 have shipped, as have the CLI (7.1) and the HTTP server (7.2). What's left:
 
 - **OAuth2 connections** (Phase 2.5). Bearer, basic and header connections work; there is no OAuth flow.
 - **`data.search`** (Phase 4.2, optional). No search provider node.
-- **Phase 7.2–7.4**: `flow-server`, `.minicoder` bundles and plugin nodes. Nothing started; the dev UI still runs on `ui/src/lib/simulate*.ts`.
+- **Phase 7.3–7.4**: `.minicoder` bundles and plugin nodes. Not started.
+- **Retiring `ui/src/lib/simulate*.ts`** (from 7.2). `pnpm dev:ui:server` runs the dev UI on `flow-server`, but plain `pnpm dev:ui`, the screenshot workflow and `bench:ui` still use the simulators. See `PHASE-7-SERVER.md`.
 - **Open decisions** #1, #3 and #4. `flow-mcp` is a client only.
 
 Each phase below ends with a **Shipped** or **Status** line recording what was built and where it differs from the plan.
@@ -112,11 +113,11 @@ Today a run is a future in memory. Pausing needs run state on disk.
 ## Phase 7: run anywhere and extend (L, incremental)
 
 1. **Headless CLI** (`minicoder run <workflow.json|id> --input ...`, `minicoder serve` for triggers). Built on `AppServices`; no new logic. Also the cheapest way to run examples in CI. *Done:* `minicoder-cli run | serve | list` on the new `flow-app` crate (`AppServices`), which the desktop app now builds on too; see `PHASE-7-CLI.md`. The binary is `minicoder-cli` because the desktop binary already owns `minicoder`.
-2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1).
+2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1). *Done:* every desktop command as `POST /api/<command>`, run events and app events over SSE, served by `minicoder-cli serve --http <port>` (localhost by default, optional token, optional `--ui dist`). `pnpm dev:ui:server` runs the dev UI on it; the simulators remain as the no-server fallback. See `PHASE-7-SERVER.md`.
 3. **Export/import**: a `.minicoder` bundle (graph + connection *names*, never values) and a templates gallery built from the `docs/` examples.
 4. **Plugin nodes via WASM** (`wasmtime` + WIT): a plugin ships a descriptor (same JSON Schema the UI already renders) and an `execute` export. Host functions limited to HTTP through connections and `FsPolicy` file access. This is the long-term answer to "add a node without rebuilding the app".
 
-**Status:** 7.1 shipped; 7.2–7.4 not started (no `axum` server crate, no bundle format, no `wasmtime`).
+**Status:** 7.1 and 7.2 shipped; 7.3–7.4 not started (no bundle format, no `wasmtime`). From 7.2, the simulators still back plain `pnpm dev:ui`.
 
 ---
 
@@ -130,7 +131,7 @@ Today a run is a future in memory. Pausing needs run state on disk.
 | 4 Agent reach | M–L | 2, 3 | MCP needs connections; workflows-as-tools needs 3 | Shipped, except `data.search` |
 | 5 Durable runs | L | 3 | Hardest; do once composition settles the run-linking model | Shipped |
 | 6 Data & retrieval | M | 1 (`embed`) | Independent of 4–5; can run in parallel with them | Shipped |
-| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | 7.1 shipped; 7.2–7.4 not started |
+| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | 7.1–7.2 shipped; 7.3–7.4 not started |
 
 Phases 1 and 2 touch disjoint files and can run in parallel. 6 can run alongside 4 or 5. The CLI from 7 can start as soon as 2 lands.
 

@@ -4,33 +4,14 @@
 
 use std::sync::Arc;
 
-use flow_core::run::{Answer, Wait, WaitKind};
+pub use flow_app::waits::OpenWait;
+use flow_core::run::WaitKind;
 use flow_engine::WaitChange;
 use flow_runtime::Runtime;
-use serde::Serialize;
 use tauri::{Emitter, State};
-use ts_rs::TS;
 
 use crate::CmdResult;
 use crate::commands::trigger::Triggers;
-
-/// An open wait, with where to answer it outside the app.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct OpenWait {
-    pub run_id: String,
-    pub workflow_id: String,
-    pub wait: Wait,
-    /// The signed approval link, while the webhook server listens.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub link: Option<String>,
-    /// For a webhook wait: the URL that resumes it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub url: Option<String>,
-}
 
 /// Tells the UI when waits open or close, and shows a notification for
 /// each approval that opens.
@@ -68,28 +49,7 @@ pub async fn waits_list(
     runtime: State<'_, Runtime>,
     triggers: State<'_, Triggers>,
 ) -> CmdResult<Vec<OpenWait>> {
-    let mut out = Vec::new();
-    for (run_id, wait) in runtime.waits().open() {
-        let workflow_id = runtime
-            .history_run(&run_id)
-            .map(|r| r.workflow_id)
-            .unwrap_or_default();
-        let (link, url) = match wait.kind {
-            WaitKind::Approval => (triggers.hub.approval_url(&run_id, &wait.key).await, None),
-            WaitKind::Webhook => {
-                let key = wait.correlation.clone().unwrap_or_default();
-                (None, triggers.hub.wait_url(&key).await)
-            }
-        };
-        out.push(OpenWait {
-            run_id,
-            workflow_id,
-            wait,
-            link,
-            url,
-        });
-    }
-    Ok(out)
+    Ok(flow_app::waits::open(&runtime, &triggers.hub).await)
 }
 
 /// Answers an approval from Preview. A run saved as waiting that isn't
@@ -102,11 +62,5 @@ pub fn run_answer(
     choice: String,
     comment: Option<String>,
 ) -> CmdResult<()> {
-    let answer = Answer {
-        choice: Some(choice),
-        comment: comment.filter(|c| !c.trim().is_empty()),
-        via: "preview".into(),
-        data: serde_json::Value::Null,
-    };
-    runtime.answer(&run_id, &key, answer, Arc::new(|_| {}))
+    flow_app::waits::answer(&runtime, &run_id, &key, choice, comment, "preview")
 }

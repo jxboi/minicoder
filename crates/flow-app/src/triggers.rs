@@ -65,3 +65,10 @@ pub async fn save_workflow(db: &Db, hub: &TriggerHub, workflow: Workflow) -> App
     }
     Ok(())
 }
+
+/// Deletes a workflow, turning its triggers off first.
+pub async fn delete_workflow(db: &Db, hub: &TriggerHub, id: &str) -> AppResult<()> {
+    hub.disable(id).await;
+    let id = id.to_string();
+    db.call(move |s| s.delete(&id)).await
+}

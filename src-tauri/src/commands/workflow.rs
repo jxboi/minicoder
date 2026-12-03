@@ -51,6 +51,5 @@ pub async fn workflow_delete(
     triggers: State<'_, Triggers>,
     id: String,
 ) -> CmdResult<()> {
-    triggers.hub.disable(&id).await;
-    db.call(move |s| s.delete(&id)).await
+    flow_app::triggers::delete_workflow(&db, &triggers.hub, &id).await
 }
