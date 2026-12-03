@@ -142,7 +142,7 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
       </div>
     );
   }
-  const Icon = nodeIcon(d.icon);
+  const Icon = nodeIcon(d.icon, d.kind);
   const rows = Math.max(d.inputs.length, outputs.length);
   const line = summary(d, data.config);
 

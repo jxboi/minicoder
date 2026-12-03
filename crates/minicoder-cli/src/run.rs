@@ -58,7 +58,7 @@ pub async fn run(services: &AppServices, args: RunArgs, memory: bool) -> Result<
         Detail::Normal
     };
 
-    let labels = print::labels(&workflow);
+    let labels = print::labels(&workflow, &services.catalog());
     let name = workflow.name.clone();
     // A run that pauses (an approval, a webhook wait) can't be answered from
     // here: the sink says so, and the run stops waiting in this process.
@@ -133,7 +133,7 @@ fn paused(
     let record = services.runtime.history_run(run_id);
     let label = record
         .as_ref()
-        .map(|r| print::labels(&r.workflow))
+        .map(|r| print::labels(&r.workflow, &services.catalog()))
         .and_then(|l| l.get(node).cloned())
         .unwrap_or_else(|| node.to_string());
     let what = match wait.kind {

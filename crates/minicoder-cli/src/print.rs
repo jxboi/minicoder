@@ -19,9 +19,9 @@ impl flow_nodes::Notifier for StderrNotifier {
     }
 }
 
-/// Node labels by id, as the editor shows them.
-pub fn labels(wf: &Workflow) -> HashMap<String, String> {
-    let catalog = flow_nodes::catalog();
+/// Node labels by id, as the editor shows them, with `catalog` (the
+/// built-ins and the plugins' node types).
+pub fn labels(wf: &Workflow, catalog: &[flow_core::NodeDescriptor]) -> HashMap<String, String> {
     let describe = |kind: &str| catalog.iter().find(|d| d.kind == kind);
     wf.nodes
         .iter()

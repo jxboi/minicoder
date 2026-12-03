@@ -14,6 +14,9 @@ const ALLOWED = {
   "flow-trigger": ["flow-core", "flow-nodes", "flow-engine", "flow-runtime"],
   // The MCP client implements flow-nodes' McpServers for the app.
   "flow-mcp": ["flow-core", "flow-nodes"],
+  // Plugin nodes on wasmtime: executors like the built-ins, reaching the
+  // outside only through flow-nodes' connections and FsPolicy.
+  "flow-plugins": ["flow-core", "flow-nodes"],
   // The composition root: builds the services every adapter runs on.
   "flow-app": [
     "flow-core",
@@ -25,6 +28,7 @@ const ALLOWED = {
     "flow-runtime",
     "flow-trigger",
     "flow-mcp",
+    "flow-plugins",
   ],
   // The HTTP adapter: maps requests onto flow-app's services. It reaches
   // the service crates only for their types; it can't build services on

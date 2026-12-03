@@ -24,6 +24,7 @@ fn services() -> AppServices {
         ai: AiState::load(None, keys.clone()),
         vault: Vault(keys),
         data_dir: None,
+        plugins_dir: None,
         home: None,
         notifier: None,
         host: Arc::new(Silent),

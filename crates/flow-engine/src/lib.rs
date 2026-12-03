@@ -79,7 +79,8 @@ pub fn is_trigger(kind: &str) -> bool {
 
 #[derive(Clone)]
 pub struct Engine {
-    registry: Arc<Registry>,
+    /// Shared by every clone, so [`Engine::set_registry`] reaches them all.
+    registry: Arc<std::sync::RwLock<Arc<Registry>>>,
     waits: flow_nodes::Waits,
 }
 
@@ -109,9 +110,23 @@ impl RunHandle {
 impl Engine {
     pub fn new(registry: Arc<Registry>) -> Self {
         Self {
-            registry,
+            registry: Arc::new(std::sync::RwLock::new(registry)),
             waits: flow_nodes::Waits::new(),
         }
+    }
+
+    /// The node types runs use from now on (plugins installed or removed).
+    /// Runs already going keep the executors they started with.
+    pub fn set_registry(&self, registry: Arc<Registry>) {
+        *self.registry.write().unwrap_or_else(|e| e.into_inner()) = registry;
+    }
+
+    /// The node types runs use now.
+    pub fn registry(&self) -> Arc<Registry> {
+        self.registry
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Where this engine's runs open their waits: answer them here.
@@ -126,7 +141,7 @@ impl Engine {
 
     /// Everything that would stop `workflow` from running.
     pub fn check(&self, workflow: &Workflow) -> Result<(), Invalid> {
-        Plan::build(workflow, &self.registry).map(|_| ())
+        Plan::build(workflow, &self.registry()).map(|_| ())
     }
 
     /// Validates `workflow` and starts running it on the current tokio
@@ -150,7 +165,7 @@ impl Engine {
         options: RunOptions,
         sink: EventSink,
     ) -> Result<RunHandle, Invalid> {
-        let plan = Plan::build(workflow, &self.registry)?;
+        let plan = Plan::build(workflow, &self.registry())?;
         if let Some(id) = &options.trigger {
             match plan.index_of(id) {
                 Some(i) if is_trigger(&plan.nodes[i].kind) => {}

@@ -16,6 +16,7 @@ flow-copilot.workspace = true
 flow-runtime.workspace = true
 flow-trigger.workspace = true
 flow-mcp.workspace = true
+flow-plugins.workspace = true
 async-trait.workspace = true
 uuid.workspace = true
 serde.workspace = true

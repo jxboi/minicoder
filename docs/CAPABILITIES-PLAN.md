@@ -6,14 +6,13 @@ The aim is to move Minicoder from "can call an API and an LLM" to "can do real w
 
 ## Status
 
-Checked against the code on 2026-12-03 (`claude/phase-7-3-bundles-2926e1`). Phases 1–6 have shipped, as have the CLI (7.1), the HTTP server (7.2) and `.minicoder` bundles with the templates gallery (7.3). What's left:
+Checked against the code on 2026-12-03 (`claude/phase-7-4-plugins-557866`). Phases 1–6 have shipped, as have the CLI (7.1), the HTTP server (7.2), `.minicoder` bundles with the templates gallery (7.3) and plugin nodes on wasmtime (7.4, see `PHASE-7-PLUGINS.md`). What's left:
 
 - **OAuth2 connections** (Phase 2.5). Bearer, basic and header connections work; there is no OAuth flow.
 - **`data.search`** (Phase 4.2, optional). No search provider node.
-- **Phase 7.4**: plugin nodes (WASM). Not started.
 - **Bundles** (from 7.3): a bundle carries connection and MCP server names and kinds, not their host allowlists or commands, so the importer fills those in; templates are the `docs/examples` workflows only. See `PHASE-7-BUNDLES.md`.
 - **Retiring `ui/src/lib/simulate*.ts`** (from 7.2). `pnpm dev:ui` now runs on `flow-server` with the examples seeded (`serve --seed`), and so do the screenshot workflow and `bench:ui`. The simulators remain as `pnpm dev:ui:sim`, for AI screenshots with no keys; deleting them needs a demo AI provider. See `PHASE-7-SERVER.md`.
-- **Open decisions** #1, #3 and #4. `flow-mcp` is a client only.
+- **Open decisions** #1 and #4. `flow-mcp` is a client only. #3 is resolved: plugins are WASM.
 
 Each phase below ends with a **Shipped** or **Status** line recording what was built and where it differs from the plan.
 
@@ -116,9 +115,9 @@ Today a run is a future in memory. Pausing needs run state on disk.
 1. **Headless CLI** (`minicoder run <workflow.json|id> --input ...`, `minicoder serve` for triggers). Built on `AppServices`; no new logic. Also the cheapest way to run examples in CI. *Done:* `minicoder-cli run | serve | list` on the new `flow-app` crate (`AppServices`), which the desktop app now builds on too; see `PHASE-7-CLI.md`. The binary is `minicoder-cli` because the desktop binary already owns `minicoder`.
 2. **`flow-server`** (axum): the same commands over HTTP/SSE. Serves the dev UI (retiring `simulate*.ts`, architecture step 4) and is the base for a hosted build (Open decision #1). *Done:* every desktop command as `POST /api/<command>`, run events and app events over SSE, served by `minicoder-cli serve --http <port>` (localhost by default, optional token, optional `--ui dist`). `pnpm dev:ui` runs the dev UI on it, with the examples seeded; the simulators remain as `pnpm dev:ui:sim` for offline AI. See `PHASE-7-SERVER.md`.
 3. **Export/import**: a `.minicoder` bundle (graph + connection *names*, never values) and a templates gallery built from the `docs/` examples. *Done:* a versioned JSON bundle (`flow_core::Bundle`) with the workflow, the sub-workflows its Call workflow nodes run (new ids on import, calls rewritten), and the connections, MCP servers and node kinds it needs, by name. Import validates, saves, and reports what's missing without failing. `flow_app::bundle` is called by Tauri commands (with save/open dialogs), `flow-server` endpoints and `minicoder-cli export | import | templates`. The gallery is built at compile time from `docs/examples`, and the copilot can point "describe" at a template. See `PHASE-7-BUNDLES.md`.
-4. **Plugin nodes via WASM** (`wasmtime` + WIT): a plugin ships a descriptor (same JSON Schema the UI already renders) and an `execute` export. Host functions limited to HTTP through connections and `FsPolicy` file access. This is the long-term answer to "add a node without rebuilding the app".
+4. **Plugin nodes via WASM** (`wasmtime` + WIT): a plugin ships a descriptor (same JSON Schema the UI already renders) and an `execute` export. Host functions limited to HTTP through connections and `FsPolicy` file access. This is the long-term answer to "add a node without rebuilding the app". *Done:* the `node-plugin` world in `wit/plugin.wit` (exports `describe` and `execute`; imports only `http-fetch` through a connection, `read-file`/`write-file` under `FsPolicy`, and `log`), hosted by the new `flow-plugins` crate with no WASI, a fresh instance per execution, epoch time limits (which also honor Stop), a memory cap and output caps. Plugin nodes register as `plugin.<id>.<kind>` next to the built-ins, so the validator, inspector, engine, copilot, CLI (`plugins list | install | remove`) and server all see them. Settings → Plugins installs and removes them. Example: `plugins/text-tools` with a prebuilt `docs/examples/plugins/text-tools.wasm`. See `PHASE-7-PLUGINS.md`.
 
-**Status:** 7.1–7.3 shipped; 7.4 not started (no `wasmtime`). Since 7.2, `pnpm dev:ui` runs on the server; the simulators remain as `pnpm dev:ui:sim` for offline AI, and have no bundles or templates.
+**Status:** 7.1–7.4 shipped. Since 7.2, `pnpm dev:ui` runs on the server; the simulators remain as `pnpm dev:ui:sim` for offline AI, and have no bundles, templates or plugins.
 
 ---
 
@@ -132,7 +131,7 @@ Today a run is a future in memory. Pausing needs run state on disk.
 | 4 Agent reach | M–L | 2, 3 | MCP needs connections; workflows-as-tools needs 3 | Shipped, except `data.search` |
 | 5 Durable runs | L | 3 | Hardest; do once composition settles the run-linking model | Shipped |
 | 6 Data & retrieval | M | 1 (`embed`) | Independent of 4–5; can run in parallel with them | Shipped |
-| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | 7.1–7.3 shipped; 7.4 not started |
+| 7 Run anywhere | L | 2 (no secrets in bundles) | CLI can start any time after 2 | Shipped |
 
 Phases 1 and 2 touch disjoint files and can run in parallel. 6 can run alongside 4 or 5. The CLI from 7 can start as soon as 2 lands.
 
@@ -140,5 +139,5 @@ Phases 1 and 2 touch disjoint files and can run in parallel. 6 can run alongside
 
 1. **MCP scope**: client only (consume servers) or also expose Minicoder workflows *as* an MCP server so Claude Code/Desktop can call them? The server side is small now that `logic.call_workflow` exists and is a strong distribution story. Today `flow-mcp` is a client only.
 2. ~~**Durable runs**: checkpoint-and-replay inside the current engine (recommended), or adopt an external durable-execution library?~~ **Resolved in Phase 5:** checkpoint-and-replay inside the current engine. See `PHASE-5-WORKFLOWS.md`.
-3. **Plugins**: WASM (safe, portable, more work) vs. "a subprocess speaking JSON over stdio" (fast to build, weaker isolation)?
+3. ~~**Plugins**: WASM (safe, portable, more work) vs. "a subprocess speaking JSON over stdio" (fast to build, weaker isolation)?~~ **Resolved in Phase 7.4:** WASM components on wasmtime, with the WIT interface as the security boundary. See `PHASE-7-PLUGINS.md`.
 4. **Hosted build**: still desktop-first? Phase 7.2 keeps the door open either way, but OAuth redirect and approval links get simpler with a stable public URL.

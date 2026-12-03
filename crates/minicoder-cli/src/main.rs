@@ -5,6 +5,7 @@
 
 mod bundle;
 mod keys;
+mod plugins;
 mod print;
 mod run;
 mod serve;
@@ -42,6 +43,11 @@ struct Global {
     /// connections that need a stored value fail. For CI and servers.
     #[arg(long, global = true)]
     no_keychain: bool,
+    /// The folder plugins are installed in and loaded from. Defaults to
+    /// `plugins` in the data folder; with --memory, to none (installs last
+    /// for the command).
+    #[arg(long, global = true, env = "MINICODER_PLUGINS_DIR", value_name = "DIR")]
+    plugins_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -54,6 +60,9 @@ enum Command {
     Serve(serve::ServeArgs),
     /// List saved workflows.
     List,
+    /// List, install or remove plugin nodes (WebAssembly components).
+    #[command(subcommand)]
+    Plugins(plugins::PluginsCommand),
     /// Save a workflow, and the workflows it calls, as a `.minicoder`
     /// bundle. Connections and MCP servers go in by name only, never their
     /// values.
@@ -131,6 +140,10 @@ fn main() -> ExitCode {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 list(&services)
             }
+            Command::Plugins(command) => {
+                let services = open(&cli.global, Arc::new(serve::Quiet))?;
+                plugins::run(&services, command)
+            }
             Command::Export(args) => {
                 let services = open(&cli.global, Arc::new(serve::Quiet))?;
                 bundle::export(&services, args).await
@@ -170,7 +183,8 @@ fn open_with(
     if global.memory {
         let store = Store::open_in_memory().map_err(|e| e.to_string())?;
         let keys = keys::EnvKeys::new(flow_ai::MemoryKeys::default());
-        return Ok(build(store, keys, None, home, host, saved));
+        let plugins = global.plugins_dir.clone();
+        return Ok(build(store, keys, None, plugins, home, host, saved));
     }
     let dir = global
         .data_dir
@@ -178,20 +192,27 @@ fn open_with(
         .or_else(flow_app::default_data_dir)
         .ok_or_else(|| Fail::usage("can't tell where the data folder is; pass --data-dir"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    let plugins = Some(
+        global
+            .plugins_dir
+            .clone()
+            .unwrap_or_else(|| flow_app::plugins::default_dir(&dir)),
+    );
     let path = flow_app::database_path(&dir);
     let store = Store::open(&path).map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
     if global.no_keychain {
         let keys = keys::EnvKeys::new(flow_ai::MemoryKeys::default());
-        return Ok(build(store, keys, Some(dir), home, host, saved));
+        return Ok(build(store, keys, Some(dir), plugins, home, host, saved));
     }
     let keys = keys::EnvKeys::new(flow_ai::Keychain::new(flow_app::APP_ID));
-    Ok(build(store, keys, Some(dir), home, host, saved))
+    Ok(build(store, keys, Some(dir), plugins, home, host, saved))
 }
 
 fn build<K: KeyStore + SecretStore + 'static>(
     store: Store,
     keys: K,
     data_dir: Option<PathBuf>,
+    plugins_dir: Option<PathBuf>,
     home: Option<PathBuf>,
     host: Arc<dyn TriggerHost>,
     on_run_saved: Option<flow_app::OnRunSaved>,
@@ -206,6 +227,7 @@ fn build<K: KeyStore + SecretStore + 'static>(
         notifier: Some(Arc::new(print::StderrNotifier)),
         host,
         on_run_saved,
+        plugins_dir,
     })
 }
 

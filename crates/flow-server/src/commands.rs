@@ -225,7 +225,7 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
     let s = &app.services;
     match command {
         // Workflows
-        "node_catalog" => ok(flow_nodes::catalog()),
+        "node_catalog" => ok(s.catalog()),
         "workflow_list" => ok(s.db.call(|s| s.list()).await?),
         "workflow_create" => {
             let Name { name } = args(body)?;
@@ -358,6 +358,26 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "mcp_tools" => {
             let Name { name } = args(body)?;
             ok(s.mcp.tools(&name).await?)
+        }
+
+        // Plugins. Installing compiles the component, so off the workers.
+        "plugin_list" => ok(s.plugins.list()),
+        "plugin_install" => {
+            #[derive(Deserialize)]
+            struct Install {
+                data: String,
+            }
+            let Install { data } = args(body)?;
+            let plugins = s.plugins.clone();
+            tokio::task::spawn_blocking(move || plugins.install_base64(&data))
+                .await
+                .map_err(|e| e.to_string())??;
+            ok(s.plugins.list())
+        }
+        "plugin_remove" => {
+            let Id { id } = args(body)?;
+            s.plugins.remove(&id)?;
+            ok(s.plugins.list())
         }
 
         // Copilot (the streaming ones are in `copilot_stream`)

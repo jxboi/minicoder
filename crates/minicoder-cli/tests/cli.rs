@@ -14,6 +14,7 @@ fn cli(args: &[&str]) -> Output {
         .args(args)
         // Never touch the developer's real data folder.
         .env_remove("MINICODER_DATA_DIR")
+        .env_remove("MINICODER_PLUGINS_DIR")
         .output()
         .expect("the binary runs")
 }
@@ -28,6 +29,100 @@ fn stdout(out: &Output) -> String {
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn plugins() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins")
+}
+
+/// The plugin example (docs/PHASE-7-PLUGINS.md): a workflow using the
+/// text-tools plugin's node, loaded from a plugins folder.
+#[test]
+fn runs_the_plugin_example() {
+    let dir = plugins().to_string_lossy().into_owned();
+    let workflow = plugins()
+        .join("headline.json")
+        .to_string_lossy()
+        .into_owned();
+    let out = cli(&[
+        "--memory",
+        "--plugins-dir",
+        &dir,
+        "run",
+        &workflow,
+        "--set",
+        "title=Hello, Plugin World!",
+        "--json",
+        "-q",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let result: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let shown: Vec<(&str, &Value)> = result["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| (o["title"].as_str().unwrap(), &o["value"]))
+        .collect();
+    assert!(
+        shown.contains(&("Slug", &Value::from("/posts/hello-plugin-world"))),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&("Words", &Value::from(3))), "{shown:?}");
+
+    // Without the plugin, the workflow can't start.
+    let missing = cli(&["--memory", "run", &workflow, "-q"]);
+    assert_eq!(missing.status.code(), Some(2), "{}", stderr(&missing));
+    assert!(
+        stderr(&missing).contains("plugin.text-tools.transform"),
+        "{}",
+        stderr(&missing)
+    );
+}
+
+#[test]
+fn plugins_install_list_and_remove() {
+    let dir = std::env::temp_dir().join(format!("minicoder-cli-plugins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data = dir.to_string_lossy().into_owned();
+    let wasm = plugins()
+        .join("text-tools.wasm")
+        .to_string_lossy()
+        .into_owned();
+    let with = |args: &[&str]| {
+        let mut all = vec!["--data-dir", data.as_str(), "--no-keychain"];
+        all.extend_from_slice(args);
+        cli(&all)
+    };
+    let out = with(&["plugins", "list"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        stderr(&out).contains("No plugins installed"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = with(&["plugins", "install", &wasm]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(dir.join("plugins/text-tools.wasm").exists());
+    let out = with(&["plugins", "list"]);
+    assert!(
+        stdout(&out).contains("plugin.text-tools.transform  Transform text"),
+        "{}",
+        stdout(&out)
+    );
+
+    let bad = with(&["plugins", "install", &path("greet.json")]);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(
+        stderr(&bad).contains("not a Minicoder plugin"),
+        "{}",
+        stderr(&bad)
+    );
+
+    let out = with(&["plugins", "remove", "text-tools"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!dir.join("plugins/text-tools.wasm").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The docs example: a workflow that calls another, with input from --set.
@@ -181,6 +276,7 @@ fn a_paused_run_is_picked_up_and_answered_through_serve() {
     let mut serve = Command::new(env!("CARGO_BIN_EXE_minicoder-cli"))
         .args(["--no-keychain", "--data-dir", &data, "serve", "--port", "0"])
         .env_remove("MINICODER_DATA_DIR")
+        .env_remove("MINICODER_PLUGINS_DIR")
         .stderr(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()

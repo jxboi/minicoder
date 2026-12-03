@@ -77,7 +77,7 @@ export function QuickAdd() {
             return (
               <Command.Group key={cat} heading={CATEGORY_LABELS[cat]}>
                 {group.map((d) => {
-                  const Icon = nodeIcon(d.icon);
+                  const Icon = nodeIcon(d.icon, d.kind);
                   return (
                     <Command.Item
                       key={d.kind}

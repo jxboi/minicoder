@@ -1,0 +1,22 @@
+# Plugin sources. A separate workspace: these crates build for
+# wasm32-unknown-unknown and become components with `wasm-tools`.
+# Build them with `scripts/build-plugins.sh`; see docs/PHASE-7-PLUGINS.md.
+[workspace]
+resolver = "2"
+members = ["text-tools", "fixtures/misbehave", "fixtures/bad-descriptor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+wit-bindgen = "0.64"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -2,6 +2,9 @@ import {
   AlignLeft,
   Archive,
   Brain,
+  CaseSensitive,
+  Puzzle,
+  Send,
   FolderTree,
   Newspaper,
   Plug,
@@ -43,6 +46,9 @@ const ICONS: Record<string, LucideIcon> = {
   "align-left": AlignLeft,
   archive: Archive,
   brain: Brain,
+  "case-sensitive": CaseSensitive,
+  puzzle: Puzzle,
+  send: Send,
   "folder-tree": FolderTree,
   newspaper: Newspaper,
   plug: Plug,
@@ -77,6 +83,7 @@ const ICONS: Record<string, LucideIcon> = {
   workflow: Workflow,
 };
 
-export function nodeIcon(name: string): LucideIcon {
-  return ICONS[name] ?? Box;
+/** A descriptor's icon; plugin nodes without a known one get a puzzle piece. */
+export function nodeIcon(name: string, kind?: string): LucideIcon {
+  return ICONS[name] ?? (kind?.startsWith("plugin.") ? Puzzle : Box);
 }

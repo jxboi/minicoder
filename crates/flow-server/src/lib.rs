@@ -62,7 +62,11 @@ pub fn router(services: Arc<AppServices>, events: Arc<Events>, options: Options)
         .route("/health", get(health))
         .route("/events", get(events::stream))
         .route("/runs/{id}/events", get(runs::stream))
-        .route("/{command}", post(commands::invoke))
+        // A plugin's .wasm arrives as base64 in `plugin_install`.
+        .route(
+            "/{command}",
+            post(commands::invoke).layer(axum::extract::DefaultBodyLimit::max(48 << 20)),
+        )
         .route_layer(middleware::from_fn_with_state(
             Arc::new(options.token.clone()),
             authorize,

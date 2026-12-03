@@ -18,6 +18,7 @@ import type {
   McpServerStatus,
   McpToolInfo,
   OpenWait,
+  PluginInfo,
   RunTrigger,
   TriggerPreview,
   TriggerSettings,
@@ -116,6 +117,12 @@ export interface Api {
   deleteMcpServer(name: string): Promise<McpServerStatus[]>;
   /** The server's tools, starting it if need be. */
   mcpTools(name: string): Promise<McpToolInfo[]>;
+  // Plugin nodes (WebAssembly components). Installing or removing one
+  // changes `nodeCatalog`.
+  listPlugins(): Promise<PluginInfo[]>;
+  /** Installs a `.wasm` file, sent as base64; rejects with why it can't. */
+  installPlugin(data: string): Promise<PluginInfo[]>;
+  removePlugin(id: string): Promise<PluginInfo[]>;
   // Copilot. Failures reject with a `CopilotError` (see `copilotError`).
   /** What would stop the workflow from running, nodes named by label. */
   copilotValidate(workflow: Workflow): Promise<Issue[]>;
@@ -209,6 +216,9 @@ const tauriApi: Api = {
   saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
   deleteMcpServer: (name) => invoke("mcp_delete", { name }),
   mcpTools: (name) => invoke("mcp_tools", { name }),
+  listPlugins: () => invoke("plugin_list"),
+  installPlugin: (data) => invoke("plugin_install", { data }),
+  removePlugin: (id) => invoke("plugin_remove", { id }),
   copilotValidate: (workflow) => invoke("copilot_validate", { workflow }),
   copilotDescribe: (prompt, onProgress) => invoke("copilot_describe", { prompt, onProgress: channel(onProgress) }),
   copilotEdit: (workflow, prompt, onProgress) =>
@@ -502,6 +512,12 @@ function browserApi(): Api {
     saveMcpServer: async (server, previous) => (await import("./simulate-mcp")).browserMcp.save(server, previous),
     deleteMcpServer: async (name) => (await import("./simulate-mcp")).browserMcp.remove(name),
     mcpTools: async (name) => (await import("./simulate-mcp")).browserMcp.tools(name),
+    // Plugins run on wasmtime, which the simulators can't stand in for.
+    listPlugins: async () => [],
+    installPlugin: async () => {
+      throw new Error("plugins need the real backend: run pnpm dev:ui, or the desktop app");
+    },
+    removePlugin: async () => [],
     ...browserCopilot(),
     enableTriggers: (id) => triggers.enable(id),
     disableTriggers: (id) => triggers.disable(id),

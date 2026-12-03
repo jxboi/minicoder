@@ -25,6 +25,7 @@ fn services(store: Store) -> AppServices {
         notifier: None,
         host: Arc::new(Silent),
         on_run_saved: None,
+        plugins_dir: None,
     })
 }
 
@@ -99,4 +100,50 @@ fn the_data_folder_is_named_after_the_app() {
     if let Some(dir) = default_data_dir() {
         assert!(dir.ends_with(APP_ID), "{}", dir.display());
     }
+}
+
+/// Installing a plugin reaches every service at once: the catalog, the
+/// copilot's validator and the runtime. Removing it takes its nodes away.
+#[tokio::test(flavor = "multi_thread")]
+async fn plugins_reach_the_catalog_copilot_and_runtime() {
+    let s = services(Store::open_in_memory().unwrap());
+    let wf: Workflow =
+        serde_json::from_str(include_str!("../../../docs/examples/plugins/headline.json")).unwrap();
+    let before = s.catalog().len();
+    assert!(!s.copilot.validate(&wf).is_empty(), "no plugin yet");
+
+    let wasm = include_bytes!("../../../docs/examples/plugins/text-tools.wasm");
+    let info = s.plugins.install(wasm).unwrap();
+    assert_eq!(info.id, "text-tools");
+    assert_eq!(s.plugins.dir(), None);
+    assert_eq!(s.catalog().len(), before + 2);
+    assert_eq!(s.copilot.validate(&wf), vec![]);
+
+    let started = s
+        .runtime
+        .start(
+            flow_runtime::RunRequest::new(wf.clone(), json!({ "title": "Two words" })),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+    let record = started.wait().await.unwrap();
+    assert_eq!(record.status, flow_core::run::RunStatus::Succeeded);
+    let shown: Vec<_> = flow_runtime::shown(&record)
+        .into_iter()
+        .map(|s| s.value)
+        .collect();
+    assert!(shown.contains(&json!("/posts/two-words")), "{shown:?}");
+    assert!(shown.contains(&json!(2)), "{shown:?}");
+
+    s.plugins.remove("text-tools").unwrap();
+    assert_eq!(s.catalog().len(), before);
+    assert!(!s.copilot.validate(&wf).is_empty());
+    assert!(
+        s.runtime
+            .start(
+                flow_runtime::RunRequest::new(wf, json!({})),
+                Arc::new(|_| {})
+            )
+            .is_err()
+    );
 }
