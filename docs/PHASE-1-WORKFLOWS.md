@@ -67,7 +67,7 @@ mkdir -p ~/Minicoder/feedback
 printf '{ "bug": "platform team", "idea": "product team" }\n' > ~/Minicoder/feedback/owners.json
 ```
 
-In Preview, set `kind` to `bug`, `idea` and then something else, and run each one. Check `~/Minicoder/feedback/` after each run. The third run shows a notification. On macOS, a dev build may need notifications allowed in System Settings → Notifications first. The browser-only build (`pnpm dev:ui`) simulates all four nodes and touches no files.
+In Preview, set `kind` to `bug`, `idea` and then something else, and run each one. Check `~/Minicoder/feedback/` after each run. The third run shows a notification. On macOS, a dev build may need notifications allowed in System Settings → Notifications first. The simulator build (`pnpm dev:ui:sim`) simulates all four nodes and touches no files.
 
 ## Embed (needs a provider)
 

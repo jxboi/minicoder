@@ -1,4 +1,4 @@
-// `pnpm dev:ui` has no Rust backend and no keys, so this stands in for
+// `pnpm dev:ui:sim` has no Rust backend and no keys, so this stands in for
 // `flow_copilot` with canned, keyword-driven replies in the same shapes
 // (Draft, Proposal, Suggestion…), streamed progress and realistic delays.
 // It lets the whole copilot UI be exercised and screenshotted in a plain

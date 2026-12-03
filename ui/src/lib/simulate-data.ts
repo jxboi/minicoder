@@ -1,4 +1,4 @@
-// `pnpm dev:ui` stand-ins for the data and retrieval nodes: Parse
+// `pnpm dev:ui:sim` stand-ins for the data and retrieval nodes: Parse
 // document, Index and Retrieve. Files can't be read in a browser, so paths
 // give sample content; Index keeps collections in memory for the session
 // and Retrieve ranks them by shared words instead of embeddings.

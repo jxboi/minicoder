@@ -40,9 +40,9 @@ export const inTauri = isTauri();
  * a Minicoder server over HTTP (`minicoder-cli serve --http`, see
  * docs/PHASE-7-SERVER.md), or the in-browser simulators.
  *
- * `pnpm dev:ui` uses the simulators unless `MINICODER_SERVER` is set
- * (`pnpm dev:ui:server` sets it), in which case Vite proxies `/api` to that
- * server. A production build outside Tauri is being served by the server
+ * `pnpm dev:ui` starts a server and sets `MINICODER_SERVER`, so Vite
+ * proxies `/api` to it. `pnpm dev:ui:sim` (plain Vite, no server) uses the
+ * simulators, for screenshots of AI features with no keys or network. A production build outside Tauri is being served by the server
  * itself (`--ui dist`), so it uses `/api` on its own origin. */
 export const transport: "tauri" | "server" | "simulator" = inTauri
   ? "tauri"
@@ -393,7 +393,7 @@ async function childRunner(load: (ref: string) => Workflow | undefined) {
   });
 }
 
-/** `pnpm dev:ui` in a plain browser with no server: the catalog snapshot
+/** `pnpm dev:ui:sim` in a plain browser with no server: the catalog snapshot
  * plus localStorage, and runs in the simulators. */
 function browserApi(): Api {
   const KEY = "minicoder.dev.workflows";

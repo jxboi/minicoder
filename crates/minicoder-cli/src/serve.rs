@@ -4,8 +4,9 @@
 //! on/off switches are never changed.
 //!
 //! With `--http <port>` it also serves the app's commands over HTTP
-//! ([`flow_server`]), so the UI (`pnpm dev:ui`, or a built `dist/` passed
-//! with `--ui`) runs on this process: the desktop app without its window.
+//! ([`flow_server`]), so the UI (`pnpm dev:ui` starts one, or a built
+//! `dist/` passed with `--ui`) runs on this process: the desktop app
+//! without its window. `--seed` adds example workflows first.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -50,6 +51,11 @@ pub struct ServeArgs {
     /// A built UI folder (`pnpm build:ui` makes `dist/`) to serve at `/`.
     #[arg(long, value_name = "DIR", requires = "http")]
     ui: Option<PathBuf>,
+    /// Workflow files, or folders of them, to add before serving. One is
+    /// skipped if a workflow with its id or name is already saved, so
+    /// later edits are kept. `pnpm dev:ui` seeds `docs/examples/cli`.
+    #[arg(long, value_name = "PATH", requires = "http")]
+    seed: Vec<PathBuf>,
 }
 
 /// A host for commands that start no triggers.
@@ -121,6 +127,17 @@ pub async fn serve(
             .await;
     }
 
+    if !args.seed.is_empty() {
+        let seeded = flow_app::seed::seed(&services.db, &args.seed).map_err(Fail::usage)?;
+        let added = seeded
+            .iter()
+            .filter(|(_, s)| *s == flow_app::seed::Seeded::Added)
+            .count();
+        eprintln!(
+            "Seeded {added} workflow(s); {} already there.",
+            seeded.len() - added
+        );
+    }
     flow_app::sign_approval_links(hub, &services.vault);
     // Print where to answer each wait as it opens, including the ones of
     // runs picked up below.

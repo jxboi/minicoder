@@ -4,12 +4,12 @@
 
 It does two jobs:
 
-- **The dev UI runs on real Rust.** `pnpm dev:ui:server` starts the server and the Vite dev server, and the UI's API layer (`ui/src/lib/ipc.ts`) talks to it over HTTP instead of the in-browser simulators. Real runs, real validation, real history, real keys.
+- **The dev UI runs on real Rust.** `pnpm dev:ui` starts the server and the Vite dev server, and the UI's API layer (`ui/src/lib/ipc.ts`) talks to it over HTTP instead of the in-browser simulators. Real runs, real validation, real history, real keys.
 - **The base for a hosted build** (Open decision #4). The server can serve a built UI (`--ui dist`) next to the API on one origin, and a token can guard it.
 
 ![The dev UI running workflows on flow-server](media/p7-2-walkthrough.gif)
 
-The walkthrough (`media/p7-2-walkthrough.mp4`, `media/p7-2-walkthrough.gif`) and the images below come from `pnpm dev:ui:server -- --memory`, captured with headless Chrome. The workflows were saved through the API (`workflow_create`, `workflow_save`). Every run in them is a real run on the server: Greet calls the saved Shout workflow, the Nightly report's 30 s Delay is stopped from the toolbar, and the approval is answered in Preview.
+The walkthrough (`media/p7-2-walkthrough.mp4`, `media/p7-2-walkthrough.gif`) and the images below come from `pnpm dev:ui -- --memory` (then called `pnpm dev:ui:server`), captured with headless Chrome. The workflows were saved through the API (`workflow_create`, `workflow_save`). Every run in them is a real run on the server: Greet calls the saved Shout workflow, the Nightly report's 30 s Delay is stopped from the toolbar, and the approval is answered in Preview.
 
 | | |
 |---|---|
@@ -43,22 +43,34 @@ All of the CLI's global options apply: `--memory` for an empty in-memory databas
 | `--host <IP>` | The address to listen on. Defaults to `127.0.0.1`. Any address that isn't loopback needs `--token`. |
 | `--token <TOKEN>` | Every `/api` request must carry `Authorization: Bearer <token>`, or `?token=<token>`. Also read from `MINICODER_SERVER_TOKEN`. |
 | `--ui <DIR>` | Serve a built UI (`pnpm build:ui` writes `dist/`) at `/`. |
+| `--seed <PATH>` | Add the workflow files in a file or folder before serving, skipping any whose id or name is already saved, so edits are kept. Repeatable. |
 | `--port <PORT>` | The webhook server's port, as before. It is separate from the API's. |
 
 ### The dev UI against the server
 
 ```bash
-pnpm dev:ui:server                  # the desktop app's data folder
-pnpm dev:ui:server -- --memory      # an empty in-memory database
+pnpm dev:ui                            # data in .dev-data/ (git-ignored), examples seeded
+pnpm dev:ui -- --memory                # an empty in-memory database plus the examples
+pnpm dev:ui -- --data-dir ~/Minicoder  # another data folder, e.g. the desktop app's
+pnpm dev:ui -- --port 4400 --no-seed
+pnpm dev:ui -- --keychain              # use the OS keychain
 ```
 
-This starts `minicoder-cli serve --http 4317` (building it on first run), waits for `/api/health`, then starts Vite with `MINICODER_SERVER=http://127.0.0.1:4317`. Vite proxies `/api` to the server, adding `MINICODER_SERVER_TOKEN` as a bearer token if it is set. To run Vite against a server that is already running:
+`pnpm dev:ui` (`scripts/dev-ui.mjs`) starts `minicoder-cli serve --http 4317 --seed docs/examples/cli` (building it on first run), waits for `/api/health`, then starts Vite with `MINICODER_SERVER=http://127.0.0.1:4317`. Vite proxies `/api` to the server, adding `MINICODER_SERVER_TOKEN` as a bearer token if it is set. To run Vite against a server that is already running:
 
 ```bash
 MINICODER_SERVER=http://127.0.0.1:4317 pnpm dev:ui
 ```
 
-Plain `pnpm dev:ui` is unchanged: no server, the simulators, `localStorage`.
+Its own data folder keeps dev workflows apart from the desktop app's. The OS keychain is off (`--no-keychain`), because macOS asks again for access after every rebuild of `minicoder-cli`: model keys come from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) and connection values last for the session. Pass `--keychain` to use the keychain like the desktop app. AI nodes and the copilot call real providers, so they need keys.
+
+![pnpm dev:ui with the examples seeded](media/p7-2-dev-ui-walkthrough.gif)
+
+`pnpm dev:ui -- --memory` right after start: the four examples are already there, Greet runs on the server, and Publish note pauses for an approval answered in Preview (`media/p7-2-dev-ui-*.jpg`, `media/p7-2-dev-ui-walkthrough.mp4`).
+
+### The simulators: `pnpm dev:ui:sim`
+
+`pnpm dev:ui:sim` is plain Vite with no server: the UI runs on the in-browser simulators (`ui/src/lib/simulate*.ts`) and keeps workflows in `localStorage`. Its AI nodes and copilot make up replies, so it needs no keys or network. It's kept for screenshots of AI features (see `CLAUDE.md`), and the desktop app's Vite (`beforeDevCommand`) is plain Vite too.
 
 ### A built UI from the server
 
@@ -136,7 +148,7 @@ Secrets never leave the server:
 |---|---|---|
 | `tauri` | Inside the desktop app | Tauri IPC |
 | `server` | `VITE_MINICODER_SERVER` is set (the dev proxy sets it), or a production build outside Tauri | `httpApi` in `ui/src/lib/http.ts` |
-| `simulator` | `pnpm dev:ui` with no server | `simulate*.ts` and `localStorage` |
+| `simulator` | `pnpm dev:ui:sim` (no server) | `simulate*.ts` and `localStorage` |
 
 `httpApi` implements the same `Api` interface as the Tauri one, command for command. It rejects with the same values, so the stores and components don't know which transport they're on. Settings uses `realBackend` (Tauri or server) to choose its wording, in place of `inTauri`.
 
@@ -165,7 +177,7 @@ To keep the server free of logic, the few command bodies in `src-tauri` that did
 
 ## What remains
 
-- **The simulators stay** as the fallback for plain `pnpm dev:ui`. The screenshot workflow in `CLAUDE.md`, which seeds `localStorage` and needs no keys or network, and `pnpm bench:ui` both use them. Retiring them means moving those to `dev:ui:server -- --memory` with seeded workflows (a `--seed <dir>` option, or `workflow_save` calls from the capture script). After that, `simulate*.ts`, `browserApi` and the Vite webhook plugin can go, along with the "browser preview" wording in Settings.
+- **The simulators stay, as `pnpm dev:ui:sim`.** `pnpm dev:ui` now runs on the server, seeded with the examples, and so do the default screenshot workflow and `pnpm bench:ui`. The simulators remain only because the server has no offline AI: its AI nodes and copilot need real keys, while the simulators make replies up. Deleting `simulate*.ts`, `browserApi` and the Vite webhook plugin needs a demo AI provider in `flow-ai` (made-up node replies and copilot answers, behind a flag such as `serve --demo-ai`).
 - **Webhooks in server mode** go to the trigger hub's own port (`--port`, 8787 by default), not through Vite's `/hooks` plugin, which is off when `MINICODER_SERVER` is set.
 - **Hosted build.** There is a single shared token, no users, and no TLS (put a proxy in front). Approval links and OAuth redirects still use the local webhook server's address. A stable public URL is the open part of decision #4.
 - **Generated bindings.** `http.ts` and `commands.rs` both list the commands by hand, like `ipc.ts` does for Tauri. A generated command table (architecture step 4, "Generate command bindings") would cover all three.
