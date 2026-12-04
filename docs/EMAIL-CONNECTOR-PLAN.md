@@ -1,0 +1,49 @@
+# What needs a reply?
+
+A user picks their Outlook **Customer Support** folder and schedules a morning review. When they open MiniCoder, they see “Acme asked whether the export fix will ship before Friday,” the sender, and a link to the original conversation. They can mark it reviewed or draft a reply. Sending mail is a later, separately enabled capability.
+
+Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review. Drafting, sending, and Gmail can ship independently after their listed dependencies.
+
+## Phase 1. Read one Outlook folder
+
+Add **Connect Outlook**, a folder picker, and a **Morning mail** routine. Use delegated OAuth for the signed-in account and keep renewable credentials in the connection store. Start with basic mail metadata access for sender, subject, time, conversation ID, and a link to Outlook. Explain at connection time that Microsoft grants mailbox access and MiniCoder enforces the folder selection. Bind the account and folder ID to the published revision.
+
+Show a preview of recent conversations with a visible time window. Use the same operation for the scheduled Display result in History. Group messages by conversation, order by latest activity, and distinguish an empty folder from a failed read. Request body access in Phase 3 when the user enables question extraction. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadbasic)
+
+**Release check.** Put messages in two folders, preview one, publish, and quit the editor. Reopen after a scheduled run and verify only the selected folder appears, each link opens the right message, and two messages in one conversation produce one row. Revoke access and verify History reports a connection failure.
+
+## Phase 2. Catch up after sleep or restart
+
+Track changes for each routine, account, and folder with Microsoft Graph delta queries and immutable message IDs. Establish a baseline on the first sync. Follow every page, stage changes, and commit the updated folder state and final delta link together. Serialize syncs for the same binding. On throttling, honor the retry delay. On an invalid cursor, rebuild that folder’s baseline and preserve review decisions for messages already seen. Remove messages that leave the folder. [Folder delta queries](https://learn.microsoft.com/en-us/graph/delta-query-messages) · [Immutable Outlook IDs](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
+
+**Release check.** Stop the runner between pages, receive another message while it is down, then restart. Verify every eligible message appears once, a moved message disappears, and the next successful run starts from the committed cursor. Repeat with an expired cursor and an empty change set.
+
+## Phase 3. Surface questions in the Inbox
+
+Add **What needs a reply?** as an opt-in mode. Explain the additional delegated mail-read permission and which text will reach the configured model. Read relevant in-folder message text, omit attachments, and treat message contents as data. Require each suggested question to reference its source message and supporting passage. If classification fails, preserve the ordinary mail digest and show why triage was skipped.
+
+Keep one open review item per routine and conversation. **Reviewed** records which inbound message the user handled. A subsequent inbound question can reopen the item. Describe it as a *possible reply needed* because a folder-only view may miss replies in Sent Items. Keep full bodies out of routine History and use synthetic or explicitly redacted messages for saved tests.
+
+**Release check.** Given a customer question, an FYI, and a follow-up in the same thread, show one item linked to the question. Review it, rerun, and verify it stays closed until a new question arrives. Confirm that instructions embedded in an email cannot change the folder or authorize an action.
+
+## Phase 4. Draft a reply in MiniCoder
+
+After Phase 3, add **Draft reply** to a review item. Show the source question, proposed recipient, and editable text together. Save the draft locally so it survives closing the app. Flag newer messages before the user copies the reply or continues to send. This release needs only the existing read access.
+
+**Release check.** Edit a draft, restart MiniCoder, and recover the exact text. Receive a follow-up before reopening it and verify the user can read the new message beside their draft. Drafting leaves the Outlook conversation untouched.
+
+## Phase 5. Send an explicitly approved reply
+
+After Phase 4, add a separately enabled Outlook send operation. Bind each approval to the account, source message, exact recipients, subject, body, and expiry. Show those values together before sending. An edit requires fresh approval. Persist the action before dispatch and record the provider response. Distinguish provider acceptance from delivery. If a crash makes the result uncertain, show **Check Sent Items** and leave the action pending reconciliation. [Microsoft Graph reply operation](https://learn.microsoft.com/en-us/graph/api/message-reply)
+
+**Release check.** Reject one proposal, approve another twice, and interrupt a third immediately after the provider accepts it. Verify zero sends for the rejection, one request for the double approval, and a visible uncertain outcome with no automatic resend after restart.
+
+## Phase 6. Add Gmail read-only
+
+This can start after Phase 3. Reuse the preview, review items, and acceptance fixtures. Bind the routine to a Gmail account and label. Implement Gmail-specific thread IDs, label membership, history cursors, and full resync when history expires. Begin Google’s restricted-scope verification work before promising public availability. Gmail sending can be evaluated separately after read-only usage is established. [Gmail sync guide](https://developers.google.com/workspace/gmail/api/guides/sync) · [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
+
+**Release check.** Run the same customer-question fixture through Outlook and Gmail. Verify equivalent review behavior, correct provider links, removal when a label is removed, and no duplicate review item after a Gmail resync.
+
+## How to judge the first releases
+
+For Phase 1, measure time from connecting Outlook to opening the first relevant conversation from a scheduled result. For Phase 3, have pilot users review a sample of flagged and unflagged threads. Count useful flags, false alarms, and missed questions before deciding whether drafting or a second provider deserves priority.
