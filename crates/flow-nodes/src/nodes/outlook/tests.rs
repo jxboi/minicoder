@@ -983,7 +983,7 @@ async fn marks_the_question_with_a_quote_and_leaves_bodies_out() {
     let md = got["markdown"].as_str().unwrap();
     assert!(md.starts_with("**Possible reply needed** (1)"), "{md}");
     assert!(
-        md.contains("- **Acme**: [Export fix before Friday?](https://outlook.office365.com/owa/?ItemID=m-q). Acme asks"),
+        md.contains("- **Acme**: [Export fix before Friday?](https://outlook.office365.com/owa/?ItemID=m-q) — Acme asks"),
         "{md}"
     );
     assert!(

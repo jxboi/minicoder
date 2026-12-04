@@ -387,7 +387,7 @@ pub fn markdown(outcome: &Outcome) -> String {
                 None => subject,
             };
             text.push_str(&format!(
-                "- **{from}**: {title}. {} “{}”\n",
+                "- **{from}**: {title} — {} “{}”\n",
                 i["question"].as_str().unwrap_or_default(),
                 i["quote"].as_str().unwrap_or_default()
             ));
