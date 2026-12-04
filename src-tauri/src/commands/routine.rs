@@ -98,6 +98,17 @@ pub async fn label_decide(
     routines.decide_label(&id, approve).await
 }
 
+/// Marks a possible reply reviewed, from **Inbox**, for the question the
+/// person saw (`message_id`).
+#[tauri::command]
+pub async fn reply_review(
+    routines: State<'_, Routines>,
+    id: String,
+    message_id: String,
+) -> CmdResult<flow_store::replies::Reviewed> {
+    routines.review_reply(&id, &message_id).await
+}
+
 /// Queues an interrupted run again.
 #[tauri::command]
 pub async fn routine_rerun(routines: State<'_, Routines>, run_id: String) -> CmdResult<QueueItem> {

@@ -134,6 +134,13 @@ struct LabelDecision {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ReplyReview {
+    id: String,
+    message_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RunId {
     run_id: String,
 }
@@ -517,6 +524,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "label_decide" => {
             let LabelDecision { id, approve } = args(body)?;
             ok(s.routines.decide_label(&id, approve).await?)
+        }
+        "reply_review" => {
+            let ReplyReview { id, message_id } = args(body)?;
+            ok(s.routines.review_reply(&id, &message_id).await?)
         }
         "routine_rerun" => {
             let RunId { run_id } = args(body)?;
