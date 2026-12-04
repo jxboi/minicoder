@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::*;
+use flow_ai::testing::Scripted;
 use flow_app::AppServices;
 use flow_app::cases::NewCase;
 use flow_app::connections::{self, NewConnection};
@@ -97,7 +98,11 @@ async fn fake_github() -> FakeGithub {
 }
 
 fn digest() -> Workflow {
-    let mut wf = example("github-digest.json");
+    every_minute("github-digest.json")
+}
+
+fn every_minute(file: &str) -> Workflow {
+    let mut wf = example(file);
     // Due every minute, so the paused clock reaches it quickly.
     let clock = wf.nodes.iter_mut().find(|n| n.id == "morning").unwrap();
     clock.config["cron"] = json!("* * * * *");
@@ -120,17 +125,36 @@ fn runner(app: &AppServices, clock: Arc<PausedClock>) -> Runner {
 /// The runner admits the next due time and dispatches it; returns the
 /// finished run's id.
 async fn scheduled_run(app: &AppServices, clock: &Arc<PausedClock>) -> String {
-    let before = app.db.with(|s| s.queue(Some(DIGEST))).unwrap().len();
+    scheduled_run_of(app, clock, DIGEST).await
+}
+
+async fn scheduled_run_of(app: &AppServices, clock: &Arc<PausedClock>, id: &str) -> String {
+    let before = app.db.with(|s| s.queue(Some(id))).unwrap().len();
     clock.jump(chrono::Duration::minutes(1));
     let runner = runner(app, clock.clone());
     runner.admit_due().await.unwrap();
     runner.dispatch().await.unwrap();
     until(|| {
-        let q = app.db.with(|s| s.queue(Some(DIGEST))).unwrap();
+        let q = app.db.with(|s| s.queue(Some(id))).unwrap();
         (q.len() == before + 1 && q[before].state == QueueState::Done)
             .then(|| q[before].run_id.clone())
     })
     .await
+}
+
+fn github_connection(app: &AppServices) {
+    connections::create(
+        &app.db,
+        &app.vault,
+        NewConnection {
+            name: "github".into(),
+            kind: ConnectionKind::Bearer,
+            header: None,
+            host_allowlist: vec!["127.0.0.1".into()],
+        },
+        "ghp_test_token",
+    )
+    .unwrap();
 }
 
 fn shown(app: &AppServices, run_id: &str) -> String {
@@ -165,18 +189,7 @@ fn a_published_digest_reads_one_repository_and_replays_offline() {
             "{:?}",
             status.problems
         );
-        connections::create(
-            &app.db,
-            &app.vault,
-            NewConnection {
-                name: "github".into(),
-                kind: ConnectionKind::Bearer,
-                header: None,
-                host_allowlist: vec!["127.0.0.1".into()],
-            },
-            "ghp_test_token",
-        )
-        .unwrap();
+        github_connection(&app);
 
         // Before publishing: what it will read, with what, and how.
         let status = app.routines.status(DIGEST).await.unwrap();
@@ -349,6 +362,172 @@ fn a_published_digest_reads_one_repository_and_replays_offline() {
             bare.error.as_deref().unwrap().contains("has no recording"),
             "{bare:?}"
         );
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const SUMMARY: &str = "cli-github-digest-summary";
+
+fn with_summary(max_cost: f64) -> Workflow {
+    let mut wf = every_minute("github-digest-summary.json");
+    let node = wf.nodes.iter_mut().find(|n| n.id == "summary").unwrap();
+    node.config["maxCost"] = json!(max_cost);
+    wf
+}
+
+/// Phase 2: the summary links only to fetched issues; without the model
+/// or the budget for it, the list still goes out and says why.
+#[test]
+fn a_summary_links_only_fetched_issues_and_falls_back_to_the_list() {
+    let dir = scratch("github-digest-summary");
+    let path = dir.join("minicoder.db");
+
+    let model = Arc::new(
+        Scripted::new()
+            .text(
+                &json!({ "items": [
+                    { "number": 12, "reason": "Export loses work; confirm it's a bug and schedule a fix." },
+                    { "number": 99, "reason": "An issue that wasn't fetched." },
+                ]})
+                .to_string(),
+            )
+            .error(flow_ai::AiError::Protocol("overloaded".into())),
+    );
+    let run_id = session(async || {
+        let github = fake_github().await;
+        let ai = Arc::new(flow_ai::Ai::with_provider(model.clone()));
+        let app = services_with_ai(&path, Arc::new(Host::default()), &github.base, ai);
+        github_connection(&app);
+
+        // Publishing needs a budget, and shows the model and the budget.
+        app.db.with(|s| s.import(&with_summary(0.0))).unwrap();
+        let refused = app.routines.publish(SUMMARY).await.unwrap_err();
+        assert!(refused.contains("set Max cost per run"), "{refused}");
+        app.db.with(|s| s.save(&with_summary(0.05))).unwrap();
+        let status = app.routines.status(SUMMARY).await.unwrap();
+        assert!(status.problems.is_empty(), "{:?}", status.problems);
+        let ai_binding = status
+            .draft_bindings
+            .iter()
+            .find(|b| b.node == "summary")
+            .unwrap();
+        assert_eq!(
+            (
+                ai_binding.service.as_str(),
+                ai_binding.resource.as_str(),
+                ai_binding.permission.as_str()
+            ),
+            ("AI model", "claude-haiku-5-5", "up to $0.05 a run")
+        );
+        app.routines.publish(SUMMARY).await.unwrap();
+
+        // The picks link to fetched issues; #99 isn't one, so it's dropped.
+        let clock = Arc::new(PausedClock::new(Utc::now()));
+        let run_id = scheduled_run_of(&app, &clock, SUMMARY).await;
+        let digest = shown(&app, &run_id);
+        assert!(digest.starts_with("**Needs a decision**"), "{digest}");
+        assert!(digest.contains(
+            "- [#12 Export closes the app before saving](https://github.com/octo-org/octo-app/issues/12): Export loses work"
+        ), "{digest}");
+        assert!(!digest.contains("#99"), "{digest}");
+        assert!(digest.contains("**3 open issues**"), "{digest}");
+        let record = app.db.with(|s| s.load_run(&run_id)).unwrap();
+        let out = &record.nodes["summary"].outputs.as_ref().unwrap()["out"];
+        assert_eq!(out["summary"]["discarded"], 1);
+        assert!(out["cost"].as_f64().unwrap() > 0.0);
+        let prompt = model.requests()[0].messages[0].text();
+        assert!(
+            prompt.contains("Export closes the app before saving"),
+            "{prompt}"
+        );
+        assert!(
+            !prompt.contains("Bump deps"),
+            "the pull request was left out: {prompt}"
+        );
+
+        // The model fails: the list still goes out, saying why.
+        let failed = scheduled_run_of(&app, &clock, SUMMARY).await;
+        let digest = shown(&app, &failed);
+        assert!(
+            digest.starts_with("> **Summary skipped.** the model couldn't be reached"),
+            "{digest}"
+        );
+        assert!(digest.contains("[#12](https://github.com/octo-org/octo-app/issues/12)"));
+
+        // A budget too small for the request: nothing is sent.
+        app.db.with(|s| s.save(&with_summary(0.000_01))).unwrap();
+        app.routines.publish(SUMMARY).await.unwrap();
+        let sent = model.requests().len();
+        let poor = scheduled_run_of(&app, &clock, SUMMARY).await;
+        let digest = shown(&app, &poor);
+        assert!(
+            digest.contains("over this step's budget of $0.00001 a run"),
+            "{digest}"
+        );
+        assert!(digest.contains("**3 open issues**"), "{digest}");
+        assert_eq!(model.requests().len(), sent);
+
+        // A test saved from the summarized run records both outside calls.
+        let draft = app.routines.capture_test(&run_id).await.unwrap();
+        let saved = app
+            .routines
+            .save_test(NewCase {
+                workflow_id: draft.workflow_id,
+                name: "Picks #12".into(),
+                trigger_node: draft.trigger_node,
+                input: draft.input,
+                redact: vec![],
+                expectations: draft.expectations,
+                source_run_id: Some(run_id.clone()),
+                recorded: Some(draft.recorded),
+            })
+            .await
+            .unwrap();
+        assert_eq!(saved.recorded_nodes, ["issues", "summary"]);
+        run_id
+    });
+
+    // No model key and no GitHub: History has the summary, and the test
+    // replays it without asking a model.
+    session(async || {
+        let app = services_with_github(&path, Arc::new(Host::default()), "http://127.0.0.1:9");
+        let history = app.routines.history(SUMMARY).await.unwrap();
+        let run = history.iter().find(|r| r.run.id == run_id).unwrap();
+        assert!(
+            run.shown[0]
+                .value
+                .as_str()
+                .unwrap()
+                .starts_with("**Needs a decision**")
+        );
+        let report = app.routines.run_tests(SUMMARY, None).await.unwrap();
+        assert!(report.ok(), "{report:#?}");
+    });
+
+    // With GitHub up and no model key, the list goes out and says why.
+    session(async || {
+        let github = fake_github().await;
+        let app = services_with_github(&path, Arc::new(Host::default()), &github.base);
+        // This session's vault is new: save the connection's value again.
+        let saved = app.db.with(|s| s.list_connections()).unwrap();
+        connections::update(
+            &app.db,
+            &app.vault,
+            saved[0].clone(),
+            Some("ghp_test_token".into()),
+        )
+        .unwrap();
+        // Later than session 1's clock got to.
+        let clock = Arc::new(PausedClock::new(Utc::now() + chrono::Duration::minutes(10)));
+        app.db.with(|s| s.save(&with_summary(0.05))).unwrap();
+        app.routines.publish(SUMMARY).await.unwrap();
+        let run = scheduled_run_of(&app, &clock, SUMMARY).await;
+        let digest = shown(&app, &run);
+        assert!(
+            digest.starts_with("> **Summary skipped.** the model isn't available"),
+            "{digest}"
+        );
+        assert!(digest.contains("**3 open issues**"), "{digest}");
     });
     let _ = std::fs::remove_dir_all(&dir);
 }

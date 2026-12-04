@@ -64,20 +64,23 @@ async fn complete(
     Ok(response)
 }
 
-fn resolve(ai: &Ai, config: &Value) -> Result<(Arc<dyn flow_ai::Provider>, String), NodeError> {
+pub(super) fn resolve(
+    ai: &Ai,
+    config: &Value,
+) -> Result<(Arc<dyn flow_ai::Provider>, String), NodeError> {
     let provider = ProviderKind::parse(text(config, "provider", "default"));
     ai.resolve(provider, text(config, "model", ""))
         .map_err(ai_error)
 }
 
-fn report_usage(ctx: &NodeContext, req: &ChatRequest, r: &ChatResponse) {
+pub(super) fn report_usage(ctx: &NodeContext, req: &ChatRequest, r: &ChatResponse) {
     let u = r.usage;
     if u.input_tokens + u.output_tokens > 0 {
         ctx.usage(&req.model, u.input_tokens, u.output_tokens);
     }
 }
 
-fn check_stop(r: &ChatResponse) -> Result<(), NodeError> {
+pub(super) fn check_stop(r: &ChatResponse) -> Result<(), NodeError> {
     match r.stop {
         StopReason::Refusal => Err(NodeError::new("the model declined this request")),
         StopReason::MaxTokens if r.message.tool_calls().is_empty() && r.text().is_empty() => Err(
@@ -298,7 +301,7 @@ pub(crate) fn strict_schema(schema: &mut Value) {
 
 /// The JSON in a reply. Models honour the schema, but a local model may
 /// wrap it in a code fence.
-fn parse_json_reply(reply: &str) -> Result<Value, NodeError> {
+pub(super) fn parse_json_reply(reply: &str) -> Result<Value, NodeError> {
     let t = reply.trim();
     let t = t
         .strip_prefix("```json")

@@ -1552,6 +1552,103 @@
     }
   },
   {
+    "kind": "ai.issue_summary",
+    "label": "Summarize issues",
+    "category": "ai",
+    "description": "Pick the issues that need a decision, within a budget",
+    "icon": "sparkles",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Issues",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Digest",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "instructions": {
+          "default": "",
+          "description": "Optional: what counts as needing a decision here. Links always come from the fetched issues.",
+          "title": "Instructions",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "maxCost": {
+          "default": 0.05,
+          "description": "Each model request is checked against what's left of this first, by list prices. If it could go over, the summary is skipped and the issue list still goes out.",
+          "maximum": 10.0,
+          "minimum": 0.0,
+          "title": "Max cost per run (USD)",
+          "type": "number"
+        },
+        "maxItems": {
+          "default": 10,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Max items",
+          "type": "integer"
+        },
+        "maxTokens": {
+          "default": 1024,
+          "maximum": 8192,
+          "minimum": 64,
+          "title": "Max tokens",
+          "type": "integer"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "instructions",
+        "provider",
+        "model",
+        "maxCost",
+        "maxItems",
+        "maxTokens"
+      ],
+      "x-summary": "model"
+    }
+  },
+  {
     "kind": "data.transform",
     "label": "Transform",
     "category": "data",

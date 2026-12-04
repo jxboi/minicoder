@@ -195,7 +195,11 @@ pub fn markdown(repository: &str, issues: &[Value], complete: bool, error: Optio
                     .collect()
             })
             .unwrap_or_default();
-        let title = i["title"].as_str().unwrap_or_default().replace('\n', " ");
+        let title = i["title"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('\n', " ")
+            .replace(['[', ']'], "");
         text.push_str(&format!(
             "- [#{}]({}) {}{}\n",
             i["number"],

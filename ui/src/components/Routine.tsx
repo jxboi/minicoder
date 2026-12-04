@@ -123,13 +123,22 @@ function Bindings({ bindings, label }: { bindings: Binding[]; label: string }) {
     <div className="routine-bindings">
       <span className="routine-label">{label}</span>
       {bindings.map((b) => (
-        <div key={b.node} className="routine-binding" title={`“${b.label}” reads ${b.resource} on ${b.service}; a run's input can't change which.`}>
+        <div
+          key={b.node}
+          className="routine-binding"
+          title={
+            b.permission === "read"
+              ? `“${b.label}” reads ${b.resource} on ${b.service}; a run's input can't change which.`
+              : `“${b.label}” asks ${b.resource}, ${b.permission}; past that the summary is skipped and the list still goes out.`
+          }
+        >
           <Eye size={12} className="shrink-0 text-subtle" />
           <span className="min-w-0 truncate">
             {b.service} <span className="routine-binding-resource">{b.resource}</span>
           </span>
           <span className="routine-binding-meta">
-            connection <code>{b.connection}</code> · <span data-permission={b.permission}>{b.permission === "read" ? "read only" : b.permission}</span>
+            {b.permission === "read" ? "connection" : "via"} <code>{b.connection}</code> ·{" "}
+            <span data-permission={b.permission}>{b.permission === "read" ? "read only" : b.permission}</span>
           </span>
         </div>
       ))}
@@ -279,7 +288,7 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             <span className="ml-1.5 text-subtle">published {relativeTime(rev.publishedAt)}</span>
           </span>
         </div>
-        <Bindings bindings={rev.bindings} label="Reads" />
+        <Bindings bindings={rev.bindings} label="Bound to" />
         <PublishProgress workflowId={workflowId} />
         {testing ? null : check ? (
           <CheckResult workflowId={workflowId} check={check} status={status} />

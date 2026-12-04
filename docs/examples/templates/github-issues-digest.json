@@ -1,7 +1,7 @@
 {
   "id": "tpl-github-issues",
   "name": "GitHub issues digest",
-  "description": "Every weekday morning, lists a repository's open issues with links, read with your github connection. Publish it as a routine to get the list while the editor is closed (docs/GITHUB-ISSUES-DIGEST-PLAN.md).",
+  "description": "Every weekday morning, lists a repository's open issues with links, read with your github connection, and asks your default model which need a decision (at most $0.05 a run; the list still goes out without it). Publish it as a routine to get the digest while the editor is closed (docs/GITHUB-ISSUES-DIGEST-PLAN.md).",
   "nodes": [
     {
       "id": "morning",
@@ -30,11 +30,28 @@
       }
     },
     {
+      "id": "summary",
+      "kind": "ai.issue_summary",
+      "label": "Needs a decision",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "instructions": "",
+        "provider": "default",
+        "model": "",
+        "maxCost": 0.05,
+        "maxItems": 10,
+        "maxTokens": 1024
+      }
+    },
+    {
       "id": "list",
       "kind": "data.transform",
       "label": "Issue list",
       "position": {
-        "x": 600,
+        "x": 900,
         "y": 0
       },
       "config": {
@@ -46,7 +63,7 @@
       "kind": "output.display",
       "label": "Morning digest",
       "position": {
-        "x": 900,
+        "x": 1200,
         "y": 0
       },
       "config": {
@@ -67,11 +84,18 @@
       "id": "e2",
       "source": "issues",
       "sourcePort": "out",
-      "target": "list",
+      "target": "summary",
       "targetPort": "in"
     },
     {
       "id": "e3",
+      "source": "summary",
+      "sourcePort": "out",
+      "target": "list",
+      "targetPort": "in"
+    },
+    {
+      "id": "e4",
       "source": "list",
       "sourcePort": "out",
       "target": "show",
