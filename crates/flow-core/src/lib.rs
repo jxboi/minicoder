@@ -21,4 +21,4 @@ pub use descriptor::{
 };
 pub use graph::{Edge, Frame, Node, Position, ValidationError, Workflow};
 pub use mcp::{McpServer, McpToolInfo, McpTransport};
-pub use run::{Answer, RunParent, RunRecord, RunStatus, RunSummary, Wait, WaitKind};
+pub use run::{Answer, Fault, RunParent, RunRecord, RunStatus, RunSummary, Wait, WaitKind};

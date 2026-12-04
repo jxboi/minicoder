@@ -40,6 +40,10 @@ pub enum NodeSignal {
         key: String,
         answer: Option<flow_core::Answer>,
     },
+    /// Why the node is about to fail, when a person can fix it. Send it
+    /// just before returning the error; a later attempt that succeeds
+    /// clears it.
+    Fault(flow_core::Fault),
 }
 
 /// Runs a tool node with the given input and resolves with its output, or
@@ -229,6 +233,12 @@ impl NodeContext {
 
     pub fn token(&self, text: impl Into<String>) {
         self.signal(NodeSignal::Token(text.into()))
+    }
+
+    /// Says why the node is about to fail, in a form the app can act on
+    /// (see [`NodeSignal::Fault`]).
+    pub fn fault(&self, fault: flow_core::Fault) {
+        self.signal(NodeSignal::Fault(fault))
     }
 
     pub fn log(&self, line: impl Into<String>) {

@@ -165,10 +165,16 @@ impl Recorder {
                 let n = self.node(node);
                 n.status = *status;
                 n.duration_ms = Some(*duration_ms);
+                // A later attempt that succeeded: whatever failed is fixed.
+                if *status != NodeStatus::Failed {
+                    n.fault = None;
+                }
                 n.reason = reason.clone();
                 n.iterations = *iterations;
                 n.origin = *origin;
             }
+            // Per item of a loop it would describe one item: kept for the node.
+            RunEvent::NodeFault { node, fault, .. } => self.node(node).fault = Some(fault.clone()),
             RunEvent::NodeWaiting { node, wait, .. } => {
                 self.node(node).status = NodeStatus::Waiting;
                 self.record.waits.retain(|w| w.key != wait.key);

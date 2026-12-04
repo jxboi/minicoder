@@ -424,6 +424,11 @@ impl Run {
                         key,
                         answer,
                     },
+                    NodeSignal::Fault(fault) => RunEvent::NodeFault {
+                        node: id.clone(),
+                        iteration,
+                        fault,
+                    },
                 })
             })
         };

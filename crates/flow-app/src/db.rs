@@ -50,10 +50,13 @@ impl RunHistory for Db {
         let saved = self.with(|s| {
             let advances = advances(record);
             let proposals = proposals(record);
-            if (advances.is_empty() && proposals.is_empty()) || !s.is_routine_run(&record.id)? {
+            let faults = faults(s, record)?;
+            if (advances.is_empty() && proposals.is_empty() && faults.is_empty())
+                || !s.is_routine_run(&record.id)?
+            {
                 return s.save_run(record);
             }
-            let moved = s.save_run_digest(record, &advances, &proposals)?;
+            let moved = s.save_run_digest(record, &advances, &proposals, &faults)?;
             for (a, moved) in advances.iter().zip(moved) {
                 if !moved {
                     eprintln!(
@@ -150,6 +153,43 @@ impl flow_nodes::KvStore for Db {
 /// proposed a next baseline, and only when the whole run succeeded, so the
 /// digest was delivered. The caller applies them only to runs the
 /// background runner dispatched, in the transaction that saves the run.
+/// What a finished run says about its connections (Phase 2 of
+/// docs/ROUTINE-INBOX-PLAN.md): why it failed, when a person can fix it,
+/// and which connections its steps used successfully.
+fn faults(s: &Store, record: &RunRecord) -> flow_store::Result<flow_store::failures::RunFaults> {
+    use flow_core::run::{NodeStatus, RunStatus};
+    let mut out = flow_store::failures::RunFaults::default();
+    if !matches!(record.status, RunStatus::Succeeded | RunStatus::Failed) {
+        return Ok(out);
+    }
+    if record.status == RunStatus::Failed {
+        for trace in record.nodes.values() {
+            if let Some(f) = &trace.fault {
+                let fault = (f.reason.clone(), f.connection.clone());
+                if !out.faults.contains(&fault) {
+                    out.faults.push(fault);
+                }
+            }
+        }
+    }
+    for n in &record.workflow.nodes {
+        let Some(name) = n.config.get("connection").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        // Done, and really executed: pinned or reused outputs prove nothing.
+        match record.nodes.get(&n.id) {
+            Some(t) if t.status == NodeStatus::Done && t.origin.is_none() => {}
+            _ => continue,
+        }
+        if let Some(c) = s.connection_by_name(name)? {
+            if !out.used.contains(&c.id) && !out.faults.iter().any(|(_, id)| *id == c.id) {
+                out.used.push(c.id);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {
     if record.status != flow_core::run::RunStatus::Succeeded {
         return Vec::new();

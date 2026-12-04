@@ -1,11 +1,12 @@
 import { useEffect } from "react";
-import { Check, ExternalLink, Inbox as InboxIcon, PartyPopper, Tag } from "lucide-react";
+import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, PartyPopper, Tag } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
 import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
-import type { InboxLabel } from "../lib/types";
+import { useAi } from "../store/ai";
+import type { FailureGroup, InboxLabel } from "../lib/types";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
  * sidebar's count. The runner is another process and pushes nothing. */
@@ -31,11 +32,12 @@ export function useInboxPoll() {
   }, [open]);
 }
 
-/** Inbox: the label suggestions every routine is waiting on, to approve or
- * skip from one screen. Each decision still belongs to the run that
- * proposed it, which is a click away. */
+/** Inbox: what every routine is waiting on a person for. First, failures
+ * only they can fix (one item per routine and connection, however many
+ * runs hit it); then label suggestions to approve or skip. Each still
+ * belongs to its run, which is a click away. */
 export function Inbox() {
-  const { items, total, next, loaded, loadingMore } = useInbox();
+  const { failures, items, total, next, loaded, loadingMore } = useInbox();
   return (
     <div className="inbox flex min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
@@ -43,28 +45,33 @@ export function Inbox() {
         <h1>Inbox</h1>
         {total > 0 && (
           <span className="text-muted">
-            {total} suggestion{total === 1 ? "" : "s"} to decide
+            {total} waiting on you
           </span>
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!loaded ? (
           <p className="inbox-empty text-muted">Loading…</p>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && failures.length === 0 ? (
           <div className="inbox-empty">
             <PartyPopper size={22} className="text-subtle" />
             <p className="font-medium">You're all caught up.</p>
-            <p className="text-muted">Labels your routines suggest show up here until you approve or skip them.</p>
+            <p className="text-muted">
+              Labels your routines suggest, and failures only you can fix, show up here.
+            </p>
           </div>
         ) : (
-          <ul className="inbox-list" aria-label="Suggestions to decide">
+          <ul className="inbox-list" aria-label="Waiting on you">
+            {failures.map((group) => (
+              <FailureRow key={group.id} group={group} />
+            ))}
             {items.map((item) => (
               <InboxRow key={item.id} item={item} />
             ))}
             {next && (
               <li className="inbox-more">
                 <button className="routine-secondary" disabled={loadingMore} onClick={() => void useInbox.getState().loadMore()}>
-                  {loadingMore ? "Loading…" : `Show more (${total - items.length} more)`}
+                  {loadingMore ? "Loading…" : `Show more (${total - failures.length - items.length} more)`}
                 </button>
               </li>
             )}
@@ -110,6 +117,55 @@ function InboxRow({ item }: { item: InboxLabel }) {
         </button>
         <button className="label-approve" disabled={deciding} onClick={() => void decide(item, true)}>
           <Check size={12} /> {deciding ? "Working…" : "Approve"}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** What a failure's reason asks of the person, in a sentence. */
+function failureText(group: FailureGroup) {
+  const name = group.connection ?? "a deleted connection";
+  switch (group.reason) {
+    case "reauthorize":
+      return { ask: `Set a new token for “${name}”.`, why: "GitHub refused it, or it has no value saved." };
+    default:
+      return { ask: `Check “${name}”.`, why: group.reason };
+  }
+}
+
+/** One routine failing on one connection: when it started, how often, and
+ * the way to fix it. It closes by itself once a run uses the connection
+ * successfully. */
+function FailureRow({ group }: { group: FailureGroup }) {
+  const { ask, why } = failureText(group);
+  const times = group.occurrences === 1 ? "1 failed run" : `${group.occurrences} failed runs`;
+  return (
+    <li className="inbox-row label-proposal inbox-failure">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{group.routine}</span>
+        <span>·</span>
+        <span className="inbox-failure-count">{times}</span>
+        <span className="flex-1" />
+        <span title={`${new Date(group.firstAt).toLocaleString()} – ${new Date(group.latestAt).toLocaleString()}`}>
+          {group.occurrences === 1
+            ? `failed ${relativeTime(group.latestAt)}`
+            : `since ${relativeTime(group.firstAt)}, latest ${relativeTime(group.latestAt)}`}
+        </span>
+      </div>
+      <div className="label-proposal-ask">
+        <KeyRound size={13} className="mt-0.5 shrink-0 text-danger" />
+        <span className="min-w-0">
+          {ask} <span className="text-muted">{why} It clears once a run gets through.</span>
+        </span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(group.latestRun)} title="Open the latest failed run">
+          <ExternalLink size={11} /> Open latest run
+        </button>
+        <span className="flex-1" />
+        <button className="label-approve" onClick={() => useAi.getState().openSettings("connections")}>
+          <KeyRound size={12} /> Fix in Settings
         </button>
       </div>
     </li>

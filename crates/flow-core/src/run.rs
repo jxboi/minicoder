@@ -185,6 +185,35 @@ pub struct NodeTrace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub origin: Option<Origin>,
+    /// Why it failed, when a person can fix it (for **Inbox**).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fault: Option<Fault>,
+}
+
+/// Why a node failed, in a form the app can act on rather than a sentence
+/// (docs/ROUTINE-INBOX-PLAN.md, Phase 2): a failure a person can fix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Fault {
+    /// What's wrong: [`Fault::REAUTHORIZE`].
+    pub reason: String,
+    /// The id of the connection to fix.
+    pub connection: String,
+}
+
+impl Fault {
+    /// The connection has no value saved, or the service refused it: the
+    /// author has to set it again in Settings → Connections.
+    pub const REAUTHORIZE: &'static str = "reauthorize";
+
+    pub fn reauthorize(connection: impl Into<String>) -> Self {
+        Self {
+            reason: Self::REAUTHORIZE.into(),
+            connection: connection.into(),
+        }
+    }
 }
 
 /// A node that hasn't finished; a run that ends first leaves it skipped.
@@ -204,6 +233,7 @@ impl Default for NodeTrace {
             tokens: String::new(),
             usage: None,
             origin: None,
+            fault: None,
         }
     }
 }

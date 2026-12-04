@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 pub mod cases;
 pub mod digest;
+pub mod failures;
 pub mod labels;
 mod memory;
 pub mod routines;
@@ -152,6 +153,7 @@ const MIGRATIONS: &[&str] = &[
     cases::MIGRATION_RECORDED,
     digest::MIGRATION,
     labels::MIGRATION,
+    failures::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -313,7 +315,7 @@ impl Store {
     }
 
     /// Deletes the workflow, its published routine, its run history, its
-    /// saved tests and its label suggestions together.
+    /// saved tests, its label suggestions and its failure groups together.
     pub fn delete(&self, id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let changed = tx.execute("DELETE FROM workflows WHERE id = ?1", [id])?;
@@ -325,6 +327,12 @@ impl Store {
         tx.execute("DELETE FROM delivery_keys WHERE workflow_id = ?1", [id])?;
         tx.execute("DELETE FROM workflow_tests WHERE workflow_id = ?1", [id])?;
         tx.execute("DELETE FROM label_proposals WHERE workflow_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM failure_runs WHERE group_id IN
+               (SELECT id FROM failure_groups WHERE workflow_id = ?1)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM failure_groups WHERE workflow_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
             [id],
