@@ -220,7 +220,10 @@ async fn run_both(app: &AppServices, clock: &Arc<PausedClock>) {
         if done {
             return;
         }
-        assert!(std::time::Instant::now() < deadline, "the digests didn't finish");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the digests didn't finish"
+        );
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 }
@@ -283,10 +286,7 @@ fn inbox_decides_every_routines_suggestions_through_one_service() {
         let app = services_with_ai(&path, Arc::new(Host::default()), &github.base, ai.clone());
         // The keychain outlives the process; these tests' doesn't.
         for c in app.db.with(|s| s.list_connections()).unwrap() {
-            app.vault
-                .0
-                .set_secret(&c.id, "ghp_test_token")
-                .unwrap();
+            app.vault.0.set_secret(&c.id, "ghp_test_token").unwrap();
         }
 
         // Every routine's suggestions, paged in a stable order, with the
@@ -302,7 +302,11 @@ fn inbox_decides_every_routines_suggestions_through_one_service() {
         let all: Vec<InboxLabel> = first.items.into_iter().chain(rest.items).collect();
         let again = app.routines.inbox(None, Some(10)).await.unwrap();
         assert_eq!(
-            again.items.iter().map(|i| &i.proposal.id).collect::<Vec<_>>(),
+            again
+                .items
+                .iter()
+                .map(|i| &i.proposal.id)
+                .collect::<Vec<_>>(),
             all.iter().map(|i| &i.proposal.id).collect::<Vec<_>>(),
             "the order is stable"
         );

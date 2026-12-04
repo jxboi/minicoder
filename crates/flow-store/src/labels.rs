@@ -502,7 +502,13 @@ mod tests {
             10,
         )
         .unwrap();
-        insert(&store.conn, "rb", &[of("b", 9004, 100), of("b", 9005, 200)], 10).unwrap();
+        insert(
+            &store.conn,
+            "rb",
+            &[of("b", 9004, 100), of("b", 9005, 200)],
+            10,
+        )
+        .unwrap();
         // A deleted routine's proposals don't show.
         insert(&store.conn, "rx", &[of("gone", 9006, 400)], 10).unwrap();
         // Settled ones don't either.
@@ -537,7 +543,9 @@ mod tests {
         let names = |n: i64| if n == 9002 { "Digest A" } else { "Digest B" };
         assert_eq!(
             seen,
-            tied.iter().map(|(_, n)| (*n, names(*n))).collect::<Vec<_>>()
+            tied.iter()
+                .map(|(_, n)| (*n, names(*n)))
+                .collect::<Vec<_>>()
         );
         let last = &first.items[1].proposal;
         let cursor = InboxCursor {
