@@ -4,6 +4,7 @@
 //! these services and add no business logic of their own.
 
 mod ai;
+pub mod alerts;
 pub mod bundle;
 pub mod cases;
 pub mod connections;

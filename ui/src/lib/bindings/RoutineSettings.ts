@@ -20,4 +20,14 @@ webhookPort: number,
  * Runs a routine may have queued or going; a webhook request beyond
  * that is answered 429 (with `Retry-After`) and not saved.
  */
-queueCapacity: number, };
+queueCapacity: number, 
+/**
+ * The desktop app shows a notification when a routine first suggests
+ * labels to decide (Inbox Phase 3). Off until turned on.
+ */
+alertLabels: boolean, 
+/**
+ * The desktop app shows a notification when a routine first fails in
+ * a way only a person can fix. Off until turned on.
+ */
+alertFailures: boolean, };

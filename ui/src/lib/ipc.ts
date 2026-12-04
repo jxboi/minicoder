@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
   InboxPage,
+  AlertTarget,
   LabelProposal,
   CaseDraft,
   NewCase,
@@ -162,6 +163,8 @@ export interface Api {
   /** Calls `on` when a run is saved (a checkpoint or its end) or a wait
    * opens or closes. Resolves with an unsubscribe. */
   onRunsChanged(on: () => void): Promise<() => void>;
+  /** A click on an Inbox notification (desktop app only): where it goes. */
+  onInboxOpen(on: (target: AlertTarget) => void): Promise<() => void>;
   onTriggers(on: { status: (s: WorkflowTriggers) => void; run: (r: RunSummary) => void }): Promise<() => void>;
   // Published routines (docs/PUBLISHED-ROUTINES-PLAN.md). The background
   // runner is another process: nothing is pushed, so callers poll.
@@ -187,6 +190,14 @@ export interface Api {
    * soonest to expire first, after `after` (a page's `next`), with how
    * many are pending across all pages. Decide them with `decideLabel`. */
   inbox(after?: string, limit?: number): Promise<InboxPage>;
+  /** Where opening an Inbox alert goes now: its row while it waits, else
+   * the run it came from. */
+  inboxAlertTarget(kind: string, id: string): Promise<AlertTarget>;
+  /** Whether the system lets the desktop app notify: `granted`, `denied`,
+   * `prompt`, or `unavailable` outside the desktop app. */
+  notificationPermission(): Promise<string>;
+  /** Asks for permission to notify, if it hasn't been asked. */
+  requestNotifications(): Promise<string>;
   /** Queues an interrupted run again on its revision. */
   rerunRoutine(runId: string): Promise<QueueItem>;
   runnerStatus(): Promise<RunnerStatus>;
@@ -289,6 +300,7 @@ const tauriApi: Api = {
   saveTriggerSettings: (settings) => invoke("trigger_save_settings", { settings }),
   listWaits: () => invoke("waits_list"),
   answerWait: (runId, key, choice, comment) => invoke("run_answer", { runId, key, choice, comment }),
+  onInboxOpen: (on) => listen<AlertTarget>("inbox-open", (e) => on(e.payload)),
   onRunsChanged: async (on) => {
     const stops = await Promise.all([listen("run-saved", () => on()), listen("waits-changed", () => on())]);
     return () => stops.forEach((stop) => stop());
@@ -309,6 +321,9 @@ const tauriApi: Api = {
   labelProposals: (workflowId) => invoke("label_proposals", { workflowId }),
   decideLabel: (id, approve) => invoke("label_decide", { id, approve }),
   inbox: (after, limit) => invoke("inbox", { after: after ?? null, limit: limit ?? null }),
+  inboxAlertTarget: (kind, id) => invoke("inbox_alert_target", { kind, id }),
+  notificationPermission: () => invoke("notification_permission"),
+  requestNotifications: () => invoke("notification_request"),
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
@@ -334,6 +349,9 @@ function browserRoutines(): Pick<
   | "labelProposals"
   | "decideLabel"
   | "inbox"
+  | "inboxAlertTarget"
+  | "notificationPermission"
+  | "requestNotifications"
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
@@ -371,10 +389,19 @@ function browserRoutines(): Pick<
     labelProposals: async () => [],
     decideLabel: refuse,
     inbox: async () => ({ failures: [], items: [], total: 0 }),
+    inboxAlertTarget: async (kind, id) => ({ to: "inbox", kind, id }),
+    notificationPermission: async () => "unavailable",
+    requestNotifications: async () => "unavailable",
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {
-      const defaults: RoutineSettings = { publishedWebhooks: true, webhookPort: 8788, queueCapacity: 32 };
+      const defaults: RoutineSettings = {
+        publishedWebhooks: true,
+        webhookPort: 8788,
+        queueCapacity: 32,
+        alertLabels: false,
+        alertFailures: false,
+      };
       try {
         return { ...defaults, ...JSON.parse(localStorage.getItem(ROUTINE_SETTINGS) ?? "{}") };
       } catch {
@@ -676,6 +703,7 @@ function browserApi(): Api {
     listWaits: async () => (await import("./simulate-waits")).list(),
     answerWait: async (runId, key, choice, comment) => (await import("./simulate-waits")).answer(runId, key, choice, comment),
     onRunsChanged: async (on) => (await import("./simulate-waits")).onChange(on),
+    onInboxOpen: async () => () => {},
     ...browserRoutines(),
   };
 }

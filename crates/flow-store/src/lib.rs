@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod alerts;
 pub mod cases;
 pub mod digest;
 pub mod failures;
@@ -154,6 +155,7 @@ const MIGRATIONS: &[&str] = &[
     digest::MIGRATION,
     labels::MIGRATION,
     failures::MIGRATION,
+    alerts::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

@@ -926,8 +926,86 @@ function RoutinesSection() {
           {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
         </p>
       </div>
+      <InboxAlertSettings settings={settings} save={save} />
       {transport === "simulator" && (
         <p className="text-[12px] text-subtle">Browser preview: there's no background runner here, so these are only remembered.</p>
+      )}
+    </div>
+  );
+}
+
+/** What the system says about notifications, in a sentence. */
+const PERMISSION_TEXT: Record<string, string> = {
+  granted: "The system lets MiniCoder show notifications.",
+  denied: "The system blocks MiniCoder's notifications: allow them in System Settings → Notifications. New items still show in Inbox.",
+  prompt: "The system will ask whether MiniCoder may show notifications when you turn one on.",
+  unavailable: "Notifications come from the desktop app; here, new items show in Inbox only.",
+};
+
+/** Inbox notifications (docs/ROUTINE-INBOX-PLAN.md, Phase 3): one when an
+ * item first needs you, for each kind turned on. Both start off. */
+function InboxAlertSettings({
+  settings,
+  save,
+}: {
+  settings: RoutineSettings;
+  save: (next: RoutineSettings, message: string) => Promise<void>;
+}) {
+  const [permission, setPermission] = useState<string | null>(null);
+  useEffect(() => {
+    void api.notificationPermission().then(setPermission, () => setPermission("unavailable"));
+  }, []);
+  const turn = async (key: "alertLabels" | "alertFailures", what: string) => {
+    const on = !settings[key];
+    if (on && permission === "prompt") setPermission(await api.requestNotifications().catch(() => "unavailable"));
+    await save({ ...settings, [key]: on }, on ? `You'll be notified when ${what}` : `No more notifications when ${what}`);
+  };
+  const rows: { key: "alertLabels" | "alertFailures"; title: string; what: string; detail: string }[] = [
+    {
+      key: "alertFailures",
+      title: "A routine needs fixing",
+      what: "a routine needs fixing",
+      detail: "Once per problem, when a routine first fails in a way only you can fix, such as a GitHub token to set again. More failures of the same kind stay quiet until it works again.",
+    },
+    {
+      key: "alertLabels",
+      title: "Labels to decide",
+      what: "a routine suggests labels",
+      detail: "When a routine's run suggests labels, one notification for that run's suggestions.",
+    },
+  ];
+  return (
+    <div>
+      <h3 className="section-title">Notifications</h3>
+      <div className="flex flex-col gap-3">
+        {rows.map((r) => (
+          <div key={r.key}>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-[12.5px] font-medium text-text">{r.title}</span>
+              <Switch
+                on={settings[r.key]}
+                title={settings[r.key] ? `Stop notifying when ${r.what}` : `Notify when ${r.what}`}
+                onClick={() => void turn(r.key, r.what)}
+              />
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-subtle">{r.detail}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-[12px] leading-relaxed text-subtle">
+        Only while MiniCoder is open. What happened while it was closed is waiting in Inbox, without a burst of old notifications.
+        A click on one opens its item, or its run once it's settled.
+      </p>
+      {permission && (
+        <p
+          className={clsx(
+            "mt-2 text-[12px] leading-relaxed",
+            permission === "denied" ? "text-[var(--danger)]" : "text-muted",
+          )}
+          data-permission={permission}
+        >
+          {PERMISSION_TEXT[permission] ?? permission}
+        </p>
       )}
     </div>
   );

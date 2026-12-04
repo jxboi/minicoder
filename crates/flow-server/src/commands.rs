@@ -101,6 +101,13 @@ struct WorkflowId {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct AlertItem {
+    kind: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct InboxArgs {
     #[serde(default)]
     after: Option<String>,
@@ -476,6 +483,14 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let InboxArgs { after, limit } = args(body)?;
             ok(s.routines.inbox(after.as_deref(), limit).await?)
         }
+        "inbox_alert_target" => {
+            let AlertItem { kind, id } = args(body)?;
+            ok(flow_app::alerts::Alerts::new(s.db.clone())
+                .target(&kind, &id, flow_nodes::now_ms())
+                .await?)
+        }
+        // Notifications come from the desktop app, never the server.
+        "notification_permission" | "notification_request" => ok("unavailable"),
         "label_decide" => {
             let LabelDecision { id, approve } = args(body)?;
             ok(s.routines.decide_label(&id, approve).await?)

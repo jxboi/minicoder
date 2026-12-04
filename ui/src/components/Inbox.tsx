@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, PartyPopper, Tag } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
@@ -6,6 +6,7 @@ import { useInbox } from "../store/inbox";
 import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
+import { api } from "../lib/ipc";
 import type { FailureGroup, InboxLabel } from "../lib/types";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
@@ -17,6 +18,19 @@ const BADGE_POLL_MS = 15_000;
  * while it's open, and when the window comes back. */
 export function useInboxPoll() {
   const open = useApp((s) => s.inbox);
+  // A click on a notification (desktop app) goes to its item.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void api.onInboxOpen((target) => void useInbox.getState().open(target)).then((s) => {
+      if (gone) s();
+      else stop = s;
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
   useEffect(() => {
     const refresh = () => void useInbox.getState().refresh();
     refresh();
@@ -84,9 +98,10 @@ export function Inbox() {
 
 function InboxRow({ item }: { item: InboxLabel }) {
   const deciding = useInbox((s) => !!s.deciding[item.id]);
+  const highlight = useHighlight(item.id);
   const { decide } = useInbox.getState();
   return (
-    <li className="inbox-row label-proposal" data-state={item.state}>
+    <li {...highlight} className="inbox-row label-proposal" data-state={item.state}>
       <div className="inbox-row-meta">
         <span className="font-medium text-text">{item.routine}</span>
         <span>·</span>
@@ -123,6 +138,16 @@ function InboxRow({ item }: { item: InboxLabel }) {
   );
 }
 
+/** Scrolls a row into view when a notification click opened it. */
+function useHighlight(id: string) {
+  const ref = useRef<HTMLLIElement>(null);
+  const on = useInbox((s) => s.highlight === id);
+  useEffect(() => {
+    if (on) ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [on]);
+  return { ref, "data-highlight": on || undefined };
+}
+
 /** What a failure's reason asks of the person, in a sentence. */
 function failureText(group: FailureGroup) {
   const name = group.connection ?? "a deleted connection";
@@ -139,9 +164,10 @@ function failureText(group: FailureGroup) {
  * successfully. */
 function FailureRow({ group }: { group: FailureGroup }) {
   const { ask, why } = failureText(group);
+  const highlight = useHighlight(group.id);
   const times = group.occurrences === 1 ? "1 failed run" : `${group.occurrences} failed runs`;
   return (
-    <li className="inbox-row label-proposal inbox-failure">
+    <li {...highlight} className="inbox-row label-proposal inbox-failure">
       <div className="inbox-row-meta">
         <span className="font-medium text-text">{group.routine}</span>
         <span>·</span>

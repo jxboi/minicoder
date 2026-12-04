@@ -115,6 +115,31 @@ pub async fn runner_repair(routines: State<'_, Routines>) -> CmdResult<RunnerSta
     Ok(routines.repair().await)
 }
 
+/// Where opening an Inbox alert goes now: its row while it waits, else
+/// the run it came from.
+#[tauri::command]
+pub async fn inbox_alert_target(
+    db: State<'_, flow_app::Db>,
+    kind: String,
+    id: String,
+) -> CmdResult<flow_app::alerts::AlertTarget> {
+    flow_app::alerts::Alerts::new(db.inner().clone())
+        .target(&kind, &id, flow_nodes::now_ms())
+        .await
+}
+
+/// Whether the system lets the app notify: `granted`, `denied` or `prompt`.
+#[tauri::command]
+pub fn notification_permission<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> String {
+    crate::alerts::permission(&app).into()
+}
+
+/// Asks for permission to notify, if it hasn't been asked.
+#[tauri::command]
+pub fn notification_request<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> String {
+    crate::alerts::request(&app).into()
+}
+
 /// The settings for published routines (published webhooks,
 /// the runner's webhook port, the queue's capacity).
 #[tauri::command]
