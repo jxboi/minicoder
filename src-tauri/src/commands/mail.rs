@@ -22,8 +22,9 @@ pub fn outlook_connect(
     mail: State<Mail>,
     client_id: Option<String>,
     reconnect: Option<String>,
+    read_text: Option<bool>,
 ) -> CmdResult<SignIn> {
-    let sign_in = mail.start(client_id, reconnect)?;
+    let sign_in = mail.start(client_id, reconnect, read_text.unwrap_or(false))?;
     open_in_browser(&sign_in.url);
     Ok(sign_in)
 }

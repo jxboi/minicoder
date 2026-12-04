@@ -81,6 +81,9 @@ struct OutlookConnect {
     client_id: Option<String>,
     #[serde(default)]
     reconnect: Option<String>,
+    /// Also ask for Mail.Read, to read message text.
+    #[serde(default)]
+    read_text: bool,
 }
 
 #[derive(Deserialize)]
@@ -380,7 +383,7 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "outlook_setup" => ok(s.mail.setup()),
         "outlook_connect" => {
             let c: OutlookConnect = args(body)?;
-            ok(s.mail.start(c.client_id, c.reconnect)?)
+            ok(s.mail.start(c.client_id, c.reconnect, c.read_text)?)
         }
         "outlook_connect_wait" => {
             let Id { id } = args(body)?;

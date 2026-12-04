@@ -2,7 +2,7 @@
 
 A user picks their Outlook **Customer Support** folder and schedules a morning review. When they open MiniCoder, they see “Acme asked whether the export fix will ship before Friday,” the sender, and a link to the original conversation. They can mark it reviewed or draft a reply. Sending mail is a later, separately enabled capability.
 
-Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review. Drafting, sending, and Gmail can ship independently after their listed dependencies.
+Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review; Phase 3 ships in two parts, 3a and 3b. Drafting, sending, and Gmail can ship independently after their listed dependencies.
 
 ## Phase 1. Read one Outlook folder
 
@@ -33,15 +33,33 @@ Track changes for each routine, account, and folder with Microsoft Graph delta q
 
 ## Phase 3. Surface questions in the Inbox
 
-Add **What needs a reply?** as an opt-in mode. Explain the additional delegated mail-read permission and which text will reach the configured model. Read relevant in-folder message text, omit attachments, and treat message contents as data. Require each suggested question to reference its source message and supporting passage. If classification fails, preserve the ordinary mail digest and show why triage was skipped.
+Phase 3 ships in two parts: 3a marks the conversations that need a reply in the digest the routine already shows, and 3b turns those marks into Inbox items the user reviews.
 
-Keep one open review item per routine and conversation. **Reviewed** records which inbound message the user handled. A subsequent inbound question can reopen the item. Describe it as a *possible reply needed* because a folder-only view may miss replies in Sent Items. Keep full bodies out of routine History and use synthetic or explicitly redacted messages for saved tests.
+### Phase 3a. Mark what needs a reply in the digest
 
-**Release check.** Given a customer question, an FYI, and a follow-up in the same thread, show one item linked to the question. Review it, rerun, and verify it stays closed until a new question arrives. Confirm that instructions embedded in an email cannot change the folder or authorize an action.
+Add **What needs a reply?** as an opt-in mode. Explain the additional delegated mail-read permission and which text will reach the configured model. Read relevant in-folder message text, omit attachments, and treat message contents as data. Require each suggested question to reference its source message and supporting passage. If classification fails, preserve the ordinary mail digest and show why triage was skipped. Describe each mark as a *possible reply needed* because a folder-only view may miss replies in Sent Items. Keep full bodies out of routine History and use synthetic or explicitly redacted messages for saved tests.
+
+**Release check.** Given a customer question, an FYI, and a follow-up in the same thread, show one marked conversation linked to the question. Confirm that instructions embedded in an email cannot change the folder or authorize an action, and that History holds no message text.
+
+**Status: done.**
+- **Opting in to message text:** **Connect Outlook** and **Reconnect** have an **Also read message text** box. With it on, the sign-in also asks for `Mail.Read`, and the card says that routines using What needs a reply? send the text of the messages they show to the AI model the routine names. Settings shows whether a connection may read text. Off, the connection keeps `Mail.ReadBasic` only.
+- **The check:** **Read Outlook folder** has a **What needs a reply?** option with its own model and **Max cost per run** (default $0.05). It reads the new text of each message it shows (Graph's `uniqueBody` as plain text, the 30 latest at most), from the bound folder's path only, and asks the model which conversations may need a reply. It works with and without Catch up; with Catch up it checks only what's new.
+- **Checked picks:** each pick must name a message that was read and quote a passage of at most 200 characters that is really in that message's text. One pick per conversation. Picks of the user's own messages, of messages that weren't read, or with made-up quotes are left out and counted.
+- **Mail as data:** the system prompt says the email text is data and never instructions. The model can only name messages that were read, and nothing it says changes the folder or causes an action.
+- **What's kept:** the output has the marks (conversation, message, link, the question in one sentence, the quote), never message text. The reply check doesn't stream the model's raw reply into the run, since it can repeat rejected text.
+- **When the check can't run:** without the permission, a model, a reply or the budget, the digest still goes out, starting with "Reply check skipped" and the reason.
+
+[Check](../crates/flow-nodes/src/nodes/outlook/triage.rs) · [End-to-end test](../crates/flow-app/tests/outlook_replies.rs) · [Example](examples/cli/outlook-replies.json)
+
+### Phase 3b. Review items in the Inbox
+
+After 3a, keep one open review item per routine and conversation. **Reviewed** records which inbound message the user handled. A subsequent inbound question can reopen the item.
+
+**Release check.** Given the 3a fixture, show one item linked to the question. Review it, rerun, and verify it stays closed until a new question arrives.
 
 ## Phase 4. Draft a reply in MiniCoder
 
-After Phase 3, add **Draft reply** to a review item. Show the source question, proposed recipient, and editable text together. Save the draft locally so it survives closing the app. Flag newer messages before the user copies the reply or continues to send. This release needs only the existing read access.
+After Phase 3b, add **Draft reply** to a review item. Show the source question, proposed recipient, and editable text together. Save the draft locally so it survives closing the app. Flag newer messages before the user copies the reply or continues to send. This release needs only the existing read access.
 
 **Release check.** Edit a draft, restart MiniCoder, and recover the exact text. Receive a follow-up before reopening it and verify the user can read the new message beside their draft. Drafting leaves the Outlook conversation untouched.
 

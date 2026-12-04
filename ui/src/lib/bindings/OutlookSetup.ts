@@ -16,4 +16,9 @@ fromEnv: boolean,
 /**
  * The permissions a sign-in asks for.
  */
-scopes: string, };
+scopes: string, 
+/**
+ * The permissions a sign-in asks for when it may also read message
+ * text (for **What needs a reply?**).
+ */
+textScopes: string, };

@@ -273,6 +273,7 @@ impl IssueSummary {
             schema: schema(),
             max_tokens,
             what: format!("a summary of {} issues", issues.len()),
+            stream: true,
         };
         let reply = ask_json(&self.0, ctx, config, ask, spend).await?;
         Ok(resolve_items(&reply, issues, max_items))
@@ -287,6 +288,9 @@ pub(super) struct Ask {
     pub max_tokens: u32,
     /// What's asked for, for messages: "a summary of 12 issues".
     pub what: String,
+    /// Stream the reply's tokens to the run, which History keeps. Off when
+    /// the reply may repeat text that must not be kept (mail).
+    pub stream: bool,
 }
 
 /// Asks the configured model for JSON matching `ask.schema`, checking each
@@ -316,6 +320,7 @@ pub(super) async fn ask_json(
         schema,
         max_tokens,
         what,
+        stream,
     } = ask;
     let mut messages = vec![Message::user(user)];
     for attempt in 0..MAX_REQUESTS {
@@ -343,7 +348,9 @@ pub(super) async fn ask_json(
             ..ChatRequest::new(model.clone(), messages.clone())
         };
         let on_delta = |d: Delta| {
-            if let Delta::Text(t) = d {
+            if let Delta::Text(t) = d
+                && stream
+            {
                 ctx.token(t);
             }
         };

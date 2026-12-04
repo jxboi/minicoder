@@ -128,8 +128,9 @@ export interface Api {
   /** Connect Outlook: the client ID and permissions a sign-in uses. */
   outlookSetup(): Promise<OutlookSetup>;
   /** Starts a sign-in (opening the browser on the desktop); `reconnect`
-   * is the id of the connection to sign in again for. */
-  outlookConnect(clientId: string | null, reconnect: string | null): Promise<SignIn>;
+   * is the id of the connection to sign in again for. `readText` also asks
+   * for Mail.Read, so **What needs a reply?** can read message text. */
+  outlookConnect(clientId: string | null, reconnect: string | null, readText: boolean): Promise<SignIn>;
   /** Resolves with the connections once the sign-in finishes. */
   outlookConnectWait(id: string): Promise<ConnectionStatus[]>;
   outlookConnectCancel(id: string): Promise<void>;
@@ -280,7 +281,7 @@ const tauriApi: Api = {
   updateConnection: (connection, value) => invoke("connection_update", { connection, value }),
   deleteConnection: (id) => invoke("connection_delete", { id }),
   outlookSetup: () => invoke("outlook_setup"),
-  outlookConnect: (clientId, reconnect) => invoke("outlook_connect", { clientId, reconnect }),
+  outlookConnect: (clientId, reconnect, readText) => invoke("outlook_connect", { clientId, reconnect, readText }),
   outlookConnectWait: (id) => invoke("outlook_connect_wait", { id }),
   outlookConnectCancel: (id) => invoke("outlook_connect_cancel", { id }),
   outlookFolders: (connection) => invoke("outlook_folders", { connection }),
@@ -673,7 +674,12 @@ function browserApi(): Api {
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
     ...browserConnections(),
-    outlookSetup: async () => ({ clientId: "", fromEnv: false, scopes: "offline_access User.Read Mail.ReadBasic" }),
+    outlookSetup: async () => ({
+      clientId: "",
+      fromEnv: false,
+      scopes: "offline_access User.Read Mail.ReadBasic",
+      textScopes: "offline_access User.Read Mail.ReadBasic Mail.Read",
+    }),
     outlookConnect: async () => {
       throw "Connecting Outlook needs the real backend: run `pnpm dev:ui`, or the desktop app.";
     },

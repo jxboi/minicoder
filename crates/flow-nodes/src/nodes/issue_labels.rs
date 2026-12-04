@@ -340,6 +340,7 @@ impl NodeExecutor for IssueLabels {
                 schema: schema(),
                 max_tokens,
                 what: format!("label suggestions for {} issues", issues.len()),
+                stream: true,
             };
             ask_json(&self.0, ctx, config, ask, &mut spend)
                 .await

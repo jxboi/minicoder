@@ -26,10 +26,17 @@ const DELTA_PAGE: usize = 2;
 
 #[derive(Default)]
 pub struct State {
+    /// Code → the permissions the sign-in asked for.
     codes: BTreeMap<String, String>,
     /// Refresh token → still good.
     refresh: BTreeMap<String, bool>,
+    /// Refresh token → the permissions it carries.
+    refresh_scope: BTreeMap<String, String>,
     access: BTreeSet<String>,
+    /// Access token → the permissions it carries.
+    access_scope: BTreeMap<String, String>,
+    /// Message id → its text, for Mail.Read.
+    pub texts: BTreeMap<String, String>,
     issued: usize,
     pub refreshes: usize,
     pub graph_paths: Vec<String>,
@@ -208,17 +215,26 @@ impl FakeMicrosoft {
             assert!(p["scope"].contains("Mail.ReadBasic"));
             assert!(p["redirect_uri"].starts_with("http://localhost:"));
             let code = format!("code-{}", st.codes.len());
-            st.codes.insert(code.clone(), p["code_challenge"].clone());
+            st.codes.insert(code.clone(), p["scope"].clone());
             let location = format!("{}?code={code}&state={}", p["redirect_uri"], p["state"]);
             return reply("302 Found", "", &format!("location: {location}\r\n"));
         }
         if path == "/common/oauth2/v2.0/token" {
             let p = params(body);
             let grant = p["grant_type"].as_str();
-            let ok = match grant {
+            // Microsoft grants what was asked for at sign-in, by its own
+            // names (no offline_access), and refreshes keep it.
+            let granted = |asked: &str| {
+                asked
+                    .split_whitespace()
+                    .filter(|s| *s != "offline_access")
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let scope = match grant {
                 "authorization_code" => {
                     assert!(p["code_verifier"].len() >= 43);
-                    st.codes.remove(&p["code"]).is_some()
+                    st.codes.remove(&p["code"]).map(|s| granted(&s))
                 }
                 "refresh_token" => {
                     st.refreshes += 1;
@@ -226,9 +242,13 @@ impl FakeMicrosoft {
                         .get(&p["refresh_token"])
                         .copied()
                         .unwrap_or(false)
+                        .then(|| st.refresh_scope.get(&p["refresh_token"]).cloned())
+                        .flatten()
                 }
-                _ => false,
+                _ => None,
             };
+            let ok = scope.is_some();
+            let scope = scope.unwrap_or_default();
             if !ok {
                 return reply(
                     "400 Bad Request",
@@ -239,10 +259,12 @@ impl FakeMicrosoft {
             st.issued += 1;
             let (rt, at) = (format!("rt-{}", st.issued), format!("at-{}", st.issued));
             st.refresh.insert(rt.clone(), true);
+            st.refresh_scope.insert(rt.clone(), scope.clone());
             st.access.insert(at.clone());
+            st.access_scope.insert(at.clone(), scope.clone());
             return reply(
                 "200 OK",
-                &json!({ "access_token": at, "refresh_token": rt, "expires_in": 3600, "scope": "Mail.ReadBasic User.Read" }).to_string(),
+                &json!({ "access_token": at, "refresh_token": rt, "expires_in": 3600, "scope": scope }).to_string(),
                 "",
             );
         }
@@ -251,13 +273,13 @@ impl FakeMicrosoft {
             k.eq_ignore_ascii_case("authorization")
                 .then(|| v.trim().trim_start_matches("Bearer ").to_string())
         });
-        if !token.is_some_and(|t| st.access.contains(&t)) {
+        let Some(token) = token.filter(|t| st.access.contains(t)) else {
             return reply(
                 "401 Unauthorized",
                 &json!({ "error": { "code": "InvalidAuthenticationToken", "message": "Access token is empty." } }).to_string(),
                 "",
             );
-        }
+        };
         st.graph_paths.push(target.clone());
         let count = |st: &State, id: &str| st.mailbox.get(id).map_or(0, Vec::len);
         let folder = |st: &State, id: &str, name: &str, children: i64| json!({ "id": id, "displayName": name, "totalItemCount": count(st, id), "unreadItemCount": 1, "childFolderCount": children });
@@ -270,6 +292,30 @@ impl FakeMicrosoft {
                 json!({ "value": [folder(&st, SUPPORT, "Customer Support", 0), folder(&st, BILLING, "Billing", 0)] })
             }
             p if p.ends_with("/messages/delta") => return self.delta(&mut st, p, query),
+            // One message's text, from the folder it's in, with Mail.Read.
+            p if p.starts_with("/v1.0/me/mailFolders/") && p.contains("/messages/") => {
+                let parts: Vec<&str> = p.split('/').collect();
+                let (folder, id) = (parts[4], parts[6]);
+                let reads_text = st
+                    .access_scope
+                    .get(&token)
+                    .is_some_and(|s| s.split_whitespace().any(|s| s == "Mail.Read"));
+                if !reads_text {
+                    return reply(
+                        "403 Forbidden",
+                        &json!({ "error": { "code": "ErrorAccessDenied", "message": "Access is denied. Check credentials and try again." } }).to_string(),
+                        "",
+                    );
+                }
+                let here = st
+                    .mailbox
+                    .get(folder)
+                    .is_some_and(|ms| ms.iter().any(|m| m["id"] == id));
+                match (here, st.texts.get(id)) {
+                    (true, Some(text)) => json!({ "id": id, "uniqueBody": { "contentType": "text", "content": text } }),
+                    _ => return reply("404 Not Found", &json!({ "error": { "code": "ErrorItemNotFound", "message": "The specified object was not found in the store." } }).to_string(), ""),
+                }
+            }
             p if p.starts_with("/v1.0/me/mailFolders/") && p.ends_with("/messages") => {
                 let id = p.split('/').nth(4).unwrap_or_default();
                 json!({ "value": st.mailbox.get(id).cloned().unwrap_or_default() })
@@ -419,7 +465,25 @@ pub async fn browse(url: &str) -> String {
 
 /// Connects Outlook as [`ACCOUNT`]; the connection is named `outlook`.
 pub async fn connect(app: &AppServices) {
-    let sign_in = app.mail.start(Some("client-1".into()), None).unwrap();
+    let sign_in = app
+        .mail
+        .start(Some("client-1".into()), None, false)
+        .unwrap();
+    browse(&sign_in.url).await;
+    app.mail.wait(&sign_in.id).await.unwrap();
+}
+
+/// Signs in again for the connection, allowing message text or not.
+#[allow(dead_code)]
+pub async fn reconnect(app: &AppServices, read_text: bool) {
+    let c = app
+        .db
+        .with(|s| s.list_connections())
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "outlook")
+        .unwrap();
+    let sign_in = app.mail.start(None, Some(c.id), read_text).unwrap();
     browse(&sign_in.url).await;
     app.mail.wait(&sign_in.id).await.unwrap();
 }

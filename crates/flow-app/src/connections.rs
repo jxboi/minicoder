@@ -50,10 +50,15 @@ pub fn statuses(db: &Db, vault: &Vault) -> AppResult<Vec<ConnectionStatus>> {
                 .as_deref()
                 .filter(|_| connection.kind.signs_in())
                 .and_then(flow_nodes::oauth::account_of);
+            let scope = value
+                .as_deref()
+                .filter(|_| connection.kind.signs_in())
+                .and_then(flow_nodes::oauth::scope_of);
             Ok(ConnectionStatus {
                 connection,
                 has_value: value.is_some(),
                 account,
+                scope,
             })
         })
         .collect()

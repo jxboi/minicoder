@@ -271,8 +271,8 @@ export function httpApi(base: string): Api {
     listTests: (workflowId) => call("test_list", { workflowId }),
     deleteTest: (testId) => call("test_delete", { testId }),
     outlookSetup: () => call("outlook_setup"),
-    outlookConnect: async (clientId, reconnect) => {
-      const signIn = await call<SignIn>("outlook_connect", { clientId, reconnect });
+    outlookConnect: async (clientId, reconnect, readText) => {
+      const signIn = await call<SignIn>("outlook_connect", { clientId, reconnect, readText });
       // The server runs on this machine: sign in in a new tab here.
       window.open(signIn.url, "_blank", "noopener");
       return signIn;

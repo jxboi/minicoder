@@ -9,7 +9,12 @@ export type ConnectionStatus = { hasValue: boolean,
 /**
  * For a sign-in connection: the account it signed in as.
  */
-account?: string, id: string, 
+account?: string, 
+/**
+ * For a sign-in connection: the permissions it was granted,
+ * space-separated.
+ */
+scope?: string, id: string, 
 /**
  * What workflows reference: an HTTP node's `auth`, and
  * `{{ secrets.<name> }}` in templates.
