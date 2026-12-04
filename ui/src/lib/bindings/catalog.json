@@ -1588,6 +1588,12 @@
           "type": "string",
           "x-hidden": true
         },
+        "catchUp": {
+          "default": false,
+          "description": "Show only messages that arrived since the published routine's last successful run, and those that left the folder, however long the runner was asleep. Preview shows what's new without marking it seen.",
+          "title": "Catch up since the last run",
+          "type": "boolean"
+        },
         "connection": {
           "default": "",
           "description": "An Outlook connection (Settings → Connections → Connect Outlook). Microsoft grants it the mailbox; this step reads only the folder below, and only sender, subject, time and links.",
@@ -1612,7 +1618,7 @@
         },
         "hours": {
           "default": 24,
-          "description": "Messages received in this window, grouped by conversation, latest first.",
+          "description": "Messages received in this window, grouped by conversation, latest first. With Catch up, the first sync's window.",
           "maximum": 720,
           "minimum": 1,
           "title": "Look back (hours)",
@@ -1625,7 +1631,8 @@
         "folder",
         "folderName",
         "account",
-        "hours"
+        "hours",
+        "catchUp"
       ],
       "x-summary": "folderName"
     }

@@ -51,8 +51,14 @@ async fn fake(handler: Handler) -> (String, Arc<Mutex<Vec<String>>>) {
                 log.lock().unwrap().push(head.to_string());
                 let line = head.lines().next().unwrap_or_default();
                 let (status, body) = handler(line, body);
+                // Throttled answers say when to come back.
+                let retry = if status == 429 {
+                    "retry-after: 1\r\n"
+                } else {
+                    ""
+                };
                 let response = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{retry}content-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
@@ -428,4 +434,433 @@ fn sign_in_connections_never_resolve_as_secrets() {
         .err()
         .unwrap();
     assert!(err.0.contains("only Outlook steps can use it"), "{err}");
+}
+
+// Phase 2: catch up since the last run.
+
+use sync::{Kind, SyncState, apply};
+
+fn at(minutes_ago: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::minutes(minutes_ago))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
+fn removed(id: &str) -> Value {
+    json!({ "id": id, "@removed": { "reason": "deleted" } })
+}
+
+fn ids(messages: &[Value]) -> Vec<&str> {
+    let mut v: Vec<&str> = messages.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    v.sort();
+    v
+}
+
+fn state_of(items: &[Value]) -> SyncState {
+    let now = chrono::Utc::now();
+    apply(
+        Kind::Baseline,
+        None,
+        items,
+        "link-1",
+        now - chrono::Duration::hours(24),
+        now,
+    )
+    .next
+}
+
+#[test]
+fn a_baseline_counts_the_window() {
+    let now = chrono::Utc::now();
+    let a = apply(
+        Kind::Baseline,
+        None,
+        &[
+            msg("m1", "c1", "Hi", "Acme", &at(30)),
+            msg("old", "c2", "Old", "Beta", &at(60 * 30)),
+        ],
+        "link-1",
+        now - chrono::Duration::hours(24),
+        now,
+    );
+    assert_eq!(ids(&a.new), ["m1"]);
+    assert_eq!(a.next.delta_link, "link-1");
+    assert_eq!(a.next.messages.len(), 1);
+    assert!(a.next.messages["m1"]["firstSeen"].is_string());
+}
+
+#[test]
+fn changes_report_new_and_departed_messages_once() {
+    let prev = state_of(&[
+        msg("m1", "c1", "Hi", "Acme", &at(300)),
+        msg("m2", "c2", "Invoice", "Beta", &at(200)),
+    ]);
+    let first_seen = prev.messages["m1"]["firstSeen"].clone();
+    let now = chrono::Utc::now() + chrono::Duration::minutes(5);
+    let mut read = msg("m1", "c1", "Hi", "Acme", &at(300));
+    read["isRead"] = json!(true);
+    let a = apply(
+        Kind::Changes,
+        Some(&prev),
+        &[
+            read,
+            msg("m3", "c1", "Re: Hi", "Acme", &at(1)),
+            removed("m2"),
+            removed("never-seen"),
+        ],
+        "link-2",
+        now - chrono::Duration::hours(24),
+        now,
+    );
+    assert_eq!(ids(&a.new), ["m3"]);
+    assert_eq!(ids(&a.removed), ["m2"]);
+    assert_eq!(a.updated, 1);
+    assert_eq!(a.next.messages["m1"]["firstSeen"], first_seen);
+    assert_eq!(a.next.messages["m1"]["isRead"], true);
+    assert_eq!(a.next.delta_link, "link-2");
+
+    // Nothing changed: nothing new, the same messages.
+    let again = apply(
+        Kind::Changes,
+        Some(&a.next),
+        &[],
+        "link-3",
+        now - chrono::Duration::hours(24),
+        now,
+    );
+    assert!(again.new.is_empty() && again.removed.is_empty());
+    assert_eq!(again.next.messages.len(), 2);
+}
+
+#[test]
+fn a_message_that_arrives_and_leaves_between_runs_never_shows() {
+    let prev = state_of(&[msg("m1", "c1", "Hi", "Acme", &at(300))]);
+    let now = chrono::Utc::now();
+    let a = apply(
+        Kind::Changes,
+        Some(&prev),
+        &[msg("m9", "c9", "Oops", "Acme", &at(2)), removed("m9")],
+        "link-2",
+        now - chrono::Duration::hours(24),
+        now,
+    );
+    assert!(a.new.is_empty());
+    assert!(a.removed.is_empty());
+}
+
+#[test]
+fn a_rebuild_keeps_what_was_seen_and_finds_what_left() {
+    let prev = state_of(&[
+        msg("m1", "c1", "Hi", "Acme", &at(300)),
+        msg("m2", "c2", "Invoice", "Beta", &at(200)),
+    ]);
+    let first_seen = prev.messages["m1"]["firstSeen"].clone();
+    let now = chrono::Utc::now() + chrono::Duration::minutes(5);
+    let a = apply(
+        Kind::Rebuilt,
+        Some(&prev),
+        &[
+            msg("m1", "c1", "Hi", "Acme", &at(300)),
+            msg("m4", "c4", "New", "Gamma", &at(3)),
+        ],
+        "link-9",
+        now - chrono::Duration::hours(24),
+        now,
+    );
+    assert_eq!(ids(&a.new), ["m4"]);
+    assert_eq!(ids(&a.removed), ["m2"]);
+    assert_eq!(a.next.messages["m1"]["firstSeen"], first_seen);
+    assert_eq!(a.next.messages.len(), 2);
+}
+
+#[test]
+fn a_long_sleep_still_catches_up_and_the_state_forgets_old_mail() {
+    // Baseline three days ago with a one-day window; the runner slept.
+    let then = chrono::Utc::now() - chrono::Duration::hours(72);
+    let prev = apply(
+        Kind::Baseline,
+        None,
+        &[msg("m1", "c1", "Hi", "Acme", &at(60 * 73))],
+        "link-1",
+        then - chrono::Duration::hours(24),
+        then,
+    )
+    .next;
+    let now = chrono::Utc::now();
+    let a = apply(
+        Kind::Changes,
+        Some(&prev),
+        &[msg("m2", "c2", "Two days ago", "Beta", &at(60 * 48))],
+        "link-2",
+        now - chrono::Duration::hours(24),
+        now,
+    );
+    assert_eq!(ids(&a.new), ["m2"]);
+    // Both are older than the window now: the state lets them go.
+    assert!(a.next.messages.is_empty());
+}
+
+/// Checkpoints in memory, like the app's store.
+#[derive(Default)]
+struct Mem(Mutex<Option<(i64, Value)>>);
+
+impl crate::checkpoints::Checkpoints for Mem {
+    fn load(&self, _: &str, _: &str) -> Result<Option<(i64, Value)>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+impl Mem {
+    /// What the app does with a successful routine run's output.
+    fn commit(&self, out: &Value) {
+        let cp = &out["checkpoint"];
+        assert_eq!(
+            cp["basedOn"],
+            self.0.lock().unwrap().as_ref().map_or(0, |c| c.0)
+        );
+        let mut cur = self.0.lock().unwrap();
+        let v = cur.as_ref().map_or(1, |c| c.0 + 1);
+        *cur = Some((v, cp["baseline"].clone()));
+    }
+}
+
+fn catch_up_config() -> Value {
+    let mut c = config();
+    c["catchUp"] = json!(true);
+    c
+}
+
+async fn catch_up(api: &str, mem: &Arc<Mem>) -> Value {
+    let ms = Microsoft {
+        login: format!("{api}/common"),
+        graph: format!("{api}/v1.0"),
+    };
+    let (secrets, _) = secrets(&grant(3600));
+    let ports = OutlookMail::new(secrets, ms)
+        .with_checkpoints(mem.clone())
+        .execute(
+            Ports::new(),
+            &catch_up_config(),
+            &NodeContext::detached(json!({})),
+        )
+        .await
+        .unwrap();
+    ports["out"].clone()
+}
+
+#[tokio::test]
+async fn catches_up_from_the_committed_sync_point() {
+    let base = Arc::new(Mutex::new(String::new()));
+    let b = base.clone();
+    let (api, seen) = fake(Arc::new(move |line: &str, _: &str| {
+        let base = b.lock().unwrap().clone();
+        let delta = format!("{base}/v1.0/me/mailFolders('AAMkSupport=')/messages/delta");
+        if line.contains("$deltatoken=t1") {
+            (
+                200,
+                json!({
+                    "value": [msg("m3", "c1", "Re: Hi", "Acme", &at(1)), removed("m2")],
+                    "@odata.deltaLink": format!("{delta}?$deltatoken=t2"),
+                })
+                .to_string(),
+            )
+        } else if line.contains("$skiptoken=p2") {
+            (
+                200,
+                json!({
+                    "value": [msg("m2", "c2", "Invoice", "Beta", &at(200))],
+                    "@odata.deltaLink": format!("{delta}?$deltatoken=t1"),
+                })
+                .to_string(),
+            )
+        } else if line.starts_with("GET /v1.0/me/mailFolders/AAMkSupport=/messages/delta?") {
+            (
+                200,
+                json!({
+                    "value": [msg("m1", "c1", "Hi", "Acme", &at(300))],
+                    "@odata.nextLink": format!("{delta}?$skiptoken=p2"),
+                })
+                .to_string(),
+            )
+        } else {
+            (404, "{}".into())
+        }
+    }))
+    .await;
+    *base.lock().unwrap() = api.clone();
+    let mem = Arc::new(Mem::default());
+
+    let first = catch_up(&api, &mem).await;
+    assert_eq!(first["sync"]["status"], "baseline");
+    assert_eq!(first["pages"], 2);
+    assert_eq!(first["count"], 2);
+    assert!(
+        first["markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("**First sync**")
+    );
+    {
+        let seen = seen.lock().unwrap();
+        let lower = seen[0].to_ascii_lowercase();
+        assert!(lower.contains("odata.maxpagesize=50"), "{}", seen[0]);
+        assert!(lower.contains("idtype=\"immutableid\""), "{}", seen[0]);
+        assert!(
+            seen[0].contains("$filter=receivedDateTime%20ge%20"),
+            "{}",
+            seen[0]
+        );
+    }
+    // A preview (nothing committed) shows the same again.
+    let preview = catch_up(&api, &mem).await;
+    assert_eq!(preview["sync"]["status"], "baseline");
+    mem.commit(&first);
+
+    let second = catch_up(&api, &mem).await;
+    assert_eq!(second["sync"]["status"], "changes");
+    assert_eq!(second["count"], 1);
+    assert_eq!(second["conversations"][0]["subject"], "Re: Hi");
+    assert_eq!(second["removed"][0]["id"], "m2");
+    let text = second["markdown"].as_str().unwrap();
+    assert!(text.contains("**1 new message**"), "{text}");
+    assert!(
+        text.contains("left the folder (moved or deleted):\n\n- Invoice · Beta"),
+        "{text}"
+    );
+    assert!(
+        seen.lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("$deltatoken=t1")
+    );
+    assert_eq!(
+        second["checkpoint"]["baseline"]["deltaLink"],
+        format!("{api}/v1.0/me/mailFolders('AAMkSupport=')/messages/delta?$deltatoken=t2")
+    );
+}
+
+#[tokio::test]
+async fn an_expired_sync_point_rebuilds_without_repeating_messages() {
+    let base = Arc::new(Mutex::new(String::new()));
+    let b = base.clone();
+    let (api, _) = fake(Arc::new(move |line: &str, _: &str| {
+        let base = b.lock().unwrap().clone();
+        let delta = format!("{base}/v1.0/me/mailFolders/AAMkSupport=/messages/delta");
+        if line.contains("$deltatoken=old") {
+            (410, json!({ "error": { "code": "SyncStateNotFound", "message": "The sync state is expired." } }).to_string())
+        } else if line.starts_with("GET /v1.0/me/mailFolders/AAMkSupport=/messages/delta?") {
+            (200, json!({
+                "value": [msg("m1", "c1", "Hi", "Acme", &at(300)), msg("m4", "c4", "New", "Gamma", &at(2))],
+                "@odata.deltaLink": format!("{delta}?$deltatoken=new"),
+            }).to_string())
+        } else {
+            (404, "{}".into())
+        }
+    }))
+    .await;
+    *base.lock().unwrap() = api.clone();
+    let mut prev = state_of(&[
+        msg("m1", "c1", "Hi", "Acme", &at(300)),
+        msg("m2", "c2", "Invoice", "Beta", &at(200)),
+    ]);
+    prev.account = "sam@contoso.com".into();
+    prev.folder = "AAMkSupport=".into();
+    prev.delta_link =
+        format!("{api}/v1.0/me/mailFolders/AAMkSupport=/messages/delta?$deltatoken=old");
+    let mem = Arc::new(Mem(Mutex::new(Some((
+        4,
+        serde_json::to_value(&prev).unwrap(),
+    )))));
+    let out = catch_up(&api, &mem).await;
+    assert_eq!(out["sync"]["status"], "rebuilt");
+    assert_eq!(out["count"], 1);
+    assert_eq!(out["conversations"][0]["subject"], "New");
+    assert_eq!(out["removed"][0]["id"], "m2");
+    assert_eq!(out["checkpoint"]["basedOn"], 4);
+    assert!(
+        out["markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("> **Sync rebuilt.**")
+    );
+}
+
+#[tokio::test]
+async fn throttling_is_waited_out() {
+    let calls = Arc::new(Mutex::new(0));
+    let c = calls.clone();
+    let base = Arc::new(Mutex::new(String::new()));
+    let b = base.clone();
+    let (api, _) = fake(Arc::new(move |_: &str, _: &str| {
+        let mut n = c.lock().unwrap();
+        *n += 1;
+        if *n == 1 {
+            return (429, json!({ "error": { "code": "TooManyRequests", "message": "Slow down" } }).to_string());
+        }
+        let base = b.lock().unwrap().clone();
+        (200, json!({
+            "value": [msg("m1", "c1", "Hi", "Acme", &at(3))],
+            "@odata.deltaLink": format!("{base}/v1.0/me/mailFolders/AAMkSupport=/messages/delta?$deltatoken=t1"),
+        }).to_string())
+    }))
+    .await;
+    *base.lock().unwrap() = api.clone();
+    let started = std::time::Instant::now();
+    let out = catch_up(&api, &Arc::new(Mem::default())).await;
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    assert_eq!(out["complete"], true);
+    assert_eq!(out["sync"]["waited"], 1);
+    assert_eq!(*calls.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_read_that_stops_early_commits_nothing() {
+    let (api, _) = fake(Arc::new(|_: &str, _: &str| {
+        (200, json!({
+            "value": [msg("m1", "c1", "Hi", "Acme", &at(3))],
+            "@odata.nextLink": "https://evil.test/v1.0/me/mailFolders/AAMkSupport=/messages/delta?$skiptoken=x",
+        }).to_string())
+    }))
+    .await;
+    let out = catch_up(&api, &Arc::new(Mem::default())).await;
+    assert_eq!(out["complete"], false);
+    assert_eq!(out["count"], 0);
+    assert!(out["checkpoint"].is_null());
+    assert!(
+        out["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing was marked as seen")
+    );
+}
+
+#[test]
+fn folder_links_accept_both_path_forms_only_on_the_same_host() {
+    let g = Graph {
+        client: reqwest::Client::new(),
+        token: String::new(),
+        base: "https://graph.microsoft.com/v1.0".into(),
+    };
+    let f = "AAMk-x_y=";
+    for ok in [
+        "https://graph.microsoft.com/v1.0/me/mailFolders/AAMk-x_y=/messages/delta?$skiptoken=1",
+        "https://graph.microsoft.com/v1.0/me/mailfolders('AAMk-x_y%3D')/messages/delta?$deltatoken=2",
+    ] {
+        assert!(g.same_delta(ok, f), "{ok}");
+    }
+    for bad in [
+        "https://evil.test/v1.0/me/mailFolders/AAMk-x_y=/messages/delta",
+        "http://graph.microsoft.com/v1.0/me/mailFolders/AAMk-x_y=/messages/delta",
+        "https://graph.microsoft.com/v1.0/me/mailFolders/Other/messages/delta",
+        "https://graph.microsoft.com/v1.0/me/mailFolders/AAMk-x_y=/messages",
+        "https://graph.microsoft.com/v1.0/me/messages/delta",
+        "https://graph.microsoft.com/beta/me/mailFolders/AAMk-x_y=/messages/delta",
+    ] {
+        assert!(!g.same_delta(bad, f), "{bad}");
+    }
+    assert!(g.same_folder(
+        "https://graph.microsoft.com/v1.0/me/mailFolders('AAMk-x_y=')/messages?$skip=50",
+        f
+    ));
 }

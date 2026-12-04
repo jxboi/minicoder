@@ -17,8 +17,13 @@
 //! nothing at all fails the step (and a refused sign-in also reports a
 //! `reauthorize` fault for Inbox), while a page that fails after others
 //! worked keeps what came before with `complete: false`.
+//!
+//! With **Catch up since the last run** (Phase 2) the node follows the
+//! folder with a delta query instead and shows only what changed since the
+//! published routine's last successful run; see [`sync`].
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -28,6 +33,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::out;
+use crate::checkpoints::{Checkpoints, NoCheckpoints};
 use crate::oauth::{Microsoft, SignInError};
 use crate::secrets::{Redactor, Secrets};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports};
@@ -61,8 +67,12 @@ pub struct OutlookMailConfig {
     pub folder: String,
     /// The folder's name, for showing.
     pub folder_name: String,
-    /// How far back to look, in hours.
+    /// How far back to look, in hours. With `catch_up`, the first sync's
+    /// window and how long the folder's state remembers a message.
     pub hours: i64,
+    /// Show only what's new since the routine's last successful run
+    /// (Phase 2), following the folder with a delta query.
+    pub catch_up: bool,
 }
 
 impl Default for OutlookMailConfig {
@@ -73,6 +83,7 @@ impl Default for OutlookMailConfig {
             folder: String::new(),
             folder_name: String::new(),
             hours: DEFAULT_HOURS,
+            catch_up: false,
         }
     }
 }
@@ -85,6 +96,7 @@ pub struct Binding {
     pub folder: String,
     pub folder_name: String,
     pub hours: i64,
+    pub catch_up: bool,
 }
 
 /// A folder id: letters, digits, `-`, `_` and `=` (Graph's URL-safe ids,
@@ -132,6 +144,7 @@ pub fn binding(config: &Value) -> Result<Binding, String> {
             .unwrap_or(folder)
             .to_string(),
         hours: c.hours,
+        catch_up: c.catch_up,
     })
 }
 
@@ -271,6 +284,13 @@ pub fn markdown(
         when(since),
         if complete { "" } else { " (so far)" },
     ));
+    text.push_str(&rows_markdown(rows));
+    text
+}
+
+/// One line per conversation: sender, linked subject, count and time.
+fn rows_markdown(rows: &[Value]) -> String {
+    let mut text = String::new();
     for r in rows {
         let subject = plain(r["subject"].as_str().unwrap_or_default());
         let subject = if subject.is_empty() {
@@ -376,40 +396,118 @@ impl Graph {
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<(reqwest::StatusCode, String), String> {
+        self.request(url, None).await.map(|a| (a.status, a.text))
+    }
+
+    /// A GET with immutable ids and, when given, Graph's page size
+    /// (`odata.maxpagesize`, for delta queries, which ignore `$top`).
+    pub(crate) async fn request(
+        &self,
+        url: &str,
+        page_size: Option<usize>,
+    ) -> Result<Answer, String> {
+        let prefer = match page_size {
+            Some(n) => format!("IdType=\"ImmutableId\", odata.maxpagesize={n}"),
+            None => "IdType=\"ImmutableId\"".to_string(),
+        };
         let response = self
             .client
             .get(url)
             .header(ACCEPT, "application/json")
             .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header("prefer", "IdType=\"ImmutableId\"")
+            .header("prefer", prefer)
             .timeout(TIMEOUT)
             .send()
             .await
             .map_err(|e| format!("Outlook couldn't be reached: {}", e.without_url()))?;
         let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
         let text = response
             .text()
             .await
             .map_err(|e| format!("Outlook's answer couldn't be read: {}", e.without_url()))?;
-        Ok((status, text))
+        Ok(Answer {
+            status,
+            text,
+            retry_after,
+        })
     }
 
     /// Whether `next` is a further page of this folder's messages on this
     /// Graph host, so a response can't send the token elsewhere.
     fn same_folder(&self, next: &str, folder: &str) -> bool {
-        let (Ok(base), Ok(next)) = (reqwest::Url::parse(&self.base), reqwest::Url::parse(next))
+        self.folder_link(next, folder, "messages")
+    }
+
+    /// Whether `link` is on this Graph host and names `folder`'s `rest`
+    /// (`messages`, `messages/delta`): `…/me/mailFolders/{folder}/{rest}`,
+    /// or the `mailFolders('{folder}')` form Graph also returns.
+    pub(crate) fn folder_link(&self, link: &str, folder: &str, rest: &str) -> bool {
+        let (Ok(base), Ok(link)) = (reqwest::Url::parse(&self.base), reqwest::Url::parse(link))
         else {
             return false;
         };
-        let want = format!(
-            "{}/me/mailFolders/{folder}/messages",
-            base.path().trim_end_matches('/')
-        );
-        next.scheme() == base.scheme()
-            && next.host_str() == base.host_str()
-            && next.port_or_known_default() == base.port_or_known_default()
-            && next.path().eq_ignore_ascii_case(&want)
+        if link.scheme() != base.scheme()
+            || link.host_str() != base.host_str()
+            || link.port_or_known_default() != base.port_or_known_default()
+        {
+            return false;
+        }
+        let path = percent_decode(link.path());
+        let Some(path) = strip_prefix_ignore_case(&path, base.path().trim_end_matches('/')) else {
+            return false;
+        };
+        let Some(path) = strip_prefix_ignore_case(path, "/me/mailFolders") else {
+            return false;
+        };
+        let Some(path) = path
+            .strip_prefix(&format!("/{folder}/"))
+            .or_else(|| path.strip_prefix(&format!("('{folder}')/")))
+        else {
+            return false;
+        };
+        path.eq_ignore_ascii_case(rest)
     }
+}
+
+/// A response: its status, body and `Retry-After` (seconds), if any.
+pub(crate) struct Answer {
+    pub status: reqwest::StatusCode,
+    pub text: String,
+    pub retry_after: Option<u64>,
+}
+
+fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    (s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix))
+    .then(|| &s[prefix.len()..])
+}
+
+/// A URL path with `%XX` escapes decoded (invalid ones kept as they are).
+fn percent_decode(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(b) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// What a read returned.
@@ -594,13 +692,212 @@ pub async fn folders(
 pub struct OutlookMail {
     secrets: Secrets,
     microsoft: Microsoft,
+    checkpoints: Arc<dyn Checkpoints>,
 }
 
 impl OutlookMail {
     pub fn new(secrets: Secrets, microsoft: Microsoft) -> Self {
-        Self { secrets, microsoft }
+        Self {
+            secrets,
+            microsoft,
+            checkpoints: Arc::new(NoCheckpoints),
+        }
+    }
+
+    pub fn with_checkpoints(mut self, checkpoints: Arc<dyn Checkpoints>) -> Self {
+        self.checkpoints = checkpoints;
+        self
+    }
+
+    /// Signs in again after Graph refused a token before it was due to
+    /// expire. A refused sign-in reports a `reauthorize` fault.
+    async fn renew(
+        &self,
+        b: &Binding,
+        ctx: &NodeContext,
+        refused: &str,
+    ) -> Result<(Graph, crate::oauth::Session), NodeError> {
+        match Graph::renew(
+            &self.microsoft,
+            &self.secrets,
+            &b.connection,
+            &ctx.redactor,
+            refused,
+        )
+        .await
+        {
+            Ok(s) => Ok(s),
+            Err(SignInError::Reauthorize {
+                connection,
+                message,
+            }) => {
+                ctx.fault(flow_core::Fault::reauthorize(connection));
+                Err(NodeError(message))
+            }
+            Err(SignInError::Failed(message)) => Err(NodeError(message)),
+        }
+    }
+
+    /// **Catch up since the last run**: see [`sync`].
+    async fn catch_up(
+        &self,
+        b: &Binding,
+        ctx: &NodeContext,
+        graph: Graph,
+        session: crate::oauth::Session,
+    ) -> Result<Ports, NodeError> {
+        use sync::{Kind, SyncState};
+
+        if !crate::checkpoints::hold(&self.checkpoints, ctx, HOLD_WAIT).await {
+            ctx.log("another run of this routine is still catching up on this folder; going on without waiting");
+        }
+        let loaded = crate::checkpoints::load(&self.checkpoints, ctx)
+            .await
+            .map_err(|e| NodeError(format!("Couldn't read the folder's last sync: {e}")))?;
+        let account = session.grant.account.clone();
+        let mut based_on = 0;
+        let mut previous: Option<SyncState> = None;
+        let mut fresh_because: Option<String> = None;
+        if let Some((version, v)) = loaded {
+            based_on = version;
+            match serde_json::from_value::<SyncState>(v) {
+                Ok(st) if st.folder != b.folder => {
+                    fresh_because = Some(format!("the folder changed from {}", st.folder));
+                }
+                Ok(st) if !st.account.eq_ignore_ascii_case(&account) => {
+                    fresh_because = Some(format!("the account changed from {}", st.account));
+                }
+                Ok(st) if !graph.same_delta(&st.delta_link, &b.folder) => {
+                    fresh_because = Some("the last sync point wasn't this folder's".into());
+                }
+                Ok(st) => previous = Some(st),
+                Err(e) => fresh_because = Some(format!("the last sync couldn't be read ({e})")),
+            }
+        }
+        let until = Utc::now();
+        let cutoff = until - chrono::Duration::hours(b.hours);
+        let cutoff_text = cutoff.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let baseline = graph.delta_start(&b.folder, &cutoff_text);
+        let mut kind = if previous.is_some() {
+            Kind::Changes
+        } else {
+            Kind::Baseline
+        };
+        let start = previous
+            .as_ref()
+            .map_or(baseline.clone(), |p| p.delta_link.clone());
+        let mut graph = graph;
+        let mut session = session;
+        let mut d = graph.delta(&start, &b.folder, &ctx.cancel).await;
+        if d.refused && d.pages == 0 {
+            (graph, session) = self.renew(b, ctx, &session.token).await?;
+            let waited = d.waited;
+            d = graph.delta(&start, &b.folder, &ctx.cancel).await;
+            d.waited += waited;
+        }
+        let mut rebuilt_because = None;
+        if d.expired && previous.is_some() {
+            ctx.log(format!(
+                "the last sync point expired ({}); rebuilding the folder's state",
+                d.error.as_deref().unwrap_or("410")
+            ));
+            kind = Kind::Rebuilt;
+            rebuilt_because = Some("Outlook no longer had the last sync point".to_string());
+            let waited = d.waited;
+            d = graph.delta(&baseline, &b.folder, &ctx.cancel).await;
+            d.waited += waited;
+        }
+        if d.refused {
+            ctx.fault(flow_core::Fault::reauthorize(session.connection.id.clone()));
+            return Err(NodeError(format!(
+                "Outlook refused connection `{}`; connect Outlook again in Settings → Connections ({})",
+                b.connection,
+                d.error.as_deref().unwrap_or("401")
+            )));
+        }
+        if d.pages == 0 || d.expired {
+            return Err(NodeError(format!(
+                "Couldn't catch up on {}: {}",
+                b.folder_name,
+                d.error.as_deref().unwrap_or("no answer")
+            )));
+        }
+        let since = match (&previous, kind) {
+            (Some(p), Kind::Changes | Kind::Rebuilt) => p.synced_at.clone(),
+            _ => cutoff_text.clone(),
+        };
+        let until_text = until.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let common = json!({
+            "account": account,
+            "folder": b.folder,
+            "folderName": b.folder_name,
+            "mode": "catchUp",
+            "window": { "hours": b.hours, "since": since, "until": until_text },
+            "pages": d.pages,
+        });
+        let (Some(link), None) = (d.delta_link.clone(), d.error.clone()) else {
+            // Stopped early: nothing counts, nothing is committed.
+            let error = d.error.unwrap_or_default();
+            let mut o = common;
+            o["complete"] = json!(false);
+            o["error"] = json!(error);
+            o["sync"] =
+                json!({ "status": "kept", "reason": error, "new": 0, "removed": 0, "updated": 0 });
+            o["count"] = json!(0);
+            o["conversations"] = json!([]);
+            o["removed"] = json!([]);
+            o["checkpoint"] = Value::Null;
+            o["markdown"] = json!(format!(
+                "> **Couldn't catch up** on **{}**: {}. Nothing was marked as seen; the next run starts again from {}.\n",
+                plain(&b.folder_name),
+                plain(&error),
+                when(&since)
+            ));
+            return Ok(out("out", o));
+        };
+        let applied = sync::apply(kind, previous.as_ref(), &d.items, &link, cutoff, until);
+        let mut next = applied.next;
+        next.account = account.clone();
+        next.folder = b.folder.clone();
+        let rows = conversations(&applied.new);
+        let text = sync::markdown(
+            &b.folder_name,
+            kind,
+            rebuilt_because.as_deref(),
+            &since,
+            &rows,
+            applied.new.len(),
+            &applied.removed,
+        );
+        let removed: Vec<Value> = applied
+            .removed
+            .iter()
+            .map(|m| json!({ "id": m["id"], "subject": m["subject"], "from": m["from"], "received": m["received"] }))
+            .collect();
+        let mut o = common;
+        o["complete"] = json!(true);
+        o["error"] = Value::Null;
+        o["sync"] = json!({
+            "status": kind.as_str(),
+            "reason": rebuilt_because.or(fresh_because),
+            "new": applied.new.len(),
+            "removed": removed.len(),
+            "updated": applied.updated,
+            "waited": d.waited,
+            "tracked": next.messages.len(),
+        });
+        o["count"] = json!(applied.new.len());
+        o["conversations"] = json!(rows);
+        o["removed"] = json!(removed);
+        o["markdown"] = json!(text);
+        o["checkpoint"] = json!({ "basedOn": based_on, "baseline": next });
+        Ok(out("out", o))
     }
 }
+
+/// How long a run waits for another run of its routine to finish its sync
+/// of the same folder.
+const HOLD_WAIT: Duration = Duration::from_secs(120);
 
 #[async_trait]
 impl NodeExecutor for OutlookMail {
@@ -639,6 +936,9 @@ impl NodeExecutor for OutlookMail {
                 b.connection, session.grant.account, b.account
             )));
         }
+        if b.catch_up {
+            return self.catch_up(&b, ctx, graph, session).await;
+        }
         let until = Utc::now();
         let since = (until - chrono::Duration::hours(b.hours))
             .format("%Y-%m-%dT%H:%M:%SZ")
@@ -648,28 +948,9 @@ impl NodeExecutor for OutlookMail {
         if read.refused && read.pages == 0 {
             // Graph turned the token down before it was due to expire:
             // renew it once, and read again.
-            match Graph::renew(
-                &self.microsoft,
-                &self.secrets,
-                &b.connection,
-                &ctx.redactor,
-                &session.token,
-            )
-            .await
-            {
-                Ok((graph, renewed)) => {
-                    session = renewed;
-                    read = graph.messages(&b.folder, &since).await;
-                }
-                Err(SignInError::Reauthorize {
-                    connection,
-                    message,
-                }) => {
-                    ctx.fault(flow_core::Fault::reauthorize(connection));
-                    return Err(NodeError(message));
-                }
-                Err(SignInError::Failed(message)) => return Err(NodeError(message)),
-            }
+            let (graph, renewed) = self.renew(&b, ctx, &session.token).await?;
+            session = renewed;
+            read = graph.messages(&b.folder, &since).await;
         }
         if read.refused {
             ctx.fault(flow_core::Fault::reauthorize(session.connection.id.clone()));
@@ -721,8 +1002,6 @@ impl NodeExecutor for OutlookMail {
 
 /// This module's node types, in palette order.
 pub(super) fn builtins() -> Vec<crate::Builtin> {
-    use std::sync::Arc;
-
     use crate::Builtin;
     use crate::schema::*;
     use flow_core::NodeCategory::*;
@@ -761,15 +1040,29 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     "hours",
                     about(
                         integer("Look back (hours)", 1, MAX_HOURS, DEFAULT_HOURS),
-                        "Messages received in this window, grouped by conversation, latest first.",
+                        "Messages received in this window, grouped by conversation, latest first. With Catch up, the first sync's window.",
+                    ),
+                ),
+                (
+                    "catchUp",
+                    about(
+                        boolean("Catch up since the last run", false),
+                        "Show only messages that arrived since the published routine's last successful run, and those that left the folder, however long the runner was asleep. Preview shows what's new without marking it seen.",
                     ),
                 ),
             ],
         )
         .summary("folderName"),
-        |deps| Arc::new(OutlookMail::new(deps.secrets.clone(), deps.microsoft.clone())),
+        |deps| {
+            Arc::new(
+                OutlookMail::new(deps.secrets.clone(), deps.microsoft.clone())
+                    .with_checkpoints(deps.baselines.clone()),
+            )
+        },
     )]
 }
+
+pub mod sync;
 
 #[cfg(test)]
 mod tests;

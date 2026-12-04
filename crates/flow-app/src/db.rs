@@ -1,6 +1,7 @@
 //! The SQLite store, shared by the app's adapters (desktop commands, the
 //! CLI) and the run history.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use flow_core::Workflow;
@@ -15,17 +16,25 @@ use flow_nodes::ConnectionBook;
 pub type AppResult<T> = Result<T, String>;
 
 #[derive(Clone)]
-pub struct Db(Arc<Mutex<Store>>);
+pub struct Db {
+    store: Arc<Mutex<Store>>,
+    /// Checkpoints held by unfinished runs: (workflow, node) → run. Only
+    /// this process's runs; a run cut off with the process lets go with it.
+    holds: Arc<Mutex<HashMap<(String, String), String>>>,
+}
 
 impl Db {
     pub fn new(store: Store) -> Self {
-        Self(Arc::new(Mutex::new(store)))
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            holds: Arc::default(),
+        }
     }
 
     /// Runs `f` on the calling thread. For tests and for callers that are
     /// already off the async workers.
     pub fn with<T>(&self, f: impl FnOnce(&Store) -> flow_store::Result<T>) -> AppResult<T> {
-        let store = self.0.lock().map_err(|e| e.to_string())?;
+        let store = self.store.lock().map_err(|e| e.to_string())?;
         f(&store).map_err(|e| e.to_string())
     }
 
@@ -69,6 +78,13 @@ impl RunHistory for Db {
         });
         if let Err(e) = saved {
             eprintln!("couldn't save run {}: {e}", record.id);
+        }
+        // Saved with what it committed (or not running any more): the next
+        // run of the routine may start from there.
+        if record.status != flow_core::run::RunStatus::Running {
+            if let Ok(mut holds) = self.holds.lock() {
+                holds.retain(|_, run| *run != record.id);
+            }
         }
     }
 
@@ -198,7 +214,9 @@ fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {
         .workflow
         .nodes
         .iter()
-        .filter(|n| n.kind == flow_nodes::nodes::github::KIND)
+        .filter(|n| {
+            n.kind == flow_nodes::nodes::github::KIND || n.kind == flow_nodes::nodes::outlook::KIND
+        })
         .filter_map(|n| {
             let trace = record.nodes.get(&n.id)?;
             if trace.status != flow_core::run::NodeStatus::Done {
@@ -275,23 +293,26 @@ fn proposals(record: &RunRecord) -> Vec<flow_store::labels::NewProposal> {
     out
 }
 
-/// Baselines for `data.github_issues`'s changes, from the store.
-impl flow_nodes::nodes::github::Baselines for Db {
+/// Checkpoints for `data.github_issues`'s changes and
+/// `data.outlook_mail`'s catch-up, from the store.
+impl flow_nodes::checkpoints::Checkpoints for Db {
     fn load(
         &self,
         workflow_id: &str,
         node_id: &str,
-    ) -> Result<Option<(i64, flow_nodes::nodes::github::Baseline)>, String> {
-        let stored = self
-            .with(|s| s.baseline(workflow_id, node_id))
-            .map_err(|e| e.to_string())?;
-        stored
-            .map(|b| {
-                serde_json::from_value(b.baseline)
-                    .map(|baseline| (b.version, baseline))
-                    .map_err(|e| e.to_string())
-            })
-            .transpose()
+    ) -> Result<Option<(i64, serde_json::Value)>, String> {
+        self.with(|s| s.baseline(workflow_id, node_id))
+            .map(|stored| stored.map(|b| (b.version, b.baseline)))
+    }
+
+    fn hold(&self, workflow_id: &str, node_id: &str, run_id: &str) -> bool {
+        let Ok(mut holds) = self.holds.lock() else {
+            return true;
+        };
+        let held = holds
+            .entry((workflow_id.to_string(), node_id.to_string()))
+            .or_insert_with(|| run_id.to_string());
+        held == run_id
     }
 }
 
@@ -428,5 +449,42 @@ mod tests {
         assert_eq!(hits.len(), 3);
         assert!(hits[0].source.ends_with("notes/car.md"), "{hits:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One run of a routine holds a node's checkpoint until it's saved
+    /// finished; a second run of the routine waits for that.
+    #[test]
+    fn a_checkpoint_is_held_until_its_run_is_saved_finished() {
+        use flow_nodes::checkpoints::Checkpoints;
+        use flow_runtime::RunHistory;
+
+        let db = Db::new(Store::open_in_memory().unwrap());
+        let record = |id: &str, status: &str| -> flow_core::run::RunRecord {
+            serde_json::from_value(json!({
+                "id": id,
+                "workflowId": "wf",
+                "workflow": { "id": "wf", "name": "wf", "nodes": [], "edges": [] },
+                "status": status,
+                "startedAt": 1,
+                "durationMs": 1,
+                "input": null,
+                "nodes": {},
+            }))
+            .unwrap()
+        };
+        assert!(db.hold("wf", "mail", "r1"));
+        assert!(db.hold("wf", "mail", "r1"));
+        assert!(!db.hold("wf", "mail", "r2"));
+        // Another node, or another routine, isn't held.
+        assert!(db.hold("wf", "other", "r2"));
+        assert!(db.hold("wf2", "mail", "r2"));
+        // A save along the way keeps it; the finished run lets go.
+        db.save_run(&record("r1", "running"));
+        assert!(!db.hold("wf", "mail", "r2"));
+        db.save_run(&record("r1", "succeeded"));
+        assert!(db.hold("wf", "mail", "r2"));
+        assert!(!db.hold("wf", "mail", "r3"));
+        db.save_run(&record("r2", "interrupted"));
+        assert!(db.hold("wf", "mail", "r3"));
     }
 }
