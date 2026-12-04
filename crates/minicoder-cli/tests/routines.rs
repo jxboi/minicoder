@@ -77,6 +77,16 @@ impl Served {
         }
     }
 
+    /// A line already seen that matches, else the next one. Stdout and
+    /// stderr are separate pipes, so a run's output (stdout) can arrive
+    /// before or after its "succeeded" line (stderr).
+    fn saw(&mut self, want: impl Fn(&str) -> bool) -> String {
+        match self.seen.iter().find(|l| want(l)) {
+            Some(line) => line.clone(),
+            None => self.until(want),
+        }
+    }
+
     fn until(&mut self, want: impl Fn(&str) -> bool) -> String {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -219,7 +229,7 @@ fn shift_brief_runs_published_and_headless() {
     let done = runner.until(|l| l.contains("succeeded"));
     assert!(done.contains(&run_id[..8]), "{done}");
     assert!(done.contains("revision 1"), "{done}");
-    let shown = runner.until(|l| l.starts_with("Shift pulse at"));
+    let shown = runner.saw(|l| l.starts_with("Shift pulse at"));
     assert!(shown.ends_with("+08:00 (Asia/Singapore)"), "{shown}");
     drop(runner);
 
@@ -563,7 +573,7 @@ fn published_webhooks_are_saved_and_retries_run_once() {
     assert!(resumed.contains(&run_id[..8]), "{resumed}");
     let done = runner.until(|l| l.contains("succeeded"));
     assert!(done.contains("POST /hooks/shipments"), "{done}");
-    runner.until(|l| l.contains("SH-41"));
+    runner.saw(|l| l.contains("SH-41"));
     // Room again: a new delivery is accepted.
     let (status, _, body) = ship(port, SECRET, "d-42", r#"{"id":"SH-42","weightKg":20}"#);
     assert_eq!(status, 202, "{body}");
