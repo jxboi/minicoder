@@ -1941,19 +1941,40 @@ select.field {
   background: var(--accent);
 }
 .routine-note button:disabled { opacity: 0.5; }
+.markdown { white-space: normal; }
+.markdown > * + * { margin-top: 0.5em; }
+.markdown p { margin: 0; }
+.markdown ul { margin: 0; padding-left: 1.2em; list-style: disc; }
+.markdown li + li { margin-top: 0.15em; }
+.markdown blockquote {
+  margin: 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--danger);
+  color: var(--muted);
+}
+.markdown code {
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.markdown a { color: var(--accent); text-decoration: none; }
+.markdown a:hover { text-decoration: underline; }
+.markdown-h { font-weight: 600; }
 .routine-bindings { display: flex; flex-direction: column; gap: 4px; }
 .routine-binding {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
+  row-gap: 1px;
   padding: 5px 8px;
   border-radius: 6px;
   font-size: 12px;
   background: color-mix(in srgb, var(--text) 4%, transparent);
 }
 .routine-binding-resource { font-weight: 550; }
-.routine-binding-meta { font-size: 11px; color: var(--subtle); white-space: nowrap; }
+.routine-binding-meta { grid-column: 2; font-size: 11px; color: var(--subtle); }
 .routine-binding-meta code { font-size: 10.5px; }
 .routine-binding-meta [data-permission="read"] { color: var(--muted); }
 .routine-problems {

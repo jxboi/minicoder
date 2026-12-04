@@ -1187,6 +1187,8 @@ pub struct ShownOutput {
     pub node: String,
     pub title: Value,
     pub value: Value,
+    /// The Display's format: `text`, `markdown`, `json` or `table`.
+    pub format: String,
 }
 
 /// Runs **History** lists per routine.
@@ -1504,6 +1506,7 @@ impl Routines {
                                 node: sh.node,
                                 title: sh.title,
                                 value: sh.value,
+                                format: sh.format,
                             })
                             .collect(),
                         Err(_) => Vec::new(),

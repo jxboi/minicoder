@@ -4,4 +4,8 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * What one Display node showed.
  */
-export type ShownOutput = { node: string, title: JsonValue, value: JsonValue, };
+export type ShownOutput = { node: string, title: JsonValue, value: JsonValue, 
+/**
+ * The Display's format: `text`, `markdown`, `json` or `table`.
+ */
+format: string, };

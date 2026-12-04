@@ -5,6 +5,7 @@ import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
 import type { Binding, JsonValue, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
+import { Markdown } from "../preview/Markdown";
 import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
@@ -452,6 +453,8 @@ function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] 
 }
 
 function ShownText({ run }: { run: RoutineRun }) {
+  if (run.shown.length === 1 && run.shown[0].format === "markdown" && typeof run.shown[0].value === "string")
+    return <Markdown text={run.shown[0].value} className="routine-shown" />;
   const text = run.shown.map((s) => textOf(s.value)).join("\n\n");
   return <p className="routine-shown">{text}</p>;
 }

@@ -202,6 +202,7 @@ mod tests {
             node: node.into(),
             title: json!(title),
             value,
+            format: "text".into(),
         }
     }
 

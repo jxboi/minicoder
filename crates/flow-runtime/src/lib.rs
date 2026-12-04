@@ -475,6 +475,10 @@ pub struct Shown {
     pub node: String,
     pub title: Value,
     pub value: Value,
+    /// How to show it: `text`, `markdown`, `json` or `table`. Not part of
+    /// a webhook's respond-after-run answer, which callers parse.
+    #[serde(skip)]
+    pub format: String,
 }
 
 /// What the run's Display nodes showed, in graph order. Display nodes that
@@ -491,6 +495,7 @@ pub fn shown(record: &RunRecord) -> Vec<Shown> {
                 node: n.id.clone(),
                 title: shown["title"].clone(),
                 value: shown["value"].clone(),
+                format: shown["format"].as_str().unwrap_or("text").to_string(),
             })
         })
         .collect()

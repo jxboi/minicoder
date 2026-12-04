@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
+import { Markdown } from "./Markdown";
 import { MonitorPlay } from "lucide-react";
 import { Json, CopyButton, RunError } from "../inspector/RunPanel";
 import type { JsonValue, WireNode } from "../lib/types";
@@ -102,6 +103,7 @@ const asText = (v: JsonValue) => (typeof v === "string" ? v : JSON.stringify(v, 
 
 function DisplayBody({ value, format, title }: { value: JsonValue; format?: string; title: string }) {
   if (format === "table") return <DataTable value={value} title={title} />;
+  if (format === "markdown" && typeof value === "string") return <Markdown text={value} className="display-text" />;
   if (typeof value === "string" && format !== "json") return <div className="display-text">{value}</div>;
   return (
     <pre className="display-json">
