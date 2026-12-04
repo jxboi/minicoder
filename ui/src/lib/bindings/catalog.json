@@ -1527,6 +1527,12 @@
     ],
     "configSchema": {
       "properties": {
+        "changes": {
+          "default": false,
+          "description": "Compare with the published routine's last successful digest: new, closed (confirmed with GitHub), reopened and still open. Preview compares without moving the baseline.",
+          "title": "Changes since the last digest",
+          "type": "boolean"
+        },
         "connection": {
           "default": "github",
           "description": "A connection from Settings → Connections that may be sent to api.github.com. Read access only: this node never writes.",
@@ -1546,7 +1552,8 @@
       "type": "object",
       "x-order": [
         "connection",
-        "repository"
+        "repository",
+        "changes"
       ],
       "x-summary": "repository"
     }

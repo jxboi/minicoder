@@ -38,6 +38,9 @@ pub struct NodeDeps {
     /// Where `data.github_issues` reads from: the GitHub API, or a local
     /// stand-in (tests, demos).
     pub github_api: String,
+    /// The last successful digests' baselines, for `data.github_issues`'s
+    /// changes; none by default.
+    pub baselines: Arc<dyn crate::nodes::github::Baselines>,
 }
 
 impl NodeDeps {
@@ -53,6 +56,7 @@ impl NodeDeps {
             mcp: Arc::new(crate::NoMcp),
             fetch: crate::nodes::FetchLimits::default(),
             github_api: crate::nodes::github::GITHUB_API.into(),
+            baselines: Arc::new(crate::nodes::github::NoBaselines),
         }
     }
 
@@ -68,6 +72,11 @@ impl NodeDeps {
 
     pub fn with_fetch(mut self, fetch: crate::nodes::FetchLimits) -> Self {
         self.fetch = fetch;
+        self
+    }
+
+    pub fn with_baselines(mut self, baselines: Arc<dyn crate::nodes::github::Baselines>) -> Self {
+        self.baselines = baselines;
         self
     }
 

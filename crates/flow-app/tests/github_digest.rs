@@ -531,3 +531,268 @@ fn a_summary_links_only_fetched_issues_and_falls_back_to_the_list() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const CHANGES: &str = "cli-github-digest-changes";
+
+/// A repository whose issues change from day to day: the open list, and
+/// what a single-issue read says about each number.
+#[derive(Default)]
+struct Day {
+    open: Vec<(u64, &'static str)>,
+    closed: Vec<u64>,
+    fail: bool,
+}
+
+struct FakeRepo {
+    base: String,
+    day: Arc<Mutex<Day>>,
+    paths: Arc<Mutex<Vec<String>>>,
+}
+
+async fn fake_repo() -> FakeRepo {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let day = Arc::new(Mutex::new(Day::default()));
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let (today, log) = (day.clone(), paths.clone());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = vec![0; 8192];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path = request.split(' ').nth(1).unwrap_or("").to_string();
+            log.lock().unwrap().push(path.clone());
+            let (status, body) = {
+                let d = today.lock().unwrap();
+                let repo = path
+                    .strip_prefix("/repos/")
+                    .and_then(|p| p.split("/issues").next())
+                    .unwrap_or("")
+                    .to_string();
+                let one = |n: u64, title: &str, state: &str| {
+                    json!({
+                        "id": 9000 + n,
+                        "number": n,
+                        "title": title,
+                        "state": state,
+                        "state_reason": if state == "closed" { json!("completed") } else { Value::Null },
+                        "labels": [],
+                        "html_url": format!("https://github.com/{repo}/issues/{n}"),
+                        "repository_url": format!("https://api.github.com/repos/{repo}"),
+                    })
+                };
+                if path.contains("/issues?") {
+                    if d.fail {
+                        ("502 Bad Gateway", json!({ "message": "Server Error" }))
+                    } else {
+                        let list: Vec<Value> =
+                            d.open.iter().map(|(n, t)| one(*n, t, "open")).collect();
+                        ("200 OK", json!(list))
+                    }
+                } else {
+                    let n: u64 = path.rsplit('/').next().unwrap_or("0").parse().unwrap_or(0);
+                    if let Some((_, t)) = d.open.iter().find(|(m, _)| *m == n) {
+                        ("200 OK", one(n, t, "open"))
+                    } else if d.closed.contains(&n) {
+                        ("200 OK", one(n, "Crash on empty repo", "closed"))
+                    } else {
+                        ("404 Not Found", json!({ "message": "Not Found" }))
+                    }
+                }
+            };
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+    FakeRepo { base, day, paths }
+}
+
+fn baseline_version(app: &AppServices) -> Option<i64> {
+    app.db
+        .with(|s| s.baseline(CHANGES, "issues"))
+        .unwrap()
+        .map(|b| b.version)
+}
+
+/// Phase 3: the plan's Monday–Wednesday case, then identical data, a
+/// reopened issue and a new repository. Preview compares without moving
+/// the baseline; the summary being skipped (no model key) doesn't stop
+/// a complete list from counting as a successful digest.
+#[test]
+fn changes_since_the_last_digest_follow_the_baseline() {
+    let dir = scratch("github-digest-changes");
+    let path = dir.join("minicoder.db");
+    session(async || {
+        let github = fake_repo().await;
+        let app = services_with_github(&path, Arc::new(Host::default()), &github.base);
+        github_connection(&app);
+        app.db
+            .with(|s| s.import(&every_minute("github-digest-changes.json")))
+            .unwrap();
+        app.routines.publish(CHANGES).await.unwrap();
+        let clock = Arc::new(PausedClock::new(Utc::now()));
+        let set = |open: Vec<(u64, &'static str)>, closed: Vec<u64>, fail: bool| {
+            *github.day.lock().unwrap() = Day { open, closed, fail };
+        };
+
+        // Monday: #10 and #11 are open; the first digest sets the baseline,
+        // with the summary skipped.
+        set(
+            vec![(11, "Dark theme"), (10, "Crash on empty repo")],
+            vec![],
+            false,
+        );
+        let monday = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &monday);
+        assert!(digest.starts_with("> **Summary skipped.**"), "{digest}");
+        assert!(
+            digest.contains("> **First digest.** These 2 open issues are the baseline"),
+            "{digest}"
+        );
+        assert_eq!(baseline_version(&app), Some(1));
+
+        // Preview of the draft compares but leaves the baseline alone.
+        let draft = app.db.with(|s| s.load(CHANGES)).unwrap();
+        let request = RunRequest::new(draft, json!({})).with_options(flow_engine::RunOptions {
+            trigger: Some("morning".into()),
+            ..Default::default()
+        });
+        let preview = app
+            .runtime
+            .start(request, Arc::new(|_| {}))
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+        let text = flow_runtime::shown(&preview)[0]
+            .value
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            text.contains("**Since the last digest:** no changes; 2 still open."),
+            "{text}"
+        );
+        assert_eq!(baseline_version(&app), Some(1));
+
+        // Tuesday: the fetch fails. Nothing is compared and the baseline stays.
+        set(vec![], vec![], true);
+        let tuesday = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &tuesday);
+        assert!(
+            digest.contains("> **Changes not compared:** the fetch was incomplete. The last digest's baseline is kept."),
+            "{digest}"
+        );
+        assert_eq!(baseline_version(&app), Some(1));
+
+        // Wednesday: #12 is new, #10 is gone from the list and GitHub says
+        // it's closed, #11 is still open.
+        set(
+            vec![(12, "Export loses work"), (11, "Dark theme")],
+            vec![10],
+            false,
+        );
+        github.paths.lock().unwrap().clear();
+        let wednesday = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &wednesday);
+        assert!(
+            digest.contains("**Since the last digest:** 1 new · 1 closed · 1 still open"),
+            "{digest}"
+        );
+        assert!(
+            digest.contains(
+                "- New: [#12](https://github.com/octo-org/octo-app/issues/12) Export loses work\n"
+            ),
+            "{digest}"
+        );
+        assert!(digest.contains("- Closed: [#10](https://github.com/octo-org/octo-app/issues/10) Crash on empty repo (closed)\n"), "{digest}");
+        assert!(!digest.contains("New: [#11]"), "{digest}");
+        // #10 was confirmed one by one before it was called closed.
+        assert!(
+            github
+                .paths
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == "/repos/octo-org/octo-app/issues/10"),
+            "{:?}",
+            github.paths.lock().unwrap()
+        );
+        assert_eq!(baseline_version(&app), Some(2));
+        let out = &app.db.with(|s| s.load_run(&wednesday)).unwrap().nodes["issues"];
+        let changes = &out.outputs.as_ref().unwrap()["out"]["changes"];
+        assert_eq!(changes["stillOpen"], 1);
+
+        // Thursday: the same data reports no changes.
+        let thursday = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &thursday);
+        assert!(
+            digest.contains("**Since the last digest:** no changes; 2 still open."),
+            "{digest}"
+        );
+        assert_eq!(baseline_version(&app), Some(3));
+
+        // Friday: #10 is open again: reopened, not new.
+        set(
+            vec![
+                (12, "Export loses work"),
+                (11, "Dark theme"),
+                (10, "Crash on empty repo"),
+            ],
+            vec![],
+            false,
+        );
+        let friday = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &friday);
+        assert!(
+            digest.contains("**Since the last digest:** 1 reopened · 2 still open"),
+            "{digest}"
+        );
+        assert!(digest.contains("- Reopened: [#10]"), "{digest}");
+
+        // An issue missing from the list that GitHub no longer has is
+        // reported as gone, not closed.
+        set(
+            vec![(12, "Export loses work"), (11, "Dark theme")],
+            vec![],
+            false,
+        );
+        let later = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &later);
+        assert!(digest.contains("1 gone · 2 still open"), "{digest}");
+        assert!(digest.contains("- No longer here: [#10]"), "{digest}");
+
+        // A new repository starts a fresh baseline.
+        let mut moved = every_minute("github-digest-changes.json");
+        moved
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "issues")
+            .unwrap()
+            .config["repository"] = json!("octo-org/other");
+        app.db.with(|s| s.save(&moved)).unwrap();
+        app.routines.publish(CHANGES).await.unwrap();
+        set(vec![(1, "Hello")], vec![], false);
+        let other = scheduled_run_of(&app, &clock, CHANGES).await;
+        let digest = shown(&app, &other);
+        assert!(
+            digest.contains("> **New baseline:** the repository changed from octo-org/octo-app, so this open issue starts a fresh comparison."),
+            "{digest}"
+        );
+        let stored = app
+            .db
+            .with(|s| s.baseline(CHANGES, "issues"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.baseline["repository"], "octo-org/other");
+        assert_eq!(stored.run_id, other);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

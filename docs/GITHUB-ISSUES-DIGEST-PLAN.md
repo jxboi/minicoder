@@ -30,6 +30,17 @@ Save the completed digest and advance its checkpoint together. Serialize overlap
 
 **Done when** Monday records #10 and #11 as open, Tuesday's fetch fails, and Wednesday reports #12 as new, #10 as confirmed closed, and #11 as still open. A subsequent run with identical data reports no changes.
 
+**Status: done.** **List GitHub issues** has a **Changes since the last digest** option.
+- **Baseline:** the routine's last successful digest saves one per routine and node, holding the repository, the open issues by id, and issues confirmed closed.
+- **First run:** a complete run with no baseline, or with one for another repository, starts a fresh one.
+- **Later runs:** the issues are compared by id and reported as new, closed, reopened, gone or still open. An issue already confirmed closed that shows up again counts as reopened.
+- **Confirming closures:** an open issue missing from the list is read on its own before it's reported. GitHub's state decides closed, as not planned or as a duplicate. A 404, a different id, or another repository's URL means gone. Open after all, or an error, keeps it open in the baseline for the next run to look at.
+- **When the baseline advances:** the run's output proposes the next baseline. The app saves it in the same transaction as the run (`Store::save_run_advancing`), and only when the whole run succeeded and the runner dispatched it. Preview and test runs compare without advancing it.
+- **Overlapping runs:** the baseline advances only from the version the run compared with, so an older run saved after a newer one doesn't put its baseline back.
+- **Failed or skipped steps:** an incomplete fetch proposes nothing. A summary skipped by the Phase 2 fallback still counts.
+
+[Node](../crates/flow-nodes/src/nodes/github.rs) · [Store](../crates/flow-store/src/digest.rs) · [End-to-end test](../crates/flow-app/tests/github_digest.rs) · [Example](examples/cli/github-digest-changes.json)
+
 ## Phase 4. Approve a suggested label from the digest
 
 Let the author choose allowed labels and write a suggestion rule. For example, “Suggest the bug label when the reporter describes a feature that stopped working.” Use the issue title, description, and current labels to propose a label with a short reason. Skip labels already present and leave ambiguous cases for review. Treat issue text as evidence. Only the author's configured rule and allowed labels determine what the workflow can propose.

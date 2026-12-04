@@ -10,13 +10,23 @@
 //! The output says whether the fetch is complete. A page that fails ends
 //! the fetch: what came before it is kept, `complete` is `false` and
 //! `error` says why, so a digest can still show what it got.
+//!
+//! With **Changes since the last digest** on (Phase 3), the list is
+//! compared with the baseline the routine's last successful digest saved
+//! ([`Baselines`]): issues new since then, closed (each confirmed with
+//! GitHub before it's reported), reopened, and still open. The output
+//! carries the next baseline as `checkpoint`; the app saves it with the run,
+//! and only for a successful run of the published routine. An incomplete
+//! fetch proposes nothing, so the last baseline stays.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use flow_core::Connection;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::out;
@@ -61,6 +71,7 @@ pub struct GithubIssues {
     secrets: Secrets,
     /// The API's base URL: [`GITHUB_API`], or a local stand-in in tests.
     api: String,
+    baselines: Arc<dyn Baselines>,
 }
 
 impl GithubIssues {
@@ -68,9 +79,58 @@ impl GithubIssues {
         Self {
             secrets,
             api: api.into().trim_end_matches('/').to_string(),
+            baselines: Arc::new(NoBaselines),
         }
     }
+
+    pub fn with_baselines(mut self, baselines: Arc<dyn Baselines>) -> Self {
+        self.baselines = baselines;
+        self
+    }
 }
+
+/// What the last successful digest saw, by issue id: the issues open then,
+/// and those since confirmed closed (so one that comes back reads as
+/// reopened).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Baseline {
+    pub repository: String,
+    pub open: BTreeMap<String, Known>,
+    pub closed: BTreeMap<String, Known>,
+}
+
+/// An issue as a baseline remembers it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Known {
+    pub number: i64,
+    pub title: String,
+    pub url: String,
+}
+
+/// Where baselines are read: the routine's last successful digest. Calls
+/// block; the node makes them off the async workers.
+pub trait Baselines: Send + Sync {
+    /// The baseline for a workflow's node and its version, if there is one.
+    fn load(&self, workflow_id: &str, node_id: &str) -> Result<Option<(i64, Baseline)>, String>;
+}
+
+/// No baselines: every run is a first digest.
+pub struct NoBaselines;
+
+impl Baselines for NoBaselines {
+    fn load(&self, _: &str, _: &str) -> Result<Option<(i64, Baseline)>, String> {
+        Ok(None)
+    }
+}
+
+/// Closed issues a baseline keeps at most (the newest ids), to spot
+/// reopened ones.
+const MAX_CLOSED_KEPT: usize = 5000;
+/// Missing issues confirmed one by one per run, at most; the rest stay
+/// open in the baseline until a later run confirms them.
+const MAX_CONFIRMS: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -79,6 +139,8 @@ pub struct GithubIssuesConfig {
     pub connection: String,
     /// `owner/name`.
     pub repository: String,
+    /// Compare with the last successful digest (Phase 3).
+    pub changes: bool,
 }
 
 impl Default for GithubIssuesConfig {
@@ -86,6 +148,7 @@ impl Default for GithubIssuesConfig {
         Self {
             connection: "github".into(),
             repository: String::new(),
+            changes: false,
         }
     }
 }
@@ -314,6 +377,308 @@ impl GithubIssues {
     }
 }
 
+/// What a single-issue read says about an issue missing from the list.
+enum Confirmed {
+    Closed(String),
+    /// Deleted, transferred, or the number now names something else.
+    Gone(String),
+    /// Open after all (it was added or edited while the pages were read).
+    Open,
+    Unknown(String),
+}
+
+fn known(issue: &Value) -> Known {
+    Known {
+        number: issue["number"].as_i64().unwrap_or_default(),
+        title: issue["title"].as_str().unwrap_or_default().to_string(),
+        url: issue["url"].as_str().unwrap_or_default().to_string(),
+    }
+}
+
+fn id_of(issue: &Value) -> String {
+    match &issue["id"] {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn entry(k: &Known, reason: Option<&str>) -> Value {
+    let mut v = json!({ "number": k.number, "title": k.title, "url": k.url });
+    if let Some(r) = reason {
+        v["reason"] = json!(r);
+    }
+    v
+}
+
+impl GithubIssues {
+    async fn confirm(
+        &self,
+        client: &reqwest::Client,
+        auth: &(HeaderName, HeaderValue),
+        repository: &str,
+        id: &str,
+        k: &Known,
+    ) -> Confirmed {
+        let url = format!("{}/repos/{repository}/issues/{}", self.api, k.number);
+        let response = client
+            .get(&url)
+            .header(ACCEPT, "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header(auth.0.clone(), auth.1.clone())
+            .timeout(PAGE_TIMEOUT)
+            .send()
+            .await;
+        let response = match response {
+            Ok(r) => r,
+            Err(e) => return Confirmed::Unknown(e.without_url().to_string()),
+        };
+        let status = response.status();
+        if status.as_u16() == 404 || status.as_u16() == 410 {
+            return Confirmed::Gone("deleted, or moved where this connection can't see it".into());
+        }
+        if !status.is_success() {
+            return Confirmed::Unknown(format!("GitHub answered {status}"));
+        }
+        let Ok(v) = response.json::<Value>().await else {
+            return Confirmed::Unknown("GitHub's answer wasn't JSON".into());
+        };
+        if id_of(&v) != id {
+            return Confirmed::Gone(format!("#{} now names another issue", k.number));
+        }
+        let here = format!("/repos/{repository}");
+        if let Some(repo) = v["repository_url"].as_str()
+            && !repo.ends_with(&here)
+        {
+            let to = repo.rsplit("/repos/").next().unwrap_or(repo);
+            return Confirmed::Gone(format!("moved to {to}"));
+        }
+        match v["state"].as_str() {
+            Some("closed") => Confirmed::Closed(match v["state_reason"].as_str() {
+                Some("not_planned") => "closed as not planned".into(),
+                Some("duplicate") => "closed as a duplicate".into(),
+                _ => "closed".into(),
+            }),
+            Some("open") => Confirmed::Open,
+            _ => Confirmed::Unknown("GitHub didn't say its state".into()),
+        }
+    }
+
+    /// Compares a complete list with the last baseline. Returns the
+    /// `changes` output and the proposed next baseline (`checkpoint`).
+    async fn compare(
+        &self,
+        ctx: &NodeContext,
+        client: &reqwest::Client,
+        auth: &(HeaderName, HeaderValue),
+        repository: &str,
+        issues: &[Value],
+    ) -> (Value, Option<Value>) {
+        let loaded = {
+            let (baselines, wf, node) = (
+                self.baselines.clone(),
+                ctx.workflow_id.clone(),
+                ctx.node_id.clone(),
+            );
+            tokio::task::spawn_blocking(move || baselines.load(&wf, &node))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+        };
+        let current: BTreeMap<String, Known> =
+            issues.iter().map(|i| (id_of(i), known(i))).collect();
+        let (based_on, previous) = match loaded {
+            Ok(Some((version, b))) => (version, Some(b)),
+            Ok(None) => (0, None),
+            Err(e) => {
+                ctx.log(format!("couldn't read the last baseline: {e}"));
+                return (
+                    json!({ "status": "kept", "reason": format!("the last digest's baseline couldn't be read ({e})") }),
+                    None,
+                );
+            }
+        };
+        let fresh = |reason: &str| {
+            let next = Baseline {
+                repository: repository.to_string(),
+                open: current.clone(),
+                closed: BTreeMap::new(),
+            };
+            (
+                json!({ "status": "baseline", "reason": reason, "open": current.len() }),
+                Some(json!({ "basedOn": based_on, "baseline": next })),
+            )
+        };
+        let previous = match previous {
+            None => return fresh("first"),
+            Some(p) if p.repository != repository => {
+                return fresh(&format!("the repository changed from {}", p.repository));
+            }
+            Some(p) => p,
+        };
+
+        let mut next = Baseline {
+            repository: repository.to_string(),
+            open: current.clone(),
+            closed: previous.closed.clone(),
+        };
+        let (mut new, mut reopened) = (Vec::new(), Vec::new());
+        for (id, k) in &current {
+            if previous.open.contains_key(id) {
+                continue;
+            }
+            if next.closed.remove(id).is_some() {
+                reopened.push(entry(k, None));
+            } else {
+                new.push(entry(k, None));
+            }
+        }
+        let still_open = current
+            .keys()
+            .filter(|id| previous.open.contains_key(*id))
+            .count();
+        let (mut closed, mut gone, mut unconfirmed) = (Vec::new(), Vec::new(), Vec::new());
+        let missing: Vec<(&String, &Known)> = previous
+            .open
+            .iter()
+            .filter(|(id, _)| !current.contains_key(*id))
+            .collect();
+        for (n, (id, k)) in missing.into_iter().enumerate() {
+            let confirmed = if n < MAX_CONFIRMS {
+                self.confirm(client, auth, repository, id, k).await
+            } else {
+                Confirmed::Unknown(format!("not checked: over {MAX_CONFIRMS} at once"))
+            };
+            match confirmed {
+                Confirmed::Closed(reason) => {
+                    closed.push(entry(k, Some(&reason)));
+                    next.closed.insert(id.clone(), k.clone());
+                }
+                Confirmed::Gone(reason) => gone.push(entry(k, Some(&reason))),
+                // Kept as open: the next digest looks again.
+                Confirmed::Open => {
+                    next.open.insert(id.clone(), k.clone());
+                }
+                Confirmed::Unknown(reason) => {
+                    ctx.log(format!("couldn't confirm #{}: {reason}", k.number));
+                    unconfirmed.push(entry(k, Some(&reason)));
+                    next.open.insert(id.clone(), k.clone());
+                }
+            }
+        }
+        while next.closed.len() > MAX_CLOSED_KEPT {
+            let oldest = next
+                .closed
+                .keys()
+                .min_by_key(|id| id.parse::<i64>().unwrap_or_default())
+                .cloned();
+            match oldest {
+                Some(id) => next.closed.remove(&id),
+                None => break,
+            };
+        }
+        let changed =
+            !(new.is_empty() && reopened.is_empty() && closed.is_empty() && gone.is_empty());
+        (
+            json!({
+                "status": if changed { "changed" } else { "unchanged" },
+                "new": new,
+                "closed": closed,
+                "reopened": reopened,
+                "gone": gone,
+                "unconfirmed": unconfirmed,
+                "stillOpen": still_open,
+            }),
+            Some(json!({ "basedOn": based_on, "baseline": next })),
+        )
+    }
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// The changes, as Markdown ahead of the list.
+pub fn changes_markdown(changes: &Value) -> String {
+    let count = |key: &str| changes[key].as_array().map_or(0, Vec::len);
+    let lines = |key: &str, label: &str| -> String {
+        changes[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|i| {
+                let title = i["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace('\n', " ")
+                    .replace(['[', ']'], "");
+                let reason = i["reason"]
+                    .as_str()
+                    .map(|r| format!(" ({r})"))
+                    .unwrap_or_default();
+                format!(
+                    "- {label} [#{}]({}) {}{reason}\n",
+                    i["number"],
+                    i["url"].as_str().unwrap_or_default(),
+                    title.trim()
+                )
+            })
+            .collect()
+    };
+    match changes["status"].as_str() {
+        Some("baseline") => {
+            let n = changes["open"].as_u64().unwrap_or_default();
+            let (these, starts) = match n {
+                1 => ("this open issue".to_string(), "starts"),
+                n => (format!("these {n} open issues"), "start"),
+            };
+            match changes["reason"].as_str() {
+                Some("first") | None => format!(
+                    "> **First digest.** {} the baseline the next digest compares with.\n\n",
+                    capitalized(&format!("{these} {}", if n == 1 { "is" } else { "are" }))
+                ),
+                Some(why) => format!(
+                    "> **New baseline:** {why}, so {these} {starts} a fresh comparison.\n\n"
+                ),
+            }
+        }
+        Some("kept") => format!(
+            "> **Changes not compared:** {}. The last digest's baseline is kept.\n\n",
+            changes["reason"]
+                .as_str()
+                .unwrap_or("the fetch was incomplete")
+        ),
+        Some("unchanged") => format!(
+            "**Since the last digest:** no changes; {} still open.\n\n",
+            changes["stillOpen"]
+        ),
+        Some("changed") => {
+            let mut parts = Vec::new();
+            for (key, word) in [
+                ("new", "new"),
+                ("closed", "closed"),
+                ("reopened", "reopened"),
+                ("gone", "gone"),
+            ] {
+                if count(key) > 0 {
+                    parts.push(format!("{} {word}", count(key)));
+                }
+            }
+            parts.push(format!("{} still open", changes["stillOpen"]));
+            let mut text = format!("**Since the last digest:** {}\n\n", parts.join(" · "));
+            text.push_str(&lines("new", "New:"));
+            text.push_str(&lines("closed", "Closed:"));
+            text.push_str(&lines("reopened", "Reopened:"));
+            text.push_str(&lines("gone", "No longer here:"));
+            text.push_str(&lines("unconfirmed", "Couldn't confirm, kept as open:"));
+            text.push('\n');
+            text
+        }
+        _ => String::new(),
+    }
+}
+
 #[async_trait]
 impl NodeExecutor for GithubIssues {
     async fn execute(
@@ -341,33 +706,42 @@ impl NodeExecutor for GithubIssues {
             .map_err(|_| NodeError(format!("invalid value for header `{header}`")))?;
         header_value.set_sensitive(true);
 
+        let auth = (header_name, header_value);
         let fetched = self
-            .fetch(
-                &resolved.connection,
-                (header_name, header_value),
-                &owner,
-                &name,
-            )
+            .fetch(&resolved.connection, auth.clone(), &owner, &name)
             .await?;
         let complete = fetched.error.is_none();
-        let markdown = markdown(
+        let mut markdown = markdown(
             &repository,
             &fetched.issues,
             complete,
             fetched.error.as_deref(),
         );
-        Ok(out(
-            "out",
-            json!({
-                "repository": repository,
-                "complete": complete,
-                "error": fetched.error,
-                "count": fetched.issues.len(),
-                "pages": fetched.pages,
-                "issues": fetched.issues,
-                "markdown": markdown,
-            }),
-        ))
+        let mut result = json!({
+            "repository": repository,
+            "complete": complete,
+            "error": fetched.error,
+            "count": fetched.issues.len(),
+            "pages": fetched.pages,
+            "issues": fetched.issues,
+        });
+        if config["changes"].as_bool() == Some(true) {
+            let (changes, checkpoint) = if complete {
+                let client = super::guarded_client(vec![resolved.connection.clone()])?;
+                self.compare(ctx, &client, &auth, &repository, &fetched.issues)
+                    .await
+            } else {
+                (
+                    json!({ "status": "kept", "reason": "the fetch was incomplete" }),
+                    None,
+                )
+            };
+            markdown = format!("{}{markdown}", changes_markdown(&changes));
+            result["changes"] = changes;
+            result["checkpoint"] = checkpoint.unwrap_or(Value::Null);
+        }
+        result["markdown"] = json!(markdown);
+        Ok(out("out", result))
     }
 }
 
@@ -407,10 +781,22 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         "Fixed when the routine is published: nothing a run receives can change which repository is read.",
                     ),
                 ),
+                (
+                    "changes",
+                    about(
+                        boolean("Changes since the last digest", false),
+                        "Compare with the published routine's last successful digest: new, closed (confirmed with GitHub), reopened and still open. Preview compares without moving the baseline.",
+                    ),
+                ),
             ],
         )
         .summary("repository"),
-        |deps| Arc::new(GithubIssues::new(deps.secrets.clone(), deps.github_api.clone())),
+        |deps| {
+            Arc::new(
+                GithubIssues::new(deps.secrets.clone(), deps.github_api.clone())
+                    .with_baselines(deps.baselines.clone()),
+            )
+        },
     )]
 }
 

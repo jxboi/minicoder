@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod cases;
+pub mod digest;
 mod memory;
 pub mod routines;
 mod vectors;
@@ -148,6 +149,7 @@ const MIGRATIONS: &[&str] = &[
     routines::MIGRATION_DELIVERY_KEYS,
     cases::MIGRATION,
     cases::MIGRATION_RECORDED,
+    digest::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
