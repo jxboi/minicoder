@@ -285,6 +285,7 @@ fn build<K: KeyStore + SecretStore + 'static>(
 ) -> AppServices {
     let keys = Arc::new(keys);
     AppServices::build(AppConfig {
+        github_api: flow_nodes::nodes::github::api_from_env(),
         store,
         ai: AiState::load(data_dir.clone(), keys.clone()),
         vault: Vault(keys),

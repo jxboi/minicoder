@@ -46,6 +46,7 @@ fn manage_services<R: tauri::Runtime>(
         })
     };
     let services = AppServices::build(AppConfig {
+        github_api: flow_nodes::nodes::github::api_from_env(),
         store,
         ai,
         vault,

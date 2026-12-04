@@ -1,83 +1,78 @@
 {
   "id": "tpl-github-issues",
   "name": "GitHub issues digest",
-  "description": "Fetches a repository's open issues from the GitHub API with your github connection and summarizes them in a few bullet points.",
+  "description": "Every weekday morning, lists a repository's open issues with links, read with your github connection. Publish it as a routine to get the list while the editor is closed (docs/GITHUB-ISSUES-DIGEST-PLAN.md).",
   "nodes": [
     {
-      "id": "start",
-      "kind": "trigger.manual",
-      "label": "Repository",
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Weekday mornings",
       "position": {
         "x": 0,
         "y": 0
       },
       "config": {
-        "fields": [
-          {
-            "name": "repo",
-            "type": "text",
-            "value": "rust-lang/rust"
-          }
-        ]
+        "cron": "0 8 * * 1-5",
+        "timezone": "local"
       }
     },
     {
-      "id": "fetch",
-      "kind": "data.http",
-      "label": "Open issues",
+      "id": "issues",
+      "kind": "data.github_issues",
+      "label": "List GitHub issues",
       "position": {
-        "x": 260,
+        "x": 300,
         "y": 0
       },
       "config": {
-        "method": "GET",
-        "url": "https://api.github.com/repos/{{ input.repo }}/issues?state=open&per_page=20",
-        "auth": "github"
+        "connection": "github",
+        "repository": "rust-lang/rust"
       }
     },
     {
-      "id": "digest",
-      "kind": "ai.prompt",
-      "label": "Digest",
+      "id": "list",
+      "kind": "data.transform",
+      "label": "Issue list",
       "position": {
-        "x": 520,
+        "x": 600,
         "y": 0
       },
       "config": {
-        "prompt": "Summarize these open GitHub issues in at most five bullet points, most pressing first:\n\n{{ input.body }}"
+        "template": "{{ input.markdown }}"
       }
     },
     {
       "id": "show",
       "kind": "output.display",
-      "label": "Digest",
+      "label": "Morning digest",
       "position": {
-        "x": 780,
+        "x": 900,
         "y": 0
       },
       "config": {
-        "title": "Open issues"
+        "title": "Open issues",
+        "format": "markdown"
       }
     }
   ],
   "edges": [
     {
       "id": "e1",
-      "source": "start",
+      "source": "morning",
       "sourcePort": "out",
-      "target": "fetch",
+      "target": "issues",
       "targetPort": "in"
     },
     {
       "id": "e2",
-      "source": "fetch",
+      "source": "issues",
       "sourcePort": "out",
-      "target": "digest",
+      "target": "list",
       "targetPort": "in"
     },
     {
       "id": "e3",
-      "source": "digest",
+      "source": "list",
       "sourcePort": "out",
       "target": "show",
       "targetPort": "in"

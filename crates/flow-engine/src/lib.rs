@@ -68,6 +68,12 @@ pub struct RunOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub run_id: Option<String>,
+    /// Nodes that don't run this time: each emits the outputs given here
+    /// instead (a saved test replaying the reads it recorded, offline).
+    /// Set by the app, never by the UI.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub recorded: HashMap<String, flow_nodes::Ports>,
 }
 
 /// A run to pick up where it stopped; see [`RunOptions::resume`].
@@ -290,6 +296,37 @@ impl Engine {
                     ));
                     base.insert(i, NodeResult::skipped());
                 }
+                false
+            });
+        }
+
+        // Recorded nodes settle now, with what they emitted when recorded.
+        if !options.recorded.is_empty() {
+            set.retain(|&i| {
+                let node = &plan.nodes[i];
+                let Some(outputs) = options.recorded.get(&node.id) else {
+                    return true;
+                };
+                sink(RunEvent::NodeStarted {
+                    node: node.id.clone(),
+                    iteration: None,
+                    inputs: Ports::new(),
+                });
+                sink(RunEvent::NodeOutput {
+                    node: node.id.clone(),
+                    iteration: None,
+                    outputs: outputs.clone(),
+                });
+                sink(RunEvent::NodeFinished {
+                    node: node.id.clone(),
+                    iteration: None,
+                    status: NodeStatus::Done,
+                    duration_ms: 0,
+                    reason: Some("replayed from a recording".into()),
+                    iterations: None,
+                    origin: Some(Origin::Reused),
+                });
+                base.insert(i, NodeResult::reused(outputs.clone()));
                 false
             });
         }

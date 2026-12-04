@@ -66,6 +66,7 @@ export type { RevisionInfo } from "./bindings/RevisionInfo";
 export type { RoutineRun } from "./bindings/RoutineRun";
 export type { RoutineSettings } from "./bindings/RoutineSettings";
 export type { RoutineStatus } from "./bindings/RoutineStatus";
+export type { Binding } from "./bindings/Binding";
 export type { RunnerStatus } from "./bindings/RunnerStatus";
 export type { ShownOutput } from "./bindings/ShownOutput";
 export type { AssertionResult } from "./bindings/AssertionResult";

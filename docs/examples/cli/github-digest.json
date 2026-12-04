@@ -1,0 +1,81 @@
+{
+  "id": "cli-github-digest",
+  "name": "GitHub issues digest",
+  "description": "Every weekday at 08:00, lists the open issues of one repository with links. The repository and connection are fixed when it's published (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1).",
+  "nodes": [
+    {
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Weekday mornings",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "0 8 * * 1-5",
+        "timezone": "local"
+      }
+    },
+    {
+      "id": "issues",
+      "kind": "data.github_issues",
+      "label": "List GitHub issues",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "connection": "github",
+        "repository": "octo-org/octo-app"
+      }
+    },
+    {
+      "id": "list",
+      "kind": "data.transform",
+      "label": "Issue list",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.markdown }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Morning digest",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "title": "Open issues",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "morning",
+      "sourcePort": "out",
+      "target": "issues",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "issues",
+      "sourcePort": "out",
+      "target": "list",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "list",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

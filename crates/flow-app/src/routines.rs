@@ -69,7 +69,61 @@ const CODE: &str = "logic.code";
 /// editor until the runner can run it unattended: Call workflow, AI and
 /// its tools, HTTP, files, plugins and approvals (see the plan's later
 /// phases).
-pub const ALLOWED_KINDS: &[&str] = &[SCHEDULE, WEBHOOK, MANUAL, TRANSFORM, CODE, IF, DISPLAY];
+pub const ALLOWED_KINDS: &[&str] = &[
+    SCHEDULE,
+    WEBHOOK,
+    MANUAL,
+    TRANSFORM,
+    CODE,
+    IF,
+    DISPLAY,
+    GITHUB_ISSUES,
+];
+
+/// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
+/// a read whose repository and connection are fixed in the published
+/// revision ([`Binding`]), so a run's input can't redirect it.
+pub const GITHUB_ISSUES: &str = flow_nodes::nodes::github::KIND;
+
+/// What a published routine may reach outside Minicoder: one per node
+/// that reads an outside service, as publishing shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Binding {
+    pub node: String,
+    pub label: String,
+    /// The service, e.g. `GitHub`.
+    pub service: String,
+    /// The connection's name (Settings → Connections).
+    pub connection: String,
+    /// What it reads, e.g. `owner/name`.
+    pub resource: String,
+    /// `read`: the routine can't change anything there.
+    pub permission: String,
+}
+
+/// The outside reads a workflow is bound to, in node order. Nodes whose
+/// config doesn't bind (no repository yet) are left out; [`check`] says
+/// why.
+pub fn bindings(workflow: &Workflow) -> Vec<Binding> {
+    workflow
+        .nodes
+        .iter()
+        .filter(|n| n.kind == GITHUB_ISSUES)
+        .filter_map(|n| {
+            let (connection, repository) = flow_nodes::nodes::github::binding(&n.config).ok()?;
+            Some(Binding {
+                node: n.id.clone(),
+                label: n.label.clone().unwrap_or_else(|| n.id.clone()),
+                service: "GitHub".into(),
+                connection,
+                resource: repository,
+                permission: "read".into(),
+            })
+        })
+        .collect()
+}
 
 /// Settings for published routines, kept in the data folder
 /// (`routine-settings.json`), where the runner reads them as it goes.
@@ -130,6 +184,34 @@ pub const MAX_CONCURRENT_RUNS: usize = flow_trigger::MAX_CONCURRENT_RUNS;
 /// missed times: what it missed is still one run.
 pub const LOOKBACK: chrono::Duration = chrono::Duration::days(7);
 
+/// Problems with the connections a workflow's bindings name: missing, or
+/// not allowed to be sent to `github_api`, the API they read.
+pub fn connection_problems(
+    workflow: &Workflow,
+    connections: &[flow_core::Connection],
+    github_api: &str,
+) -> Vec<String> {
+    let host = flow_nodes::nodes::github::api_host(github_api);
+    bindings(workflow)
+        .into_iter()
+        .filter_map(
+            |b| match connections.iter().find(|c| c.name == b.connection) {
+                None => Some(format!(
+                    "“{}”: there's no connection named `{}` (Settings → Connections)",
+                    b.label, b.connection
+                )),
+                Some(c) if !c.allows(&host) => Some(format!(
+                    "“{}”: connection `{}` may only be sent to {}, not {host}",
+                    b.label,
+                    b.connection,
+                    c.host_allowlist.join(", ")
+                )),
+                Some(_) => None,
+            },
+        )
+        .collect()
+}
+
 /// What stops a draft from being published, one problem per line; `Ok`
 /// if nothing does.
 pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -> AppResult<()> {
@@ -144,6 +226,10 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             ));
         } else if node.kind == SCHEDULE
             && let Err(e) = cron_of(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == GITHUB_ISSUES
+            && let Err(e) = flow_nodes::nodes::github::binding(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == WEBHOOK {
@@ -985,6 +1071,9 @@ pub struct RoutineStatus {
     pub unpublished_edits: bool,
     /// Why the draft can't be published, one problem each; empty if it can.
     pub problems: Vec<String>,
+    /// What publishing the draft would bind it to (connection, resource,
+    /// permission), shown before **Publish**.
+    pub draft_bindings: Vec<Binding>,
     /// When the next scheduled run is due (ms since the epoch).
     #[ts(optional, type = "number")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1029,6 +1118,8 @@ pub struct RevisionInfo {
     pub number: i64,
     #[ts(type = "number")]
     pub published_at: i64,
+    /// What it reads outside Minicoder, fixed at publish.
+    pub bindings: Vec<Binding>,
 }
 
 /// A run in the queue.
@@ -1096,6 +1187,8 @@ pub struct ShownOutput {
     pub node: String,
     pub title: Value,
     pub value: Value,
+    /// The Display's format: `text`, `markdown`, `json` or `table`.
+    pub format: String,
 }
 
 /// Runs **History** lists per routine.
@@ -1113,6 +1206,8 @@ pub struct Routines {
     supervisor: Supervisor,
     /// The settings, when there's no data folder to keep them in.
     memory: Arc<Mutex<RoutineSettings>>,
+    /// The GitHub API the engine reads, for checking connections.
+    github_api: String,
 }
 
 impl Routines {
@@ -1123,7 +1218,24 @@ impl Routines {
             data_dir,
             supervisor,
             memory: Arc::default(),
+            github_api: flow_nodes::nodes::github::GITHUB_API.into(),
         }
+    }
+
+    /// Checks connections against this GitHub API (the engine's).
+    pub fn with_github_api(mut self, api: impl Into<String>) -> Self {
+        self.github_api = api.into();
+        self
+    }
+
+    /// Why the draft's connections won't do, one problem each.
+    async fn connection_problems(&self, workflow_id: &str) -> AppResult<Vec<String>> {
+        let id = workflow_id.to_string();
+        let (draft, connections) = self
+            .db
+            .call(move |s| Ok((s.load(&id)?, s.list_connections()?)))
+            .await?;
+        Ok(connection_problems(&draft, &connections, &self.github_api))
     }
 
     /// The routine settings: saved in the data folder (where the
@@ -1171,6 +1283,10 @@ impl Routines {
         workflow_id: &str,
         before_commit: Option<BeforeCommit>,
     ) -> AppResult<PublishResult> {
+        let problems = self.connection_problems(workflow_id).await?;
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
         let publication = publish_checked(
             &self.db,
             &self.engine,
@@ -1286,6 +1402,7 @@ impl Routines {
         let id = workflow_id.to_string();
         let engine = self.engine.clone();
         let settings = self.settings();
+        let github_api = self.github_api.clone();
         self.db
             .call(move |s| {
                 let draft = s.load(&id)?;
@@ -1307,10 +1424,15 @@ impl Routines {
                         queue.push(queue_item(&q, number));
                     }
                 }
-                let problems = match check(&engine, &draft, &settings) {
+                let mut problems: Vec<String> = match check(&engine, &draft, &settings) {
                     Ok(()) => Vec::new(),
                     Err(e) => e.lines().map(String::from).collect(),
                 };
+                problems.extend(connection_problems(
+                    &draft,
+                    &s.list_connections()?,
+                    &github_api,
+                ));
                 Ok(live(LiveParts {
                     draft,
                     published,
@@ -1384,6 +1506,7 @@ impl Routines {
                                 node: sh.node,
                                 title: sh.title,
                                 value: sh.value,
+                                format: sh.format,
                             })
                             .collect(),
                         Err(_) => Vec::new(),
@@ -1515,10 +1638,16 @@ fn live(p: LiveParts) -> RoutineStatus {
             id: x.revision_id.clone(),
             number: x.number,
             published_at: x.published_at,
+            bindings: p
+                .revision
+                .as_ref()
+                .map(|r| bindings(&r.workflow))
+                .unwrap_or_default(),
         }),
         paused_at,
         unpublished_edits,
         problems: p.problems,
+        draft_bindings: bindings(&p.draft),
         next_run,
         overdue_since,
         last_run: p.last_run,

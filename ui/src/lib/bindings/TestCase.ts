@@ -23,6 +23,10 @@ redacted: Array<string>, expectations: Array<Expectation>,
  */
 sourceRunId?: string, createdAt: number, 
 /**
+ * Nodes whose recorded output it replays instead of reading again.
+ */
+recordedNodes: Array<string>, 
+/**
  * Nodes it names (its trigger or an assertion's node) that the draft
  * no longer has.
  */

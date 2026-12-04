@@ -44,6 +44,10 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
         same_defaults::<crate::nodes::ReadFileConfig>,
     ),
     ("data.http", same_defaults::<crate::nodes::HttpConfig>),
+    (
+        "data.github_issues",
+        same_defaults::<crate::nodes::GithubIssuesConfig>,
+    ),
     ("output.notify", same_defaults::<crate::nodes::NotifyConfig>),
     ("ai.embed", same_defaults::<crate::nodes::EmbedConfig>),
     ("logic.loop", same_defaults::<crate::nodes::LoopConfig>),

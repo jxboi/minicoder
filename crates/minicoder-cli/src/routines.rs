@@ -88,6 +88,9 @@ pub async fn publish(services: &AppServices, args: PublishArgs) -> Result<Exit, 
     for line in triggers(&revision.workflow, &services.routines.settings()) {
         eprintln!("  {line}");
     }
+    for b in flow_app::routines::bindings(&revision.workflow) {
+        eprintln!("  {}", binding_line(&b));
+    }
     if status.paused_at.is_some() {
         eprintln!("It is paused: `minicoder-cli resume` runs it again.");
     }
@@ -333,6 +336,9 @@ fn live_lines(s: &flow_app::routines::RoutineStatus) -> Vec<String> {
         )),
         (Some(r), Some(p)) => out.push(format!("Revision {}, paused since {}", r.number, at(p))),
     }
+    if let Some(r) = &s.revision {
+        out.extend(r.bindings.iter().map(binding_line));
+    }
     if s.unpublished_edits {
         out.push("The draft has edits that aren't published".into());
     }
@@ -375,6 +381,14 @@ fn runner_line(r: &flow_app::routines::RunnerStatus) -> String {
 
 /// One line per trigger: a schedule's expression, zone and next time; a
 /// webhook's URL on the runner's port.
+/// One outside read a revision is bound to.
+fn binding_line(b: &flow_app::routines::Binding) -> String {
+    format!(
+        "{}: reads {} {} with connection `{}` ({} only)",
+        b.label, b.service, b.resource, b.connection, b.permission
+    )
+}
+
 fn triggers(workflow: &flow_core::Workflow, settings: &RoutineSettings) -> Vec<String> {
     let mut out = schedules(workflow);
     for n in workflow

@@ -96,6 +96,11 @@ pub struct AppConfig {
     /// [`supervisor::Supervisor::platform`], or
     /// [`supervisor::Supervisor::off`] (tests).
     pub supervisor: supervisor::Supervisor,
+    /// The GitHub API `data.github_issues` reads:
+    /// [`flow_nodes::nodes::github::GITHUB_API`], or a local stand-in
+    /// (`MINICODER_GITHUB_API`, see
+    /// [`flow_nodes::nodes::github::api_from_env`]).
+    pub github_api: String,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -132,6 +137,7 @@ impl AppServices {
             on_run_saved,
             plugins_dir,
             supervisor,
+            github_api,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -153,7 +159,8 @@ impl AppServices {
             .with_workflows(calls.clone())
             .with_vectors(Arc::new(db.clone()))
             .with_kv(Arc::new(db.clone()))
-            .with_mcp(Arc::new(mcp.clone()));
+            .with_mcp(Arc::new(mcp.clone()))
+            .with_github_api(github_api.clone());
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
         }
@@ -163,7 +170,8 @@ impl AppServices {
         let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
         let plugins = Plugins::load(plugins_dir, deps, engine.clone());
         let routines =
-            routines::Routines::new(db.clone(), engine.clone(), data_dir.clone(), supervisor);
+            routines::Routines::new(db.clone(), engine.clone(), data_dir.clone(), supervisor)
+                .with_github_api(github_api);
         let history = History {
             db: db.clone(),
             on_saved: on_run_saved,

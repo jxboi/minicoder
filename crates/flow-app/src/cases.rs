@@ -15,6 +15,11 @@
 //! published routine may ([`ALLOWED_KINDS`]), the same as the local runner,
 //! so a test can't reach files, the network or an AI provider. An
 //! assertion on a node the draft no longer has fails, flagged as deleted.
+//!
+//! Nodes that read an outside service (**List GitHub issues**) don't read
+//! again in a test: [`capture`] records what they emitted in the source
+//! run, and [`run`] replays that, so a saved case runs offline and checks
+//! the workflow against the same data every time.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -31,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::routines::ALLOWED_KINDS;
+use crate::routines::{ALLOWED_KINDS, GITHUB_ISSUES};
 use crate::{AppResult, Db};
 
 const IF: &str = "logic.if";
@@ -86,6 +91,8 @@ pub struct TestCase {
     pub source_run_id: Option<String>,
     #[ts(type = "number")]
     pub created_at: i64,
+    /// Nodes whose recorded output it replays instead of reading again.
+    pub recorded_nodes: Vec<String>,
     /// Nodes it names (its trigger or an assertion's node) that the draft
     /// no longer has.
     pub deleted_nodes: Vec<String>,
@@ -119,6 +126,10 @@ pub struct CaseDraft {
     pub fields: Vec<InputField>,
     /// What the run did: each If's branch and each Display's output.
     pub expectations: Vec<Expectation>,
+    /// What its outside reads emitted, by node id (output ports), replayed
+    /// when the test runs.
+    #[ts(type = "Record<string, Record<string, unknown>>")]
+    pub recorded: Value,
 }
 
 /// A case to save: a reviewed [`CaseDraft`].
@@ -137,6 +148,10 @@ pub struct NewCase {
     #[serde(default)]
     #[ts(optional)]
     pub source_run_id: Option<String>,
+    /// The draft's `recorded`, as captured.
+    #[serde(default)]
+    #[ts(optional, type = "Record<string, Record<string, unknown>>")]
+    pub recorded: Option<Value>,
 }
 
 /// The outcome of running a workflow's saved tests.
@@ -355,6 +370,38 @@ fn suggested_name(input: &Value) -> String {
     }
 }
 
+/// What a run's outside reads emitted, by node id: every one must have
+/// finished, so the test can replay it.
+fn recorded(record: &RunRecord) -> AppResult<Value> {
+    let mut out = serde_json::Map::new();
+    for n in record
+        .workflow
+        .nodes
+        .iter()
+        .filter(|n| n.kind == GITHUB_ISSUES)
+    {
+        let Some(trace) = record.nodes.get(&n.id) else {
+            continue;
+        };
+        match (&trace.status, &trace.outputs) {
+            (NodeStatus::Done, Some(outputs)) => {
+                out.insert(
+                    n.id.clone(),
+                    serde_json::to_value(outputs).map_err(|e| e.to_string())?,
+                );
+            }
+            (NodeStatus::Skipped, _) => {}
+            _ => {
+                return Err(format!(
+                    "“{}” didn't finish in this run, so there's nothing to replay",
+                    n.label.as_deref().unwrap_or(&n.id)
+                ));
+            }
+        }
+    }
+    Ok(Value::Object(out))
+}
+
 /// A History run as a test case to review: refused unless it succeeded and
 /// its workflow can run as a test.
 pub async fn capture(db: &Db, run_id: &str) -> AppResult<CaseDraft> {
@@ -381,9 +428,11 @@ pub async fn capture(db: &Db, run_id: &str) -> AppResult<CaseDraft> {
             "This run took no branch and showed nothing, so there's nothing to check".into(),
         );
     }
+    let recorded = recorded(&record)?;
     Ok(CaseDraft {
         workflow_id: record.workflow_id.clone(),
         run_id: record.id.clone(),
+        recorded,
         name: suggested_name(&input),
         trigger_label: label(&record.workflow, &trigger_node),
         trigger_node,
@@ -442,7 +491,13 @@ pub async fn save(db: &Db, case: NewCase) -> AppResult<TestCase> {
         redact: paths,
         mut expectations,
         source_run_id,
+        recorded,
     } = case;
+    let recorded = match recorded {
+        None | Some(Value::Null) => Value::Object(Default::default()),
+        Some(v @ Value::Object(_)) => v,
+        Some(_) => return Err("`recorded` must map node ids to their outputs".into()),
+    };
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("Give the test a name".into());
@@ -467,6 +522,7 @@ pub async fn save(db: &Db, case: NewCase) -> AppResult<TestCase> {
         redacted,
         expectations: serde_json::to_value(&expectations).map_err(|e| e.to_string())?,
         source_run_id,
+        recorded,
         created_at: now,
         updated_at: now,
     };
@@ -504,6 +560,11 @@ fn test_case(stored: StoredCase, draft: &Workflow) -> AppResult<TestCase> {
         expectations,
         source_run_id: stored.source_run_id,
         created_at: stored.created_at,
+        recorded_nodes: stored
+            .recorded
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default(),
         deleted_nodes,
     })
 }
@@ -550,8 +611,9 @@ pub async fn run_against(
     let refused = unsupported(draft).or_else(|| engine.check(draft).err().map(|e| e.0.join("; ")));
     let mut results = Vec::with_capacity(cases.len());
     for case in cases {
+        let recorded = case.recorded.clone();
         let test = test_case(case, draft)?;
-        results.push(run_case(&runtime, draft, test, refused.as_deref()).await);
+        results.push(run_case(&runtime, draft, test, &recorded, refused.as_deref()).await);
     }
     let passed = results.iter().filter(|r| r.passed).count();
     Ok(TestReport {
@@ -566,6 +628,7 @@ async fn run_case(
     runtime: &Runtime,
     draft: &Workflow,
     test: TestCase,
+    recorded: &Value,
     refused: Option<&str>,
 ) -> CaseResult {
     let mut result = CaseResult {
@@ -577,8 +640,12 @@ async fn run_case(
         duration_ms: 0,
         assertions: Vec::new(),
     };
+    let replay = replayed(draft, recorded);
     let record = if let Some(why) = refused {
         result.error = Some(why.to_string());
+        None
+    } else if let Err(why) = &replay {
+        result.error = Some(why.clone());
         None
     } else if !draft.nodes.iter().any(|n| n.id == test.trigger_node) {
         result.error = Some(format!(
@@ -589,6 +656,7 @@ async fn run_case(
     } else {
         let request = RunRequest::new(draft.clone(), test.input.clone()).with_options(RunOptions {
             trigger: Some(test.trigger_node.clone()),
+            recorded: replay.clone().unwrap_or_default(),
             ..Default::default()
         });
         match runtime.start(request, Arc::new(|_| {})) {
@@ -629,6 +697,28 @@ async fn run_case(
         .collect();
     result.passed = result.error.is_none() && result.assertions.iter().all(|a| a.passed);
     result
+}
+
+/// The outputs a test replays for the draft's outside reads. Every such
+/// node must have a recording: a test never reads the network.
+fn replayed(
+    draft: &Workflow,
+    recorded: &Value,
+) -> Result<std::collections::HashMap<String, flow_nodes::Ports>, String> {
+    let mut out = std::collections::HashMap::new();
+    for n in draft.nodes.iter().filter(|n| n.kind == GITHUB_ISSUES) {
+        let name = n.label.as_deref().unwrap_or(&n.id);
+        let Some(outputs) = recorded.get(&n.id) else {
+            return Err(format!(
+                "“{name}” reads GitHub, and this test has no recording of it; \
+                 save a new test from a run that has one"
+            ));
+        };
+        let ports: flow_nodes::Ports = serde_json::from_value(outputs.clone())
+            .map_err(|e| format!("the recording of “{name}” is unreadable: {e}"))?;
+        out.insert(n.id.clone(), ports);
+    }
+    Ok(out)
 }
 
 /// What a node did in the run, in words, when it didn't do what was
