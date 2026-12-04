@@ -26,6 +26,7 @@ import type {
   QueueItem,
   RoutineRun,
   RoutineSettings,
+  PublishResult,
   RoutineStatus,
   RunnerStatus,
   RunTrigger,
@@ -162,8 +163,10 @@ export interface Api {
   onTriggers(on: { status: (s: WorkflowTriggers) => void; run: (r: RunSummary) => void }): Promise<() => void>;
   // Published routines (docs/PUBLISHED-ROUTINES-PLAN.md). The background
   // runner is another process: nothing is pushed, so callers poll.
-  /** Publishes the saved draft as the active revision. */
-  publishRoutine(workflowId: string): Promise<RoutineStatus>;
+  /** Publishes the saved draft as the active revision, once its saved
+   * tests pass on it (Phase 7): a failed or outdated check comes back with
+   * `published: false` and says why. */
+  publishRoutine(workflowId: string): Promise<PublishResult>;
   pauseRoutine(workflowId: string): Promise<RoutineStatus>;
   resumeRoutine(workflowId: string): Promise<RoutineStatus>;
   unpublishRoutine(workflowId: string): Promise<RoutineStatus>;

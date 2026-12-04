@@ -264,6 +264,86 @@ fn publishing_refuses_what_the_runner_cannot_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Phase 7 from the command line: with a saved test that the draft
+/// fails, `publish` prints the failure, exits 1 and publishes nothing;
+/// once the draft passes, it publishes.
+#[test]
+fn publish_runs_saved_tests_and_exits_non_zero_on_failure() {
+    let dir = scratch("publish-checks");
+    let data = dir.to_string_lossy().into_owned();
+    let first = cli(&data, &["publish", &example("shipment-intake.json")]);
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    assert!(!stderr(&first).contains("saved test"), "{}", stderr(&first));
+
+    let db = dir.join("minicoder.db");
+    let store = flow_store::Store::open(&db).unwrap();
+    store
+        .save_case(&flow_store::cases::StoredCase {
+            id: "heavy".into(),
+            workflow_id: "cli-shipment-intake".into(),
+            name: "20 kg goes to manual handling".into(),
+            trigger_node: "hook".into(),
+            input: json!({
+                "body": { "id": "SH-42", "weightKg": 20 },
+                "headers": {},
+                "query": { "depot": "east" }
+            }),
+            redacted: vec![],
+            expectations: json!([{ "kind": "branch", "node": "threshold", "port": "true" }]),
+            source_run_id: None,
+            created_at: 1,
+            updated_at: 1,
+        })
+        .unwrap();
+    drop(store);
+
+    let edited = dir.join("shipment-intake-21kg.json");
+    let mut draft: Value =
+        serde_json::from_slice(&std::fs::read(example("shipment-intake.json")).unwrap()).unwrap();
+    let threshold = |draft: &mut Value, condition: &str| {
+        draft["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["id"] == "threshold")
+            .unwrap()["config"]["condition"] = json!(condition);
+    };
+    threshold(&mut draft, "{{ input.weightKg >= 21 }}");
+    std::fs::write(&edited, serde_json::to_vec(&draft).unwrap()).unwrap();
+    let failed = cli(&data, &["publish", edited.to_str().unwrap()]);
+    let (out, err) = (String::from_utf8_lossy(&failed.stdout), stderr(&failed));
+    assert_eq!(failed.status.code(), Some(1), "{out}{err}");
+    assert!(err.contains("Running 1 saved test"), "{err}");
+    assert!(out.contains("FAIL 20 kg goes to manual handling"), "{out}");
+    assert!(
+        out.contains("“20 kg or heavier?” took “false”, expected “true”"),
+        "{out}"
+    );
+    assert!(
+        err.contains("didn't publish") && err.contains("revision 1 stays active"),
+        "{err}"
+    );
+    let store = flow_store::Store::open(&db).unwrap();
+    assert_eq!(
+        store
+            .published("cli-shipment-intake")
+            .unwrap()
+            .unwrap()
+            .number,
+        1
+    );
+    assert_eq!(store.revisions("cli-shipment-intake").unwrap().len(), 1);
+    drop(store);
+
+    threshold(&mut draft, "{{ input.weightKg >= 20 }}");
+    std::fs::write(&edited, serde_json::to_vec(&draft).unwrap()).unwrap();
+    let fixed = cli(&data, &["publish", edited.to_str().unwrap()]);
+    assert_eq!(fixed.status.code(), Some(0), "{}", stderr(&fixed));
+    assert!(stderr(&fixed).contains("1 saved test passed."));
+    assert!(stderr(&fixed).contains("as revision 2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Phase 3 from the command line: pause, resume, unpublish, `routines`
 /// (Live and History) and `rerun`, with no logic of their own.
 #[test]

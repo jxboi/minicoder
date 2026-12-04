@@ -4,19 +4,20 @@
 
 use flow_app::cases::{CaseDraft, NewCase, TestCase, TestReport};
 use flow_app::routines::{
-    QueueItem, RoutineRun, RoutineSettings, RoutineStatus, Routines, RunnerStatus,
+    PublishResult, QueueItem, RoutineRun, RoutineSettings, RoutineStatus, Routines, RunnerStatus,
 };
 use tauri::State;
 
 use crate::CmdResult;
 
-/// Publishes the workflow's saved draft as its active revision; the
-/// background runner runs it from then on.
+/// Publishes the workflow's saved draft as its active revision once its
+/// saved tests pass on it (Phase 7); the background runner runs it from
+/// then on. A failed check comes back with `published: false`.
 #[tauri::command]
 pub async fn routine_publish(
     routines: State<'_, Routines>,
     workflow_id: String,
-) -> CmdResult<RoutineStatus> {
+) -> CmdResult<PublishResult> {
     routines.publish(&workflow_id).await
 }
 

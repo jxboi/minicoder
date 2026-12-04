@@ -34,6 +34,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::cases::StoredCase;
 use crate::{GRAPH_VERSION, Graph, Result, Store, StoreError, graph_json, now_ms};
 
 /// A published snapshot of a workflow. Never changes once written.
@@ -234,6 +235,83 @@ pub struct Recovered {
 /// Why the runner stopped mid-run, as History shows it.
 pub const INTERRUPTED: &str = "The background runner stopped while this run was going";
 
+/// What [`Store::publish_checked`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CheckedPublish {
+    Published(Revision),
+    /// The draft, the saved tests or both changed since they were
+    /// checked; nothing was written.
+    Changed {
+        draft: bool,
+        tests: bool,
+    },
+}
+
+/// Writes `workflow` as its next revision and points `published` at it,
+/// inside `tx` (see [`Store::publish`]).
+fn write_revision(
+    tx: &Transaction,
+    workflow: &Workflow,
+    schedules: &[String],
+    now: i64,
+) -> Result<Revision> {
+    let exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM workflows WHERE id = ?1",
+            [&workflow.id],
+            |_| Ok(true),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !exists {
+        return Err(StoreError::NotFound(workflow.id.clone()));
+    }
+    let number: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(number), 0) + 1 FROM workflow_revisions WHERE workflow_id = ?1",
+        [&workflow.id],
+        |r| r.get(0),
+    )?;
+    let revision = Revision {
+        id: uuid::Uuid::new_v4().to_string(),
+        workflow_id: workflow.id.clone(),
+        number,
+        workflow: workflow.clone(),
+        created_at: now,
+    };
+    tx.execute(
+        "INSERT INTO workflow_revisions (id, workflow_id, number, name, graph, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            revision.id,
+            revision.workflow_id,
+            number,
+            workflow.name,
+            graph_json(workflow)?,
+            now
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO published (workflow_id, revision_id, published_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (workflow_id) DO UPDATE SET revision_id = excluded.revision_id,
+           published_at = excluded.published_at",
+        params![workflow.id, revision.id, now],
+    )?;
+    let keep = serde_json::to_string(schedules)?;
+    tx.execute(
+        "DELETE FROM trigger_cursors WHERE workflow_id = ?1
+           AND node_id NOT IN (SELECT value FROM json_each(?2))",
+        params![workflow.id, keep],
+    )?;
+    for node in schedules {
+        tx.execute(
+            "INSERT OR IGNORE INTO trigger_cursors (workflow_id, node_id, cursor)
+             VALUES (?1, ?2, ?3)",
+            params![workflow.id, node, now],
+        )?;
+    }
+    Ok(revision)
+}
+
 impl Store {
     /// Publishes `workflow` (a validated snapshot of its draft): writes it
     /// as the workflow's next revision and makes that the active one, in
@@ -243,62 +321,39 @@ impl Store {
     /// cursors of nodes that are gone are dropped.
     pub fn publish(&self, workflow: &Workflow, schedules: &[String], now: i64) -> Result<Revision> {
         let tx = self.conn.unchecked_transaction()?;
-        let exists: bool = tx
-            .query_row(
-                "SELECT 1 FROM workflows WHERE id = ?1",
-                [&workflow.id],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-        if !exists {
-            return Err(StoreError::NotFound(workflow.id.clone()));
-        }
-        let number: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(number), 0) + 1 FROM workflow_revisions WHERE workflow_id = ?1",
-            [&workflow.id],
-            |r| r.get(0),
-        )?;
-        let revision = Revision {
-            id: uuid::Uuid::new_v4().to_string(),
-            workflow_id: workflow.id.clone(),
-            number,
-            workflow: workflow.clone(),
-            created_at: now,
-        };
-        tx.execute(
-            "INSERT INTO workflow_revisions (id, workflow_id, number, name, graph, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                revision.id,
-                revision.workflow_id,
-                number,
-                workflow.name,
-                graph_json(workflow)?,
-                now
-            ],
-        )?;
-        tx.execute(
-            "INSERT INTO published (workflow_id, revision_id, published_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (workflow_id) DO UPDATE SET revision_id = excluded.revision_id,
-               published_at = excluded.published_at",
-            params![workflow.id, revision.id, now],
-        )?;
-        let keep = serde_json::to_string(schedules)?;
-        tx.execute(
-            "DELETE FROM trigger_cursors WHERE workflow_id = ?1
-               AND node_id NOT IN (SELECT value FROM json_each(?2))",
-            params![workflow.id, keep],
-        )?;
-        for node in schedules {
-            tx.execute(
-                "INSERT OR IGNORE INTO trigger_cursors (workflow_id, node_id, cursor)
-                 VALUES (?1, ?2, ?3)",
-                params![workflow.id, node, now],
-            )?;
-        }
+        let revision = write_revision(&tx, workflow, schedules, now)?;
         tx.commit()?;
         Ok(revision)
+    }
+
+    /// Publishes `workflow` like [`Store::publish`], but only if the
+    /// stored draft still equals `workflow` and the workflow's saved tests
+    /// still equal `tests`: the versions a publish check ran (Phase 7).
+    /// Both are compared and the revision written in one transaction that
+    /// holds the write lock from the start (`BEGIN IMMEDIATE`), so no edit
+    /// from this process or another can land between the comparison and
+    /// the write. If either changed, nothing is written and the active
+    /// revision stays.
+    pub fn publish_checked(
+        &self,
+        workflow: &Workflow,
+        tests: &[StoredCase],
+        schedules: &[String],
+        now: i64,
+    ) -> Result<CheckedPublish> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let draft_changed = self.load(&workflow.id)? != *workflow;
+        let tests_changed = self.cases(&workflow.id)? != tests;
+        if draft_changed || tests_changed {
+            // Dropping the transaction rolls it back: nothing was written.
+            return Ok(CheckedPublish::Changed {
+                draft: draft_changed,
+                tests: tests_changed,
+            });
+        }
+        let revision = write_revision(&tx, workflow, schedules, now)?;
+        tx.commit()?;
+        Ok(CheckedPublish::Published(revision))
     }
 
     /// The active revision of a workflow, if it is published.
@@ -1151,6 +1206,73 @@ mod tests {
             ),
             Err(StoreError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn a_checked_publish_refuses_a_draft_or_tests_that_changed() {
+        let store = Store::open_in_memory().unwrap();
+        let mut wf = scheduled(&store, "w");
+        let first = store.publish(&wf, &["tick".into()], 1).unwrap();
+        let case = StoredCase {
+            id: "t".into(),
+            workflow_id: "w".into(),
+            name: "case".into(),
+            trigger_node: "tick".into(),
+            input: json!({}),
+            redacted: vec![],
+            expectations: json!([]),
+            source_run_id: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        store.save_case(&case).unwrap();
+        let checked = store.load("w").unwrap();
+        let tests = store.cases("w").unwrap();
+
+        // The draft saved again with an edit after the check.
+        wf.name = "Edited".into();
+        store.save(&wf).unwrap();
+        assert_eq!(
+            store.publish_checked(&checked, &tests, &[], 2).unwrap(),
+            CheckedPublish::Changed {
+                draft: true,
+                tests: false
+            }
+        );
+        // A test edited (the draft as checked again).
+        store.save(&checked).unwrap();
+        store
+            .save_case(&StoredCase {
+                updated_at: 2,
+                ..case.clone()
+            })
+            .unwrap();
+        assert_eq!(
+            store.publish_checked(&checked, &tests, &[], 3).unwrap(),
+            CheckedPublish::Changed {
+                draft: false,
+                tests: true
+            }
+        );
+        // Nothing was written: revision 1 is still active, and its cursor.
+        let active = store.published("w").unwrap().unwrap();
+        assert_eq!(active.revision_id, first.id);
+        assert_eq!(store.revisions("w").unwrap().len(), 1);
+        assert_eq!(store.trigger_cursor("w", "tick").unwrap(), Some(1));
+
+        // What's there now, checked: it publishes.
+        let tests = store.cases("w").unwrap();
+        let CheckedPublish::Published(second) = store
+            .publish_checked(&checked, &tests, &["tick".into()], 4)
+            .unwrap()
+        else {
+            panic!("didn't publish")
+        };
+        assert_eq!(second.number, 2);
+        assert_eq!(
+            store.published("w").unwrap().unwrap().revision_id,
+            second.id
+        );
     }
 
     #[test]

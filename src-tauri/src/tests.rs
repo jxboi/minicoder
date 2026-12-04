@@ -534,7 +534,9 @@ fn routine_commands_over_ipc() {
         "edges": [{ "id": "e", "source": "clock", "sourcePort": "out", "target": "show", "targetPort": "in" }]
     });
     call(&webview, "workflow_save", json!({ "workflow": graph })).unwrap();
-    let live = call(&webview, "routine_publish", json!({ "workflowId": id })).unwrap();
+    let published = call(&webview, "routine_publish", json!({ "workflowId": id })).unwrap();
+    assert_eq!(published["published"], true);
+    let live = &published["status"];
     assert_eq!(live["revision"]["number"], 1);
     assert_eq!(live["runner"]["agent"]["state"], "unsupported");
     let paused = call(&webview, "routine_pause", json!({ "workflowId": id })).unwrap();

@@ -1,4 +1,4 @@
-//! Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phases 1–4).
+//! Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phases 1–7).
 //!
 //! [`publish`] checks a workflow's draft and stores it as the workflow's
 //! next immutable revision, making that the active one. From then on the
@@ -18,9 +18,15 @@
 //! or going answers 429. A Webhook with a delivery-id header requires it,
 //! and a retry with an id it admitted within [`DEDUP_WINDOW`] gets the
 //! first delivery's run back instead of a new one.
+//!
+//! Phase 7: a workflow with saved tests publishes only the draft snapshot
+//! they passed on, and only while the draft and tests are still the ones
+//! checked ([`publish_checked`]).
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -31,7 +37,9 @@ use flow_core::run::{RunRecord, RunStatus, RunSummary, RunTrigger};
 use flow_engine::{Engine, RunOptions};
 use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE, WEBHOOK};
 use flow_runtime::{RunRequest, Runtime};
-use flow_store::routines::{Admission, Admitted, DeliveryKey, QueuedRun, Recovered, Revision};
+use flow_store::routines::{
+    Admission, Admitted, CheckedPublish, DeliveryKey, QueuedRun, Recovered, Revision,
+};
 use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery};
 use flow_trigger::schedule::LATE_AFTER;
 use flow_trigger::{Clock, CronSpec, Route, SystemClock, route_path};
@@ -178,18 +186,90 @@ pub async fn publish(db: &Db, engine: &Engine, workflow_id: &str) -> AppResult<R
 
 /// Publishes a workflow's draft as its next revision and makes that the
 /// active one, in one transaction. A draft that fails [`check`], whose
-/// webhook path another published routine serves, or whose write fails
-/// leaves the active revision as it was.
+/// webhook path another published routine serves, whose saved tests fail
+/// or change during the check (see [`publish_checked`]), or whose write
+/// fails leaves the active revision as it was; the error says why.
 pub async fn publish_with(
     db: &Db,
     engine: &Engine,
     workflow_id: &str,
     settings: &RoutineSettings,
 ) -> AppResult<Revision> {
+    match publish_checked(db, engine, workflow_id, settings, None).await? {
+        Publication::Published { revision, .. } => Ok(revision),
+        Publication::Blocked(check) => Err(check.message),
+    }
+}
+
+/// Runs between a publish check and its commit, for tests: an edit saved
+/// here is one saved while the check ran.
+pub type BeforeCommit = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// What [`publish_checked`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Publication {
+    /// The checked draft is the active revision now. `check` is how its
+    /// saved tests went; `None` if it has none.
+    Published {
+        revision: Revision,
+        check: Option<PublishCheck>,
+    },
+    /// Nothing was published: a test failed, or the draft or its tests
+    /// changed while they ran. The active revision (if any) stays.
+    Blocked(PublishCheck),
+}
+
+/// How a publish check went (Phase 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CheckOutcome {
+    /// Every saved test passed, and the checked draft was published.
+    Passed,
+    /// A saved test failed.
+    Failed,
+    /// The tests passed, but the draft or the tests changed while they
+    /// ran, so what passed is no longer what's there.
+    Changed,
+}
+
+/// The saved tests a publish ran against the draft, and what came of it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PublishCheck {
+    pub outcome: CheckOutcome,
+    /// The draft was saved again while the tests ran.
+    pub draft_changed: bool,
+    /// A saved test was added, edited or deleted while the tests ran.
+    pub tests_changed: bool,
+    pub report: TestReport,
+    /// What happened and how to retry, in words.
+    pub message: String,
+}
+
+/// Publishes a workflow's draft (Phase 7). If the workflow has saved
+/// tests, they run first against a snapshot of the draft, and that
+/// snapshot is published only if every test passed and, in the commit's
+/// own transaction, the stored draft and tests still equal what was
+/// checked ([`flow_store::Store::publish_checked`]). Otherwise nothing is
+/// written, the active revision stays, and [`Publication::Blocked`] says
+/// which test failed or what changed. A workflow without saved tests
+/// publishes as before. `before_commit` runs between the check and the
+/// commit (tests only).
+pub async fn publish_checked(
+    db: &Db,
+    engine: &Engine,
+    workflow_id: &str,
+    settings: &RoutineSettings,
+    before_commit: Option<BeforeCommit>,
+) -> AppResult<Publication> {
     let id = workflow_id.to_string();
-    let (draft, taken) = db
+    let (draft, tests, active, taken) = db
         .call(move |s| {
             let draft = s.load(&id)?;
+            let tests = s.cases(&id)?;
+            let active = s.published(&id)?.map(|p| p.number);
             let mut taken = HashMap::new();
             for p in s.published_all()? {
                 if p.workflow_id == id {
@@ -203,7 +283,7 @@ pub async fn publish_with(
                     );
                 }
             }
-            Ok((draft, taken))
+            Ok((draft, tests, active, taken))
         })
         .await?;
     let mut problems = match check(engine, &draft, settings) {
@@ -222,6 +302,25 @@ pub async fn publish_with(
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
+    let report = if tests.is_empty() {
+        None
+    } else {
+        let report = cases::run_against(engine, &draft, tests.clone(), None).await?;
+        if !report.ok() {
+            let message = failed_message(&report, active);
+            return Ok(Publication::Blocked(PublishCheck {
+                outcome: CheckOutcome::Failed,
+                draft_changed: false,
+                tests_changed: false,
+                report,
+                message,
+            }));
+        }
+        Some(report)
+    };
+    if let Some(hook) = before_commit {
+        hook().await;
+    }
     let schedules: Vec<String> = draft
         .nodes
         .iter()
@@ -229,7 +328,86 @@ pub async fn publish_with(
         .map(|n| n.id.clone())
         .collect();
     let now = Utc::now().timestamp_millis();
-    db.call(move |s| s.publish(&draft, &schedules, now)).await
+    let committed = db
+        .call(move |s| s.publish_checked(&draft, &tests, &schedules, now))
+        .await?;
+    let passed = |report: TestReport| PublishCheck {
+        outcome: CheckOutcome::Passed,
+        draft_changed: false,
+        tests_changed: false,
+        message: format!(
+            "{} saved test{} passed",
+            report.passed,
+            if report.passed == 1 { "" } else { "s" }
+        ),
+        report,
+    };
+    Ok(match committed {
+        CheckedPublish::Published(revision) => Publication::Published {
+            revision,
+            check: report.map(passed),
+        },
+        CheckedPublish::Changed { draft, tests } => Publication::Blocked(PublishCheck {
+            outcome: CheckOutcome::Changed,
+            draft_changed: draft,
+            tests_changed: tests,
+            message: changed_message(draft, tests, active),
+            // A draft without tests that changed under its publish: there
+            // was no check to report, so an empty one.
+            report: report.unwrap_or_else(|| TestReport {
+                workflow_id: workflow_id.to_string(),
+                passed: 0,
+                failed: 0,
+                cases: Vec::new(),
+            }),
+        }),
+    })
+}
+
+/// “… stays active”, for the revision a blocked publish left in service.
+fn stays(active: Option<i64>) -> String {
+    match active {
+        Some(n) => format!(", and revision {n} stays active"),
+        None => String::new(),
+    }
+}
+
+/// Which saved tests failed and why, and how to retry.
+fn failed_message(report: &TestReport, active: Option<i64>) -> String {
+    let total = report.cases.len();
+    let mut lines = vec![format!(
+        "{} of {total} saved test{} failed, so nothing was published{}.",
+        report.failed,
+        if total == 1 { "" } else { "s" },
+        stays(active)
+    )];
+    for case in report.cases.iter().filter(|c| !c.passed) {
+        let why = case
+            .assertions
+            .iter()
+            .find(|a| !a.passed)
+            .map(|a| a.message.clone())
+            .or_else(|| case.error.clone())
+            .unwrap_or_else(|| "it failed".into());
+        lines.push(format!("“{}”: {why}", case.name));
+    }
+    lines.push(
+        "Fix the draft (or the test, if the new behavior is right) and publish again.".into(),
+    );
+    lines.join("\n")
+}
+
+/// What changed while the tests ran, and how to retry.
+fn changed_message(draft: bool, tests: bool, active: Option<i64>) -> String {
+    let what = match (draft, tests) {
+        (true, true) => "The draft and its saved tests changed while the tests ran",
+        (false, true) => "The saved tests changed while they ran",
+        _ => "The draft changed while its tests ran",
+    };
+    format!(
+        "{what}, so nothing was published{}. Publish again to check what's there now.",
+        stays(active)
+    )
 }
 
 /// Where a Webhook trigger is served, below `/hooks/`.
@@ -825,6 +1003,22 @@ pub struct RoutineStatus {
     pub runner: RunnerStatus,
 }
 
+/// What **Publish** did: the routine's status after it, and how its
+/// saved tests went.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PublishResult {
+    /// Whether the draft is the active revision now. `false` when a saved
+    /// test failed or the draft or tests changed during the check.
+    pub published: bool,
+    /// The saved tests' check; `None` for a workflow without tests.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<PublishCheck>,
+    pub status: RoutineStatus,
+}
+
 /// An active revision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -961,13 +1155,42 @@ impl Routines {
         Arc::new(move || this.settings())
     }
 
-    /// Publishes the draft as the active revision (see [`publish_with`]),
-    /// and installs the runner's agent if this is the first routine.
-    /// Returns the routine's status.
-    pub async fn publish(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
-        publish_with(&self.db, &self.engine, workflow_id, &self.settings()).await?;
-        self.supervise().await;
-        self.status(workflow_id).await
+    /// Publishes the draft as the active revision once its saved tests
+    /// pass (see [`publish_checked`]), and installs the runner's agent if
+    /// this is the first routine. A failed or outdated check isn't an
+    /// error: the result says it wasn't published, and why. A draft that
+    /// can't be published at all is.
+    pub async fn publish(&self, workflow_id: &str) -> AppResult<PublishResult> {
+        self.publish_hooked(workflow_id, None).await
+    }
+
+    /// [`Routines::publish`] with a hook between the check and the commit
+    /// (tests only).
+    pub async fn publish_hooked(
+        &self,
+        workflow_id: &str,
+        before_commit: Option<BeforeCommit>,
+    ) -> AppResult<PublishResult> {
+        let publication = publish_checked(
+            &self.db,
+            &self.engine,
+            workflow_id,
+            &self.settings(),
+            before_commit,
+        )
+        .await?;
+        let (published, check) = match publication {
+            Publication::Published { check, .. } => {
+                self.supervise().await;
+                (true, check)
+            }
+            Publication::Blocked(check) => (false, Some(check)),
+        };
+        Ok(PublishResult {
+            published,
+            check,
+            status: self.status(workflow_id).await?,
+        })
     }
 
     /// Pauses a routine: it admits nothing, and its queued runs wait. The

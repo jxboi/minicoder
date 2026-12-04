@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { RoutineRun, RoutineStatus } from "../lib/types";
+import type { PublishCheck, RoutineRun, RoutineStatus } from "../lib/types";
+import { useTests } from "./tests";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
 
@@ -15,9 +16,17 @@ interface RoutinesState {
   /** A control in flight ("publish", "pause", …), by workflow id. */
   busy: Record<string, string | undefined>;
   repairing: boolean;
+  /** While Publish runs a workflow's saved tests: how many (Phase 7). */
+  testing: Record<string, number | undefined>;
+  /** The last publish check that stopped a publish, by workflow id: which
+   * test failed, or what changed while they ran. Cleared by the next
+   * publish that goes through, or dismissed. */
+  checks: Record<string, PublishCheck | undefined>;
 
   load: (workflowId: string, withHistory?: boolean) => Promise<void>;
+  /** Publishes the draft; with saved tests, only once they pass on it. */
   publish: (workflowId: string) => Promise<void>;
+  dismissCheck: (workflowId: string) => void;
   pause: (workflowId: string) => Promise<void>;
   resume: (workflowId: string) => Promise<void>;
   unpublish: (workflowId: string) => Promise<void>;
@@ -46,6 +55,8 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
     history: {},
     busy: {},
     repairing: false,
+    testing: {},
+    checks: {},
 
     load: async (workflowId, withHistory = false) => {
       try {
@@ -63,22 +74,38 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
       }
     },
 
-    publish: (id) =>
-      control(
-        id,
-        "publish",
-        async () => {
-          // The runner runs what's saved: write pending edits first.
-          await useWorkflows.getState().flush();
-          return api.publishRoutine(id);
-        },
-        (s) =>
-          `Published revision ${s.revision?.number}. ${
-            s.runner.online || s.runner.agent.state === "running"
-              ? "The runner keeps it going with Minicoder closed."
-              : "The runner isn't going yet: see Live."
-          }`,
-      ),
+    publish: async (id) => {
+      if (get().busy[id]) return;
+      set((s) => ({ busy: { ...s.busy, [id]: "publish" } }));
+      try {
+        // The runner runs what's saved: write pending edits first.
+        await useWorkflows.getState().flush();
+        await useTests.getState().load(id);
+        const tests = useTests.getState().byWorkflow[id]?.length ?? 0;
+        if (tests > 0) set((s) => ({ testing: { ...s.testing, [id]: tests } }));
+        const result = await api.publishRoutine(id);
+        set((s) => ({
+          byWorkflow: { ...s.byWorkflow, [id]: result.status },
+          checks: { ...s.checks, [id]: result.published ? undefined : result.check },
+        }));
+        if (result.published) {
+          const s = result.status;
+          toast(
+            `Published revision ${s.revision?.number}${result.check ? ` after ${result.check.message}` : ""}. ${
+              s.runner.online || s.runner.agent.state === "running"
+                ? "The runner keeps it going with Minicoder closed."
+                : "The runner isn't going yet: see Live."
+            }`,
+          );
+        }
+        void get().load(id, true);
+      } catch (e) {
+        toast(String(e), 7000);
+      } finally {
+        set((s) => ({ busy: { ...s.busy, [id]: undefined }, testing: { ...s.testing, [id]: undefined } }));
+      }
+    },
+    dismissCheck: (id) => set((s) => ({ checks: { ...s.checks, [id]: undefined } })),
     pause: (id) => control(id, "pause", () => api.pauseRoutine(id), () => "Paused: no new runs until you resume it."),
     resume: (id) => control(id, "resume", () => api.resumeRoutine(id), () => "Resumed from now."),
     unpublish: (id) =>

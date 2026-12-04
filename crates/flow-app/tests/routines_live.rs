@@ -174,7 +174,7 @@ fn pause_holds_admissions_and_queued_work() {
         let app = services(&path, Arc::new(Host::default()));
         let agents = Arc::new(FakeAgents::default());
         let routines = routines_for(&app, &path, agents.clone());
-        let live = routines.publish(SHIFT).await.unwrap();
+        let live = routines.publish(SHIFT).await.unwrap().status;
         assert_eq!(live.revision.as_ref().unwrap().number, 1);
         assert_eq!(live.runner.agent.state, AgentState::Running);
         assert_eq!(
@@ -287,7 +287,7 @@ fn drafts_preview_while_the_revision_runs() {
         assert!(shown(&app, &first[0]).await.starts_with("Shift pulse at"));
 
         // Republish: the next admission pins revision 2.
-        let live = routines.publish(SHIFT).await.unwrap();
+        let live = routines.publish(SHIFT).await.unwrap().status;
         assert!(!live.unpublished_edits);
         assert_eq!(live.revision.as_ref().unwrap().number, 2);
         clock.jump(chrono::Duration::minutes(1));
@@ -400,7 +400,7 @@ fn live_reports_the_next_run_and_the_runner() {
         let approve = routines.status(APPROVE).await.unwrap();
         assert!(approve.problems.iter().any(|p| p.contains("no Schedule")));
 
-        let live = routines.publish(SHIFT).await.unwrap();
+        let live = routines.publish(SHIFT).await.unwrap().status;
         let next = live.next_run.unwrap();
         let now = Utc::now().timestamp_millis();
         assert!(next > now && next <= now + 60_000, "every minute");
@@ -438,7 +438,7 @@ fn the_launch_agent_follows_the_routines() {
         other.name = "Brief 2".into();
         app.db.with(|s| s.import(&other)).unwrap();
 
-        let live = routines.publish(SHIFT).await.unwrap();
+        let live = routines.publish(SHIFT).await.unwrap().status;
         assert_eq!(live.runner.agent.state, AgentState::Running);
         assert_eq!(agents.installed(), [LABEL]);
         let plist = agents.read_plist(LABEL).unwrap().unwrap();
@@ -515,7 +515,7 @@ fn unsupported_supervision_is_reported() {
     let path = copy_fixture("unsupported");
     session(async || {
         let app = services(&path, Arc::new(Host::default()));
-        let live = app.routines.publish(SHIFT).await.unwrap();
+        let live = app.routines.publish(SHIFT).await.unwrap().status;
         assert_eq!(live.runner.agent.state, AgentState::Unsupported);
         assert!(!live.runner.agent.repairable);
         assert_eq!(live.runner.agent.detail, "tests");
