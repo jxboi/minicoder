@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Download, FileUp, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
+import { Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { useApp, type ThemePref } from "../store/app";
 import { useWorkflows } from "../store/workflows";
 import { healthOf, useTriggers } from "../store/triggers";
+import { useInbox } from "../store/inbox";
 import { InlineName } from "./InlineName";
 
 const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
@@ -22,11 +23,34 @@ function SidebarTriggerDot({ id }: { id: string }) {
   return <span className="trigger-dot" data-health={health === "off" ? "active" : health} key={pulse} data-pulse={pulse ? true : undefined} title={label} />;
 }
 
+/** Inbox, with how many suggestions wait across every routine. */
+function SidebarInbox() {
+  const active = useApp((s) => s.inbox);
+  const total = useInbox((s) => s.total);
+  return (
+    <button
+      className="sidebar-inbox"
+      data-active={active || undefined}
+      onClick={() => useApp.getState().setInbox(true)}
+      title="Suggestions your routines are waiting on"
+    >
+      <Inbox size={14} className="shrink-0 text-subtle" />
+      <span className="flex-1 text-left">Inbox</span>
+      {total > 0 && (
+        <span className="inbox-badge" aria-label={`${total} to decide`}>
+          {total > 99 ? "99+" : total}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function Sidebar() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
   const list = useWorkflows((s) => s.list);
   const currentId = useWorkflows((s) => s.currentId);
+  const inInbox = useApp((s) => s.inbox);
   const { open, create, rename, remove } = useWorkflows.getState();
   const [confirming, setConfirming] = useState<string | null>(null);
 
@@ -41,6 +65,8 @@ export function Sidebar() {
         </div>
         <span className="font-medium">Minicoder</span>
       </div>
+
+      <SidebarInbox />
 
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[11px] font-medium text-subtle">Workflows</span>
@@ -77,7 +103,7 @@ export function Sidebar() {
             onMouseLeave={() => confirming === w.id && setConfirming(null)}
             className={clsx(
               "group flex h-7 shrink-0 items-center gap-2 rounded-md px-2 transition-colors",
-              w.id === currentId ? "bg-active text-text" : "text-muted hover:bg-hover hover:text-text",
+              w.id === currentId && !inInbox ? "bg-active text-text" : "text-muted hover:bg-hover hover:text-text",
             )}
           >
             <Workflow size={14} className="shrink-0 text-subtle" />

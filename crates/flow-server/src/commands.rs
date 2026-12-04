@@ -100,6 +100,15 @@ struct WorkflowId {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InboxArgs {
+    #[serde(default)]
+    after: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
 struct LabelDecision {
     id: String,
     approve: bool,
@@ -462,6 +471,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "label_proposals" => {
             let WorkflowId { workflow_id } = args(body)?;
             ok(s.routines.label_proposals(&workflow_id).await?)
+        }
+        "inbox" => {
+            let InboxArgs { after, limit } = args(body)?;
+            ok(s.routines.inbox(after.as_deref(), limit).await?)
         }
         "label_decide" => {
             let LabelDecision { id, approve } = args(body)?;

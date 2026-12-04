@@ -1340,6 +1340,19 @@ impl Routines {
         self.labels.decide(id, decision).await
     }
 
+    /// One page of **Inbox** (docs/ROUTINE-INBOX-PLAN.md): every routine's
+    /// pending label suggestions; see [`crate::labels::Labels::inbox`].
+    /// Decide them with [`Routines::decide_label`], as in **Live**.
+    pub async fn inbox(
+        &self,
+        after: Option<&str>,
+        limit: Option<usize>,
+    ) -> AppResult<crate::labels::InboxPage> {
+        self.labels
+            .inbox(after, limit.unwrap_or(crate::labels::INBOX_PAGE))
+            .await
+    }
+
     /// The label service, for tests and recovery at startup.
     pub fn labels(&self) -> &crate::labels::Labels {
         &self.labels

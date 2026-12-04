@@ -65,6 +65,8 @@ export type { QueueItem } from "./bindings/QueueItem";
 export type { RevisionInfo } from "./bindings/RevisionInfo";
 export type { RoutineRun } from "./bindings/RoutineRun";
 export type { LabelProposal } from "./bindings/LabelProposal";
+export type { InboxLabel } from "./bindings/InboxLabel";
+export type { InboxPage } from "./bindings/InboxPage";
 export type { RoutineSettings } from "./bindings/RoutineSettings";
 export type { RoutineStatus } from "./bindings/RoutineStatus";
 export type { Binding } from "./bindings/Binding";

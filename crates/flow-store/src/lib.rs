@@ -312,8 +312,8 @@ impl Store {
         self.expect_one(changed, id)
     }
 
-    /// Deletes the workflow, its published routine, its run history and its
-    /// saved tests together.
+    /// Deletes the workflow, its published routine, its run history, its
+    /// saved tests and its label suggestions together.
     pub fn delete(&self, id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let changed = tx.execute("DELETE FROM workflows WHERE id = ?1", [id])?;
@@ -324,6 +324,7 @@ impl Store {
         tx.execute("DELETE FROM published WHERE workflow_id = ?1", [id])?;
         tx.execute("DELETE FROM delivery_keys WHERE workflow_id = ?1", [id])?;
         tx.execute("DELETE FROM workflow_tests WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM label_proposals WHERE workflow_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
             [id],

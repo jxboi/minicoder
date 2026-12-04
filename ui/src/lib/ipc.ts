@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
+  InboxPage,
   LabelProposal,
   CaseDraft,
   NewCase,
@@ -182,6 +183,10 @@ export interface Api {
   /** Approves (adds the label after rechecking the issue) or skips one
    * suggestion. Deciding again changes nothing. */
   decideLabel(id: string, approve: boolean): Promise<LabelProposal>;
+  /** Inbox: one page of every routine's pending label suggestions,
+   * soonest to expire first, after `after` (a page's `next`), with how
+   * many are pending across all pages. Decide them with `decideLabel`. */
+  inbox(after?: string, limit?: number): Promise<InboxPage>;
   /** Queues an interrupted run again on its revision. */
   rerunRoutine(runId: string): Promise<QueueItem>;
   runnerStatus(): Promise<RunnerStatus>;
@@ -303,6 +308,7 @@ const tauriApi: Api = {
   routineHistory: (workflowId) => invoke("routine_history", { workflowId }),
   labelProposals: (workflowId) => invoke("label_proposals", { workflowId }),
   decideLabel: (id, approve) => invoke("label_decide", { id, approve }),
+  inbox: (after, limit) => invoke("inbox", { after: after ?? null, limit: limit ?? null }),
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
@@ -327,6 +333,7 @@ function browserRoutines(): Pick<
   | "routineHistory"
   | "labelProposals"
   | "decideLabel"
+  | "inbox"
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
@@ -363,6 +370,7 @@ function browserRoutines(): Pick<
     routineHistory: async () => [],
     labelProposals: async () => [],
     decideLabel: refuse,
+    inbox: async () => ({ items: [], total: 0 }),
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {
