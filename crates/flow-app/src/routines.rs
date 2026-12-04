@@ -78,12 +78,23 @@ pub const ALLOWED_KINDS: &[&str] = &[
     IF,
     DISPLAY,
     GITHUB_ISSUES,
+    ISSUE_SUMMARY,
 ];
 
 /// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
 /// a read whose repository and connection are fixed in the published
 /// revision ([`Binding`]), so a run's input can't redirect it.
 pub const GITHUB_ISSUES: &str = flow_nodes::nodes::github::KIND;
+
+/// **Summarize issues** (the plan's Phase 2): an optional model call with
+/// a per-run budget; publishing shows the model and the budget.
+pub const ISSUE_SUMMARY: &str = flow_nodes::nodes::issue_summary::KIND;
+
+/// Nodes that reach an outside service. A saved test replays what they
+/// returned in the run it was saved from, so it never reaches out.
+pub const RECORDED_KINDS: &[&str] = &[GITHUB_ISSUES, ISSUE_SUMMARY];
+
+const GITHUB: &str = "GitHub";
 
 /// What a published routine may reach outside Minicoder: one per node
 /// that reads an outside service, as publishing shows it.
@@ -110,19 +121,49 @@ pub fn bindings(workflow: &Workflow) -> Vec<Binding> {
     workflow
         .nodes
         .iter()
-        .filter(|n| n.kind == GITHUB_ISSUES)
         .filter_map(|n| {
-            let (connection, repository) = flow_nodes::nodes::github::binding(&n.config).ok()?;
-            Some(Binding {
-                node: n.id.clone(),
-                label: n.label.clone().unwrap_or_else(|| n.id.clone()),
-                service: "GitHub".into(),
-                connection,
-                resource: repository,
-                permission: "read".into(),
-            })
+            let label = n.label.clone().unwrap_or_else(|| n.id.clone());
+            if n.kind == GITHUB_ISSUES {
+                let (connection, repository) =
+                    flow_nodes::nodes::github::binding(&n.config).ok()?;
+                Some(Binding {
+                    node: n.id.clone(),
+                    label,
+                    service: GITHUB.into(),
+                    connection,
+                    resource: repository,
+                    permission: "read".into(),
+                })
+            } else if n.kind == ISSUE_SUMMARY {
+                let text = |key: &str| n.config[key].as_str().unwrap_or_default().trim();
+                let provider = match text("provider") {
+                    "" | "default" => "AI providers".to_string(),
+                    p => p.to_string(),
+                };
+                let model = match text("model") {
+                    "" => "default model".to_string(),
+                    m => m.to_string(),
+                };
+                Some(Binding {
+                    node: n.id.clone(),
+                    label,
+                    service: "AI model".into(),
+                    connection: provider,
+                    resource: model,
+                    permission: format!("up to ${} a run", max_cost(&n.config)),
+                })
+            } else {
+                None
+            }
         })
         .collect()
+}
+
+/// A Summarize issues node's per-run budget in USD.
+fn max_cost(config: &serde_json::Value) -> f64 {
+    config["maxCost"]
+        .as_f64()
+        .unwrap_or(flow_nodes::nodes::issue_summary::DEFAULT_MAX_COST)
 }
 
 /// Settings for published routines, kept in the data folder
@@ -194,6 +235,7 @@ pub fn connection_problems(
     let host = flow_nodes::nodes::github::api_host(github_api);
     bindings(workflow)
         .into_iter()
+        .filter(|b| b.service == GITHUB)
         .filter_map(
             |b| match connections.iter().find(|c| c.name == b.connection) {
                 None => Some(format!(
@@ -232,6 +274,10 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             && let Err(e) = flow_nodes::nodes::github::binding(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == ISSUE_SUMMARY && max_cost(&node.config) <= 0.0 {
+            problems.push(format!(
+                "“{name}”: set Max cost per run, so a published routine's model spend has a limit"
+            ));
         } else if node.kind == WEBHOOK {
             if !settings.published_webhooks {
                 problems.push(format!(

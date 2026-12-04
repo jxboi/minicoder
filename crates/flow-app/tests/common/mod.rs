@@ -42,9 +42,25 @@ pub fn services_with_github(
     github_api: &str,
 ) -> AppServices {
     let keys = Arc::new(flow_ai::MemoryKeys::default());
+    let ai = AiState::load(None, keys.clone());
+    services_with_ai(path, host, github_api, ai.ai)
+}
+
+/// [`services_with_github`] with `ai` answering every model request (for
+/// example `flow_ai::testing::Scripted`).
+pub fn services_with_ai(
+    path: &Path,
+    host: Arc<dyn TriggerHost>,
+    github_api: &str,
+    ai: Arc<flow_ai::Ai>,
+) -> AppServices {
+    let keys = Arc::new(flow_ai::MemoryKeys::default());
     AppServices::build(AppConfig {
         store: Store::open(path).unwrap(),
-        ai: AiState::load(None, keys.clone()),
+        ai: AiState {
+            ai,
+            settings_path: None,
+        },
         vault: Vault(keys),
         data_dir: None,
         home: None,

@@ -7,6 +7,7 @@ mod data;
 mod dir;
 pub mod github;
 pub(crate) mod http;
+pub mod issue_summary;
 mod logic;
 mod mcp;
 mod memory;
@@ -56,6 +57,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         code::builtins(),
         http::builtins(),
         github::builtins(),
+        issue_summary::builtins(),
         data::builtins(),
         dir::builtins(),
         web::builtins(),

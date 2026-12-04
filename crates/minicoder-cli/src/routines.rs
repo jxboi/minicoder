@@ -383,10 +383,17 @@ fn runner_line(r: &flow_app::routines::RunnerStatus) -> String {
 /// webhook's URL on the runner's port.
 /// One outside read a revision is bound to.
 fn binding_line(b: &flow_app::routines::Binding) -> String {
-    format!(
-        "{}: reads {} {} with connection `{}` ({} only)",
-        b.label, b.service, b.resource, b.connection, b.permission
-    )
+    if b.permission == "read" {
+        format!(
+            "{}: reads {} {} with connection `{}` (read only)",
+            b.label, b.service, b.resource, b.connection
+        )
+    } else {
+        format!(
+            "{}: asks {} {} via {}, {}",
+            b.label, b.service, b.resource, b.connection, b.permission
+        )
+    }
 }
 
 fn triggers(workflow: &flow_core::Workflow, settings: &RoutineSettings) -> Vec<String> {

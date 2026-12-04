@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::routines::{ALLOWED_KINDS, GITHUB_ISSUES};
+use crate::routines::{ALLOWED_KINDS, GITHUB_ISSUES, RECORDED_KINDS};
 use crate::{AppResult, Db};
 
 const IF: &str = "logic.if";
@@ -378,7 +378,7 @@ fn recorded(record: &RunRecord) -> AppResult<Value> {
         .workflow
         .nodes
         .iter()
-        .filter(|n| n.kind == GITHUB_ISSUES)
+        .filter(|n| RECORDED_KINDS.contains(&n.kind.as_str()))
     {
         let Some(trace) = record.nodes.get(&n.id) else {
             continue;
@@ -706,11 +706,20 @@ fn replayed(
     recorded: &Value,
 ) -> Result<std::collections::HashMap<String, flow_nodes::Ports>, String> {
     let mut out = std::collections::HashMap::new();
-    for n in draft.nodes.iter().filter(|n| n.kind == GITHUB_ISSUES) {
+    for n in draft
+        .nodes
+        .iter()
+        .filter(|n| RECORDED_KINDS.contains(&n.kind.as_str()))
+    {
         let name = n.label.as_deref().unwrap_or(&n.id);
         let Some(outputs) = recorded.get(&n.id) else {
+            let what = if n.kind == GITHUB_ISSUES {
+                "reads GitHub"
+            } else {
+                "asks an AI model"
+            };
             return Err(format!(
-                "“{name}” reads GitHub, and this test has no recording of it; \
+                "“{name}” {what}, and this test has no recording of it; \
                  save a new test from a run that has one"
             ));
         };
