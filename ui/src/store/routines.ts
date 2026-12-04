@@ -91,7 +91,7 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
       set((s) => ({ busy: { ...s.busy, [id]: "publish" } }));
       try {
         // The runner runs what's saved: write pending edits first.
-        await useWorkflows.getState().flush();
+        if (!(await useWorkflows.getState().flush())) return;
         await useTests.getState().load(id);
         const tests = useTests.getState().byWorkflow[id]?.length ?? 0;
         if (tests > 0) set((s) => ({ testing: { ...s.testing, [id]: tests } }));

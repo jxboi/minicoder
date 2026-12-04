@@ -54,10 +54,12 @@ export function Topbar() {
             "ml-2 flex shrink-0 items-center gap-1.5 text-[11.5px] transition-opacity",
             saveState === "error" ? "text-[var(--danger)]" : "text-subtle",
           )}
-          title={saveState === "error" ? "The last save failed; it will retry on your next edit." : undefined}
         >
           <span className="save-dot" data-state={saveState} />
           {SAVE_LABEL[saveState]}
+          {saveState === "error" && (
+            <button className="underline" onClick={() => void useWorkflows.getState().flush()}>Retry save</button>
+          )}
         </span>
       </div>
 
