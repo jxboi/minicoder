@@ -9,4 +9,8 @@ export type NewCase = { workflowId: string, name: string, triggerNode: string, i
 /**
  * JSON pointers into `input` to redact before saving.
  */
-redact: Array<string>, expectations: Array<Expectation>, sourceRunId?: string, };
+redact: Array<string>, expectations: Array<Expectation>, sourceRunId?: string, 
+/**
+ * The draft's `recorded`, as captured.
+ */
+recorded?: Record<string, Record<string, unknown>>, };

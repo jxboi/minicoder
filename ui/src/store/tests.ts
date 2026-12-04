@@ -69,6 +69,7 @@ export const useTests = create<TestsState>()((set, get) => ({
         redact,
         expectations,
         sourceRunId: draft.runId,
+        recorded: draft.recorded,
       });
       set((s) => ({
         draft: null,

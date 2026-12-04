@@ -1504,6 +1504,54 @@
     }
   },
   {
+    "kind": "data.github_issues",
+    "label": "List GitHub issues",
+    "category": "data",
+    "description": "Read a repository's open issues",
+    "icon": "circle-dot",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Start",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Issues",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "connection": {
+          "default": "github",
+          "description": "A connection from Settings → Connections that may be sent to api.github.com. Read access only: this node never writes.",
+          "title": "Connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "repository": {
+          "default": "",
+          "description": "Fixed when the routine is published: nothing a run receives can change which repository is read.",
+          "title": "Repository",
+          "type": "string",
+          "x-placeholder": "owner/name"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "connection",
+        "repository"
+      ],
+      "x-summary": "repository"
+    }
+  },
+  {
     "kind": "data.transform",
     "label": "Transform",
     "category": "data",

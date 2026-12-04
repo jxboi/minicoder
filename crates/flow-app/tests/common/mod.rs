@@ -32,6 +32,15 @@ impl TriggerHost for Host {
 /// The app's services over the database at `path`, with no keychain,
 /// home folder or settings files.
 pub fn services(path: &Path, host: Arc<dyn TriggerHost>) -> AppServices {
+    services_with_github(path, host, flow_nodes::nodes::github::GITHUB_API)
+}
+
+/// [`services`] reading GitHub from `github_api` (a local stand-in).
+pub fn services_with_github(
+    path: &Path,
+    host: Arc<dyn TriggerHost>,
+    github_api: &str,
+) -> AppServices {
     let keys = Arc::new(flow_ai::MemoryKeys::default());
     AppServices::build(AppConfig {
         store: Store::open(path).unwrap(),
@@ -44,6 +53,7 @@ pub fn services(path: &Path, host: Arc<dyn TriggerHost>) -> AppServices {
         on_run_saved: None,
         plugins_dir: None,
         supervisor: flow_app::supervisor::Supervisor::off("tests"),
+        github_api: github_api.into(),
     })
 }
 

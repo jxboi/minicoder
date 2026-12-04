@@ -35,6 +35,9 @@ pub struct NodeDeps {
     pub mcp: Arc<dyn crate::McpServers>,
     /// Limits for `data.fetch_page`.
     pub fetch: crate::nodes::FetchLimits,
+    /// Where `data.github_issues` reads from: the GitHub API, or a local
+    /// stand-in (tests, demos).
+    pub github_api: String,
 }
 
 impl NodeDeps {
@@ -49,6 +52,7 @@ impl NodeDeps {
             kv: Arc::new(crate::MemoryKv::default()),
             mcp: Arc::new(crate::NoMcp),
             fetch: crate::nodes::FetchLimits::default(),
+            github_api: crate::nodes::github::GITHUB_API.into(),
         }
     }
 
@@ -64,6 +68,11 @@ impl NodeDeps {
 
     pub fn with_fetch(mut self, fetch: crate::nodes::FetchLimits) -> Self {
         self.fetch = fetch;
+        self
+    }
+
+    pub fn with_github_api(mut self, api: impl Into<String>) -> Self {
+        self.github_api = api.into();
         self
     }
 

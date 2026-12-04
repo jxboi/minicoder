@@ -1941,6 +1941,21 @@ select.field {
   background: var(--accent);
 }
 .routine-note button:disabled { opacity: 0.5; }
+.routine-bindings { display: flex; flex-direction: column; gap: 4px; }
+.routine-binding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.routine-binding-resource { font-weight: 550; }
+.routine-binding-meta { font-size: 11px; color: var(--subtle); white-space: nowrap; }
+.routine-binding-meta code { font-size: 10.5px; }
+.routine-binding-meta [data-permission="read"] { color: var(--muted); }
 .routine-problems {
   margin: 0;
   padding: 6px 8px 6px 22px;

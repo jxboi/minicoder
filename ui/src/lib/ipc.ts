@@ -345,6 +345,7 @@ function browserRoutines(): Pick<
       workflowId,
       unpublishedEdits: false,
       problems: [why],
+      draftBindings: [],
       queue: [],
       runner,
     }),

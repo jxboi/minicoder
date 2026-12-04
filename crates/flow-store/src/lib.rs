@@ -147,6 +147,7 @@ const MIGRATIONS: &[&str] = &[
     routines::MIGRATION_PAUSE,
     routines::MIGRATION_DELIVERY_KEYS,
     cases::MIGRATION,
+    cases::MIGRATION_RECORDED,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

@@ -29,6 +29,10 @@ pub struct StoredCase {
     pub expectations: Value,
     /// The History run it was captured from (which may be gone since).
     pub source_run_id: Option<String>,
+    /// What nodes that read outside services emitted in that run, by node
+    /// id (their output ports): replayed instead of read again, so the
+    /// test runs offline. An empty object for cases without any.
+    pub recorded: Value,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -39,8 +43,8 @@ impl Store {
         self.conn.execute(
             "INSERT OR REPLACE INTO workflow_tests
                (id, workflow_id, name, trigger_node, input, redacted, expectations,
-                source_run_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                source_run_id, created_at, updated_at, recorded)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 case.id,
                 case.workflow_id,
@@ -52,6 +56,7 @@ impl Store {
                 case.source_run_id,
                 case.created_at,
                 case.updated_at,
+                serde_json::to_string(&case.recorded)?,
             ],
         )?;
         Ok(())
@@ -61,7 +66,7 @@ impl Store {
     pub fn cases(&self, workflow_id: &str) -> Result<Vec<StoredCase>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, workflow_id, name, trigger_node, input, redacted, expectations,
-                    source_run_id, created_at, updated_at
+                    source_run_id, created_at, updated_at, recorded
              FROM workflow_tests WHERE workflow_id = ?1 ORDER BY created_at, rowid",
         )?;
         let rows = stmt.query_map([workflow_id], case_row)?;
@@ -76,7 +81,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, workflow_id, name, trigger_node, input, redacted, expectations,
-                        source_run_id, created_at, updated_at
+                        source_run_id, created_at, updated_at, recorded
                  FROM workflow_tests WHERE id = ?1",
                 [id],
                 case_row,
@@ -111,6 +116,7 @@ fn case_row(r: &rusqlite::Row) -> rusqlite::Result<Result<StoredCase>> {
     let expectations: String = r.get(6)?;
     let (id, workflow_id, name, trigger_node) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
     let (source_run_id, created_at, updated_at) = (r.get(7)?, r.get(8)?, r.get(9)?);
+    let recorded: String = r.get(10)?;
     Ok((|| {
         Ok(StoredCase {
             id,
@@ -121,6 +127,7 @@ fn case_row(r: &rusqlite::Row) -> rusqlite::Result<Result<StoredCase>> {
             redacted: serde_json::from_str(&redacted)?,
             expectations: serde_json::from_str(&expectations)?,
             source_run_id,
+            recorded: serde_json::from_str(&recorded)?,
             created_at,
             updated_at,
         })
@@ -143,6 +150,11 @@ pub(crate) const MIGRATION: &str = "
     );
     CREATE INDEX workflow_tests_by_workflow ON workflow_tests (workflow_id, created_at);";
 
+/// Schema 11 (GitHub issues digest, Phase 1): the outside reads a case
+/// recorded, replayed offline.
+pub(crate) const MIGRATION_RECORDED: &str =
+    "ALTER TABLE workflow_tests ADD COLUMN recorded TEXT NOT NULL DEFAULT '{}';";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +163,7 @@ mod tests {
 
     fn case(id: &str, workflow: &str) -> StoredCase {
         StoredCase {
+            recorded: json!({}),
             id: id.into(),
             workflow_id: workflow.into(),
             name: format!("case {id}"),

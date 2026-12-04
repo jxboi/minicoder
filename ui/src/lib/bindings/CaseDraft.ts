@@ -14,4 +14,9 @@ name: string, triggerNode: string, triggerLabel: string, input: JsonValue, field
 /**
  * What the run did: each If's branch and each Display's output.
  */
-expectations: Array<Expectation>, };
+expectations: Array<Expectation>, 
+/**
+ * What its outside reads emitted, by node id (output ports), replayed
+ * when the test runs.
+ */
+recorded: Record<string, Record<string, unknown>>, };

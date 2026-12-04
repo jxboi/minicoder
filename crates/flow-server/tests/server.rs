@@ -23,6 +23,7 @@ async fn start(token: Option<&str>) -> Server {
     let events = flow_server::Events::new();
     let keys = Arc::new(flow_ai::MemoryKeys::default());
     let services = Arc::new(AppServices::build(AppConfig {
+        github_api: flow_nodes::nodes::github::GITHUB_API.into(),
         store: Store::open_in_memory().unwrap(),
         ai: AiState::load(None, keys.clone()),
         vault: Vault(keys),

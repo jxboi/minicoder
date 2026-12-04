@@ -1214,6 +1214,7 @@ mod tests {
         let mut wf = scheduled(&store, "w");
         let first = store.publish(&wf, &["tick".into()], 1).unwrap();
         let case = StoredCase {
+            recorded: json!({}),
             id: "t".into(),
             workflow_id: "w".into(),
             name: "case".into(),

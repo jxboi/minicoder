@@ -72,6 +72,7 @@ pub async fn test(services: &AppServices, args: TestArgs) -> Result<Exit, Fail> 
                 redact,
                 expectations: draft.expectations,
                 source_run_id: Some(run_id.clone()),
+                recorded: Some(draft.recorded),
             })
             .await
             .map_err(Fail::usage)?;

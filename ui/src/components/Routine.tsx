@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CloudUpload, FlaskConical, Pause, Play, RotateCcw, Wrench, X } from "lucide-react";
+import { ChevronDown, CloudUpload, Eye, FlaskConical, Pause, Play, RotateCcw, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
-import type { JsonValue, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
+import type { Binding, JsonValue, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
 import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
@@ -114,6 +114,28 @@ function RoutinePanel({ workflowId, status }: { workflowId: string; status: Rout
   );
 }
 
+/** What a revision may read outside Minicoder, fixed when it's published:
+ * the service, what in it, with which connection, and that it's read-only. */
+function Bindings({ bindings, label }: { bindings: Binding[]; label: string }) {
+  if (bindings.length === 0) return null;
+  return (
+    <div className="routine-bindings">
+      <span className="routine-label">{label}</span>
+      {bindings.map((b) => (
+        <div key={b.node} className="routine-binding" title={`“${b.label}” reads ${b.resource} on ${b.service}; a run's input can't change which.`}>
+          <Eye size={12} className="shrink-0 text-subtle" />
+          <span className="min-w-0 truncate">
+            {b.service} <span className="routine-binding-resource">{b.resource}</span>
+          </span>
+          <span className="routine-binding-meta">
+            connection <code>{b.connection}</code> · <span data-permission={b.permission}>{b.permission === "read" ? "read only" : b.permission}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Not published yet: what Publish does, and what stops it. */
 function Unpublished({ workflowId, status }: { workflowId: string; status: RoutineStatus }) {
   const busy = useRoutines((s) => s.busy[workflowId]);
@@ -126,6 +148,7 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
         Publishing saves this draft as a revision that the background runner keeps running, on its schedule or as its webhook is
         called, even with Minicoder closed. Later edits stay a draft until you publish again; Preview always runs the draft.
       </p>
+      <Bindings bindings={status.draftBindings} label="Publishing binds it to" />
       {blocked && (
         <ul className="routine-problems">
           {status.problems.map((p) => (
@@ -255,6 +278,7 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             <span className="ml-1.5 text-subtle">published {relativeTime(rev.publishedAt)}</span>
           </span>
         </div>
+        <Bindings bindings={rev.bindings} label="Reads" />
         <PublishProgress workflowId={workflowId} />
         {testing ? null : check ? (
           <CheckResult workflowId={workflowId} check={check} status={status} />

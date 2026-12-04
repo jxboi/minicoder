@@ -5,6 +5,7 @@ mod call;
 mod code;
 mod data;
 mod dir;
+pub mod github;
 pub(crate) mod http;
 mod logic;
 mod mcp;
@@ -23,6 +24,7 @@ pub use call::{CallWorkflow, CallWorkflowConfig, input_schema as workflow_input_
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use dir::{ListDir, ListDirConfig};
+pub use github::{GithubIssues, GithubIssuesConfig};
 pub use http::{Http, HttpConfig, guarded_client};
 pub use logic::{
     Delay, DelayConfig, If, Loop, LoopConfig, Merge, SWITCH_PORT_PREFIX, Switch, SwitchConfig,
@@ -53,6 +55,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         pause::builtins(),
         code::builtins(),
         http::builtins(),
+        github::builtins(),
         data::builtins(),
         dir::builtins(),
         web::builtins(),

@@ -1,5 +1,6 @@
 import {
   AlignLeft,
+  CircleDot,
   Archive,
   Brain,
   CaseSensitive,
@@ -66,6 +67,7 @@ const ICONS: Record<string, LucideIcon> = {
   "folder-open": FolderOpen,
   "git-branch": GitBranch,
   globe: Globe,
+  "circle-dot": CircleDot,
   merge: Merge,
   monitor: Monitor,
   play: Play,

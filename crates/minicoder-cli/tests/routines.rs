@@ -279,6 +279,7 @@ fn publish_runs_saved_tests_and_exits_non_zero_on_failure() {
     let store = flow_store::Store::open(&db).unwrap();
     store
         .save_case(&flow_store::cases::StoredCase {
+            recorded: serde_json::json!({}),
             id: "heavy".into(),
             workflow_id: "cli-shipment-intake".into(),
             name: "20 kg goes to manual handling".into(),
