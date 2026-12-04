@@ -33,7 +33,7 @@ export function Preview() {
   }, []);
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <aside className="flex w-[284px] shrink-0 flex-col border-r border-line bg-surface">
         <InputForm />
         <Tests />

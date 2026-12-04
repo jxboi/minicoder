@@ -54,7 +54,44 @@ pub fn services_with_ai(
     github_api: &str,
     ai: Arc<flow_ai::Ai>,
 ) -> AppServices {
-    let keys = Arc::new(flow_ai::MemoryKeys::default());
+    services_with(
+        path,
+        host,
+        github_api,
+        ai,
+        flow_nodes::oauth::Microsoft::default(),
+        Arc::new(flow_ai::MemoryKeys::default()),
+    )
+}
+
+/// [`services`] reaching Microsoft at `microsoft` (local stand-ins), with
+/// connection values in `keys`, which outlive the services like a keychain.
+#[allow(dead_code)]
+pub fn services_with_microsoft(
+    path: &Path,
+    host: Arc<dyn TriggerHost>,
+    microsoft: flow_nodes::oauth::Microsoft,
+    keys: Arc<flow_ai::MemoryKeys>,
+) -> AppServices {
+    let ai = AiState::load(None, Arc::new(flow_ai::MemoryKeys::default()));
+    services_with(
+        path,
+        host,
+        flow_nodes::nodes::github::GITHUB_API,
+        ai.ai,
+        microsoft,
+        keys,
+    )
+}
+
+fn services_with(
+    path: &Path,
+    host: Arc<dyn TriggerHost>,
+    github_api: &str,
+    ai: Arc<flow_ai::Ai>,
+    microsoft: flow_nodes::oauth::Microsoft,
+    keys: Arc<flow_ai::MemoryKeys>,
+) -> AppServices {
     AppServices::build(AppConfig {
         store: Store::open(path).unwrap(),
         ai: AiState {
@@ -70,6 +107,7 @@ pub fn services_with_ai(
         plugins_dir: None,
         supervisor: flow_app::supervisor::Supervisor::off("tests"),
         github_api: github_api.into(),
+        microsoft,
     })
 }
 

@@ -12,6 +12,7 @@ pub mod issue_summary;
 mod logic;
 mod mcp;
 mod memory;
+pub mod outlook;
 mod output;
 mod parse;
 mod pause;
@@ -58,6 +59,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         code::builtins(),
         http::builtins(),
         github::builtins(),
+        outlook::builtins(),
         issue_summary::builtins(),
         issue_labels::builtins(),
         data::builtins(),

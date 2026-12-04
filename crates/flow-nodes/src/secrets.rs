@@ -159,6 +159,13 @@ impl Secrets {
     /// it is returned, so nothing the caller emits afterwards can leak it.
     pub fn resolve(&self, name: &str, redactor: &Redactor) -> Result<Resolved, NodeError> {
         let connection = self.connection(name)?;
+        if connection.kind.signs_in() {
+            // A sign-in grant only ever goes out as a short-lived token,
+            // through the mail steps (`crate::oauth`).
+            return Err(NodeError(format!(
+                "connection `{name}` is an Outlook sign-in; only Outlook steps can use it"
+            )));
+        }
         let value = self
             .store
             .get_secret(&connection.id)
@@ -171,6 +178,22 @@ impl Secrets {
             })?;
         redactor.add(&value);
         Ok(Resolved { connection, value })
+    }
+}
+
+impl Secrets {
+    /// A connection's stored value by id, if any. For [`crate::oauth`],
+    /// which keeps sign-in grants out of [`Secrets::resolve`].
+    pub(crate) fn value(&self, id: &str) -> Result<Option<String>, NodeError> {
+        self.store
+            .get_secret(id)
+            .map(|v| v.filter(|v| !v.is_empty()))
+            .map_err(|e| NodeError(e.to_string()))
+    }
+
+    /// Replaces a connection's stored value (a renewed sign-in grant).
+    pub(crate) fn save_value(&self, id: &str, value: &str) -> Result<(), String> {
+        self.store.set_secret(id, value).map_err(|e| e.to_string())
     }
 }
 
@@ -270,6 +293,9 @@ pub fn auth_header(connection: &Connection, value: &str, redactor: &Redactor) ->
             connection.header.clone().unwrap_or_default(),
             value.to_string(),
         ),
+        // Never resolved (see `Secrets::resolve`): a sign-in grant isn't a
+        // header value, so nothing is sent.
+        flow_core::ConnectionKind::Microsoft => ("Authorization".into(), String::new()),
     }
 }
 

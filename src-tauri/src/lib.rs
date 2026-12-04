@@ -16,7 +16,7 @@ use tauri::Manager;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
 use crate::commands::{
-    ai, bundle, connection, copilot, mcp, plugin, routine, run, trigger, waits, workflow,
+    ai, bundle, connection, copilot, mail, mcp, plugin, routine, run, trigger, waits, workflow,
 };
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
@@ -47,6 +47,7 @@ fn manage_services<R: tauri::Runtime>(
     };
     let services = AppServices::build(AppConfig {
         github_api: flow_nodes::nodes::github::api_from_env(),
+        microsoft: flow_nodes::oauth::Microsoft::from_env(),
         store,
         ai,
         vault,
@@ -72,6 +73,7 @@ fn manage_services<R: tauri::Runtime>(
         triggers,
         plugins,
         routines,
+        mail,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -84,6 +86,7 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(mcp);
     app.manage(plugins);
     app.manage(routines);
+    app.manage(mail);
     (
         db,
         Triggers {
@@ -122,6 +125,11 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         ai::ai_set_key,
         ai::ai_clear_key,
         connection::connection_list,
+        mail::outlook_setup,
+        mail::outlook_connect,
+        mail::outlook_connect_wait,
+        mail::outlook_connect_cancel,
+        mail::outlook_folders,
         connection::connection_create,
         connection::connection_update,
         connection::connection_delete,

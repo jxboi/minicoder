@@ -5,7 +5,11 @@ import type { ConnectionKind } from "./ConnectionKind";
  * A connection as the UI sees it: never its value, only
  * whether one is stored.
  */
-export type ConnectionStatus = { hasValue: boolean, id: string, 
+export type ConnectionStatus = { hasValue: boolean, 
+/**
+ * For a sign-in connection: the account it signed in as.
+ */
+account?: string, id: string, 
 /**
  * What workflows reference: an HTTP node's `auth`, and
  * `{{ secrets.<name> }}` in templates.

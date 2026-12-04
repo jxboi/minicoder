@@ -7,6 +7,7 @@ import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
+import { MailFolderPicker } from "../components/Outlook";
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 
@@ -20,7 +21,19 @@ export interface FieldSchema {
   maximum?: number;
   items?: FieldSchema;
   properties?: Record<string, FieldSchema>;
-  "x-widget"?: "textarea" | "code" | "template" | "secret" | "connection" | "workflow" | "mcp_server" | "mcp_tool" | "mcp_tools";
+  "x-widget"?:
+    | "textarea"
+    | "code"
+    | "template"
+    | "secret"
+    | "connection"
+    | "workflow"
+    | "mcp_server"
+    | "mcp_tool"
+    | "mcp_tools"
+    | "mail_folder";
+  /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
+  "x-hidden"?: boolean;
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -47,7 +60,7 @@ export function SchemaForm({
   /** Overrides `x-placeholder` per field (e.g. the resolved default model). */
   placeholders?: Record<string, string>;
 }) {
-  const keys = orderedKeys(schema);
+  const keys = orderedKeys(schema).filter((k) => !schema.properties![k]["x-hidden"]);
   if (keys.length === 0) return <p className="text-muted">This node has no settings.</p>;
   return (
     <div className="flex flex-col gap-4">
@@ -60,6 +73,7 @@ export function SchemaForm({
           name={key}
           value={value[key] ?? schema.properties![key].default ?? null}
           onChange={(v) => onChange(key, v)}
+          onPatch={(patch) => Object.entries(patch).forEach(([k, v]) => onChange(k, v))}
           siblings={value}
         />
       ))}
@@ -74,6 +88,7 @@ export function Field({
   onChange,
   compact,
   siblings,
+  onPatch,
 }: {
   schema: FieldSchema;
   name: string;
@@ -82,10 +97,14 @@ export function Field({
   compact?: boolean;
   /** The rest of the config, for pickers that depend on another field. */
   siblings?: Obj;
+  /** Sets several config fields at once (a picker that fills hidden ones). */
+  onPatch?: (patch: Record<string, string>) => void;
 }) {
   const id = useId();
   const label = schema.title ?? name;
-  const control = <Control id={id} schema={schema} value={value} onChange={onChange} label={label} siblings={siblings} />;
+  const control = (
+    <Control id={id} schema={schema} value={value} onChange={onChange} label={label} siblings={siblings} onPatch={onPatch} />
+  );
   if (compact) return control;
   if (schema.type === "boolean") {
     return (
@@ -118,6 +137,7 @@ function Control({
   onChange,
   label,
   siblings,
+  onPatch,
 }: {
   id: string;
   schema: FieldSchema;
@@ -125,6 +145,7 @@ function Control({
   onChange: (v: JsonValue) => void;
   label: string;
   siblings?: Obj;
+  onPatch?: (patch: Record<string, string>) => void;
 }) {
   const server = typeof siblings?.server === "string" ? siblings.server : "";
   if (schema["x-widget"] === "mcp_tools") {
@@ -165,6 +186,10 @@ function Control({
       const widget = schema["x-widget"];
       if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
       if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mail_folder")
+        return (
+          <MailFolderPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.folder ?? ""))} />
+        );
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_tool") return <McpToolPicker id={id} server={server} value={text} onChange={onChange} />;
@@ -368,7 +393,7 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
         <option value="">None</option>
         {list.map((c) => (
           <option key={c.id} value={c.name}>
-            {c.name} — {c.hostAllowlist.join(", ")}
+            {c.name} — {c.kind === "microsoft" ? `Outlook · ${c.account ?? "not signed in"}` : c.hostAllowlist.join(", ")}
           </option>
         ))}
         {missing && <option value={value}>{value} (missing)</option>}

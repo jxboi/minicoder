@@ -9,6 +9,7 @@
 import type { Api } from "./ipc";
 import { download, fileStem, pickText } from "./files";
 import type {
+  SignIn,
   Bundle,
   Draft,
   ImportReport,
@@ -269,6 +270,16 @@ export function httpApi(base: string): Api {
     saveTest: (testCase) => call("test_save", { case: testCase }),
     listTests: (workflowId) => call("test_list", { workflowId }),
     deleteTest: (testId) => call("test_delete", { testId }),
+    outlookSetup: () => call("outlook_setup"),
+    outlookConnect: async (clientId, reconnect) => {
+      const signIn = await call<SignIn>("outlook_connect", { clientId, reconnect });
+      // The server runs on this machine: sign in in a new tab here.
+      window.open(signIn.url, "_blank", "noopener");
+      return signIn;
+    },
+    outlookConnectWait: (id) => call("outlook_connect_wait", { id }),
+    outlookConnectCancel: (id) => call("outlook_connect_cancel", { id }),
+    outlookFolders: (connection) => call("outlook_folders", { connection }),
     runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
   };
 }

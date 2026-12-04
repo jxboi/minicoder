@@ -1559,6 +1559,78 @@
     }
   },
   {
+    "kind": "data.outlook_mail",
+    "label": "Read Outlook folder",
+    "category": "data",
+    "description": "Recent conversations in one Outlook folder",
+    "icon": "mail",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Start",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Conversations",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "account": {
+          "default": "",
+          "title": "Account",
+          "type": "string",
+          "x-hidden": true
+        },
+        "connection": {
+          "default": "",
+          "description": "An Outlook connection (Settings → Connections → Connect Outlook). Microsoft grants it the mailbox; this step reads only the folder below, and only sender, subject, time and links.",
+          "title": "Connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "folder": {
+          "default": "",
+          "description": "Fixed when the routine is published: nothing a run receives can change which folder is read.",
+          "title": "Folder",
+          "type": "string",
+          "x-placeholder": "Pick a folder",
+          "x-widget": "mail_folder"
+        },
+        "folderName": {
+          "default": "",
+          "title": "Folder name",
+          "type": "string",
+          "x-hidden": true
+        },
+        "hours": {
+          "default": 24,
+          "description": "Messages received in this window, grouped by conversation, latest first.",
+          "maximum": 720,
+          "minimum": 1,
+          "title": "Look back (hours)",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "connection",
+        "folder",
+        "folderName",
+        "account",
+        "hours"
+      ],
+      "x-summary": "folderName"
+    }
+  },
+  {
     "kind": "ai.issue_summary",
     "label": "Summarize issues",
     "category": "ai",

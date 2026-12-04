@@ -76,6 +76,21 @@ fn args<T: DeserializeOwned>(args: Value) -> Result<T, Failure> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct OutlookConnect {
+    #[serde(default)]
+    client_id: Option<String>,
+    #[serde(default)]
+    reconnect: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OutlookFolders {
+    connection: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Id {
     id: String,
 }
@@ -359,6 +374,26 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "connection_delete" => {
             let Id { id } = args(body)?;
             ok(connections::delete(&s.db, &s.vault, &id)?)
+        }
+
+        // Connect Outlook and its folder picker
+        "outlook_setup" => ok(s.mail.setup()),
+        "outlook_connect" => {
+            let c: OutlookConnect = args(body)?;
+            ok(s.mail.start(c.client_id, c.reconnect)?)
+        }
+        "outlook_connect_wait" => {
+            let Id { id } = args(body)?;
+            ok(s.mail.wait(&id).await?)
+        }
+        "outlook_connect_cancel" => {
+            let Id { id } = args(body)?;
+            s.mail.cancel(&id);
+            ok(())
+        }
+        "outlook_folders" => {
+            let c: OutlookFolders = args(body)?;
+            ok(s.mail.folders(&c.connection).await?)
         }
 
         // MCP servers

@@ -7,6 +7,24 @@ export type { AiSettings } from "./bindings/AiSettings";
 export type { Connection } from "./bindings/Connection";
 export type { ConnectionKind } from "./bindings/ConnectionKind";
 export type { ConnectionStatus } from "./bindings/ConnectionStatus";
+export type { OutlookSetup } from "./bindings/OutlookSetup";
+export type { SignIn } from "./bindings/SignIn";
+
+/** A mail folder, as the folder picker lists it. */
+export interface MailFolder {
+  id: string;
+  name: string;
+  /** Parent names and this one, e.g. `Inbox / Customer Support`. */
+  path: string;
+  total: number;
+  unread: number;
+}
+
+/** A signed-in mailbox's folders. */
+export interface MailFolders {
+  account: string;
+  folders: MailFolder[];
+}
 export type { Edge as WireEdge } from "./bindings/Edge";
 export type { JsonValue } from "./bindings/serde_json/JsonValue";
 export type { McpServer } from "./bindings/McpServer";

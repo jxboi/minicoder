@@ -11,6 +11,9 @@ import type {
   Connection,
   ConnectionKind,
   ConnectionStatus,
+  MailFolders,
+  OutlookSetup,
+  SignIn,
   Draft,
   ImportReport,
   InputSet,
@@ -122,6 +125,16 @@ export interface Api {
   /** `value` null keeps the stored value. */
   updateConnection(connection: Connection, value: string | null): Promise<ConnectionStatus[]>;
   deleteConnection(id: string): Promise<ConnectionStatus[]>;
+  /** Connect Outlook: the client ID and permissions a sign-in uses. */
+  outlookSetup(): Promise<OutlookSetup>;
+  /** Starts a sign-in (opening the browser on the desktop); `reconnect`
+   * is the id of the connection to sign in again for. */
+  outlookConnect(clientId: string | null, reconnect: string | null): Promise<SignIn>;
+  /** Resolves with the connections once the sign-in finishes. */
+  outlookConnectWait(id: string): Promise<ConnectionStatus[]>;
+  outlookConnectCancel(id: string): Promise<void>;
+  /** The folders of an Outlook connection, for the folder picker. */
+  outlookFolders(connection: string): Promise<MailFolders>;
   // MCP servers. The app starts each on first use and stops it on exit.
   listMcpServers(): Promise<McpServerStatus[]>;
   /** Creates or updates; `previous` is the old name when renamed. */
@@ -266,6 +279,11 @@ const tauriApi: Api = {
     }),
   updateConnection: (connection, value) => invoke("connection_update", { connection, value }),
   deleteConnection: (id) => invoke("connection_delete", { id }),
+  outlookSetup: () => invoke("outlook_setup"),
+  outlookConnect: (clientId, reconnect) => invoke("outlook_connect", { clientId, reconnect }),
+  outlookConnectWait: (id) => invoke("outlook_connect_wait", { id }),
+  outlookConnectCancel: (id) => invoke("outlook_connect_cancel", { id }),
+  outlookFolders: (connection) => invoke("outlook_folders", { connection }),
   listMcpServers: () => invoke("mcp_list"),
   saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
   deleteMcpServer: (name) => invoke("mcp_delete", { name }),
@@ -655,6 +673,15 @@ function browserApi(): Api {
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
     ...browserConnections(),
+    outlookSetup: async () => ({ clientId: "", fromEnv: false, scopes: "offline_access User.Read Mail.ReadBasic" }),
+    outlookConnect: async () => {
+      throw "Connecting Outlook needs the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    outlookConnectWait: async () => [],
+    outlookConnectCancel: async () => {},
+    outlookFolders: async () => {
+      throw "Outlook folders need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
     listMcpServers: async () => (await import("./simulate-mcp")).browserMcp.list(),
     saveMcpServer: async (server, previous) => (await import("./simulate-mcp")).browserMcp.save(server, previous),
     deleteMcpServer: async (name) => (await import("./simulate-mcp")).browserMcp.remove(name),

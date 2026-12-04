@@ -18,6 +18,19 @@ pub enum ConnectionKind {
     Basic,
     /// `<header>: <secret>`, for APIs that take a key in their own header.
     Header,
+    /// A Microsoft account signed in with delegated OAuth (**Connect
+    /// Outlook**). The value is a renewable grant, not a header: only the
+    /// mail steps use it, minting short-lived tokens from it, and nothing
+    /// else may send it anywhere (docs/EMAIL-CONNECTOR-PLAN.md).
+    Microsoft,
+}
+
+impl ConnectionKind {
+    /// Whether the value is a sign-in grant only mail steps may use, not a
+    /// secret for HTTP requests or templates.
+    pub fn signs_in(self) -> bool {
+        matches!(self, Self::Microsoft)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -47,6 +60,10 @@ pub struct ConnectionStatus {
     #[serde(flatten)]
     pub connection: Connection,
     pub has_value: bool,
+    /// For a sign-in connection: the account it signed in as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account: Option<String>,
 }
 
 /// Whether `name` can be written as `secrets.<name>` in a template.
