@@ -159,6 +159,7 @@ impl AppServices {
             .with_workflows(calls.clone())
             .with_vectors(Arc::new(db.clone()))
             .with_kv(Arc::new(db.clone()))
+            .with_baselines(Arc::new(db.clone()))
             .with_mcp(Arc::new(mcp.clone()))
             .with_github_api(github_api.clone());
         if let Some(home) = &home {

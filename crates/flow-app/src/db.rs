@@ -47,7 +47,23 @@ impl Db {
 /// a single-row insert is short enough to do there.
 impl RunHistory for Db {
     fn save_run(&self, record: &RunRecord) {
-        if let Err(e) = self.with(|s| s.save_run(record)) {
+        let saved = self.with(|s| {
+            let advances = advances(record);
+            if advances.is_empty() || !s.is_routine_run(&record.id)? {
+                return s.save_run(record);
+            }
+            let moved = s.save_run_advancing(record, &advances)?;
+            for (a, moved) in advances.iter().zip(moved) {
+                if !moved {
+                    eprintln!(
+                        "run {}: “{}” compared with baseline version {}, which a newer digest has replaced; it stays",
+                        record.id, a.node_id, a.based_on
+                    );
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = saved {
             eprintln!("couldn't save run {}: {e}", record.id);
         }
     }
@@ -125,6 +141,56 @@ impl flow_nodes::KvStore for Db {
 
     fn set(&self, scope: &str, key: &str, value: &serde_json::Value) -> Result<(), String> {
         self.with(|s| s.kv_set(scope, key, value))
+    }
+}
+
+/// The digest baselines a finished run moves (docs/GITHUB-ISSUES-DIGEST-PLAN.md,
+/// Phase 3): one per **List GitHub issues** node that compared changes and
+/// proposed a next baseline, and only when the whole run succeeded, so the
+/// digest was delivered. The caller applies them only to runs the
+/// background runner dispatched, in the transaction that saves the run.
+fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {
+    if record.status != flow_core::run::RunStatus::Succeeded {
+        return Vec::new();
+    }
+    record
+        .workflow
+        .nodes
+        .iter()
+        .filter(|n| n.kind == flow_nodes::nodes::github::KIND)
+        .filter_map(|n| {
+            let trace = record.nodes.get(&n.id)?;
+            if trace.status != flow_core::run::NodeStatus::Done {
+                return None;
+            }
+            let checkpoint = &trace.outputs.as_ref()?.get("out")?["checkpoint"];
+            Some(flow_store::digest::Advance {
+                workflow_id: record.workflow_id.clone(),
+                node_id: n.id.clone(),
+                based_on: checkpoint["basedOn"].as_i64()?,
+                baseline: checkpoint.get("baseline")?.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Baselines for `data.github_issues`'s changes, from the store.
+impl flow_nodes::nodes::github::Baselines for Db {
+    fn load(
+        &self,
+        workflow_id: &str,
+        node_id: &str,
+    ) -> Result<Option<(i64, flow_nodes::nodes::github::Baseline)>, String> {
+        let stored = self
+            .with(|s| s.baseline(workflow_id, node_id))
+            .map_err(|e| e.to_string())?;
+        stored
+            .map(|b| {
+                serde_json::from_value(b.baseline)
+                    .map(|baseline| (b.version, baseline))
+                    .map_err(|e| e.to_string())
+            })
+            .transpose()
     }
 }
 
