@@ -2302,6 +2302,7 @@ select.field {
 .inbox-run { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); border-radius: 4px; padding: 1px 4px; margin-left: -4px; }
 .inbox-run:hover { color: var(--text); background: var(--hover); }
 .inbox-badge[data-failing] { background: var(--danger); color: #fff; }
+.inbox-row[data-highlight] { box-shadow: 0 0 0 2px var(--accent); }
 .inbox-failure { border-left: 3px solid var(--danger); }
 .inbox-failure-count { color: var(--danger); font-weight: 500; }
 .text-danger { color: var(--danger); }

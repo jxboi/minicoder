@@ -2,6 +2,7 @@
 //! hands them to Tauri's state, and registers the IPC commands in
 //! [`commands`]. No business logic lives here.
 
+mod alerts;
 mod commands;
 mod notify;
 
@@ -74,6 +75,9 @@ fn manage_services<R: tauri::Runtime>(
         routines,
         trigger_settings_path,
     } = services;
+    if notifier.is_some() {
+        alerts::watch(app, db.clone(), routines.clone());
+    }
     waits::watch(app, &runtime, notifier);
     flow_app::sign_approval_links(&triggers, &vault);
     app.manage(db.clone());
@@ -155,6 +159,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         routine::label_proposals,
         routine::label_decide,
         routine::inbox,
+        routine::inbox_alert_target,
+        routine::notification_permission,
+        routine::notification_request,
         routine::routine_rerun,
         routine::routine_settings,
         routine::routine_save_settings,

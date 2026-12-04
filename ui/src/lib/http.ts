@@ -242,6 +242,8 @@ export function httpApi(base: string): Api {
     saveTriggerSettings: (settings) => call("trigger_save_settings", { settings }),
     listWaits: () => call<OpenWait[]>("waits_list"),
     answerWait: (runId, key, choice, comment) => call("run_answer", { runId, key, choice, comment: comment ?? null }),
+    // Notifications come from the desktop app only.
+    onInboxOpen: async () => () => {},
     onRunsChanged: async (on) =>
       listen((name) => {
         if (name === "run-saved" || name === "waits-changed" || name === "reconnected") on();
@@ -260,6 +262,9 @@ export function httpApi(base: string): Api {
     labelProposals: (workflowId) => call("label_proposals", { workflowId }),
     decideLabel: (id, approve) => call("label_decide", { id, approve }),
     inbox: (after, limit) => call("inbox", { after: after ?? null, limit: limit ?? null }),
+    inboxAlertTarget: (kind, id) => call("inbox_alert_target", { kind, id }),
+    notificationPermission: () => call("notification_permission"),
+    requestNotifications: () => call("notification_request"),
     rerunRoutine: (runId) => call("routine_rerun", { runId }),
     runnerStatus: () => call("runner_status"),
     repairRunner: () => call("runner_repair"),

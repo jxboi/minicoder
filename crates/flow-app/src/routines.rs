@@ -208,6 +208,12 @@ pub struct RoutineSettings {
     /// Runs a routine may have queued or going; a webhook request beyond
     /// that is answered 429 (with `Retry-After`) and not saved.
     pub queue_capacity: u32,
+    /// The desktop app shows a notification when a routine first suggests
+    /// labels to decide (Inbox Phase 3). Off until turned on.
+    pub alert_labels: bool,
+    /// The desktop app shows a notification when a routine first fails in
+    /// a way only a person can fix. Off until turned on.
+    pub alert_failures: bool,
 }
 
 impl Default for RoutineSettings {
@@ -216,6 +222,8 @@ impl Default for RoutineSettings {
             published_webhooks: true,
             webhook_port: 8788,
             queue_capacity: 32,
+            alert_labels: false,
+            alert_failures: false,
         }
     }
 }

@@ -201,6 +201,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// One failure group, open or closed.
+    pub fn failure_group(&self, id: &str) -> Result<Option<FailureGroup>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!("{SELECT} WHERE g.id = ?1"))?;
+        Ok(stmt.query_row([id], group).optional()?)
+    }
+
     /// A routine's failure groups, open and closed, newest first.
     pub fn failure_groups(&self, workflow_id: &str) -> Result<Vec<FailureGroup>> {
         let mut stmt = self.conn.prepare_cached(&format!(

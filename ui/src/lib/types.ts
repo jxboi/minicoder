@@ -68,6 +68,8 @@ export type { LabelProposal } from "./bindings/LabelProposal";
 export type { InboxLabel } from "./bindings/InboxLabel";
 export type { InboxPage } from "./bindings/InboxPage";
 export type { FailureGroup } from "./bindings/FailureGroup";
+export type { AlertTarget } from "./bindings/AlertTarget";
+export type { InboxAlert } from "./bindings/InboxAlert";
 export type { Fault } from "./bindings/Fault";
 export type { RoutineSettings } from "./bindings/RoutineSettings";
 export type { RoutineStatus } from "./bindings/RoutineStatus";

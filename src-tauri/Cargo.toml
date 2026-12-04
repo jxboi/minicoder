@@ -31,6 +31,7 @@ serde_json.workspace = true
 serde.workspace = true
 ts-rs.workspace = true
 tauri-plugin-notification = "2"
+tokio.workspace = true
 tauri-plugin-dialog = "2"
 
 [lints]

@@ -5,96 +5,22 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
+use common::tokens::*;
 use common::*;
-use flow_app::AppServices;
 use flow_app::connections::{self, NewConnection};
-use flow_app::routines::{self, Runner, RunnerOptions};
 use flow_core::run::RunStatus;
 use flow_core::{ConnectionKind, Workflow};
-use flow_store::routines::QueueState;
 use flow_trigger::testing::PausedClock;
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const APP: &str = "octo-org/octo-app";
 const DOCS: &str = "octo-org/octo-docs";
 const APP_DIGEST: &str = "failing-app-digest";
 const DOCS_DIGEST: &str = "failing-docs-digest";
-
-/// A stand-in GitHub that answers only the tokens it accepts, with one
-/// open issue in every repository.
-#[derive(Clone, Default)]
-struct FakeGitHub {
-    base: String,
-    accepted: Arc<Mutex<BTreeSet<String>>>,
-}
-
-impl FakeGitHub {
-    async fn start() -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let fake = FakeGitHub {
-            base: format!("http://{}", listener.local_addr().unwrap()),
-            ..FakeGitHub::default()
-        };
-        let served = fake.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 8192];
-                while !String::from_utf8_lossy(&buf).contains("\r\n\r\n") {
-                    let n = socket.read(&mut chunk).await.unwrap_or(0);
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                }
-                let head = String::from_utf8_lossy(&buf).into_owned();
-                let path = head.split(' ').nth(1).unwrap_or("").to_string();
-                let token = head.lines().find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    k.eq_ignore_ascii_case("authorization")
-                        .then(|| v.trim().trim_start_matches("Bearer ").to_string())
-                });
-                let ok = token.is_some_and(|t| served.accepted.lock().unwrap().contains(&t));
-                let (status, reply) = if ok {
-                    let repo = path
-                        .trim_start_matches("/repos/")
-                        .splitn(3, '/')
-                        .take(2)
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    let issue = json!({
-                        "id": 9001, "number": 1, "title": "It broke",
-                        "body": "", "state": "open", "labels": [],
-                        "html_url": format!("https://github.com/{repo}/issues/1"),
-                        "repository_url": format!("https://api.github.com/repos/{repo}"),
-                    });
-                    ("200 OK", json!([issue]))
-                } else {
-                    ("401 Unauthorized", json!({ "message": "Bad credentials" }))
-                };
-                let reply = reply.to_string();
-                let response = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-                    reply.len()
-                );
-                let _ = socket.write_all(response.as_bytes()).await;
-            }
-        });
-        fake
-    }
-
-    fn accept(&self, token: &str) {
-        self.accepted.lock().unwrap().insert(token.into());
-    }
-}
 
 /// The labels example cut down to its schedule and GitHub step, reading
 /// `repo` with `connection`, due every minute.
@@ -118,55 +44,12 @@ fn digest_for(id: &str, name: &str, repo: &str, connection: &str) -> Workflow {
     wf
 }
 
-/// The keychain outlives each process; the tests' doesn't. Puts back the
-/// values saved so far, by connection name.
-fn restore_keychain(app: &AppServices, keychain: &Mutex<BTreeMap<String, String>>) {
-    let saved = keychain.lock().unwrap();
-    for c in app.db.with(|s| s.list_connections()).unwrap() {
-        if let Some(v) = saved.get(&c.name) {
-            app.vault.0.set_secret(&c.id, v).unwrap();
-        }
-    }
-}
-
-/// One scheduled run of each published digest, by the runner alone.
-async fn run_both(app: &AppServices, clock: &Arc<PausedClock>) {
-    clock.jump(chrono::Duration::minutes(1));
-    let runner = Runner::new(
-        app.db.clone(),
-        app.runtime.clone(),
-        Arc::new(routines::Silent),
-        RunnerOptions {
-            name: "test".into(),
-            clock: clock.clone(),
-            ..RunnerOptions::default()
-        },
-    );
-    runner.admit_due().await.unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        runner.dispatch().await.unwrap();
-        let done = [APP_DIGEST, DOCS_DIGEST].iter().all(|wf| {
-            let q = app.db.with(|s| s.queue(Some(wf))).unwrap();
-            !q.is_empty() && q.iter().all(|i| i.state == QueueState::Done)
-        });
-        if done {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the digests didn't finish"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-}
-
 #[test]
 fn refused_connections_group_in_inbox_and_close_when_repaired() {
     let dir = scratch("failures");
     let path = dir.join("minicoder.db");
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let github = rt.block_on(FakeGitHub::start());
+    let github = rt.block_on(TokenGitHub::start());
     // Both tokens have expired: GitHub accepts neither.
     let keychain = Mutex::new(BTreeMap::from([
         ("github".to_string(), "ghp_expired_app".to_string()),
@@ -199,15 +82,15 @@ fn refused_connections_group_in_inbox_and_close_when_repaired() {
             app.db.with(|s| s.import(&wf)).unwrap();
             app.routines.publish(&wf.id).await.unwrap();
         }
-        run_both(&app, &clock).await;
-        run_both(&app, &clock).await;
+        run_due(&app, &clock, &[APP_DIGEST, DOCS_DIGEST]).await;
+        run_due(&app, &clock, &[APP_DIGEST, DOCS_DIGEST]).await;
     });
 
     // The runner restarts and runs them a third time.
     session(async || {
         let app = services_with_github(&path, Arc::new(Host::default()), &github.base);
         restore_keychain(&app, &keychain);
-        run_both(&app, &clock).await;
+        run_due(&app, &clock, &[APP_DIGEST, DOCS_DIGEST]).await;
     });
 
     // The desktop opens: one item per routine and connection.
@@ -269,7 +152,7 @@ fn refused_connections_group_in_inbox_and_close_when_repaired() {
     session(async || {
         let app = services_with_github(&path, Arc::new(Host::default()), &github.base);
         restore_keychain(&app, &keychain);
-        run_both(&app, &clock).await;
+        run_due(&app, &clock, &[APP_DIGEST, DOCS_DIGEST]).await;
     });
 
     session(async || {

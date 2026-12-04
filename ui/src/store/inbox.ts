@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { FailureGroup, InboxLabel, LabelProposal } from "../lib/types";
+import type { AlertTarget, FailureGroup, InboxLabel, LabelProposal } from "../lib/types";
+import { useApp } from "./app";
+import { openRun } from "./preview";
 import { useRoutines } from "./routines";
 import { toast } from "./toast";
 
@@ -18,6 +20,8 @@ interface InboxState {
   next?: string;
   loaded: boolean;
   loadingMore: boolean;
+  /** The item a notification click opened, shown highlighted. */
+  highlight: string | null;
   /** The suggestion being decided, by id. */
   deciding: Record<string, boolean | undefined>;
 
@@ -26,6 +30,9 @@ interface InboxState {
   loadMore: () => Promise<void>;
   /** Approves or skips one suggestion; see {@link decideLabel}. */
   decide: (item: InboxLabel, approve: boolean) => Promise<void>;
+  /** Goes where a notification click points: its Inbox row while it
+   * waits, else the run it came from. */
+  open: (target: AlertTarget) => Promise<void>;
 }
 
 export const INBOX_PAGE = 25;
@@ -72,6 +79,7 @@ export const useInbox = create<InboxState>()((set, get) => ({
   total: 0,
   loaded: false,
   loadingMore: false,
+  highlight: null,
   deciding: {},
 
   refresh: async () => {
@@ -102,6 +110,20 @@ export const useInbox = create<InboxState>()((set, get) => ({
     } finally {
       set({ loadingMore: false });
     }
+  },
+
+  open: async (target) => {
+    if (target.to === "run") {
+      set({ highlight: null });
+      await openRun(target.runId);
+      return;
+    }
+    set({ highlight: target.id });
+    setTimeout(() => useInbox.getState().highlight === target.id && useInbox.setState({ highlight: null }), 8000);
+    useApp.getState().setInbox(true);
+    await get().refresh();
+    const there = get().failures.some((f) => f.id === target.id) || get().items.some((i) => i.id === target.id);
+    if (!there) toast("That item was settled already.");
   },
 
   decide: async (item, approve) => {
