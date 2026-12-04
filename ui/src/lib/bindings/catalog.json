@@ -1623,6 +1623,52 @@
           "minimum": 1,
           "title": "Look back (hours)",
           "type": "integer"
+        },
+        "maxCost": {
+          "default": 0.05,
+          "description": "For What needs a reply?: each model request is checked against this first, by list prices. If it could go over, the check is skipped and the digest still goes out.",
+          "maximum": 10.0,
+          "minimum": 0.0,
+          "title": "Max cost per run (USD)",
+          "type": "number"
+        },
+        "model": {
+          "default": "",
+          "description": "For What needs a reply?",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "For What needs a reply?",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "replies": {
+          "default": false,
+          "description": "Also read the text of the messages shown (not attachments) and send it to the model below, which marks conversations that may need a reply, each with a quote from the message that asks. Needs a connection allowed to read message text. Only the marks and quotes are kept in History.",
+          "title": "What needs a reply?",
+          "type": "boolean"
         }
       },
       "type": "object",
@@ -1632,7 +1678,11 @@
         "folderName",
         "account",
         "hours",
-        "catchUp"
+        "catchUp",
+        "replies",
+        "provider",
+        "model",
+        "maxCost"
       ],
       "x-summary": "folderName"
     }

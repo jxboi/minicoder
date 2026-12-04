@@ -61,6 +61,9 @@ pub struct OutlookSetup {
     pub from_env: bool,
     /// The permissions a sign-in asks for.
     pub scopes: String,
+    /// The permissions a sign-in asks for when it may also read message
+    /// text (for **What needs a reply?**).
+    pub text_scopes: String,
 }
 
 /// A sign-in under way: open `url` in a browser.
@@ -201,13 +204,25 @@ impl Mail {
             from_env: env.is_some(),
             client_id: env.unwrap_or_else(|| self.settings().microsoft_client_id),
             scopes: oauth::SCOPES_BASIC.into(),
+            text_scopes: oauth::SCOPES_TEXT.into(),
         }
     }
 
     /// Starts a sign-in. `client_id` (if given and not set by the
     /// environment) is remembered for next time. `reconnect` names the
-    /// connection to sign in again for.
-    pub fn start(&self, client_id: Option<String>, reconnect: Option<String>) -> AppResult<SignIn> {
+    /// connection to sign in again for. With `read_text` the sign-in also
+    /// asks for Mail.Read, so **What needs a reply?** can read message text.
+    pub fn start(
+        &self,
+        client_id: Option<String>,
+        reconnect: Option<String>,
+        read_text: bool,
+    ) -> AppResult<SignIn> {
+        let scopes = if read_text {
+            oauth::SCOPES_TEXT
+        } else {
+            oauth::SCOPES_BASIC
+        };
         let mut setup = self.setup();
         if let Some(id) = client_id
             .map(|c| c.trim().to_string())
@@ -268,7 +283,7 @@ impl Mail {
             ("response_type", "code"),
             ("redirect_uri", redirect.as_str()),
             ("response_mode", "query"),
-            ("scope", oauth::SCOPES_BASIC),
+            ("scope", scopes),
             ("state", state.as_str()),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
@@ -297,6 +312,7 @@ impl Mail {
             verifier,
             state,
             existing,
+            scopes,
         };
         tokio::spawn(async move {
             let listener = match tokio::net::TcpListener::from_std(std_listener) {
@@ -416,7 +432,7 @@ impl Mail {
             ("code", code),
             ("redirect_uri", &flow.redirect),
             ("code_verifier", &flow.verifier),
-            ("scope", oauth::SCOPES_BASIC),
+            ("scope", flow.scopes),
         ]);
         let previous = Grant {
             client_id: flow.client_id.clone(),
@@ -549,6 +565,8 @@ struct Flow {
     verifier: String,
     state: String,
     existing: Option<Connection>,
+    /// The permissions asked for.
+    scopes: &'static str,
 }
 
 #[cfg(test)]

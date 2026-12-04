@@ -21,6 +21,12 @@
 //! With **Catch up since the last run** (Phase 2) the node follows the
 //! folder with a delta query instead and shows only what changed since the
 //! published routine's last successful run; see [`sync`].
+//!
+//! With **What needs a reply?** (Phase 3a) the node also reads the text of
+//! the messages it shows and asks the configured model which conversations
+//! may need a reply; see [`triage`]. That needs a connection allowed to
+//! read message text (Mail.Read), and only the picks and short quotes go
+//! into the output.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,6 +34,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use flow_ai::Ai;
 use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,7 +43,7 @@ use super::out;
 use crate::checkpoints::{Checkpoints, NoCheckpoints};
 use crate::oauth::{Microsoft, SignInError};
 use crate::secrets::{Redactor, Secrets};
-use crate::{NodeContext, NodeError, NodeExecutor, Ports};
+use crate::{NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
 
 /// The node kind.
 pub const KIND: &str = "data.outlook_mail";
@@ -73,6 +80,9 @@ pub struct OutlookMailConfig {
     /// Show only what's new since the routine's last successful run
     /// (Phase 2), following the folder with a delta query.
     pub catch_up: bool,
+    /// **What needs a reply?** (Phase 3a): read the shown messages' text
+    /// and mark the conversations that may need a reply.
+    pub replies: bool,
 }
 
 impl Default for OutlookMailConfig {
@@ -84,6 +94,7 @@ impl Default for OutlookMailConfig {
             folder_name: String::new(),
             hours: DEFAULT_HOURS,
             catch_up: false,
+            replies: false,
         }
     }
 }
@@ -693,6 +704,8 @@ pub struct OutlookMail {
     secrets: Secrets,
     microsoft: Microsoft,
     checkpoints: Arc<dyn Checkpoints>,
+    /// The models **What needs a reply?** asks; none by default.
+    ai: Option<Arc<Ai>>,
 }
 
 impl OutlookMail {
@@ -701,7 +714,56 @@ impl OutlookMail {
             secrets,
             microsoft,
             checkpoints: Arc::new(NoCheckpoints),
+            ai: None,
         }
+    }
+
+    pub fn with_ai(mut self, ai: Arc<Ai>) -> Self {
+        self.ai = Some(ai);
+        self
+    }
+
+    /// **What needs a reply?** on the messages a run shows, if it's on:
+    /// adds `replies` to the output and the picks ahead of its digest.
+    #[allow(clippy::too_many_arguments)]
+    async fn replies(
+        &self,
+        config: &Value,
+        ctx: &NodeContext,
+        b: &Binding,
+        graph: &Graph,
+        grant: &crate::oauth::Grant,
+        messages: &[Value],
+        o: &mut Value,
+    ) {
+        if config["replies"].as_bool() != Some(true) {
+            return;
+        }
+        let outcome = match &self.ai {
+            Some(ai) => {
+                triage::check(
+                    ai,
+                    ctx,
+                    config,
+                    graph,
+                    grant,
+                    &b.connection,
+                    &b.folder,
+                    &b.folder_name,
+                    messages,
+                )
+                .await
+            }
+            None => triage::Outcome::skipped(
+                "no models are set up here",
+                config["maxCost"]
+                    .as_f64()
+                    .unwrap_or(triage::DEFAULT_MAX_COST),
+            ),
+        };
+        let digest = o["markdown"].as_str().unwrap_or_default().to_string();
+        o["markdown"] = json!(format!("{}{digest}", triage::markdown(&outcome)));
+        o["replies"] = outcome.to_value();
     }
 
     pub fn with_checkpoints(mut self, checkpoints: Arc<dyn Checkpoints>) -> Self {
@@ -741,6 +803,7 @@ impl OutlookMail {
     /// **Catch up since the last run**: see [`sync`].
     async fn catch_up(
         &self,
+        config: &Value,
         b: &Binding,
         ctx: &NodeContext,
         graph: Graph,
@@ -891,6 +954,8 @@ impl OutlookMail {
         o["removed"] = json!(removed);
         o["markdown"] = json!(text);
         o["checkpoint"] = json!({ "basedOn": based_on, "baseline": next });
+        self.replies(config, ctx, b, &graph, &session.grant, &applied.new, &mut o)
+            .await;
         Ok(out("out", o))
     }
 }
@@ -937,19 +1002,18 @@ impl NodeExecutor for OutlookMail {
             )));
         }
         if b.catch_up {
-            return self.catch_up(&b, ctx, graph, session).await;
+            return self.catch_up(config, &b, ctx, graph, session).await;
         }
         let until = Utc::now();
         let since = (until - chrono::Duration::hours(b.hours))
             .format("%Y-%m-%dT%H:%M:%SZ")
             .to_string();
         let mut read = graph.messages(&b.folder, &since).await;
-        let mut session = session;
+        let (mut graph, mut session) = (graph, session);
         if read.refused && read.pages == 0 {
             // Graph turned the token down before it was due to expire:
             // renew it once, and read again.
-            let (graph, renewed) = self.renew(&b, ctx, &session.token).await?;
-            session = renewed;
+            (graph, session) = self.renew(&b, ctx, &session.token).await?;
             read = graph.messages(&b.folder, &since).await;
         }
         if read.refused {
@@ -978,9 +1042,7 @@ impl NodeExecutor for OutlookMail {
             complete,
             read.error.as_deref(),
         );
-        Ok(out(
-            "out",
-            json!({
+        let mut o = json!({
                 "account": session.grant.account,
                 "folder": b.folder,
                 "folderName": b.folder_name,
@@ -995,8 +1057,26 @@ impl NodeExecutor for OutlookMail {
                 "count": read.messages.len(),
                 "conversations": rows,
                 "markdown": text,
-            }),
-        ))
+        });
+        self.replies(
+            config,
+            ctx,
+            &b,
+            &graph,
+            &session.grant,
+            &read.messages,
+            &mut o,
+        )
+        .await;
+        Ok(out("out", o))
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        if config["replies"].as_bool() == Some(true) {
+            super::ai::ai_policy(config)
+        } else {
+            RunPolicy::from_config(config)
+        }
     }
 }
 
@@ -1050,19 +1130,40 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         "Show only messages that arrived since the published routine's last successful run, and those that left the folder, however long the runner was asleep. Preview shows what's new without marking it seen.",
                     ),
                 ),
+                (
+                    "replies",
+                    about(
+                        boolean("What needs a reply?", false),
+                        "Also read the text of the messages shown (not attachments) and send it to the model below, which marks conversations that may need a reply, each with a quote from the message that asks. Needs a connection allowed to read message text. Only the marks and quotes are kept in History.",
+                    ),
+                ),
+                (
+                    "provider",
+                    about(provider(), "For What needs a reply?"),
+                ),
+                ("model", about(model(), "For What needs a reply?")),
+                (
+                    "maxCost",
+                    about(
+                        number("Max cost per run (USD)", 0.0, 10.0, triage::DEFAULT_MAX_COST),
+                        "For What needs a reply?: each model request is checked against this first, by list prices. If it could go over, the check is skipped and the digest still goes out.",
+                    ),
+                ),
             ],
         )
         .summary("folderName"),
         |deps| {
             Arc::new(
                 OutlookMail::new(deps.secrets.clone(), deps.microsoft.clone())
-                    .with_checkpoints(deps.baselines.clone()),
+                    .with_checkpoints(deps.baselines.clone())
+                    .with_ai(deps.ai.clone()),
             )
         },
     )]
 }
 
 pub mod sync;
+pub mod triage;
 
 #[cfg(test)]
 mod tests;

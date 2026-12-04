@@ -36,6 +36,21 @@ pub const GRAPH_API: &str = "https://graph.microsoft.com/v1.0";
 /// [Mail.ReadBasic](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadbasic)
 pub const SCOPES_BASIC: &str = "offline_access User.Read Mail.ReadBasic";
 
+/// What a sign-in asks for when the user also lets MiniCoder read message
+/// text, for **What needs a reply?** (Phase 3): [`SCOPES_BASIC`] and
+/// [Mail.Read](https://learn.microsoft.com/en-us/graph/permissions-reference#mailread).
+pub const SCOPES_TEXT: &str = "offline_access User.Read Mail.ReadBasic Mail.Read";
+
+/// The permission that reads message text.
+pub const MAIL_READ: &str = "Mail.Read";
+
+/// The permissions a stored value was granted, for Settings.
+pub fn scope_of(value: &str) -> Option<String> {
+    Grant::parse(value)
+        .map(|g| g.scope)
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// Refresh this long before the access token runs out.
 const EARLY: i64 = 120;
 

@@ -58,9 +58,12 @@ fn connect_pick_publish_and_read_one_folder_with_the_editor_closed() {
             ms.microsoft(),
             keys.clone(),
         );
-        let err = app.mail.start(None, None).unwrap_err();
+        let err = app.mail.start(None, None, false).unwrap_err();
         assert!(err.contains("client) ID"), "{err}");
-        let sign_in = app.mail.start(Some("client-1".into()), None).unwrap();
+        let sign_in = app
+            .mail
+            .start(Some("client-1".into()), None, false)
+            .unwrap();
         let page = browse(&sign_in.url).await;
         assert!(page.contains("Outlook is connected"), "{page}");
         let list = app.mail.wait(&sign_in.id).await.unwrap();
@@ -79,7 +82,7 @@ fn connect_pick_publish_and_read_one_folder_with_the_editor_closed() {
         // The client ID is remembered for next time.
         assert_eq!(app.mail.setup().client_id, "client-1");
         // Connecting the same account again renews its connection.
-        let again = app.mail.start(None, None).unwrap();
+        let again = app.mail.start(None, None, false).unwrap();
         browse(&again.url).await;
         let list = app.mail.wait(&again.id).await.unwrap();
         assert_eq!(list.len(), 1);
@@ -209,7 +212,7 @@ fn connect_pick_publish_and_read_one_folder_with_the_editor_closed() {
             .with(|s| s.connection_by_name("outlook"))
             .unwrap()
             .unwrap();
-        let sign_in = app.mail.start(None, Some(c.id.clone())).unwrap();
+        let sign_in = app.mail.start(None, Some(c.id.clone()), false).unwrap();
         assert!(
             sign_in.url.contains("login_hint=sam%40contoso.com"),
             "{}",

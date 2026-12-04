@@ -64,6 +64,11 @@ pub struct ConnectionStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub account: Option<String>,
+    /// For a sign-in connection: the permissions it was granted,
+    /// space-separated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<String>,
 }
 
 /// Whether `name` can be written as `secrets.<name>` in a template.

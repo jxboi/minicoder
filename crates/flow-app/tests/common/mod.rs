@@ -86,6 +86,25 @@ pub fn services_with_microsoft(
     )
 }
 
+/// [`services_with_microsoft`] with `ai` answering every model request.
+#[allow(dead_code)]
+pub fn services_with_microsoft_ai(
+    path: &Path,
+    host: Arc<dyn TriggerHost>,
+    microsoft: flow_nodes::oauth::Microsoft,
+    keys: Arc<flow_ai::MemoryKeys>,
+    ai: Arc<flow_ai::Ai>,
+) -> AppServices {
+    services_with(
+        path,
+        host,
+        flow_nodes::nodes::github::GITHUB_API,
+        ai,
+        microsoft,
+        keys,
+    )
+}
+
 fn services_with(
     path: &Path,
     host: Arc<dyn TriggerHost>,

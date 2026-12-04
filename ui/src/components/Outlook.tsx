@@ -6,14 +6,28 @@ import { toast } from "../store/toast";
 import { useConnections } from "../store/connections";
 import type { ConnectionStatus, MailFolders, OutlookSetup } from "../lib/types";
 
+/** Whether a connection's grant includes Mail.Read (message text). */
+export function readsText(scope: string | undefined): boolean {
+  return (scope ?? "").split(/\s+/).some((s) => s.toLowerCase() === "mail.read" || s.toLowerCase().endsWith("/mail.read"));
+}
+
 /** What a sign-in lets MiniCoder do, said before the user signs in. */
-export function OutlookPermissions({ scopes }: { scopes?: string }) {
+export function OutlookPermissions({ scopes, readText }: { scopes?: string; readText?: boolean }) {
   return (
     <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-relaxed text-muted" data-outlook-permissions>
-      <li>
-        Microsoft grants MiniCoder <b className="font-medium text-text">read access to your mailbox's message details</b>: sender,
-        subject, time, conversation and a link to each message. Not message bodies or attachments.
-      </li>
+      {readText ? (
+        <li>
+          Microsoft grants MiniCoder <b className="font-medium text-text">read access to your mailbox's messages, including their text</b>{" "}
+          (Mail.Read). Routines that use <b className="font-medium text-text">What needs a reply?</b> read the text of the messages they
+          show, never attachments, and <b className="font-medium text-text">send it to the AI model</b> the routine names. History keeps
+          only which conversations may need a reply and a short quote.
+        </li>
+      ) : (
+        <li>
+          Microsoft grants MiniCoder <b className="font-medium text-text">read access to your mailbox's message details</b>: sender,
+          subject, time, conversation and a link to each message. Not message bodies or attachments.
+        </li>
+      )}
       <li>
         MiniCoder reads <b className="font-medium text-text">only the folder each routine is bound to</b>; the folder is fixed when the
         routine is published.
@@ -35,9 +49,9 @@ function useSignIn(onDone: (list: ConnectionStatus[]) => void) {
       live.current = false;
     };
   }, []);
-  const start = async (clientId: string | null, reconnect: string | null) => {
+  const start = async (clientId: string | null, reconnect: string | null, readText: boolean) => {
     try {
-      const signIn = await api.outlookConnect(clientId, reconnect);
+      const signIn = await api.outlookConnect(clientId, reconnect, readText);
       setPending(signIn);
       const list = await api.outlookConnectWait(signIn.id);
       if (!live.current) return;
@@ -77,6 +91,7 @@ function Waiting({ url, onCancel }: { url: string; onCancel: () => void }) {
 export function OutlookConnect({ onDone }: { onDone: () => void }) {
   const [setup, setSetup] = useState<OutlookSetup | null>(null);
   const [clientId, setClientId] = useState("");
+  const [readText, setReadText] = useState(false);
   useEffect(() => {
     void api.outlookSetup().then((s) => {
       setSetup(s);
@@ -101,7 +116,8 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
         </div>
       </div>
       <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
-        <OutlookPermissions scopes={setup?.scopes} />
+        <ReadTextToggle checked={readText} onChange={setReadText} />
+        <OutlookPermissions scopes={readText ? setup?.textScopes : setup?.scopes} readText={readText} />
         {setup && !setup.fromEnv && (
           <label className="grid grid-cols-[112px_1fr] items-center gap-3">
             <span className="text-[12.5px] text-muted">Client ID</span>
@@ -120,7 +136,7 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
             Cancel
           </button>
           <button
-            onClick={() => void start(setup?.fromEnv ? null : clientId.trim(), null)}
+            onClick={() => void start(setup?.fromEnv ? null : clientId.trim(), null, readText)}
             disabled={!realBackend || !!pending || (!setup?.fromEnv && !clientId.trim())}
             className="btn-primary disabled:opacity-50"
             title={realBackend ? undefined : "Connecting Outlook needs the real backend"}
@@ -136,11 +152,29 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** The opt-in to message text, for **What needs a reply?**. */
+function ReadTextToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2 text-[12.5px]" data-outlook-read-text>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-[3px]" />
+      <span>
+        Also read message text
+        <span className="block text-[11.5px] text-subtle">
+          For What needs a reply?: asks Microsoft for Mail.Read. Leave it off to share message details only.
+        </span>
+      </span>
+    </label>
+  );
+}
+
 /** An Outlook connection: its account, a rename, **Reconnect** and Delete. */
 export function OutlookCard({ status }: { status: ConnectionStatus }) {
   const { update, remove } = useConnections.getState();
   const [name, setName] = useState(status.name);
   const [confirming, setConfirming] = useState(false);
+  const text = readsText(status.scope);
+  const [readText, setReadText] = useState(text);
+  useEffect(() => setReadText(text), [text]);
   const { pending, start, cancel } = useSignIn((list) => {
     useConnections.setState({ list, loaded: true });
     toast(`Reconnected ${status.account ?? status.name}`);
@@ -168,10 +202,17 @@ export function OutlookCard({ status }: { status: ConnectionStatus }) {
         </label>
         <div className="grid grid-cols-[112px_1fr] items-start gap-3">
           <span className="text-[12.5px] text-muted">Access</span>
-          <span className="text-[12px] leading-relaxed text-muted">
-            Message details (sender, subject, time, link). Each routine reads only the folder it's bound to. Sent only to{" "}
+          <span className="text-[12px] leading-relaxed text-muted" data-outlook-access>
+            {text
+              ? "Message details and text (sender, subject, time, link, and text for What needs a reply?). "
+              : "Message details (sender, subject, time, link); not message text. "}
+            Each routine reads only the folder it's bound to. Sent only to{" "}
             <span className="font-mono">{status.hostAllowlist.join(", ")}</span>.
           </span>
+        </div>
+        <div className="grid grid-cols-[112px_1fr] items-start gap-3">
+          <span className="text-[12.5px] text-muted">Reconnect</span>
+          <ReadTextToggle checked={readText} onChange={setReadText} />
         </div>
         {pending && <Waiting url={pending.url} onCancel={cancel} />}
         <div className="flex justify-end gap-2 pt-1">
@@ -182,12 +223,12 @@ export function OutlookCard({ status }: { status: ConnectionStatus }) {
           >
             {confirming ? "Click again to delete" : "Delete"}
           </button>
-          <button onClick={() => void start(null, status.id)} disabled={!!pending} className="btn h-[30px] disabled:opacity-50">
+          <button onClick={() => void start(null, status.id, readText)} disabled={!!pending} className="btn h-[30px] disabled:opacity-50">
             <RefreshCw size={12} /> Reconnect
           </button>
           <button
             onClick={() => {
-              const { hasValue: _, account: __, ...connection } = status;
+              const { hasValue: _, account: __, scope: ___, ...connection } = status;
               void update({ ...connection, name: name.trim() }, null);
             }}
             disabled={name.trim() === status.name || !name.trim()}
