@@ -261,16 +261,16 @@ pub fn labels_markdown(labels: &Value) -> String {
         text.push('\n');
         if labels["write"].as_bool() == Some(true) {
             text.push_str(&format!(
-                "_Approve or skip each in the routine's **Live** panel within {} hours. Nothing is written to GitHub until you approve._\n\n",
+                "Approve or skip each in the routine's **Live** panel within {} hours. Nothing is written to GitHub until you approve.\n\n",
                 labels["expiresHours"].as_i64().unwrap_or(DEFAULT_EXPIRES_HOURS)
             ));
         } else {
-            text.push_str("_Suggestions only: label writing is off for this step._\n\n");
+            text.push_str("Suggestions only: label writing is off for this step.\n\n");
         }
     }
     if !ambiguous.is_empty() {
         text.push_str(&format!(
-            "_Left for you to review (more than one label could fit): {}._\n\n",
+            "Left for you to review (more than one label could fit): {}.\n\n",
             ambiguous.join(", ")
         ));
     }

@@ -551,11 +551,20 @@ function LabelOutcomes({ labels }: { labels: LabelProposal[] }) {
             <a href={p.url} target="_blank" rel="noreferrer">
               #{p.number}
             </a>{" "}
-            <span className="text-subtle">{p.outcome ?? p.reason}</span>
+            <span className="text-subtle">{p.outcome ? <WithCode text={p.outcome} /> : p.reason}</span>
           </span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Text with `code` spans, as outcomes are written. */
+function WithCode({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("`").map((part, i) => (i % 2 ? <code key={i} className="label-chip">{part}</code> : <span key={i}>{part}</span>))}
+    </>
   );
 }
 

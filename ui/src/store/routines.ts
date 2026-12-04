@@ -155,7 +155,7 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
             [workflowId]: (s.labels[workflowId] ?? []).map((x) => (x.id === id ? p : x)),
           },
         }));
-        if (p.outcome) toast(p.outcome);
+        if (p.outcome) toast(p.outcome.replaceAll("`", ""));
         await get().load(workflowId, true);
       } catch (e) {
         toast(String(e), 7000);
