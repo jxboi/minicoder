@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { PublishCheck, RoutineRun, RoutineStatus } from "../lib/types";
+import type { LabelProposal, PublishCheck, RoutineRun, RoutineStatus } from "../lib/types";
 import { useTests } from "./tests";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
@@ -13,6 +13,10 @@ interface RoutinesState {
   byWorkflow: Record<string, RoutineStatus>;
   /** History by workflow id, newest first. */
   history: Record<string, RoutineRun[]>;
+  /** Label suggestions by workflow id, newest first (digest Phase 4). */
+  labels: Record<string, LabelProposal[]>;
+  /** The suggestion being decided, by id. */
+  deciding: Record<string, boolean | undefined>;
   /** A control in flight ("publish", "pause", …), by workflow id. */
   busy: Record<string, string | undefined>;
   repairing: boolean;
@@ -32,6 +36,8 @@ interface RoutinesState {
   unpublish: (workflowId: string) => Promise<void>;
   rerun: (workflowId: string, runId: string) => Promise<void>;
   repair: (workflowId: string) => Promise<void>;
+  /** Approves or skips a suggested label, then reloads Live and History. */
+  decideLabel: (workflowId: string, id: string, approve: boolean) => Promise<void>;
 }
 
 export const useRoutines = create<RoutinesState>()((set, get) => {
@@ -53,6 +59,8 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
   return {
     byWorkflow: {},
     history: {},
+    labels: {},
+    deciding: {},
     busy: {},
     repairing: false,
     testing: {},
@@ -64,9 +72,12 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
           api.routineStatus(workflowId),
           withHistory ? api.routineHistory(workflowId) : Promise.resolve(null),
         ]);
+        // Only a published routine's digests save suggestions.
+        const labels = status.revision ? await api.labelProposals(workflowId).catch(() => null) : [];
         set((s) => ({
           byWorkflow: { ...s.byWorkflow, [workflowId]: status },
           history: history ? { ...s.history, [workflowId]: history } : s.history,
+          labels: labels ? { ...s.labels, [workflowId]: labels } : s.labels,
         }));
       } catch {
         // A workflow that was just deleted, or the server going away: the
@@ -130,6 +141,27 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
         toast(String(e), 7000);
       } finally {
         set({ repairing: false });
+      }
+    },
+
+    decideLabel: async (workflowId, id, approve) => {
+      if (get().deciding[id]) return;
+      set((s) => ({ deciding: { ...s.deciding, [id]: true } }));
+      try {
+        const p = await api.decideLabel(id, approve);
+        set((s) => ({
+          labels: {
+            ...s.labels,
+            [workflowId]: (s.labels[workflowId] ?? []).map((x) => (x.id === id ? p : x)),
+          },
+        }));
+        if (p.outcome) toast(p.outcome);
+        await get().load(workflowId, true);
+      } catch (e) {
+        toast(String(e), 7000);
+        await get().load(workflowId, true);
+      } finally {
+        set((s) => ({ deciding: { ...s.deciding, [id]: undefined } }));
       }
     },
   };

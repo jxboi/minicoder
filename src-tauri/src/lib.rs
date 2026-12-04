@@ -152,6 +152,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         routine::routine_status,
         routine::routine_list,
         routine::routine_history,
+        routine::label_proposals,
+        routine::label_decide,
         routine::routine_rerun,
         routine::routine_settings,
         routine::routine_save_settings,

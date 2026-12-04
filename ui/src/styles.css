@@ -1977,6 +1977,57 @@ select.field {
 .routine-binding-meta { grid-column: 2; font-size: 11px; color: var(--subtle); }
 .routine-binding-meta code { font-size: 10.5px; }
 .routine-binding-meta [data-permission="read"] { color: var(--muted); }
+.routine-binding-meta [data-permission="labels"] { color: var(--cat-logic); font-weight: 500; }
+.label-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.label-proposal-ask { display: flex; gap: 6px; }
+.label-proposal-ask a, .label-outcomes a { color: var(--accent); }
+.label-proposal-actions { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.label-approve {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-weight: 500;
+  color: var(--accent-fg);
+  background: var(--accent);
+}
+.label-approve:disabled { opacity: 0.55; }
+.label-chip {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.label-outcomes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+}
+.label-outcomes li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.label-state {
+  flex-shrink: 0;
+  min-width: 78px;
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.label-outcomes [data-state="applied"] .label-state { color: var(--ok); }
+.label-outcomes [data-state="failed"] .label-state { color: var(--danger); }
 .routine-problems {
   margin: 0;
   padding: 6px 8px 6px 22px;

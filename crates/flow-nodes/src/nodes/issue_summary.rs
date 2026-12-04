@@ -88,7 +88,7 @@ fn prompt(repository: &str, issues: &[Value], max_items: usize) -> String {
 }
 
 /// A generous guess at a prompt's tokens: three characters each.
-fn estimate_tokens(chars: usize) -> u64 {
+pub(super) fn estimate_tokens(chars: usize) -> u64 {
     (chars as u64).div_ceil(3) + 16
 }
 
@@ -158,9 +158,9 @@ fn markdown(list: &str, items: Option<&[Value]>, skipped: Option<&str>) -> Strin
     text
 }
 
-struct Spend {
-    limit: f64,
-    spent: f64,
+pub(super) struct Spend {
+    pub limit: f64,
+    pub spent: f64,
 }
 
 #[async_trait]
@@ -262,78 +262,112 @@ impl IssueSummary {
         max_tokens: u32,
         spend: &mut Spend,
     ) -> Result<(Vec<Value>, usize), String> {
-        if spend.limit <= 0.0 {
-            return Err("this step has no budget (Max cost per run is 0)".into());
-        }
-        let (provider, model) =
-            resolve(&self.0, config).map_err(|e| format!("the model isn't available: {e}"))?;
-        if flow_ai::pricing::price_per_million(&model).is_none() {
-            return Err(format!(
-                "the price of “{model}” isn't known, so its cost can't be kept within the budget; pick a listed model"
-            ));
-        }
         let mut system = SYSTEM.to_string();
         let hints = text(config, "instructions", "").trim();
         if !hints.is_empty() {
             system = format!("{system}\n\nThe maintainers add: {hints}");
         }
-        let user = prompt(repository, issues, max_items);
-        let mut messages = vec![Message::user(user)];
-        for attempt in 0..MAX_REQUESTS {
-            let chars = system.len() + messages.iter().map(|m| m.text().len()).sum::<usize>();
-            let worst =
-                flow_ai::pricing::estimate_cost(&model, estimate_tokens(chars), max_tokens as u64)
-                    .unwrap_or_default();
-            let left = spend.limit - spend.spent;
-            if worst > left {
-                return Err(if attempt == 0 {
-                    format!(
-                        "a summary of {} issues could cost up to ${worst:.4}, over this step's budget of ${} a run (Max cost per run)",
-                        issues.len(),
-                        spend.limit
-                    )
-                } else {
-                    format!(
-                        "the model's reply wasn't usable, and retrying could cost up to ${worst:.4}, more than the ${left:.4} left of the budget"
-                    )
-                });
+        let ask = Ask {
+            system,
+            user: prompt(repository, issues, max_items),
+            schema: schema(),
+            max_tokens,
+            what: format!("a summary of {} issues", issues.len()),
+        };
+        let reply = ask_json(&self.0, ctx, config, ask, spend).await?;
+        Ok(resolve_items(&reply, issues, max_items))
+    }
+}
+
+/// One budgeted model request for a JSON reply.
+pub(super) struct Ask {
+    pub system: String,
+    pub user: String,
+    pub schema: Value,
+    pub max_tokens: u32,
+    /// What's asked for, for messages: "a summary of 12 issues".
+    pub what: String,
+}
+
+/// Asks the configured model for JSON matching `ask.schema`, checking each
+/// request's worst-case cost against what's left of `spend` first, with
+/// one retry if the reply isn't valid JSON. The error says why there's no
+/// reply.
+pub(super) async fn ask_json(
+    ai: &Ai,
+    ctx: &NodeContext,
+    config: &Value,
+    ask: Ask,
+    spend: &mut Spend,
+) -> Result<Value, String> {
+    if spend.limit <= 0.0 {
+        return Err("this step has no budget (Max cost per run is 0)".into());
+    }
+    let (provider, model) =
+        resolve(ai, config).map_err(|e| format!("the model isn't available: {e}"))?;
+    if flow_ai::pricing::price_per_million(&model).is_none() {
+        return Err(format!(
+            "the price of “{model}” isn't known, so its cost can't be kept within the budget; pick a listed model"
+        ));
+    }
+    let Ask {
+        system,
+        user,
+        schema,
+        max_tokens,
+        what,
+    } = ask;
+    let mut messages = vec![Message::user(user)];
+    for attempt in 0..MAX_REQUESTS {
+        let chars = system.len() + messages.iter().map(|m| m.text().len()).sum::<usize>();
+        let worst =
+            flow_ai::pricing::estimate_cost(&model, estimate_tokens(chars), max_tokens as u64)
+                .unwrap_or_default();
+        let left = spend.limit - spend.spent;
+        if worst > left {
+            return Err(if attempt == 0 {
+                format!(
+                    "{what} could cost up to ${worst:.4}, over this step's budget of ${} a run (Max cost per run)",
+                    spend.limit
+                )
+            } else {
+                format!(
+                    "the model's reply wasn't usable, and retrying could cost up to ${worst:.4}, more than the ${left:.4} left of the budget"
+                )
+            });
+        }
+        let req = ChatRequest {
+            system: Some(system.clone()),
+            max_tokens,
+            output: Output::Json(schema.clone()),
+            ..ChatRequest::new(model.clone(), messages.clone())
+        };
+        let on_delta = |d: Delta| {
+            if let Delta::Text(t) = d {
+                ctx.token(t);
             }
-            let req = ChatRequest {
-                system: Some(system.clone()),
-                max_tokens,
-                output: Output::Json(schema()),
-                ..ChatRequest::new(model.clone(), messages.clone())
-            };
-            let on_delta = |d: Delta| {
-                if let Delta::Text(t) = d {
-                    ctx.token(t);
-                }
-            };
-            let r = provider
-                .chat(&req, &on_delta)
-                .await
-                .map_err(|e| format!("the model couldn't be reached: {e}"))?;
-            report_usage(ctx, &req, &r);
-            spend.spent += flow_ai::pricing::estimate_cost(
-                &model,
-                r.usage.input_tokens,
-                r.usage.output_tokens,
-            )
-            .unwrap_or_default();
-            check_stop(&r).map_err(|e| e.0)?;
-            match parse_json_reply(&r.text()) {
-                Ok(reply) => return Ok(resolve_items(&reply, issues, max_items)),
-                Err(e) => {
-                    ctx.log(format!("{}; asking once more", e.0));
-                    messages.push(r.message.clone());
-                    messages.push(Message::user(
-                        "That wasn't valid JSON. Reply with only the JSON object.".to_string(),
-                    ));
-                }
+        };
+        let r = provider
+            .chat(&req, &on_delta)
+            .await
+            .map_err(|e| format!("the model couldn't be reached: {e}"))?;
+        report_usage(ctx, &req, &r);
+        spend.spent +=
+            flow_ai::pricing::estimate_cost(&model, r.usage.input_tokens, r.usage.output_tokens)
+                .unwrap_or_default();
+        check_stop(&r).map_err(|e| e.0)?;
+        match parse_json_reply(&r.text()) {
+            Ok(reply) => return Ok(reply),
+            Err(e) => {
+                ctx.log(format!("{}; asking once more", e.0));
+                messages.push(r.message.clone());
+                messages.push(Message::user(
+                    "That wasn't valid JSON. Reply with only the JSON object.".to_string(),
+                ));
             }
         }
-        Err("the model's reply wasn't valid JSON".into())
     }
+    Err("the model's reply wasn't valid JSON".into())
 }
 
 pub(super) fn builtins() -> Vec<crate::Builtin> {

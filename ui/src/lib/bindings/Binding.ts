@@ -18,6 +18,8 @@ connection: string,
  */
 resource: string, 
 /**
- * `read`: the routine can't change anything there.
+ * `read`: the routine can't change anything there. `labels`: it
+ * adds labels the author approves, one issue at a time. Otherwise
+ * the spending limit, e.g. `up to $0.05 a run`.
  */
 permission: string, };

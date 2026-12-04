@@ -388,6 +388,11 @@ fn binding_line(b: &flow_app::routines::Binding) -> String {
             "{}: reads {} {} with connection `{}` (read only)",
             b.label, b.service, b.resource, b.connection
         )
+    } else if b.permission == "labels" {
+        format!(
+            "{}: adds labels you approve to issues in {} {} with connection `{}`",
+            b.label, b.service, b.resource, b.connection
+        )
     } else {
         format!(
             "{}: asks {} {} via {}, {}",

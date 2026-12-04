@@ -8,6 +8,7 @@ pub mod bundle;
 pub mod cases;
 pub mod connections;
 mod db;
+pub mod labels;
 pub mod mcp;
 pub mod plugins;
 pub mod routines;
@@ -154,6 +155,7 @@ impl AppServices {
             None => McpHub::new(secrets.clone()),
         }
         .with_servers(db.with(|s| s.mcp_servers()).unwrap_or_default());
+        let labeler = flow_nodes::nodes::github::Labeler::new(secrets.clone(), github_api.clone());
         let mut deps = NodeDeps::new(ai.ai.clone())
             .with_secrets(secrets)
             .with_workflows(calls.clone())
@@ -172,7 +174,8 @@ impl AppServices {
         let plugins = Plugins::load(plugins_dir, deps, engine.clone());
         let routines =
             routines::Routines::new(db.clone(), engine.clone(), data_dir.clone(), supervisor)
-                .with_github_api(github_api);
+                .with_github_api(github_api)
+                .with_labels(labels::Labels::new(db.clone(), labeler));
         let history = History {
             db: db.clone(),
             on_saved: on_run_saved,

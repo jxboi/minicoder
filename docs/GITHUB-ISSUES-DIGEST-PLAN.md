@@ -48,3 +48,17 @@ Let the author choose allowed labels and write a suggestion rule. For example, �
 Show the issue link, exact label, reason, and **Approve** and **Skip** controls. For example, “Add `bug` to #12? The reporter says clicking Export closes the app before the file is saved.” Reuse the existing approval mechanism and bind the decision to the repository, issue ID, label, and expiry. Enable label-write access explicitly for this phase. After approval, recheck the issue and current labels, apply the change if needed, and record the outcome in History.
 
 **Done when** skipping a proposal makes no GitHub change, approving it affects only the displayed issue and label, and a repeated click or runner restart produces one effective label change. Test the crash case where GitHub accepted the label and the runner stopped before recording success. On recovery, check GitHub and show the observed outcome.
+
+**Status: done.** A new **Suggest labels** node (`ai.issue_labels`, [issue_labels.rs](../crates/flow-nodes/src/nodes/issue_labels.rs)) takes the author's allowed labels and rule. The model sees each issue's title, description and labels as evidence and proposes at most one allowed label per issue, with a reason. It never proposes a label that's already there, a label outside the list, or an issue that wasn't fetched. An issue it gives more than one label is left for review. Model requests use the same per-run budget checks as Summarize issues.
+
+**Design decision:** proposals are saved records, not paused runs. A published routine's run that is paused when the runner restarts is interrupted on purpose, and a paused run would hold up the next digest. So with **Let approved labels be written** on (off by default, and shown in the routine's bindings as "adds labels you approve"), a routine run that succeeded saves each proposal in the same transaction as the run ([labels.rs](../crates/flow-store/src/labels.rs)). Each proposal is bound to the repository and connection from the published config, the issue's id, the label and an expiry.
+
+**Approve and Skip** are in the routine's **Live** panel. Each decision is a one-way state change ([flow-app labels.rs](../crates/flow-app/src/labels.rs)):
+- Skip settles the proposal and never calls GitHub.
+- Approve rechecks the issue (same id, same repository, still open, label still missing) and then adds that one label to that one issue.
+- A second click finds the proposal already moved and changes nothing.
+- A proposal left `applying` by a stopped process is settled by checking GitHub first. It adds the label again only if it's still missing.
+
+**History** shows each proposal's outcome on the run that suggested it. Preview runs suggest labels but save nothing to approve.
+
+`tests/github_labels.rs` covers the done-when checks: Skip makes no GitHub request; Approve writes only `POST /repos/octo-org/octo-app/issues/12/labels {"labels":["bug"]}`; a repeated click or a late Skip writes nothing; a stop after GitHub accepted the label recovers by reading GitHub and records "#15 has `bug` (checked on GitHub after the change was cut off)" with no second write. It also covers a label someone added by hand meanwhile, expiry, and Preview. Example: [github-digest-labels.json](examples/cli/github-digest-labels.json).

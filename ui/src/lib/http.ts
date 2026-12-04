@@ -257,6 +257,8 @@ export function httpApi(base: string): Api {
     unpublishRoutine: (workflowId) => call("routine_unpublish", { workflowId }),
     routineStatus: (workflowId) => call("routine_status", { workflowId }),
     routineHistory: (workflowId) => call("routine_history", { workflowId }),
+    labelProposals: (workflowId) => call("label_proposals", { workflowId }),
+    decideLabel: (id, approve) => call("label_decide", { id, approve }),
     rerunRoutine: (runId) => call("routine_rerun", { runId }),
     runnerStatus: () => call("runner_status"),
     repairRunner: () => call("runner_repair"),

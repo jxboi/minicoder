@@ -64,6 +64,7 @@ export type { AgentStatus } from "./bindings/AgentStatus";
 export type { QueueItem } from "./bindings/QueueItem";
 export type { RevisionInfo } from "./bindings/RevisionInfo";
 export type { RoutineRun } from "./bindings/RoutineRun";
+export type { LabelProposal } from "./bindings/LabelProposal";
 export type { RoutineSettings } from "./bindings/RoutineSettings";
 export type { RoutineStatus } from "./bindings/RoutineStatus";
 export type { Binding } from "./bindings/Binding";

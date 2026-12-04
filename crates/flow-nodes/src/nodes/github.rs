@@ -210,6 +210,12 @@ fn issue(item: &Value) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    let body: String = item["body"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_BODY_CHARS)
+        .collect();
     json!({
         "id": item["id"],
         "number": item["number"],
@@ -217,8 +223,13 @@ fn issue(item: &Value) -> Value {
         "state": item["state"],
         "labels": labels,
         "url": item["html_url"],
+        "body": body,
     })
 }
+
+/// How much of an issue's description is kept: enough for a model to tell
+/// what it's about (Phase 4's label suggestions), not the whole thread.
+pub const MAX_BODY_CHARS: usize = 600;
 
 /// Whether a `Link` header names a next page.
 fn has_next(headers: &HeaderMap) -> bool {
@@ -745,6 +756,179 @@ impl NodeExecutor for GithubIssues {
     }
 }
 
+/// What [`Labeler::ensure`] found on GitHub, and did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabelResult {
+    /// The label was added.
+    Applied,
+    /// The issue already has it: nothing to do.
+    Already,
+    /// The issue was closed since: left alone.
+    Closed,
+    /// The number no longer names this issue here (deleted, transferred,
+    /// or reused): left alone.
+    Gone(String),
+    /// Only checking: the issue is open and lacks the label.
+    Missing,
+    /// GitHub couldn't be asked, or refused.
+    Failed(String),
+}
+
+/// Adds one approved label to one issue (Phase 4), with the connection and
+/// API the digest reads with. Every call rechecks the issue first, so an
+/// approval acts on GitHub as it is now, and a repeated call changes
+/// nothing once the label is there.
+#[derive(Clone)]
+pub struct Labeler {
+    secrets: Secrets,
+    api: String,
+}
+
+impl Labeler {
+    pub fn new(secrets: Secrets, api: impl Into<String>) -> Self {
+        Self {
+            secrets,
+            api: api.into(),
+        }
+    }
+
+    /// Checks issue `number` in `repository` and, if it's still the issue
+    /// with `issue_id`, still open and lacks `label`, adds it when `write`
+    /// (else reports [`LabelResult::Missing`]).
+    pub async fn ensure(
+        &self,
+        connection: &str,
+        repository: &str,
+        number: i64,
+        issue_id: i64,
+        label: &str,
+        write: bool,
+    ) -> LabelResult {
+        match self
+            .try_ensure(connection, repository, number, issue_id, label, write)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => LabelResult::Failed(e),
+        }
+    }
+
+    async fn try_ensure(
+        &self,
+        connection: &str,
+        repository: &str,
+        number: i64,
+        issue_id: i64,
+        label: &str,
+        write: bool,
+    ) -> Result<LabelResult, String> {
+        let (owner, name) = parse_repository(repository)?;
+        let redactor = crate::Redactor::default();
+        let resolved = self
+            .secrets
+            .resolve(connection, &redactor)
+            .map_err(|e| e.0)?;
+        let host = api_host(&self.api);
+        if !resolved.connection.allows(&host) {
+            return Err(format!(
+                "connection `{connection}` may only be sent to {}, not `{host}`",
+                resolved.connection.host_allowlist.join(", ")
+            ));
+        }
+        let (header, value) =
+            crate::secrets::auth_header(&resolved.connection, &resolved.value, &redactor);
+        let header = HeaderName::try_from(header.as_str())
+            .map_err(|_| format!("invalid header name `{header}`"))?;
+        let mut value = HeaderValue::try_from(value.as_str())
+            .map_err(|_| "invalid header value".to_string())?;
+        value.set_sensitive(true);
+        let client = super::guarded_client(vec![resolved.connection.clone()]).map_err(|e| e.0)?;
+        let issue_url = format!("{}/repos/{owner}/{name}/issues/{number}", self.api);
+        let got = client
+            .get(&issue_url)
+            .header(ACCEPT, "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header(header.clone(), value.clone())
+            .timeout(PAGE_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("GitHub couldn't be reached: {}", e.without_url()))?;
+        let status = got.status();
+        if status.as_u16() == 404 || status.as_u16() == 410 {
+            return Ok(LabelResult::Gone(format!(
+                "#{number} is gone, or this connection can't see it"
+            )));
+        }
+        if !status.is_success() {
+            return Err(format!(
+                "GitHub answered {status} when rechecking #{number}"
+            ));
+        }
+        let issue: Value = got
+            .json()
+            .await
+            .map_err(|_| "GitHub's answer wasn't JSON".to_string())?;
+        if issue["id"].as_i64() != Some(issue_id) {
+            return Ok(LabelResult::Gone(format!(
+                "#{number} now names another issue"
+            )));
+        }
+        let here = format!("/repos/{owner}/{name}");
+        if let Some(repo) = issue["repository_url"].as_str()
+            && !repo.ends_with(&here)
+        {
+            let to = repo.rsplit("/repos/").next().unwrap_or(repo);
+            return Ok(LabelResult::Gone(format!("#{number} moved to {to}")));
+        }
+        let has = |v: &Value| {
+            v.as_array().into_iter().flatten().any(|l| {
+                l["name"]
+                    .as_str()
+                    .or_else(|| l.as_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(label))
+            })
+        };
+        if has(&issue["labels"]) {
+            return Ok(LabelResult::Already);
+        }
+        if issue["state"].as_str() == Some("closed") {
+            return Ok(LabelResult::Closed);
+        }
+        if !write {
+            return Ok(LabelResult::Missing);
+        }
+        let added = client
+            .post(format!("{issue_url}/labels"))
+            .header(ACCEPT, "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header(header, value)
+            .json(&json!({ "labels": [label] }))
+            .timeout(PAGE_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("GitHub couldn't be reached: {}", e.without_url()))?;
+        let status = added.status();
+        if !status.is_success() {
+            return Err(format!(
+                "GitHub answered {status} when adding `{label}`{}",
+                match status.as_u16() {
+                    401 => " (the connection's token was refused)",
+                    403 | 404 => " (the connection may not write labels in this repository)",
+                    _ => "",
+                }
+            ));
+        }
+        let labels: Value = added.json().await.unwrap_or(Value::Null);
+        if has(&labels) {
+            Ok(LabelResult::Applied)
+        } else {
+            Err(format!(
+                "GitHub accepted the request but #{number} doesn't list `{label}`"
+            ))
+        }
+    }
+}
+
 /// This module's node types, in palette order.
 pub(super) fn builtins() -> Vec<crate::Builtin> {
     use std::sync::Arc;
@@ -928,7 +1112,7 @@ mod tests {
         assert_eq!(numbers, [12, 11, 9]);
         assert_eq!(
             got["issues"][0],
-            json!({ "id": 1012, "number": 12, "title": "Issue 12", "state": "open", "labels": ["bug"], "url": "https://github.com/octo/app/issues/12" })
+            json!({ "id": 1012, "number": 12, "title": "Issue 12", "state": "open", "labels": ["bug"], "url": "https://github.com/octo/app/issues/12", "body": "" })
         );
         assert!(
             got["markdown"]

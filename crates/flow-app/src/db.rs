@@ -49,10 +49,11 @@ impl RunHistory for Db {
     fn save_run(&self, record: &RunRecord) {
         let saved = self.with(|s| {
             let advances = advances(record);
-            if advances.is_empty() || !s.is_routine_run(&record.id)? {
+            let proposals = proposals(record);
+            if (advances.is_empty() && proposals.is_empty()) || !s.is_routine_run(&record.id)? {
                 return s.save_run(record);
             }
-            let moved = s.save_run_advancing(record, &advances)?;
+            let moved = s.save_run_digest(record, &advances, &proposals)?;
             for (a, moved) in advances.iter().zip(moved) {
                 if !moved {
                     eprintln!(
@@ -172,6 +173,66 @@ fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {
             })
         })
         .collect()
+}
+
+/// The label proposals (Phase 4) a finished run's **Suggest labels** steps
+/// made with label writing on. Like baselines, they're saved only for a
+/// published routine's run that succeeded, with the run.
+fn proposals(record: &RunRecord) -> Vec<flow_store::labels::NewProposal> {
+    if record.status != flow_core::run::RunStatus::Succeeded {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for n in &record.workflow.nodes {
+        if n.kind != flow_nodes::nodes::issue_labels::KIND
+            || !flow_nodes::nodes::issue_labels::writes(&n.config)
+        {
+            continue;
+        }
+        let Some(trace) = record.nodes.get(&n.id) else {
+            continue;
+        };
+        if trace.status != flow_core::run::NodeStatus::Done {
+            continue;
+        }
+        let Some(labels) = trace
+            .outputs
+            .as_ref()
+            .and_then(|o| o.get("out"))
+            .map(|o| &o["labels"])
+        else {
+            continue;
+        };
+        // The write target is the published config's, never the output's.
+        let Ok((connection, repository)) = flow_nodes::nodes::github::binding(&n.config) else {
+            continue;
+        };
+        let expires_at = labels["expiresAt"].as_i64().unwrap_or_default();
+        for p in labels["proposals"].as_array().into_iter().flatten() {
+            let (Some(issue_id), Some(number), Some(label)) = (
+                p["issueId"].as_i64(),
+                p["number"].as_i64(),
+                p["label"].as_str(),
+            ) else {
+                continue;
+            };
+            let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+            out.push(flow_store::labels::NewProposal {
+                workflow_id: record.workflow_id.clone(),
+                node_id: n.id.clone(),
+                connection: connection.clone(),
+                repository: repository.clone(),
+                issue_id,
+                number,
+                title: text("title"),
+                url: text("url"),
+                label: label.to_string(),
+                reason: text("reason"),
+                expires_at,
+            });
+        }
+    }
+    out
 }
 
 /// Baselines for `data.github_issues`'s changes, from the store.

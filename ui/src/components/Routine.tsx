@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CloudUpload, Eye, FlaskConical, Pause, Play, RotateCcw, Wrench, X } from "lucide-react";
+import { Check, ChevronDown, CloudUpload, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
-import type { Binding, JsonValue, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
+import type { Binding, JsonValue, LabelProposal, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
 import { Markdown } from "../preview/Markdown";
 import { SaveTestButton } from "../preview/Tests";
@@ -115,8 +115,9 @@ function RoutinePanel({ workflowId, status }: { workflowId: string; status: Rout
   );
 }
 
-/** What a revision may read outside Minicoder, fixed when it's published:
- * the service, what in it, with which connection, and that it's read-only. */
+/** What a revision may reach outside Minicoder, fixed when it's published:
+ * the service, what in it, with which connection, and whether it's
+ * read-only, a model budget, or labels the author approves. */
 function Bindings({ bindings, label }: { bindings: Binding[]; label: string }) {
   if (bindings.length === 0) return null;
   return (
@@ -124,21 +125,29 @@ function Bindings({ bindings, label }: { bindings: Binding[]; label: string }) {
       <span className="routine-label">{label}</span>
       {bindings.map((b) => (
         <div
-          key={b.node}
+          key={`${b.node}:${b.service}`}
           className="routine-binding"
           title={
             b.permission === "read"
               ? `“${b.label}” reads ${b.resource} on ${b.service}; a run's input can't change which.`
-              : `“${b.label}” asks ${b.resource}, ${b.permission}; past that the summary is skipped and the list still goes out.`
+              : b.permission === "labels"
+                ? `“${b.label}” may add a label to an issue in ${b.resource}, only one you approve, after rechecking the issue.`
+                : `“${b.label}” asks ${b.resource}, ${b.permission}; past that it's skipped and the list still goes out.`
           }
         >
-          <Eye size={12} className="shrink-0 text-subtle" />
+          {b.permission === "labels" ? (
+            <Pencil size={12} className="shrink-0 text-subtle" />
+          ) : (
+            <Eye size={12} className="shrink-0 text-subtle" />
+          )}
           <span className="min-w-0 truncate">
             {b.service} <span className="routine-binding-resource">{b.resource}</span>
           </span>
           <span className="routine-binding-meta">
-            {b.permission === "read" ? "connection" : "via"} <code>{b.connection}</code> ·{" "}
-            <span data-permission={b.permission}>{b.permission === "read" ? "read only" : b.permission}</span>
+            {b.permission === "read" || b.permission === "labels" ? "connection" : "via"} <code>{b.connection}</code> ·{" "}
+            <span data-permission={b.permission}>
+              {b.permission === "read" ? "read only" : b.permission === "labels" ? "adds labels you approve" : b.permission}
+            </span>
           </span>
         </div>
       ))}
@@ -339,6 +348,8 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
         {last && last.shown.length > 0 && <ShownText run={last} />}
       </div>
 
+      <Suggestions workflowId={workflowId} />
+
       {status.queue.length > 0 && (
         <div className="routine-section">
           <span className="routine-label">{paused ? "Queued, waiting for Resume" : "Queue"}</span>
@@ -441,6 +452,7 @@ function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] 
           </button>
           {r.run.error && r.run.status !== "succeeded" && <p className="routine-run-error">{r.run.error}</p>}
           {r.shown.length > 0 && <ShownText run={r} />}
+          {r.labels.length > 0 && <LabelOutcomes labels={r.labels} />}
           {(r.canRerun || r.rerun || r.rerunOf || r.run.status === "succeeded") && (
             <div className="flex items-center gap-2 pt-1 text-[11px] text-subtle">
               {r.rerunOf && <span>Rerun of {r.rerunOf.slice(0, 8)}</span>}
@@ -458,6 +470,92 @@ function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] 
         </div>
       ))}
     </div>
+  );
+}
+
+/** Labels the digests suggested (Phase 4): **Approve** or **Skip** each
+ * pending one; the latest decisions underneath. */
+function Suggestions({ workflowId }: { workflowId: string }) {
+  const labels = useRoutines((s) => s.labels[workflowId]);
+  const deciding = useRoutines((s) => s.deciding);
+  if (!labels?.length) return null;
+  const pending = labels.filter((p) => p.state === "pending");
+  const decided = labels.filter((p) => p.state !== "pending").slice(0, 3);
+  return (
+    <div className="routine-section">
+      <span className="routine-label">
+        {pending.length ? `Suggested labels · ${pending.length} to decide` : "Suggested labels"}
+      </span>
+      {pending.map((p) => (
+        <div key={p.id} className="label-proposal" data-state={p.state}>
+          <div className="label-proposal-ask">
+            <Tag size={12} className="mt-0.5 shrink-0 text-subtle" />
+            <span className="min-w-0">
+              Add <code className="label-chip">{p.label}</code> to{" "}
+              <a href={p.url} target="_blank" rel="noreferrer" title={p.title}>
+                #{p.number}
+              </a>
+              ? <span className="text-muted">{p.reason}</span>
+            </span>
+          </div>
+          <div className="label-proposal-actions">
+            <span className="text-subtle" title={new Date(p.expiresAt).toLocaleString()}>
+              {p.repository} · until {whenText(p.expiresAt)}
+            </span>
+            <span className="flex-1" />
+            <button
+              className="routine-quiet"
+              disabled={!!deciding[p.id]}
+              onClick={() => void useRoutines.getState().decideLabel(workflowId, p.id, false)}
+            >
+              Skip
+            </button>
+            <button
+              className="label-approve"
+              disabled={!!deciding[p.id]}
+              onClick={() => void useRoutines.getState().decideLabel(workflowId, p.id, true)}
+            >
+              <Check size={12} /> {deciding[p.id] ? "Adding…" : "Approve"}
+            </button>
+          </div>
+        </div>
+      ))}
+      {decided.length > 0 && <LabelOutcomes labels={decided} />}
+    </div>
+  );
+}
+
+const LABEL_STATE: Record<string, string> = {
+  applied: "Added",
+  already: "Already there",
+  skipped: "Skipped",
+  expired: "Expired",
+  superseded: "Replaced",
+  closed: "Issue closed",
+  gone: "Issue gone",
+  failed: "Failed",
+  approved: "Approved",
+  applying: "Adding…",
+  pending: "To decide",
+};
+
+/** What became of suggested labels. */
+function LabelOutcomes({ labels }: { labels: LabelProposal[] }) {
+  return (
+    <ul className="label-outcomes">
+      {labels.map((p) => (
+        <li key={p.id} data-state={p.state}>
+          <span className="label-state">{LABEL_STATE[p.state] ?? p.state}</span>
+          <span className="min-w-0 truncate" title={p.outcome ?? p.reason}>
+            <code className="label-chip">{p.label}</code> on{" "}
+            <a href={p.url} target="_blank" rel="noreferrer">
+              #{p.number}
+            </a>{" "}
+            <span className="text-subtle">{p.outcome ?? p.reason}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

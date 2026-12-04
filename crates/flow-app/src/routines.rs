@@ -79,6 +79,7 @@ pub const ALLOWED_KINDS: &[&str] = &[
     DISPLAY,
     GITHUB_ISSUES,
     ISSUE_SUMMARY,
+    ISSUE_LABELS,
 ];
 
 /// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
@@ -90,9 +91,14 @@ pub const GITHUB_ISSUES: &str = flow_nodes::nodes::github::KIND;
 /// a per-run budget; publishing shows the model and the budget.
 pub const ISSUE_SUMMARY: &str = flow_nodes::nodes::issue_summary::KIND;
 
+/// **Suggest labels** (the plan's Phase 4): a budgeted model call whose
+/// proposals the author approves; publishing shows the model, the budget
+/// and, with label writing on, the repository it may add labels to.
+pub const ISSUE_LABELS: &str = flow_nodes::nodes::issue_labels::KIND;
+
 /// Nodes that reach an outside service. A saved test replays what they
 /// returned in the run it was saved from, so it never reaches out.
-pub const RECORDED_KINDS: &[&str] = &[GITHUB_ISSUES, ISSUE_SUMMARY];
+pub const RECORDED_KINDS: &[&str] = &[GITHUB_ISSUES, ISSUE_SUMMARY, ISSUE_LABELS];
 
 const GITHUB: &str = "GitHub";
 
@@ -110,56 +116,76 @@ pub struct Binding {
     pub connection: String,
     /// What it reads, e.g. `owner/name`.
     pub resource: String,
-    /// `read`: the routine can't change anything there.
+    /// `read`: the routine can't change anything there. `labels`: it
+    /// adds labels the author approves, one issue at a time. Otherwise
+    /// the spending limit, e.g. `up to $0.05 a run`.
     pub permission: String,
 }
 
-/// The outside reads a workflow is bound to, in node order. Nodes whose
-/// config doesn't bind (no repository yet) are left out; [`check`] says
-/// why.
+/// The outside reads (and approved writes) a workflow is bound to, in
+/// node order. Nodes whose config doesn't bind (no repository yet) are left
+/// out; [`check`] says why.
 pub fn bindings(workflow: &Workflow) -> Vec<Binding> {
     workflow
         .nodes
         .iter()
-        .filter_map(|n| {
-            let label = n.label.clone().unwrap_or_else(|| n.id.clone());
-            if n.kind == GITHUB_ISSUES {
-                let (connection, repository) =
-                    flow_nodes::nodes::github::binding(&n.config).ok()?;
-                Some(Binding {
+        .flat_map(|n| {
+            let mut out: Vec<Binding> = model_binding(n).into_iter().collect();
+            if n.kind == ISSUE_LABELS
+                && flow_nodes::nodes::issue_labels::writes(&n.config)
+                && let Ok((connection, repository)) = flow_nodes::nodes::github::binding(&n.config)
+            {
+                out.push(Binding {
                     node: n.id.clone(),
-                    label,
+                    label: n.label.clone().unwrap_or_else(|| n.id.clone()),
                     service: GITHUB.into(),
                     connection,
                     resource: repository,
-                    permission: "read".into(),
-                })
-            } else if n.kind == ISSUE_SUMMARY {
-                let text = |key: &str| n.config[key].as_str().unwrap_or_default().trim();
-                let provider = match text("provider") {
-                    "" | "default" => "AI providers".to_string(),
-                    p => p.to_string(),
-                };
-                let model = match text("model") {
-                    "" => "default model".to_string(),
-                    m => m.to_string(),
-                };
-                Some(Binding {
-                    node: n.id.clone(),
-                    label,
-                    service: "AI model".into(),
-                    connection: provider,
-                    resource: model,
-                    permission: format!("up to ${} a run", max_cost(&n.config)),
-                })
-            } else {
-                None
+                    permission: "labels".into(),
+                });
             }
+            out
         })
         .collect()
 }
 
-/// A Summarize issues node's per-run budget in USD.
+/// A node's read binding, or its model's budget.
+fn model_binding(n: &flow_core::Node) -> Option<Binding> {
+    let label = n.label.clone().unwrap_or_else(|| n.id.clone());
+    if n.kind == GITHUB_ISSUES {
+        let (connection, repository) = flow_nodes::nodes::github::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: GITHUB.into(),
+            connection,
+            resource: repository,
+            permission: "read".into(),
+        })
+    } else if n.kind == ISSUE_SUMMARY || n.kind == ISSUE_LABELS {
+        let text = |key: &str| n.config[key].as_str().unwrap_or_default().trim();
+        let provider = match text("provider") {
+            "" | "default" => "AI providers".to_string(),
+            p => p.to_string(),
+        };
+        let model = match text("model") {
+            "" => "default model".to_string(),
+            m => m.to_string(),
+        };
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: "AI model".into(),
+            connection: provider,
+            resource: model,
+            permission: format!("up to ${} a run", max_cost(&n.config)),
+        })
+    } else {
+        None
+    }
+}
+
+/// A Summarize issues or Suggest labels node's per-run budget in USD.
 fn max_cost(config: &serde_json::Value) -> f64 {
     config["maxCost"]
         .as_f64()
@@ -274,7 +300,13 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             && let Err(e) = flow_nodes::nodes::github::binding(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
-        } else if node.kind == ISSUE_SUMMARY && max_cost(&node.config) <= 0.0 {
+        } else if node.kind == ISSUE_LABELS
+            && let Err(e) = flow_nodes::nodes::github::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if (node.kind == ISSUE_SUMMARY || node.kind == ISSUE_LABELS)
+            && max_cost(&node.config) <= 0.0
+        {
             problems.push(format!(
                 "“{name}”: set Max cost per run, so a published routine's model spend has a limit"
             ));
@@ -1223,6 +1255,8 @@ pub struct RoutineRun {
     pub rerun: bool,
     /// What its Display nodes showed, in graph order.
     pub shown: Vec<ShownOutput>,
+    /// The labels it suggested, with what became of each (Phase 4).
+    pub labels: Vec<crate::labels::LabelProposal>,
 }
 
 /// What one Display node showed.
@@ -1254,18 +1288,61 @@ pub struct Routines {
     memory: Arc<Mutex<RoutineSettings>>,
     /// The GitHub API the engine reads, for checking connections.
     github_api: String,
+    /// Approving the labels digests suggest (Phase 4).
+    labels: crate::labels::Labels,
 }
 
 impl Routines {
     pub fn new(db: Db, engine: Engine, data_dir: Option<PathBuf>, supervisor: Supervisor) -> Self {
         Self {
-            db,
             engine,
             data_dir,
             supervisor,
             memory: Arc::default(),
             github_api: flow_nodes::nodes::github::GITHUB_API.into(),
+            labels: crate::labels::Labels::new(
+                db.clone(),
+                flow_nodes::nodes::github::Labeler::new(
+                    flow_nodes::Secrets::none(),
+                    flow_nodes::nodes::github::GITHUB_API,
+                ),
+            ),
+            db,
         }
+    }
+
+    /// Approves labels with this (the app's connections and GitHub API).
+    pub fn with_labels(mut self, labels: crate::labels::Labels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// The label proposals (Phase 4) a routine's digests made, newest
+    /// first; see [`crate::labels`].
+    pub async fn label_proposals(
+        &self,
+        workflow_id: &str,
+    ) -> AppResult<Vec<crate::labels::LabelProposal>> {
+        self.labels.list(workflow_id).await
+    }
+
+    /// Approves (`approve`) or skips a label proposal.
+    pub async fn decide_label(
+        &self,
+        id: &str,
+        approve: bool,
+    ) -> AppResult<crate::labels::LabelProposal> {
+        let decision = if approve {
+            crate::labels::Decision::Approve
+        } else {
+            crate::labels::Decision::Skip
+        };
+        self.labels.decide(id, decision).await
+    }
+
+    /// The label service, for tests and recovery at startup.
+    pub fn labels(&self) -> &crate::labels::Labels {
+        &self.labels
     }
 
     /// Checks connections against this GitHub API (the engine's).
@@ -1568,8 +1645,15 @@ impl Routines {
                         revision_id: q.revision_id.clone(),
                         rerun_of: q.rerun_of.clone(),
                         shown,
+                        labels: Vec::new(),
                         run,
                     });
+                }
+                let listed: Vec<String> = out.iter().map(|r| r.run.id.clone()).collect();
+                for p in s.label_proposals_of(&listed)? {
+                    if let Some(r) = out.iter_mut().find(|r| r.run.id == p.run_id) {
+                        r.labels.push(p);
+                    }
                 }
                 Ok(out)
             })
