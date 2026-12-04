@@ -26,6 +26,7 @@ jobs:
 
       - name: Frontend typecheck and build
         run: |
+          node --test ui/tests/workflow-autosave.test.mjs
           pnpm typecheck
           pnpm build:ui
 

@@ -105,7 +105,7 @@ export const useTests = create<TestsState>()((set, get) => ({
     set((s) => ({ running: { ...s.running, [workflowId]: true } }));
     try {
       // Tests run against what's saved: write pending edits first.
-      await useWorkflows.getState().flush();
+      if (!(await useWorkflows.getState().flush())) return;
       const [report] = await Promise.all([api.runTests(workflowId, testIds), get().load(workflowId)]);
       set((s) => {
         const before = s.reports[workflowId];

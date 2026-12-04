@@ -28,6 +28,7 @@ interface BundlesState {
 async function imported(report: ImportReport, source: "file" | "template") {
   await useWorkflows.getState().refresh();
   await useWorkflows.getState().open(report.workflowId);
+  if (useWorkflows.getState().currentId !== report.workflowId) return;
   useBundles.setState({ report, source, galleryOpen: false });
 }
 
@@ -58,7 +59,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   closeGallery: () => set({ galleryOpen: false }),
 
   exportWorkflow: async (id) => {
-    await useWorkflows.getState().flush();
+    if (!(await useWorkflows.getState().flush())) return;
     const name = useWorkflows.getState().list.find((w) => w.id === id)?.name ?? "workflow";
     try {
       const where = await api.exportWorkflow(id, name);
@@ -69,7 +70,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   },
 
   importFile: async () => {
-    await useWorkflows.getState().flush();
+    if (!(await useWorkflows.getState().flush())) return;
     try {
       const report = await api.importWorkflow();
       if (report) await imported(report, "file");
@@ -81,8 +82,8 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   useTemplate: async (id) => {
     if (get().busy) return;
     set({ busy: true });
-    await useWorkflows.getState().flush();
     try {
+      if (!(await useWorkflows.getState().flush())) return;
       await imported(await api.useTemplate(id), "template");
     } catch (e) {
       toast(`Couldn't use the template: ${e}`, 6000);
