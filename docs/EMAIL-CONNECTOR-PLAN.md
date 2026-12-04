@@ -4,11 +4,13 @@ A user picks their Outlook **Customer Support** folder and schedules a morning r
 
 Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review; Phase 3 ships in two parts, 3a and 3b. Drafting, sending, and Gmail can ship independently after their listed dependencies.
 
+**Where it stands.** Phase 1 ([#43](https://github.com/jxboi/minicoder/pull/43)) and Phase 2 ([#44](https://github.com/jxboi/minicoder/pull/44)) are merged. Phase 3a is in review ([#45](https://github.com/jxboi/minicoder/pull/45)). Next is Phase 3b, then drafting (Phase 4) or Gmail (Phase 6).
+
 ## Phase 1. Read one Outlook folder
 
 Add **Connect Outlook**, a folder picker, and a **Morning mail** routine. Use delegated OAuth for the signed-in account and keep renewable credentials in the connection store. Start with basic mail metadata access for sender, subject, time, conversation ID, and a link to Outlook. Explain at connection time that Microsoft grants mailbox access and MiniCoder enforces the folder selection. Bind the account and folder ID to the published revision.
 
-Show a preview of recent conversations with a visible time window. Use the same operation for the scheduled Display result in History. Group messages by conversation, order by latest activity, and distinguish an empty folder from a failed read. Request body access in Phase 3 when the user enables question extraction. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadbasic)
+Show a preview of recent conversations with a visible time window. Use the same operation for the scheduled Display result in History. Group messages by conversation, order by latest activity, and distinguish an empty folder from a failed read. Request body access in Phase 3a when the user enables question extraction. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadbasic)
 
 **Release check.** Put messages in two folders, preview one, publish, and quit the editor. Reopen after a scheduled run and verify only the selected folder appears, each link opens the right message, and two messages in one conversation produce one row. Revoke access and verify History reports a connection failure.
 
@@ -71,10 +73,10 @@ After Phase 4, add a separately enabled Outlook send operation. Bind each approv
 
 ## Phase 6. Add Gmail read-only
 
-This can start after Phase 3. Reuse the preview, review items, and acceptance fixtures. Bind the routine to a Gmail account and label. Implement Gmail-specific thread IDs, label membership, history cursors, and full resync when history expires. Begin Google’s restricted-scope verification work before promising public availability. Gmail sending can be evaluated separately after read-only usage is established. [Gmail sync guide](https://developers.google.com/workspace/gmail/api/guides/sync) · [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
+This can start after Phase 3b. Reuse the preview, the reply check, review items, and acceptance fixtures. Bind the routine to a Gmail account and label. Implement Gmail-specific thread IDs, label membership, history cursors, and full resync when history expires. Begin Google’s restricted-scope verification work before promising public availability. Gmail sending can be evaluated separately after read-only usage is established. [Gmail sync guide](https://developers.google.com/workspace/gmail/api/guides/sync) · [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
 **Release check.** Run the same customer-question fixture through Outlook and Gmail. Verify equivalent review behavior, correct provider links, removal when a label is removed, and no duplicate review item after a Gmail resync.
 
 ## How to judge the first releases
 
-For Phase 1, measure time from connecting Outlook to opening the first relevant conversation from a scheduled result. For Phase 3, have pilot users review a sample of flagged and unflagged threads. Count useful flags, false alarms, and missed questions before deciding whether drafting or a second provider deserves priority.
+For Phase 1, measure time from connecting Outlook to opening the first relevant conversation from a scheduled result. From Phase 3a, have pilot users review a sample of flagged and unflagged threads. Count useful flags, false alarms, and missed questions before deciding whether drafting or a second provider deserves priority.
