@@ -11,7 +11,7 @@
 // choose how the CLI is built.
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, chmodSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,7 +35,11 @@ run("cargo", [
   ...(target ? ["--target", target] : []),
 ]);
 const exe = process.platform === "win32" ? ".exe" : "";
-const targetDir = resolve(root, process.env.CARGO_TARGET_DIR ?? "target");
+// Cargo's own answer covers CARGO_TARGET_DIR and `build.target-dir` in any
+// .cargo/config.toml above the checkout (the shared build folder).
+const targetDir = JSON.parse(
+  execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], { cwd: root, encoding: "utf8" }),
+).target_directory;
 const built = join(targetDir, ...(target ? [target] : []), debug ? "debug" : "release", `minicoder-cli${exe}`);
 const sidecar = join(root, "src-tauri", "binaries", `minicoder-cli-${triple}${exe}`);
 mkdirSync(dirname(sidecar), { recursive: true });

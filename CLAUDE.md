@@ -19,3 +19,15 @@ Every PR includes screenshots and a short video of what it changes, and has Auto
 ### Auto-fix
 
 After opening a PR, turn on Auto-fix for it, so failing CI and review comments are handled until it's merged or closed. In the Claude desktop app, bind the PR to the session if it isn't already (`ccd_pr` `bind_pr`) and turn Auto-fix on with `set_monitor`. Never turn on auto-merge unless asked.
+
+## Builds
+
+Every checkout and worktree on this Mac shares one Cargo build folder, `~/development/.cargo-target/minicoder`, so a build only recompiles what changed instead of every dependency (about 10 minutes against an hour from empty). Two sessions can build in parallel on about 17–20 GB in place of a full folder each.
+
+- Before the first build in a session, check where Cargo will build:
+  `cargo metadata --format-version 1 --no-deps | grep -o '"target_directory":"[^"]*"'`
+  If it prints this checkout's own `target/`, run every Cargo, `pnpm dev`, `pnpm dev:ui` and `pnpm build` command with `CARGO_TARGET_DIR="$HOME/development/.cargo-target/minicoder"` set, and say so in your report. Never build a separate `target/` from empty.
+- Never run `cargo clean`: it empties the shared folder for every session. To free space, run `cargo sweep --time 14`, and only when asked.
+- Build the debug profile only. No `--release` builds unless asked: they double the folder's size.
+- Two sessions building at once take turns on the folder's lock ("Blocking waiting for file lock"). That's expected; wait for it.
+- `pnpm build --debug` builds the desktop app with `minicoder-cli` inside it.
