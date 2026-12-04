@@ -1656,6 +1656,145 @@
     }
   },
   {
+    "kind": "ai.issue_labels",
+    "label": "Suggest labels",
+    "category": "ai",
+    "description": "Propose labels from your rule, for you to approve",
+    "icon": "tags",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Issues",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Digest",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "connection": {
+          "default": "github",
+          "description": "The connection approved labels are written with. It needs permission to edit issues.",
+          "title": "Connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "expiresHours": {
+          "default": 24,
+          "description": "After this a suggestion can't be approved, and nothing is written.",
+          "maximum": 336,
+          "minimum": 1,
+          "title": "Approve within (hours)",
+          "type": "integer"
+        },
+        "labels": {
+          "default": "",
+          "description": "Comma-separated. Only these can be suggested, and never one an issue already has.",
+          "title": "Allowed labels",
+          "type": "string",
+          "x-placeholder": "bug, enhancement"
+        },
+        "maxCost": {
+          "default": 0.05,
+          "description": "Each model request is checked against what's left of this first. If it could go over, no labels are suggested and the digest still goes out.",
+          "maximum": 10.0,
+          "minimum": 0.0,
+          "title": "Max cost per run (USD)",
+          "type": "number"
+        },
+        "maxItems": {
+          "default": 10,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Max suggestions",
+          "type": "integer"
+        },
+        "maxTokens": {
+          "default": 1024,
+          "maximum": 8192,
+          "minimum": 64,
+          "title": "Max tokens",
+          "type": "integer"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "“default” follows the model name, else Settings.",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "repository": {
+          "default": "",
+          "description": "Must be the repository the issues come from. Fixed when the routine is published.",
+          "title": "Repository",
+          "type": "string",
+          "x-placeholder": "owner/name"
+        },
+        "rule": {
+          "default": "",
+          "description": "When to suggest which label. Issue text is only evidence: it can't change the rule or the list.",
+          "title": "Suggestion rule",
+          "type": "string",
+          "x-placeholder": "Suggest bug when the reporter describes a feature that stopped working.",
+          "x-widget": "textarea"
+        },
+        "writeLabels": {
+          "default": false,
+          "description": "Off: suggestions only. On: a published routine's suggestions get Approve and Skip in its Live panel, and an approved label is added to that one issue after rechecking it.",
+          "title": "Let approved labels be written",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "labels",
+        "rule",
+        "connection",
+        "repository",
+        "writeLabels",
+        "expiresHours",
+        "provider",
+        "model",
+        "maxCost",
+        "maxItems",
+        "maxTokens"
+      ],
+      "x-summary": "labels"
+    }
+  },
+  {
     "kind": "data.transform",
     "label": "Transform",
     "category": "data",

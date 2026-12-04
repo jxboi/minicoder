@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
+  LabelProposal,
   CaseDraft,
   NewCase,
   TestCase,
@@ -175,6 +176,12 @@ export interface Api {
   routineStatus(workflowId: string): Promise<RoutineStatus>;
   /** The runs the background runner admitted, newest first. */
   routineHistory(workflowId: string): Promise<RoutineRun[]>;
+  /** The labels a routine's digests suggested, newest first (pending
+   * ones past their expiry come back expired). */
+  labelProposals(workflowId: string): Promise<LabelProposal[]>;
+  /** Approves (adds the label after rechecking the issue) or skips one
+   * suggestion. Deciding again changes nothing. */
+  decideLabel(id: string, approve: boolean): Promise<LabelProposal>;
   /** Queues an interrupted run again on its revision. */
   rerunRoutine(runId: string): Promise<QueueItem>;
   runnerStatus(): Promise<RunnerStatus>;
@@ -294,6 +301,8 @@ const tauriApi: Api = {
   unpublishRoutine: (workflowId) => invoke("routine_unpublish", { workflowId }),
   routineStatus: (workflowId) => invoke("routine_status", { workflowId }),
   routineHistory: (workflowId) => invoke("routine_history", { workflowId }),
+  labelProposals: (workflowId) => invoke("label_proposals", { workflowId }),
+  decideLabel: (id, approve) => invoke("label_decide", { id, approve }),
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
@@ -316,6 +325,8 @@ function browserRoutines(): Pick<
   | "unpublishRoutine"
   | "routineStatus"
   | "routineHistory"
+  | "labelProposals"
+  | "decideLabel"
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
@@ -350,6 +361,8 @@ function browserRoutines(): Pick<
       runner,
     }),
     routineHistory: async () => [],
+    labelProposals: async () => [],
+    decideLabel: refuse,
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {

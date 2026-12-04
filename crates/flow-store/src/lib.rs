@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 pub mod cases;
 pub mod digest;
+pub mod labels;
 mod memory;
 pub mod routines;
 mod vectors;
@@ -150,6 +151,7 @@ const MIGRATIONS: &[&str] = &[
     cases::MIGRATION,
     cases::MIGRATION_RECORDED,
     digest::MIGRATION,
+    labels::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

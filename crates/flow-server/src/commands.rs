@@ -100,6 +100,12 @@ struct WorkflowId {
 }
 
 #[derive(Deserialize)]
+struct LabelDecision {
+    id: String,
+    approve: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RunId {
     run_id: String,
@@ -452,6 +458,14 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "routine_history" => {
             let WorkflowId { workflow_id } = args(body)?;
             ok(s.routines.history(&workflow_id).await?)
+        }
+        "label_proposals" => {
+            let WorkflowId { workflow_id } = args(body)?;
+            ok(s.routines.label_proposals(&workflow_id).await?)
+        }
+        "label_decide" => {
+            let LabelDecision { id, approve } = args(body)?;
+            ok(s.routines.decide_label(&id, approve).await?)
         }
         "routine_rerun" => {
             let RunId { run_id } = args(body)?;

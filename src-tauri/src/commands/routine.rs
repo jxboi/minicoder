@@ -3,6 +3,7 @@
 //! and saved workflow tests (Phase 6).
 
 use flow_app::cases::{CaseDraft, NewCase, TestCase, TestReport};
+use flow_app::labels::LabelProposal;
 use flow_app::routines::{
     PublishResult, QueueItem, RoutineRun, RoutineSettings, RoutineStatus, Routines, RunnerStatus,
 };
@@ -66,6 +67,25 @@ pub async fn routine_history(
     workflow_id: String,
 ) -> CmdResult<Vec<RoutineRun>> {
     routines.history(&workflow_id).await
+}
+
+/// The labels a routine's digests suggested, newest first (Phase 4).
+#[tauri::command]
+pub async fn label_proposals(
+    routines: State<'_, Routines>,
+    workflow_id: String,
+) -> CmdResult<Vec<LabelProposal>> {
+    routines.label_proposals(&workflow_id).await
+}
+
+/// Approves or skips a suggested label.
+#[tauri::command]
+pub async fn label_decide(
+    routines: State<'_, Routines>,
+    id: String,
+    approve: bool,
+) -> CmdResult<LabelProposal> {
+    routines.decide_label(&id, approve).await
 }
 
 /// Queues an interrupted run again.
