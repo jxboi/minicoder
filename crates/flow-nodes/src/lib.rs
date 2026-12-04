@@ -3,6 +3,7 @@
 
 mod builtin;
 mod catalog;
+pub mod checkpoints;
 pub mod config;
 mod exec;
 mod fs;

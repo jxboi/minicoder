@@ -13,7 +13,7 @@
 //!
 //! With **Changes since the last digest** on (Phase 3), the list is
 //! compared with the baseline the routine's last successful digest saved
-//! ([`Baselines`]): issues new since then, closed (each confirmed with
+//! ([`Checkpoints`]): issues new since then, closed (each confirmed with
 //! GitHub before it's reported), reopened, and still open. The output
 //! carries the next baseline as `checkpoint`; the app saves it with the run,
 //! and only for a successful run of the published routine. An incomplete
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::out;
+use crate::checkpoints::{Checkpoints, NoCheckpoints};
 use crate::secrets::Secrets;
 use crate::{NodeContext, NodeError, NodeExecutor, Ports};
 
@@ -71,7 +72,7 @@ pub struct GithubIssues {
     secrets: Secrets,
     /// The API's base URL: [`GITHUB_API`], or a local stand-in in tests.
     api: String,
-    baselines: Arc<dyn Baselines>,
+    baselines: Arc<dyn Checkpoints>,
 }
 
 impl GithubIssues {
@@ -79,11 +80,11 @@ impl GithubIssues {
         Self {
             secrets,
             api: api.into().trim_end_matches('/').to_string(),
-            baselines: Arc::new(NoBaselines),
+            baselines: Arc::new(NoCheckpoints),
         }
     }
 
-    pub fn with_baselines(mut self, baselines: Arc<dyn Baselines>) -> Self {
+    pub fn with_baselines(mut self, baselines: Arc<dyn Checkpoints>) -> Self {
         self.baselines = baselines;
         self
     }
@@ -107,22 +108,6 @@ pub struct Known {
     pub number: i64,
     pub title: String,
     pub url: String,
-}
-
-/// Where baselines are read: the routine's last successful digest. Calls
-/// block; the node makes them off the async workers.
-pub trait Baselines: Send + Sync {
-    /// The baseline for a workflow's node and its version, if there is one.
-    fn load(&self, workflow_id: &str, node_id: &str) -> Result<Option<(i64, Baseline)>, String>;
-}
-
-/// No baselines: every run is a first digest.
-pub struct NoBaselines;
-
-impl Baselines for NoBaselines {
-    fn load(&self, _: &str, _: &str) -> Result<Option<(i64, Baseline)>, String> {
-        Ok(None)
-    }
 }
 
 /// Closed issues a baseline keeps at most (the newest ids), to spot
@@ -489,16 +474,17 @@ impl GithubIssues {
         repository: &str,
         issues: &[Value],
     ) -> (Value, Option<Value>) {
-        let loaded = {
-            let (baselines, wf, node) = (
-                self.baselines.clone(),
-                ctx.workflow_id.clone(),
-                ctx.node_id.clone(),
-            );
-            tokio::task::spawn_blocking(move || baselines.load(&wf, &node))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()))
-        };
+        let loaded = crate::checkpoints::load(&self.baselines, ctx)
+            .await
+            .and_then(|found| {
+                found
+                    .map(|(version, v)| {
+                        serde_json::from_value::<Baseline>(v)
+                            .map(|b| (version, b))
+                            .map_err(|e| e.to_string())
+                    })
+                    .transpose()
+            });
         let current: BTreeMap<String, Known> =
             issues.iter().map(|i| (id_of(i), known(i))).collect();
         let (based_on, previous) = match loaded {

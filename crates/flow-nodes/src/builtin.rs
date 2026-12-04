@@ -38,9 +38,10 @@ pub struct NodeDeps {
     /// Where `data.github_issues` reads from: the GitHub API, or a local
     /// stand-in (tests, demos).
     pub github_api: String,
-    /// The last successful digests' baselines, for `data.github_issues`'s
-    /// changes; none by default.
-    pub baselines: Arc<dyn crate::nodes::github::Baselines>,
+    /// What published routines' last successful runs left: baselines for
+    /// `data.github_issues`'s changes and sync state for
+    /// `data.outlook_mail`'s catch-up. None by default.
+    pub baselines: Arc<dyn crate::checkpoints::Checkpoints>,
     /// Where `data.outlook_mail` signs in and reads mail: Microsoft, or
     /// local stand-ins (tests, demos).
     pub microsoft: crate::oauth::Microsoft,
@@ -59,7 +60,7 @@ impl NodeDeps {
             mcp: Arc::new(crate::NoMcp),
             fetch: crate::nodes::FetchLimits::default(),
             github_api: crate::nodes::github::GITHUB_API.into(),
-            baselines: Arc::new(crate::nodes::github::NoBaselines),
+            baselines: Arc::new(crate::checkpoints::NoCheckpoints),
             microsoft: crate::oauth::Microsoft::default(),
         }
     }
@@ -79,7 +80,7 @@ impl NodeDeps {
         self
     }
 
-    pub fn with_baselines(mut self, baselines: Arc<dyn crate::nodes::github::Baselines>) -> Self {
+    pub fn with_baselines(mut self, baselines: Arc<dyn crate::checkpoints::Checkpoints>) -> Self {
         self.baselines = baselines;
         self
     }

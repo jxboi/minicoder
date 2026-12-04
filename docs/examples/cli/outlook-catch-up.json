@@ -1,0 +1,85 @@
+{
+  "id": "cli-outlook-catch-up",
+  "name": "Mail since last run",
+  "description": "Every two hours on weekdays, shows the messages that arrived in one Outlook folder since the last successful run, and those that left it, however long the runner was asleep. The folder is followed with a delta query; each message shows once (docs/EMAIL-CONNECTOR-PLAN.md, Phase 2).",
+  "nodes": [
+    {
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Every two hours",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "0 8-18/2 * * 1-5",
+        "timezone": "local"
+      }
+    },
+    {
+      "id": "mail",
+      "kind": "data.outlook_mail",
+      "label": "Read Outlook folder",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "connection": "outlook",
+        "account": "sam@contoso.com",
+        "folder": "AAMkCustomerSupport",
+        "folderName": "Customer Support",
+        "hours": 24,
+        "catchUp": true
+      }
+    },
+    {
+      "id": "digest",
+      "kind": "data.transform",
+      "label": "New mail",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.markdown }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Mail since last run",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "title": "Mail since last run",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "morning",
+      "sourcePort": "out",
+      "target": "mail",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "mail",
+      "sourcePort": "out",
+      "target": "digest",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "digest",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

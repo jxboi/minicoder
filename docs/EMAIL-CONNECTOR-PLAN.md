@@ -20,6 +20,17 @@ Track changes for each routine, account, and folder with Microsoft Graph delta q
 
 **Release check.** Stop the runner between pages, receive another message while it is down, then restart. Verify every eligible message appears once, a moved message disappears, and the next successful run starts from the committed cursor. Repeat with an expired cursor and an empty change set.
 
+**Status: done.** **Read Outlook folder** has a **Catch up since the last run** option. With it on, the node follows the folder with Graph's message delta query: immutable ids, 50 messages a page, no message bodies.
+- **First sync:** with no sync state (or one for another folder or account), the baseline is the look-back window's messages, and all of them show.
+- **Later runs:** each run asks for changes from the delta link the routine's last successful run committed. Messages new to the folder show once. Ones that left it (moved or deleted) are listed once as gone. Changes to known messages (read, flagged) don't show again.
+- **What a run commits:** every page is followed before anything counts. The run's output proposes the folder's next state: its messages, each with when it was first seen, and the final delta link. The app saves that with the run in one transaction, through the same versioned checkpoints as the GitHub digest's baselines (`Store::save_run_advancing`), and only for a routine run that succeeded. So a run stopped between pages, or one whose read stopped early, commits nothing, and the next run starts again from the same point. Preview shows what's new without marking it seen.
+- **Overlapping runs:** a second run of the routine waits (up to two minutes) until the first is saved, then starts from what the first committed.
+- **Expired sync point:** a `410` rebuilds the folder's state from a fresh baseline. Messages already seen keep when they were first seen and aren't shown again, and ones missing from the rebuild are reported gone.
+- **Throttling:** a `429` or `503` waits for `Retry-After`, up to a minute, five times a run. After that the read stops without committing.
+- **What the state keeps:** the look-back window's messages, up to 5 000. After a long sleep, everything that arrived since the last commit still shows.
+
+[Sync](../crates/flow-nodes/src/nodes/outlook/sync.rs) · [Checkpoints](../crates/flow-nodes/src/checkpoints.rs) · [End-to-end test](../crates/flow-app/tests/outlook_catch_up.rs) · [Example](examples/cli/outlook-catch-up.json)
+
 ## Phase 3. Surface questions in the Inbox
 
 Add **What needs a reply?** as an opt-in mode. Explain the additional delegated mail-read permission and which text will reach the configured model. Read relevant in-folder message text, omit attachments, and treat message contents as data. Require each suggested question to reference its source message and supporting passage. If classification fails, preserve the ordinary mail digest and show why triage was skipped.
