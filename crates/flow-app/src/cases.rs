@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::routines::{ALLOWED_KINDS, GITHUB_ISSUES, RECORDED_KINDS};
+use crate::routines::{ALLOWED_KINDS, GITHUB_ISSUES, OUTLOOK_MAIL, RECORDED_KINDS};
 use crate::{AppResult, Db};
 
 const IF: &str = "logic.if";
@@ -715,6 +715,8 @@ fn replayed(
         let Some(outputs) = recorded.get(&n.id) else {
             let what = if n.kind == GITHUB_ISSUES {
                 "reads GitHub"
+            } else if n.kind == OUTLOOK_MAIL {
+                "reads Outlook"
             } else {
                 "asks an AI model"
             };

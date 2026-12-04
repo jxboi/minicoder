@@ -1,0 +1,285 @@
+import { useEffect, useRef, useState } from "react";
+import { FolderOpen, Mail, RefreshCw } from "lucide-react";
+import clsx from "clsx";
+import { api, realBackend, transport } from "../lib/ipc";
+import { toast } from "../store/toast";
+import { useConnections } from "../store/connections";
+import type { ConnectionStatus, MailFolders, OutlookSetup } from "../lib/types";
+
+/** What a sign-in lets MiniCoder do, said before the user signs in. */
+export function OutlookPermissions({ scopes }: { scopes?: string }) {
+  return (
+    <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-relaxed text-muted" data-outlook-permissions>
+      <li>
+        Microsoft grants MiniCoder <b className="font-medium text-text">read access to your mailbox's message details</b>: sender,
+        subject, time, conversation and a link to each message. Not message bodies or attachments.
+      </li>
+      <li>
+        MiniCoder reads <b className="font-medium text-text">only the folder each routine is bound to</b>; the folder is fixed when the
+        routine is published.
+      </li>
+      <li>MiniCoder never sends, moves or deletes mail with this connection. Remove its access any time in your Microsoft account.</li>
+      {scopes && <li className="font-mono text-[11px] text-subtle">Permissions: {scopes}</li>}
+    </ul>
+  );
+}
+
+/** Signs in to Microsoft, for a new connection or (`reconnect`) an
+ * existing one. Waits for the browser to hand the answer back. */
+function useSignIn(onDone: (list: ConnectionStatus[]) => void) {
+  const [pending, setPending] = useState<{ id: string; url: string } | null>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const start = async (clientId: string | null, reconnect: string | null) => {
+    try {
+      const signIn = await api.outlookConnect(clientId, reconnect);
+      setPending(signIn);
+      const list = await api.outlookConnectWait(signIn.id);
+      if (!live.current) return;
+      setPending(null);
+      onDone(list);
+    } catch (e) {
+      if (!live.current) return;
+      setPending(null);
+      toast(`Couldn't connect Outlook: ${String(e)}`);
+    }
+  };
+  const cancel = () => {
+    if (pending) void api.outlookConnectCancel(pending.id);
+  };
+  return { pending, start, cancel };
+}
+
+function Waiting({ url, onCancel }: { url: string; onCancel: () => void }) {
+  return (
+    <div className="flex items-center gap-3 rounded-md bg-[var(--surface-2,transparent)] px-3 py-2 text-[12.5px]" data-outlook-waiting>
+      <RefreshCw size={13} className="animate-spin text-muted" />
+      <span className="flex-1 text-muted">
+        Finish signing in in your browser.{" "}
+        <a href={url} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-text">
+          Open the sign-in page again
+        </a>
+      </span>
+      <button onClick={onCancel} className="btn h-[28px] text-muted">
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+/** **Connect Outlook**: explains the access, takes the app registration's
+ * client ID if none is set, and signs in. */
+export function OutlookConnect({ onDone }: { onDone: () => void }) {
+  const [setup, setSetup] = useState<OutlookSetup | null>(null);
+  const [clientId, setClientId] = useState("");
+  useEffect(() => {
+    void api.outlookSetup().then((s) => {
+      setSetup(s);
+      setClientId(s.clientId);
+    });
+  }, []);
+  const { pending, start, cancel } = useSignIn((list) => {
+    useConnections.setState({ list, loaded: true });
+    const added = list.find((c) => c.kind === "microsoft");
+    toast(added?.account ? `Outlook connected as ${added.account}` : "Outlook connected");
+    onDone();
+  });
+  return (
+    <section className="rounded-lg border border-line" data-outlook-connect>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <span className="provider-mark">
+          <Mail size={13} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-medium">Connect Outlook</div>
+          <div className="text-[12px] text-muted">Sign in with a Microsoft work, school or personal account.</div>
+        </div>
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        <OutlookPermissions scopes={setup?.scopes} />
+        {setup && !setup.fromEnv && (
+          <label className="grid grid-cols-[112px_1fr] items-center gap-3">
+            <span className="text-[12.5px] text-muted">Client ID</span>
+            <input
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              placeholder="Application (client) ID of your Azure app registration"
+              spellCheck={false}
+              className="field font-mono text-[12px] placeholder:font-sans"
+            />
+          </label>
+        )}
+        {pending && <Waiting url={pending.url} onCancel={cancel} />}
+        <div className="flex justify-end gap-2 pt-1">
+          <button onClick={onDone} className="btn h-[30px] text-muted">
+            Cancel
+          </button>
+          <button
+            onClick={() => void start(setup?.fromEnv ? null : clientId.trim(), null)}
+            disabled={!realBackend || !!pending || (!setup?.fromEnv && !clientId.trim())}
+            className="btn-primary disabled:opacity-50"
+            title={realBackend ? undefined : "Connecting Outlook needs the real backend"}
+          >
+            Sign in with Microsoft
+          </button>
+        </div>
+        {transport === "server" && (
+          <p className="text-[11.5px] text-subtle">The sign-in page opens in a new tab; MiniCoder listens on this machine for its answer.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** An Outlook connection: its account, a rename, **Reconnect** and Delete. */
+export function OutlookCard({ status }: { status: ConnectionStatus }) {
+  const { update, remove } = useConnections.getState();
+  const [name, setName] = useState(status.name);
+  const [confirming, setConfirming] = useState(false);
+  const { pending, start, cancel } = useSignIn((list) => {
+    useConnections.setState({ list, loaded: true });
+    toast(`Reconnected ${status.account ?? status.name}`);
+  });
+  const signedIn = status.hasValue && !!status.account;
+  return (
+    <section className="rounded-lg border border-line" data-connection={status.name}>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <span className="provider-mark">
+          <Mail size={13} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13px] font-medium">{status.name}</div>
+          <div className="truncate text-[12px] text-muted">Outlook · {status.account ?? "not signed in"}</div>
+        </div>
+        <span className="key-status" data-ready={signedIn}>
+          <span className="key-status-dot" />
+          {signedIn ? "Signed in" : "Sign in again"}
+        </span>
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        <label className="grid grid-cols-[112px_1fr] items-center gap-3">
+          <span className="text-[12.5px] text-muted">Name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} className="field font-mono text-[12px]" />
+        </label>
+        <div className="grid grid-cols-[112px_1fr] items-start gap-3">
+          <span className="text-[12.5px] text-muted">Access</span>
+          <span className="text-[12px] leading-relaxed text-muted">
+            Message details (sender, subject, time, link). Each routine reads only the folder it's bound to. Sent only to{" "}
+            <span className="font-mono">{status.hostAllowlist.join(", ")}</span>.
+          </span>
+        </div>
+        {pending && <Waiting url={pending.url} onCancel={cancel} />}
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            onClick={() => (confirming ? void remove(status.id) : setConfirming(true))}
+            onBlur={() => setConfirming(false)}
+            className={clsx("btn h-[30px]", confirming ? "text-[var(--danger)]" : "text-muted")}
+          >
+            {confirming ? "Click again to delete" : "Delete"}
+          </button>
+          <button onClick={() => void start(null, status.id)} disabled={!!pending} className="btn h-[30px] disabled:opacity-50">
+            <RefreshCw size={12} /> Reconnect
+          </button>
+          <button
+            onClick={() => {
+              const { hasValue: _, account: __, ...connection } = status;
+              void update({ ...connection, name: name.trim() }, null);
+            }}
+            disabled={name.trim() === status.name || !name.trim()}
+            className="btn-primary disabled:opacity-50"
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Picks an Outlook folder of the node's connection. Sets the folder's id,
+ * its name and the account together, so a run reads exactly that folder. */
+export function MailFolderPicker({
+  id,
+  value,
+  siblings,
+  onPatch,
+}: {
+  id: string;
+  value: string;
+  siblings: Record<string, unknown>;
+  onPatch: (patch: Record<string, string>) => void;
+}) {
+  const connection = typeof siblings.connection === "string" ? siblings.connection : "";
+  const name = typeof siblings.folderName === "string" ? siblings.folderName : "";
+  const account = typeof siblings.account === "string" ? siblings.account : "";
+  const [folders, setFolders] = useState<MailFolders | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = async () => {
+    if (!connection) return;
+    setLoading(true);
+    setError(null);
+    try {
+      setFolders(await api.outlookFolders(connection));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    setFolders(null);
+    setError(null);
+  }, [connection]);
+  if (!connection) return <p className="text-[12px] text-subtle">Choose an Outlook connection first.</p>;
+  if (!folders) {
+    return (
+      <div className="flex flex-col gap-1.5" data-folder-picker>
+        <div className="flex items-center gap-2">
+          <div className="field flex min-w-0 flex-1 items-center gap-1.5 truncate text-[12.5px]" id={id}>
+            <FolderOpen size={13} className="shrink-0 text-subtle" />
+            {value ? (
+              <span className="truncate">
+                {name || value}
+                {account && <span className="text-subtle"> · {account}</span>}
+              </span>
+            ) : (
+              <span className="text-subtle">No folder picked</span>
+            )}
+          </div>
+          <button type="button" onClick={() => void load()} disabled={loading} className="btn h-[30px] shrink-0 disabled:opacity-50">
+            {loading ? "Loading…" : value ? "Change" : "Pick folder"}
+          </button>
+        </div>
+        {error && <p className="text-[11.5px] text-[var(--danger)]">{error}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1" data-folder-picker>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => {
+          const f = folders.folders.find((x) => x.id === e.target.value);
+          if (f) onPatch({ folder: f.id, folderName: f.name, account: folders.account });
+        }}
+        className="field"
+      >
+        <option value="">Pick a folder…</option>
+        {folders.folders.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.path} ({f.total})
+          </option>
+        ))}
+        {value && !folders.folders.some((f) => f.id === value) && <option value={value}>{name || value} (not found)</option>}
+      </select>
+      <span className="text-[11.5px] text-subtle">In {folders.account}</span>
+    </div>
+  );
+}

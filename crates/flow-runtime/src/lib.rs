@@ -202,7 +202,9 @@ impl Runtime {
     ) -> Result<Started, Invalid> {
         let recorder = Mutex::new(Some(recorder));
         let (done_tx, done_rx) = oneshot::channel();
-        let done_tx = Mutex::new(Some(done_tx));
+        let completion = Arc::new(Mutex::new(None));
+        let engine_completion = completion.clone();
+        let progress = on_event.clone();
         let history = self.0.history.clone();
         let sink: EventSink = Arc::new(move |event: RunEvent| {
             // Saved under the lock, so a checkpoint never lands after the
@@ -228,11 +230,10 @@ impl Runtime {
                 },
                 Err(_) => None,
             };
-            on_event(event);
-            if let Some(record) = finished
-                && let Some(tx) = done_tx.lock().ok().and_then(|mut t| t.take())
-            {
-                let _ = tx.send(record);
+            if let Some(record) = finished {
+                *engine_completion.lock().unwrap() = Some((event, record));
+            } else {
+                progress(event);
             }
         });
 
@@ -246,6 +247,12 @@ impl Runtime {
             handle.wait().await;
             if let Some(inner) = inner.upgrade() {
                 Runtime(inner).lock_active().remove(&id);
+            }
+            // A client may immediately query or cancel the run from this event.
+            let finished = completion.lock().unwrap().take();
+            if let Some((event, record)) = finished {
+                on_event(event);
+                let _ = done_tx.send(record);
             }
         });
         Ok(Started {

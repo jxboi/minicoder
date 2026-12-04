@@ -11,6 +11,7 @@ mod mcp;
 mod memory;
 pub mod nodes;
 mod notify;
+pub mod oauth;
 pub mod schema;
 pub mod secrets;
 pub mod template;

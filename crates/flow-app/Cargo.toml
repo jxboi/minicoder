@@ -24,7 +24,10 @@ uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "net", "io-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset", "http2", "system-proxy"] }
+sha2 = "0.10"
+url = "2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros", "test-util", "net", "io-util"] }

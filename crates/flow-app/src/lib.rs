@@ -9,6 +9,7 @@ pub mod cases;
 pub mod connections;
 mod db;
 pub mod labels;
+pub mod mail;
 pub mod mcp;
 pub mod plugins;
 pub mod routines;
@@ -102,6 +103,9 @@ pub struct AppConfig {
     /// (`MINICODER_GITHUB_API`, see
     /// [`flow_nodes::nodes::github::api_from_env`]).
     pub github_api: String,
+    /// Where Outlook steps and **Connect Outlook** reach Microsoft:
+    /// [`flow_nodes::oauth::Microsoft::from_env`], or local stand-ins.
+    pub microsoft: flow_nodes::oauth::Microsoft,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -119,6 +123,8 @@ pub struct AppServices {
     /// Published routines: publish, pause, **Live**, **History**, and the
     /// runner's agent.
     pub routines: routines::Routines,
+    /// **Connect Outlook** and the folder picker.
+    pub mail: mail::Mail,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
 }
@@ -139,6 +145,7 @@ impl AppServices {
             plugins_dir,
             supervisor,
             github_api,
+            microsoft,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -163,7 +170,8 @@ impl AppServices {
             .with_kv(Arc::new(db.clone()))
             .with_baselines(Arc::new(db.clone()))
             .with_mcp(Arc::new(mcp.clone()))
-            .with_github_api(github_api.clone());
+            .with_github_api(github_api.clone())
+            .with_microsoft(microsoft.clone());
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
         }
@@ -183,6 +191,7 @@ impl AppServices {
         let runtime = Runtime::new(engine, Arc::new(history));
         calls.attach(&runtime);
 
+        let mail = mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone());
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(
             runtime.clone(),
@@ -250,6 +259,7 @@ impl AppServices {
             triggers,
             plugins,
             routines,
+            mail,
             trigger_settings_path,
         }
     }

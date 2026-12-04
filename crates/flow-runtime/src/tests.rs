@@ -83,9 +83,10 @@ async fn saves_the_run_before_reporting_it_finished() {
     // What the history held when each RunFinished arrived.
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = {
-        let (history, seen) = (history.clone(), seen.clone());
+        let (history, seen, runtime) = (history.clone(), seen.clone(), runtime.clone());
         Arc::new(move |event: RunEvent| {
-            if matches!(event, RunEvent::RunFinished { .. }) {
+            if let RunEvent::RunFinished { run_id, .. } = event {
+                assert!(!runtime.cancel(&run_id));
                 seen.lock().unwrap().push(history.0.lock().unwrap().len());
             }
         })
@@ -128,13 +129,6 @@ async fn cancels_a_run_by_id_and_forgets_it_when_done() {
     let record = started.wait().await.expect("a record");
     assert_eq!(record.status, RunStatus::Cancelled);
 
-    // The cleanup task runs right after the engine's task ends.
-    for _ in 0..100 {
-        if runtime.active().is_empty() {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
     assert!(runtime.active().is_empty());
     assert!(!runtime.cancel(&id));
 }

@@ -40,14 +40,20 @@ pub fn statuses(db: &Db, vault: &Vault) -> AppResult<Vec<ConnectionStatus>> {
     db.with(|s| s.list_connections())?
         .into_iter()
         .map(|connection| {
-            let has_value = vault
+            let value = vault
                 .0
                 .get_secret(&connection.id)
                 .map_err(|e| e.to_string())?
-                .is_some_and(|v| !v.is_empty());
+                .filter(|v| !v.is_empty());
+            // A sign-in's account isn't secret; Settings shows it.
+            let account = value
+                .as_deref()
+                .filter(|_| connection.kind.signs_in())
+                .and_then(flow_nodes::oauth::account_of);
             Ok(ConnectionStatus {
                 connection,
-                has_value,
+                has_value: value.is_some(),
+                account,
             })
         })
         .collect()
@@ -78,6 +84,9 @@ pub fn create(
     new: NewConnection,
     value: &str,
 ) -> AppResult<Vec<ConnectionStatus>> {
+    if new.kind.signs_in() {
+        return Err("Outlook connections are added with Connect Outlook".into());
+    }
     let connection = tidy(Connection {
         id: uuid::Uuid::new_v4().to_string(),
         name: new.name,
@@ -105,8 +114,23 @@ pub fn update(
     connection: Connection,
     value: Option<String>,
 ) -> AppResult<Vec<ConnectionStatus>> {
-    let connection = tidy(connection)?;
-    db.with(|s| s.connection(&connection.id))?;
+    let before = db.with(|s| s.connection(&connection.id))?;
+    let connection = if before.kind.signs_in() || connection.kind.signs_in() {
+        // Only the name of a sign-in connection changes here: its kind,
+        // hosts and grant come from signing in (Reconnect).
+        if before.kind != connection.kind {
+            return Err("an Outlook connection can't change kind; add a new connection".into());
+        }
+        if value.as_deref().is_some_and(|v| !v.is_empty()) {
+            return Err("sign in again with Reconnect to renew an Outlook connection".into());
+        }
+        tidy(Connection {
+            name: connection.name,
+            ..before
+        })?
+    } else {
+        tidy(connection)?
+    };
     db.with(|s| s.save_connection(&connection))?;
     if let Some(value) = value.filter(|v| !v.is_empty()) {
         vault

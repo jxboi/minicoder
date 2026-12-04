@@ -18,6 +18,7 @@ fn services(store: Store) -> AppServices {
     let keys = Arc::new(flow_ai::MemoryKeys::default());
     AppServices::build(AppConfig {
         github_api: flow_nodes::nodes::github::GITHUB_API.into(),
+        microsoft: flow_nodes::oauth::Microsoft::default(),
         store,
         ai: AiState::load(None, keys.clone()),
         vault: Vault(keys),

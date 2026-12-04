@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, CloudUpload, KeyRound, Link2, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
@@ -18,6 +18,7 @@ import { useConnections } from "../store/connections";
 import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
 import { PluginsSection } from "./PluginsSection";
+import { OutlookCard, OutlookConnect } from "./Outlook";
 import { Switch } from "./Triggers";
 
 type Section = SettingsSection;
@@ -360,6 +361,7 @@ function ConnectionsSection() {
   const loaded = useConnections((s) => s.loaded);
   const prefill = useAi((s) => s.prefill);
   const [adding, setAdding] = useState(prefill !== null);
+  const [connectingOutlook, setConnectingOutlook] = useState(false);
   useEffect(() => {
     void useConnections.getState().load();
   }, []);
@@ -368,13 +370,12 @@ function ConnectionsSection() {
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
         {realBackend
-          ? "Credentials for HTTP requests. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
+          ? "Credentials for HTTP requests and sign-ins for mail. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
           : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
       </p>
       <div className="flex flex-col gap-3">
-        {list.map((c) => (
-          <ConnectionCard key={c.id} status={c} />
-        ))}
+        {list.map((c) => (c.kind === "microsoft" ? <OutlookCard key={c.id} status={c} /> : <ConnectionCard key={c.id} status={c} />))}
+        {connectingOutlook && <OutlookConnect onDone={() => setConnectingOutlook(false)} />}
         {adding ? (
           <ConnectionCard
             initialName={prefill ?? ""}
@@ -384,9 +385,18 @@ function ConnectionsSection() {
             }}
           />
         ) : (
-          <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
-            <Plus size={14} /> Add connection
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
+              <Plus size={14} /> Add connection
+            </button>
+            <button
+              onClick={() => setConnectingOutlook(true)}
+              disabled={connectingOutlook}
+              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
+            >
+              <Mail size={14} /> Connect Outlook
+            </button>
+          </div>
         )}
       </div>
     </div>

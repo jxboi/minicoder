@@ -97,6 +97,13 @@ pub fn placeholder(mut field: Value, text: &str) -> Value {
     field
 }
 
+/// A field the inspector doesn't show: set alongside another field by its
+/// widget (e.g. a folder's name with its id).
+pub fn hidden(mut field: Value) -> Value {
+    field["x-hidden"] = json!(true);
+    field
+}
+
 /// Adds a description to a field schema.
 pub fn about(mut field: Value, description: &str) -> Value {
     field["description"] = json!(description);
