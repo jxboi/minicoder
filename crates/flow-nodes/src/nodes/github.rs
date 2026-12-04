@@ -293,6 +293,9 @@ struct Fetched {
     issues: Vec<Value>,
     pages: usize,
     error: Option<String>,
+    /// GitHub refused the connection's token (401): the author has to set
+    /// it again, so the step fails rather than sending a partial list.
+    refused: bool,
 }
 
 impl GithubIssues {
@@ -308,6 +311,7 @@ impl GithubIssues {
             issues: Vec::new(),
             pages: 0,
             error: None,
+            refused: false,
         };
         for page in 1..=MAX_PAGES {
             let url = format!(
@@ -355,6 +359,7 @@ impl GithubIssues {
                     404 => " (no such repository, or the connection can't read it)",
                     _ => "",
                 };
+                fetched.refused = status.as_u16() == 401;
                 fetched.error = Some(format!(
                     "Page {page} failed: GitHub answered {status}{hint}{}",
                     if message.trim().is_empty() {
@@ -701,7 +706,17 @@ impl NodeExecutor for GithubIssues {
         // The input is never read: the request comes from the config alone.
         let (connection, repository) = binding(config).map_err(NodeError)?;
         let (owner, name) = parse_repository(&repository).map_err(NodeError)?;
-        let resolved = self.secrets.resolve(&connection, &ctx.redactor)?;
+        let resolved = match self.secrets.resolve(&connection, &ctx.redactor) {
+            Ok(r) => r,
+            Err(e) => {
+                // No value saved: the author has to set it again. A missing
+                // connection has nothing to fix yet, so no fault.
+                if let Ok(c) = self.secrets.connection(&connection) {
+                    ctx.fault(flow_core::Fault::reauthorize(c.id));
+                }
+                return Err(e);
+            }
+        };
         let host = api_host(&self.api);
         if !resolved.connection.allows(&host) {
             return Err(NodeError(format!(
@@ -721,6 +736,15 @@ impl NodeExecutor for GithubIssues {
         let fetched = self
             .fetch(&resolved.connection, auth.clone(), &owner, &name)
             .await?;
+        if fetched.refused {
+            ctx.fault(flow_core::Fault::reauthorize(
+                resolved.connection.id.clone(),
+            ));
+            return Err(NodeError(format!(
+                "GitHub refused connection `{connection}`; set its token again in Settings → Connections ({})",
+                fetched.error.as_deref().unwrap_or("401")
+            )));
+        }
         let complete = fetched.error.is_none();
         let mut markdown = markdown(
             &repository,

@@ -72,6 +72,15 @@ pub enum RunEvent {
         attempt: u32,
         will_retry: bool,
     },
+    /// Why the node is failing, when a person can fix it (sent before its
+    /// `nodeError`).
+    NodeFault {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        fault: flow_core::Fault,
+    },
     NodeFinished {
         node: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,7 +164,10 @@ impl RunEvent {
                     redactor.mask_value(&mut answer.data);
                 }
             }
-            RunEvent::RunStarted { .. } | RunEvent::NodeUsage { .. } => {}
+            // A reason word and a connection id: nothing secret.
+            RunEvent::RunStarted { .. }
+            | RunEvent::NodeUsage { .. }
+            | RunEvent::NodeFault { .. } => {}
         }
     }
 
@@ -168,6 +180,7 @@ impl RunEvent {
             | RunEvent::NodeUsage { node, .. }
             | RunEvent::NodeOutput { node, .. }
             | RunEvent::NodeError { node, .. }
+            | RunEvent::NodeFault { node, .. }
             | RunEvent::NodeFinished { node, .. }
             | RunEvent::NodeWaiting { node, .. }
             | RunEvent::NodeResumed { node, .. } => Some(node),

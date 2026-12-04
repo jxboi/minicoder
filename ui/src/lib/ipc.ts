@@ -370,7 +370,7 @@ function browserRoutines(): Pick<
     routineHistory: async () => [],
     labelProposals: async () => [],
     decideLabel: refuse,
-    inbox: async () => ({ items: [], total: 0 }),
+    inbox: async () => ({ failures: [], items: [], total: 0 }),
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {

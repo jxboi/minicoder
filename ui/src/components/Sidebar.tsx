@@ -23,21 +23,23 @@ function SidebarTriggerDot({ id }: { id: string }) {
   return <span className="trigger-dot" data-health={health === "off" ? "active" : health} key={pulse} data-pulse={pulse ? true : undefined} title={label} />;
 }
 
-/** Inbox, with how many suggestions wait across every routine. */
+/** Inbox, with how much waits on you across every routine: failures to
+ * fix and suggestions to decide. A failure turns the badge red. */
 function SidebarInbox() {
   const active = useApp((s) => s.inbox);
   const total = useInbox((s) => s.total);
+  const failing = useInbox((s) => s.failures.length > 0);
   return (
     <button
       className="sidebar-inbox"
       data-active={active || undefined}
       onClick={() => useApp.getState().setInbox(true)}
-      title="Suggestions your routines are waiting on"
+      title="What your routines are waiting on you for"
     >
       <Inbox size={14} className="shrink-0 text-subtle" />
       <span className="flex-1 text-left">Inbox</span>
       {total > 0 && (
-        <span className="inbox-badge" aria-label={`${total} to decide`}>
+        <span className="inbox-badge" data-failing={failing || undefined} aria-label={`${total} waiting on you`}>
           {total > 99 ? "99+" : total}
         </span>
       )}

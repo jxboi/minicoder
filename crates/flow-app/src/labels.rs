@@ -58,8 +58,12 @@ const INBOX_MAX: usize = 200;
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct InboxPage {
+    /// Failures that need a person (open groups, latest first), on the
+    /// first page only: there are few, one per routine and connection.
+    pub failures: Vec<flow_store::failures::FailureGroup>,
     pub items: Vec<InboxLabel>,
-    /// How many are pending across every page: the sidebar's count.
+    /// How many are waiting across every page, failures included: the
+    /// sidebar's count.
     pub total: usize,
     /// Where the next page starts, if there may be one.
     #[ts(optional)]
@@ -134,17 +138,24 @@ impl Labels {
         let now = self.now();
         self.db.call(move |s| s.expire_all_labels(now)).await?;
         self.recover().await?;
-        let page = self
+        let first = cursor.is_none();
+        let (page, failures) = self
             .db
-            .call(move |s| s.pending_labels(cursor.as_ref(), limit, now))
+            .call(move |s| {
+                Ok((
+                    s.pending_labels(cursor.as_ref(), limit, now)?,
+                    s.open_failures()?,
+                ))
+            })
             .await?;
         let next = (page.items.len() == limit)
             .then(|| page.items.last())
             .flatten()
             .map(|last| format!("{}:{}", last.proposal.expires_at, last.proposal.id));
         Ok(InboxPage {
+            total: page.total + failures.len(),
+            failures: if first { failures } else { Vec::new() },
             items: page.items,
-            total: page.total,
             next,
         })
     }

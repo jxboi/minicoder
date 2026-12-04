@@ -695,6 +695,12 @@ impl Store {
             "DELETE FROM trigger_cursors WHERE workflow_id = ?1",
             [workflow_id],
         )?;
+        // Its failures stop waiting on anyone: nothing will run it again.
+        tx.execute(
+            "UPDATE failure_groups SET closed_at = ?2, closed_by = 'retired'
+             WHERE workflow_id = ?1 AND closed_at IS NULL",
+            params![workflow_id, now_ms()],
+        )?;
         tx.commit()?;
         Ok(dropped)
     }
