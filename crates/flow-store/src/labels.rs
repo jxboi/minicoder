@@ -88,6 +88,32 @@ pub struct LabelProposal {
     pub outcome: Option<String>,
 }
 
+/// A pending proposal as **Inbox** lists it: with the routine that made it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InboxLabel {
+    #[serde(flatten)]
+    pub proposal: LabelProposal,
+    /// The routine's (workflow's) name now.
+    pub routine: String,
+}
+
+/// Where a page of **Inbox** starts: after this proposal, in the order
+/// [`Store::pending_labels`] lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxCursor {
+    pub expires_at: i64,
+    pub id: String,
+}
+
+/// One page of **Inbox**, and how many are pending across every page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InboxPage {
+    pub items: Vec<InboxLabel>,
+    pub total: usize,
+}
+
 /// What a run proposes, before it's saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewProposal {
@@ -206,6 +232,73 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// One page of the pending proposals of every routine, for **Inbox**:
+    /// soonest to expire first (then by id, so the order is stable), after
+    /// `after`, at most `limit`, with the number pending across all pages.
+    /// Proposals past their expiry at `now` are neither listed nor counted,
+    /// and neither are those of a deleted workflow. One query, so the page
+    /// and the count agree.
+    pub fn pending_labels(
+        &self,
+        after: Option<&InboxCursor>,
+        limit: usize,
+        now: i64,
+    ) -> Result<InboxPage> {
+        let columns = COLUMNS
+            .split(',')
+            .map(|c| format!("p.{}", c.trim()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {columns}, w.name,
+                    (SELECT COUNT(*) FROM label_proposals c JOIN workflows cw ON cw.id = c.workflow_id
+                     WHERE c.state = 'pending' AND c.expires_at > ?1)
+             FROM label_proposals p JOIN workflows w ON w.id = p.workflow_id
+             WHERE p.state = 'pending' AND p.expires_at > ?1
+               AND (?2 IS NULL OR p.expires_at > ?2 OR (p.expires_at = ?2 AND p.id > ?3))
+             ORDER BY p.expires_at, p.id
+             LIMIT ?4"
+        ))?;
+        let mut total = None;
+        let rows = stmt.query_map(
+            params![
+                now,
+                after.map(|c| c.expires_at),
+                after.map(|c| c.id.as_str()),
+                limit as i64
+            ],
+            |r| {
+                Ok((
+                    InboxLabel {
+                        proposal: row(r)?,
+                        routine: r.get(17)?,
+                    },
+                    r.get::<_, i64>(18)?,
+                ))
+            },
+        )?;
+        let mut items = Vec::new();
+        for item in rows {
+            let (item, count) = item?;
+            total = Some(count);
+            items.push(item);
+        }
+        let total = match total {
+            Some(n) => n,
+            // An empty page (past the end) still says how many there are.
+            None => self.conn.query_row(
+                "SELECT COUNT(*) FROM label_proposals c JOIN workflows cw ON cw.id = c.workflow_id
+                 WHERE c.state = 'pending' AND c.expires_at > ?1",
+                [now],
+                |r| r.get(0),
+            )?,
+        };
+        Ok(InboxPage {
+            items,
+            total: total as usize,
+        })
+    }
+
     /// The proposals runs made, for **History**.
     pub fn label_proposals_of(&self, run_ids: &[String]) -> Result<Vec<LabelProposal>> {
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -258,11 +351,21 @@ impl Store {
 
     /// Marks a workflow's pending proposals past their expiry as expired.
     pub fn expire_labels(&self, workflow_id: &str, now: i64) -> Result<usize> {
+        self.expire_where(Some(workflow_id), now)
+    }
+
+    /// Marks every routine's pending proposals past their expiry as
+    /// expired (for **Inbox**).
+    pub fn expire_all_labels(&self, now: i64) -> Result<usize> {
+        self.expire_where(None, now)
+    }
+
+    fn expire_where(&self, workflow_id: Option<&str>, now: i64) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE label_proposals
              SET state = 'expired', decided_at = expires_at,
                  outcome = 'Not decided before it expired; nothing changed on GitHub.'
-             WHERE workflow_id = ?1 AND state = 'pending' AND expires_at <= ?2",
+             WHERE (?1 IS NULL OR workflow_id = ?1) AND state = 'pending' AND expires_at <= ?2",
             params![workflow_id, now],
         )?)
     }
@@ -366,5 +469,101 @@ mod tests {
             store.label_proposal(&late.id).unwrap().unwrap().state,
             "expired"
         );
+    }
+
+    fn routine(store: &Store, id: &str, name: &str) {
+        store
+            .conn
+            .execute(
+                "INSERT INTO workflows (id, name, graph, created_at, updated_at)
+                 VALUES (?1, ?2, '{}', 0, 0)",
+                params![id, name],
+            )
+            .unwrap();
+    }
+
+    fn of(workflow: &str, issue_id: i64, expires_at: i64) -> NewProposal {
+        NewProposal {
+            workflow_id: workflow.into(),
+            expires_at,
+            ..proposal(issue_id, "bug")
+        }
+    }
+
+    #[test]
+    fn the_inbox_pages_every_routines_pending_proposals_in_a_stable_order() {
+        let store = Store::open_in_memory().unwrap();
+        routine(&store, "a", "Digest A");
+        routine(&store, "b", "Digest B");
+        insert(
+            &store.conn,
+            "ra",
+            &[of("a", 9001, 300), of("a", 9002, 100), of("a", 9003, 50)],
+            10,
+        )
+        .unwrap();
+        insert(&store.conn, "rb", &[of("b", 9004, 100), of("b", 9005, 200)], 10).unwrap();
+        // A deleted routine's proposals don't show.
+        insert(&store.conn, "rx", &[of("gone", 9006, 400)], 10).unwrap();
+        // Settled ones don't either.
+        let settled = store.label_proposals("b", 10).unwrap();
+        let settled = settled.iter().find(|p| p.issue_id == 9005).unwrap();
+        assert!(
+            store
+                .move_label(&settled.id, &["pending"], "skipped", None, 20)
+                .unwrap()
+        );
+
+        // At 60 the one due at 50 has expired: not listed, not counted.
+        let first = store.pending_labels(None, 2, 60).unwrap();
+        assert_eq!(first.total, 3);
+        let seen: Vec<(i64, &str)> = first
+            .items
+            .iter()
+            .map(|i| (i.proposal.issue_id, i.routine.as_str()))
+            .collect();
+        // Two due at 100, in id order, then the one due at 300.
+        let mut tied = vec![
+            (9002, store.label_proposals("a", 10).unwrap()),
+            (9004, store.label_proposals("b", 10).unwrap()),
+        ]
+        .into_iter()
+        .map(|(n, list)| {
+            let id = list.into_iter().find(|p| p.issue_id == n).unwrap().id;
+            (id, n)
+        })
+        .collect::<Vec<_>>();
+        tied.sort();
+        let names = |n: i64| if n == 9002 { "Digest A" } else { "Digest B" };
+        assert_eq!(
+            seen,
+            tied.iter().map(|(_, n)| (*n, names(*n))).collect::<Vec<_>>()
+        );
+        let last = &first.items[1].proposal;
+        let cursor = InboxCursor {
+            expires_at: last.expires_at,
+            id: last.id.clone(),
+        };
+        let second = store.pending_labels(Some(&cursor), 2, 60).unwrap();
+        assert_eq!(second.total, 3);
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|i| i.proposal.issue_id)
+                .collect::<Vec<_>>(),
+            [9001]
+        );
+        let last = &second.items[0].proposal;
+        let end = InboxCursor {
+            expires_at: last.expires_at,
+            id: last.id.clone(),
+        };
+        let past = store.pending_labels(Some(&end), 2, 60).unwrap();
+        assert!(past.items.is_empty());
+        assert_eq!(past.total, 3);
+
+        // Expiring all routines' proposals settles the one due at 50 only.
+        assert_eq!(store.expire_all_labels(60).unwrap(), 1);
     }
 }

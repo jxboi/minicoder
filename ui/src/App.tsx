@@ -3,6 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { Canvas } from "./canvas/Canvas";
 import { ImportSummary, TemplateGallery } from "./components/Bundles";
 import { CommandPalette } from "./components/CommandPalette";
+import { Inbox, useInboxPoll } from "./components/Inbox";
 import { Palette } from "./components/Palette";
 import { Preview } from "./preview/Preview";
 import { Settings } from "./components/Settings";
@@ -22,25 +23,33 @@ import { useTriggers } from "./store/triggers";
 function Shell() {
   useThemeClass();
   useShortcuts();
+  useInboxPoll();
   const mode = useApp((s) => s.mode);
+  const inbox = useApp((s) => s.inbox);
   const ready = useWorkflows((s) => s.ready);
 
   return (
     <div className="flex h-full">
       <Sidebar />
       <main className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <div className="flex min-h-0 flex-1">
-          {mode === "editor" ? (
-            <>
-              <Palette />
-              {ready ? <Canvas /> : <div className="flex-1 bg-[var(--canvas)]" />}
-              <Inspector />
-            </>
-          ) : (
-            <Preview />
-          )}
-        </div>
+        {inbox ? (
+          <Inbox />
+        ) : (
+          <>
+            <Topbar />
+            <div className="flex min-h-0 flex-1">
+              {mode === "editor" ? (
+                <>
+                  <Palette />
+                  {ready ? <Canvas /> : <div className="flex-1 bg-[var(--canvas)]" />}
+                  <Inspector />
+                </>
+              ) : (
+                <Preview />
+              )}
+            </div>
+          </>
+        )}
       </main>
       <CommandPalette />
       <Settings />

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
 import type { LabelProposal, PublishCheck, RoutineRun, RoutineStatus } from "../lib/types";
+import { decideLabel, useInbox } from "./inbox";
 import { useTests } from "./tests";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
@@ -147,22 +148,19 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
     decideLabel: async (workflowId, id, approve) => {
       if (get().deciding[id]) return;
       set((s) => ({ deciding: { ...s.deciding, [id]: true } }));
-      try {
-        const p = await api.decideLabel(id, approve);
+      const p = await decideLabel({ id }, approve);
+      if (p) {
         set((s) => ({
           labels: {
             ...s.labels,
             [workflowId]: (s.labels[workflowId] ?? []).map((x) => (x.id === id ? p : x)),
           },
         }));
-        if (p.outcome) toast(p.outcome.replaceAll("`", ""));
-        await get().load(workflowId, true);
-      } catch (e) {
-        toast(String(e), 7000);
-        await get().load(workflowId, true);
-      } finally {
-        set((s) => ({ deciding: { ...s.deciding, [id]: undefined } }));
       }
+      await get().load(workflowId, true);
+      // Inbox and its count show the same suggestion.
+      void useInbox.getState().refresh();
+      set((s) => ({ deciding: { ...s.deciding, [id]: undefined } }));
     },
   };
 });

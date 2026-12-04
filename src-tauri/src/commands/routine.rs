@@ -3,7 +3,7 @@
 //! and saved workflow tests (Phase 6).
 
 use flow_app::cases::{CaseDraft, NewCase, TestCase, TestReport};
-use flow_app::labels::LabelProposal;
+use flow_app::labels::{InboxPage, LabelProposal};
 use flow_app::routines::{
     PublishResult, QueueItem, RoutineRun, RoutineSettings, RoutineStatus, Routines, RunnerStatus,
 };
@@ -78,7 +78,17 @@ pub async fn label_proposals(
     routines.label_proposals(&workflow_id).await
 }
 
-/// Approves or skips a suggested label.
+/// One page of **Inbox**: every routine's pending label suggestions.
+#[tauri::command]
+pub async fn inbox(
+    routines: State<'_, Routines>,
+    after: Option<String>,
+    limit: Option<usize>,
+) -> CmdResult<InboxPage> {
+    routines.inbox(after.as_deref(), limit).await
+}
+
+/// Approves or skips a suggested label, from **Live** or **Inbox**.
 #[tauri::command]
 pub async fn label_decide(
     routines: State<'_, Routines>,

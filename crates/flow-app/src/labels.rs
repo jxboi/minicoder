@@ -24,7 +24,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flow_nodes::nodes::github::{LabelResult, Labeler};
-pub use flow_store::labels::LabelProposal;
+pub use flow_store::labels::{InboxLabel, LabelProposal};
+use serde::Serialize;
+use ts_rs::TS;
 
 use crate::db::{AppResult, Db};
 
@@ -43,6 +45,26 @@ pub struct Labels {
     /// died before recording it.
     stop_after_write: Arc<AtomicBool>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+}
+
+/// Proposals per **Inbox** page, unless the caller asks for another size.
+pub const INBOX_PAGE: usize = 25;
+/// The most an **Inbox** page holds.
+const INBOX_MAX: usize = 200;
+
+/// One page of **Inbox** (docs/ROUTINE-INBOX-PLAN.md, Phase 1): pending
+/// label suggestions from every routine, soonest to expire first.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InboxPage {
+    pub items: Vec<InboxLabel>,
+    /// How many are pending across every page: the sidebar's count.
+    pub total: usize,
+    /// Where the next page starts, if there may be one.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// A decision on one proposal.
@@ -88,6 +110,43 @@ impl Labels {
         self.recover_where(|p| p.workflow_id == workflow_id).await?;
         let id = workflow_id.to_string();
         self.db.call(move |s| s.label_proposals(&id, LISTED)).await
+    }
+
+    /// One page of **Inbox**: every routine's pending suggestions after
+    /// `after` (a previous page's `next`), at most `limit`. Expires those
+    /// past their time and settles any a stopped process left unsettled
+    /// first, so the count and the list only hold what can be decided.
+    pub async fn inbox(&self, after: Option<&str>, limit: usize) -> AppResult<InboxPage> {
+        let cursor = match after {
+            None | Some("") => None,
+            Some(text) => {
+                let (at, id) = text
+                    .split_once(':')
+                    .and_then(|(at, id)| Some((at.parse::<i64>().ok()?, id)))
+                    .ok_or_else(|| format!("`{text}` isn't an Inbox page"))?;
+                Some(flow_store::labels::InboxCursor {
+                    expires_at: at,
+                    id: id.to_string(),
+                })
+            }
+        };
+        let limit = limit.clamp(1, INBOX_MAX);
+        let now = self.now();
+        self.db.call(move |s| s.expire_all_labels(now)).await?;
+        self.recover().await?;
+        let page = self
+            .db
+            .call(move |s| s.pending_labels(cursor.as_ref(), limit, now))
+            .await?;
+        let next = (page.items.len() == limit)
+            .then(|| page.items.last())
+            .flatten()
+            .map(|last| format!("{}:{}", last.proposal.expires_at, last.proposal.id));
+        Ok(InboxPage {
+            items: page.items,
+            total: page.total,
+            next,
+        })
     }
 
     /// Settles every proposal a stopped process left approved or applying,
