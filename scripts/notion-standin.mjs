@@ -17,10 +17,15 @@
 //
 //   curl -X POST '…/_standin/edit?n=5&prop=Status&value=Urgent'   # one property
 //   curl -X POST '…/_standin/body?n=4'                            # body only
-//   curl -X POST '…/_standin/add?title=Refunds%20take%20weeks&status=New'
+//   curl -X POST '…/_standin/add?title=Refunds%20take%20weeks&status=New&due=1'
 //   curl -X POST '…/_standin/archive?n=6'                         # or /trash
 //   curl -X POST '…/_standin/rename?from=Status&to=Stage'         # a property
 //   curl '…/_standin/pages'                                       # what's there
+//
+// **Flag when…** rules (Phase 3) read Status and Area (with their options)
+// and the Due date. To move a due date, in days from today:
+//
+//   curl -X POST '…/_standin/edit?n=4&prop=Due&value=2'           # due in 2 days
 //
 // `n` is the page's number (the last digits of its id).
 
@@ -52,6 +57,7 @@ const schemas = {
     ["Votes", "vo", "number"],
     ["Owner", "ow", "people"],
     ["Follow up", "fu", "checkbox"],
+    ["Due", "du", "date"],
   ],
   [ROADMAP]: [
     ["Name", "title", "title"],
@@ -59,10 +65,23 @@ const schemas = {
   ],
 };
 
+// A status's and select's options, as the data source's schema lists them.
+const OPTIONS = {
+  st: ["New", "Planned", "In progress", "Blocked", "Urgent", "Done"],
+  ar: ["Billing", "Reports", "Design", "Search", "Growth"],
+};
+
+/** A day `n` days from today, as Notion writes a date without a time. */
+const inDays = (n) => {
+  const d = new Date();
+  d.setDate(d.getDate() + Number(n));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
 const nameOf = (source, id) => schemas[source].find((p) => p[1] === id)?.[0] ?? id;
 const pageId = (n) => `a1111111-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function page(n, source, title, status, area, tags, votes, owner, minutes) {
+function page(n, source, title, status, area, tags, votes, owner, minutes, due = null) {
   const id = pageId(n);
   const props = {
     title: { id: "title", type: "title", title: text(title) },
@@ -72,6 +91,7 @@ function page(n, source, title, status, area, tags, votes, owner, minutes) {
     vo: { id: "vo", type: "number", number: votes },
     ow: { id: "ow", type: "people", people: owner ? [{ object: "user", id: "u-" + owner, name: owner }] : [] },
     fu: { id: "fu", type: "checkbox", checkbox: status === "Urgent" },
+    du: { id: "du", type: "date", date: due == null ? null : { start: inDays(due), end: null, time_zone: null } },
   };
   return {
     object: "page",
@@ -99,9 +119,9 @@ function initial(source) {
       page(1, FEEDBACK, "Checkout fails on Safari 18", "Urgent", "Billing", ["bug", "web"], 14, "Priya", 12),
       page(2, FEEDBACK, "Invoices show the wrong currency", "Urgent", "Billing", ["bug"], 9, "Sam", 48),
       page(3, FEEDBACK, "", "New", null, [], 1, null, 95),
-      page(4, FEEDBACK, "Export reports to CSV", "Planned", "Reports", ["feature"], 22, "Ada", 180),
+      page(4, FEEDBACK, "Export reports to CSV", "Planned", "Reports", ["feature"], 22, "Ada", 180, 9),
       page(5, FEEDBACK, "Dark mode for the dashboard", "New", "Design", ["feature", "ui"], 31, null, 320),
-      page(6, FEEDBACK, "Slow search with 10k rows", "In progress", "Search", ["perf"], 7, "Lee", 600),
+      page(6, FEEDBACK, "Slow search with 10k rows", "In progress", "Search", ["perf"], 7, "Lee", 600, 5),
       page(7, FEEDBACK, "Old: onboarding email typo", "Done", "Growth", [], 2, "Sam", 60 * 24 * 12),
     ];
   return [page(50, ROADMAP, "Q1 launch", "Planned", null, [], 0, null, 30)];
@@ -124,6 +144,7 @@ function setProperty(p, name, value) {
   else if (v.type === "number") v.number = Number(value);
   else if (v.type === "checkbox") v.checkbox = value === "true";
   else if (v.type === "people") v.people = value ? [{ object: "user", id: "u-" + value, name: value }] : [];
+  else if (v.type === "date") v.date = value === "" ? null : { start: /^-?\d+$/.test(value) ? inDays(value) : value, end: null, time_zone: null };
   if (v.type === "status") p.props.fu && (p.props.fu.checkbox = value === "Urgent");
   touch(p);
   return true;
@@ -160,7 +181,8 @@ function control(path, q) {
       return wire(p);
     case "/_standin/add": {
       const n = Math.max(...store[source].map((x) => x.n)) + 1;
-      const added = page(n, source, q.get("title") ?? "New entry", q.get("status") ?? "New", q.get("area"), [], 1, q.get("owner"), 0);
+      const due = q.get("due");
+      const added = page(n, source, q.get("title") ?? "New entry", q.get("status") ?? "New", q.get("area"), [], 1, q.get("owner"), 0, due == null ? null : Number(due));
       store[source].push(added);
       return wire(added);
     }
@@ -220,7 +242,12 @@ http
       const ds = path.match(/^\/v1\/data_sources\/([0-9a-f-]+)$/);
       if (req.method === "GET" && ds) {
         if (!shared.has(ds[1])) return error(res, 404, "object_not_found", `Could not find data_source with ID: ${ds[1]}.`);
-        const properties = Object.fromEntries(schemas[ds[1]].map(([name, id, type]) => [name, { id, name, type, [type]: {} }]));
+        const properties = Object.fromEntries(
+          schemas[ds[1]].map(([name, id, type]) => [
+            name,
+            { id, name, type, [type]: OPTIONS[id] ? { options: OPTIONS[id].map((o, i) => ({ id: `${id}-${i}`, name: o })) } : {} },
+          ]),
+        );
         return send(res, 200, { object: "data_source", id: ds[1], title: text(sources[ds[1]].name), properties });
       }
       const m = path.match(/^\/v1\/data_sources\/([0-9a-f-]+)\/query$/);

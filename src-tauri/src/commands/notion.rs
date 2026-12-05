@@ -4,7 +4,7 @@
 
 use flow_app::notion::Notion;
 use flow_core::ConnectionStatus;
-use flow_nodes::nodes::notion::DataSources;
+use flow_nodes::nodes::notion::{DataSources, PropertyInfo};
 use tauri::State;
 
 use crate::CmdResult;
@@ -27,4 +27,15 @@ pub async fn notion_data_sources(
     connection: String,
 ) -> CmdResult<DataSources> {
     notion.data_sources(&connection).await
+}
+
+/// The status, select and date properties of a data source, with their
+/// options, for the **Flag when…** rules editor.
+#[tauri::command]
+pub async fn notion_properties(
+    notion: State<'_, Notion>,
+    connection: String,
+    data_source: String,
+) -> CmdResult<Vec<PropertyInfo>> {
+    notion.properties(&connection, &data_source).await
 }

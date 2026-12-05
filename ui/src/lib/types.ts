@@ -37,6 +37,15 @@ export interface NotionDataSources {
   dataSources: NotionDataSource[];
 }
 
+/** A status, select or date property of a Notion data source, for the
+ * **Flag when…** rules editor; a status's or select's options. */
+export interface NotionProperty {
+  id: string;
+  name: string;
+  type: "status" | "select" | "date";
+  options: string[];
+}
+
 /** A signed-in mailbox's folders. */
 export interface MailFolders {
   account: string;
@@ -105,6 +114,9 @@ export type { InboxPage } from "./bindings/InboxPage";
 export type { FailureGroup } from "./bindings/FailureGroup";
 export type { ReplyItem } from "./bindings/ReplyItem";
 export type { Reviewed } from "./bindings/Reviewed";
+export type { PageItem } from "./bindings/PageItem";
+export type { PageRaise } from "./bindings/PageRaise";
+export type { PageReviewed } from "./bindings/PageReviewed";
 export type { DraftView } from "./bindings/DraftView";
 export type { ReplyDraft } from "./bindings/ReplyDraft";
 export type { Fault } from "./bindings/Fault";

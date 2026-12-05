@@ -116,6 +116,20 @@ struct NotionConnect {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct NotionProperties {
+    connection: String,
+    data_source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageReview {
+    id: String,
+    raised_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Id {
     id: String,
 }
@@ -456,6 +470,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let c: OutlookFolders = args(body)?;
             ok(s.notion.data_sources(&c.connection).await?)
         }
+        "notion_properties" => {
+            let c: NotionProperties = args(body)?;
+            ok(s.notion.properties(&c.connection, &c.data_source).await?)
+        }
 
         // MCP servers
         "mcp_list" => ok(flow_app::mcp::statuses(&s.db, &s.mcp).await?),
@@ -579,6 +597,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "reply_review" => {
             let ReplyReview { id, message_id } = args(body)?;
             ok(s.routines.review_reply(&id, &message_id).await?)
+        }
+        "page_review" => {
+            let PageReview { id, raised_at } = args(body)?;
+            ok(s.routines.review_page(&id, &raised_at).await?)
         }
         "reply_draft" => {
             let Id { id } = args(body)?;

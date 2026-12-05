@@ -109,6 +109,17 @@ pub async fn reply_review(
     routines.review_reply(&id, &message_id).await
 }
 
+/// Marks a flagged Notion page reviewed, from **Inbox**, for the raise the
+/// person saw (`raised_at`).
+#[tauri::command]
+pub async fn page_review(
+    routines: State<'_, Routines>,
+    id: String,
+    raised_at: String,
+) -> CmdResult<flow_store::page_items::PageReviewed> {
+    routines.review_page(&id, &raised_at).await
+}
+
 /// A possible reply and its local draft, for **Draft reply**.
 #[tauri::command]
 pub async fn reply_draft(

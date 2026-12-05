@@ -79,6 +79,7 @@ fn schema() -> Vec<(String, String, String)> {
         ("st", "Status", "status"),
         ("ar", "Area", "select"),
         ("vo", "Votes", "number"),
+        ("du", "Due", "date"),
     ]
     .into_iter()
     .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
@@ -240,6 +241,23 @@ impl FakeNotion {
     pub fn edit_status(&self, id: &str, status: &str, minutes_ago: i64) {
         self.with_page(id, |p| {
             p["properties"]["st"]["status"] = json!({ "name": status });
+            p["last_edited_time"] = json!(ago(minutes_ago));
+        });
+    }
+
+    /// Sets a page's Due date (`YYYY-MM-DD`), edited `minutes_ago`.
+    pub fn edit_due(&self, id: &str, day: &str, minutes_ago: i64) {
+        self.with_page(id, |p| {
+            p["properties"]["du"] =
+                json!({ "id": "du", "type": "date", "date": { "start": day, "end": null } });
+            p["last_edited_time"] = json!(ago(minutes_ago));
+        });
+    }
+
+    /// Sets a page's title, edited `minutes_ago`: text a page holds.
+    pub fn edit_title(&self, id: &str, title: &str, minutes_ago: i64) {
+        self.with_page(id, |p| {
+            p["properties"]["title"]["title"] = json!([{ "type": "text", "plain_text": title }]);
             p["last_edited_time"] = json!(ago(minutes_ago));
         });
     }

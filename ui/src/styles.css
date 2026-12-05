@@ -2338,6 +2338,18 @@ select.field {
 .inbox-failure-count { color: var(--danger); font-weight: 500; }
 .inbox-reply { border-left: 3px solid var(--accent); }
 .inbox-reply-new { color: var(--accent); font-weight: 500; }
+.inbox-page { border-left: 3px solid var(--warning, #d97706); }
+.inbox-page-raises { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); list-style: none; }
+.inbox-page-raises b { color: var(--text); font-weight: 600; }
+.inbox-page-rule { color: var(--text); }
+.notion-rule { display: flex; flex-direction: column; gap: 5px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel, transparent); }
+.notion-rule-remove { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 4px; color: var(--subtle); }
+.notion-rule-remove:hover { background: var(--hover); color: var(--text); }
+.notion-rule-values { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.notion-rule-chip { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 11px; font-size: 11.5px; color: var(--muted); }
+.notion-rule-chip:hover { background: var(--hover); }
+.notion-rule-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
+.notion-rules .btn { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .inbox-reply-quote { display: block; margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); font-style: italic; }
 .inbox-reply-drafted { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 10.5px; }
 .inbox-reply .routine-secondary { display: inline-flex; align-items: center; gap: 4px; height: 22px; }

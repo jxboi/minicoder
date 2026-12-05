@@ -4,6 +4,7 @@ import type {
   AiSettings,
   InboxPage,
   Reviewed,
+  PageReviewed,
   DraftView,
   LabelProposal,
   CaseDraft,
@@ -15,6 +16,7 @@ import type {
   ConnectionStatus,
   MailFolders,
   NotionDataSources,
+  NotionProperty,
   OutlookSetup,
   GmailSetup,
   SignIn,
@@ -153,6 +155,9 @@ export interface Api {
   notionConnect(token: string, reconnect: string | null): Promise<ConnectionStatus[]>;
   /** The data sources a Notion connection can reach, for the picker. */
   notionDataSources(connection: string): Promise<NotionDataSources>;
+  /** A data source's status, select and date properties, with options,
+   * for the **Flag when…** rules editor. */
+  notionProperties(connection: string, dataSource: string): Promise<NotionProperty[]>;
   // MCP servers. The app starts each on first use and stops it on exit.
   listMcpServers(): Promise<McpServerStatus[]>;
   /** Creates or updates; `previous` is the old name when renamed. */
@@ -221,6 +226,9 @@ export interface Api {
   /** Marks a possible reply reviewed, for the question the person saw
    * (`messageId`). A newer question leaves it open: outcome `newer`. */
   reviewReply(id: string, messageId: string): Promise<Reviewed>;
+  /** Marks a flagged Notion page reviewed, for the raise the person saw
+   * (`raisedAt`). A later raise leaves it open: outcome `newer`. */
+  reviewPage(id: string, raisedAt: string): Promise<PageReviewed>;
   /** A possible reply and its local draft. Drafting never calls Outlook. */
   replyDraft(id: string): Promise<DraftView>;
   /** Saves the draft reply's text. `messageId` is the message the draft
@@ -316,6 +324,7 @@ const tauriApi: Api = {
   gmailLabels: (connection) => invoke("gmail_labels", { connection }),
   notionConnect: (token, reconnect) => invoke("notion_connect", { token, reconnect }),
   notionDataSources: (connection) => invoke("notion_data_sources", { connection }),
+  notionProperties: (connection, dataSource) => invoke("notion_properties", { connection, dataSource }),
   listMcpServers: () => invoke("mcp_list"),
   saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
   deleteMcpServer: (name) => invoke("mcp_delete", { name }),
@@ -360,6 +369,7 @@ const tauriApi: Api = {
   decideLabel: (id, approve) => invoke("label_decide", { id, approve }),
   inbox: (after, limit) => invoke("inbox", { after: after ?? null, limit: limit ?? null }),
   reviewReply: (id, messageId) => invoke("reply_review", { id, messageId }),
+  reviewPage: (id, raisedAt) => invoke("page_review", { id, raisedAt }),
   replyDraft: (id) => invoke("reply_draft", { id }),
   saveReplyDraft: (id, messageId, body) => invoke("reply_draft_save", { id, messageId, body }),
   discardReplyDraft: (id) => invoke("reply_draft_discard", { id }),
@@ -389,6 +399,7 @@ function browserRoutines(): Pick<
   | "decideLabel"
   | "inbox"
   | "reviewReply"
+  | "reviewPage"
   | "replyDraft"
   | "saveReplyDraft"
   | "discardReplyDraft"
@@ -428,8 +439,9 @@ function browserRoutines(): Pick<
     routineHistory: async () => [],
     labelProposals: async () => [],
     decideLabel: refuse,
-    inbox: async () => ({ failures: [], replies: [], items: [], total: 0 }),
+    inbox: async () => ({ failures: [], replies: [], pages: [], items: [], total: 0 }),
     reviewReply: refuse,
+    reviewPage: refuse,
     replyDraft: refuse,
     saveReplyDraft: refuse,
     discardReplyDraft: refuse,
@@ -749,6 +761,9 @@ function browserApi(): Api {
     },
     notionDataSources: async () => {
       throw "Notion databases need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    notionProperties: async () => {
+      throw "Notion properties need the real backend: run `pnpm dev:ui`, or the desktop app.";
     },
     listMcpServers: async () => (await import("./simulate-mcp")).browserMcp.list(),
     saveMcpServer: async (server, previous) => (await import("./simulate-mcp")).browserMcp.save(server, previous),

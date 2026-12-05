@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { FailureGroup, InboxLabel, LabelProposal, ReplyItem } from "../lib/types";
+import type { FailureGroup, InboxLabel, LabelProposal, PageItem, ReplyItem } from "../lib/types";
 import { useRoutines } from "./routines";
 import { toast } from "./toast";
 
@@ -14,6 +14,9 @@ interface InboxState {
   /** Conversations that may need a reply (Phase 3b of
    * docs/EMAIL-CONNECTOR-PLAN.md): one per routine and conversation. */
   replies: ReplyItem[];
+  /** Notion pages a rule flagged (Phase 3 of docs/NOTION-CONNECTOR-PLAN.md):
+   * one per routine and page. */
+  pages: PageItem[];
   items: InboxLabel[];
   /** Waiting across every page, failures included: the sidebar's count. */
   total: number;
@@ -33,6 +36,8 @@ interface InboxState {
   decide: (item: InboxLabel, approve: boolean) => Promise<void>;
   /** Marks a possible reply reviewed, for the question shown. */
   review: (item: ReplyItem) => Promise<void>;
+  /** Marks a flagged Notion page reviewed, for the raise shown. */
+  reviewPage: (item: PageItem) => Promise<void>;
   /** Opens (or closes) **Draft reply** on an item. Closing keeps it. */
   openDraft: (id: string) => void;
   closeDraft: () => void;
@@ -79,6 +84,7 @@ export async function decideLabel(p: Pick<LabelProposal, "id">, approve: boolean
 export const useInbox = create<InboxState>()((set, get) => ({
   failures: [],
   replies: [],
+  pages: [],
   items: [],
   total: 0,
   loaded: false,
@@ -89,7 +95,15 @@ export const useInbox = create<InboxState>()((set, get) => ({
   refresh: async () => {
     try {
       const page = await api.inbox(undefined, Math.max(INBOX_PAGE, get().items.length));
-      set({ failures: page.failures, replies: page.replies, items: page.items, total: page.total, next: page.next, loaded: true });
+      set({
+        failures: page.failures,
+        replies: page.replies,
+        pages: page.pages,
+        items: page.items,
+        total: page.total,
+        next: page.next,
+        loaded: true,
+      });
     } catch {
       // The server going away: the next poll tries again.
     }
@@ -141,6 +155,25 @@ export const useInbox = create<InboxState>()((set, get) => ({
       } else {
         if (done.outcome === "already") toast("Already reviewed. Nothing changed.");
         set((s) => ({ replies: s.replies.filter((r) => r.id !== item.id), total: Math.max(0, s.total - 1) }));
+      }
+    } catch (e) {
+      toast(String(e), 7000);
+    }
+    set((s) => ({ deciding: { ...s.deciding, [item.id]: undefined } }));
+    await get().refresh();
+  },
+
+  reviewPage: async (item) => {
+    if (get().deciding[item.id]) return;
+    set((s) => ({ deciding: { ...s.deciding, [item.id]: true } }));
+    try {
+      const done = await api.reviewPage(item.id, item.raisedAt);
+      if (done.outcome === "newer") {
+        toast("This page changed again since you looked. Check it, then mark it reviewed.", 7000);
+        set((s) => ({ pages: s.pages.map((p) => (p.id === item.id ? done.item : p)) }));
+      } else {
+        if (done.outcome === "already") toast("Already reviewed. Nothing changed.");
+        set((s) => ({ pages: s.pages.filter((p) => p.id !== item.id), total: Math.max(0, s.total - 1) }));
       }
     } catch (e) {
       toast(String(e), 7000);

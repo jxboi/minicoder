@@ -97,11 +97,15 @@ impl Store {
             &[],
             &crate::failures::RunFaults::default(),
             &[],
+            &crate::page_items::RunPages::default(),
         )
     }
 
     /// [`Store::save_run_advancing`], and saves the label proposals the
-    /// run made (see [`crate::labels`]) in the same transaction.
+    /// run made (see [`crate::labels`]) in the same transaction, with its
+    /// faults, reply marks and flagged Notion pages. A step's flagged pages
+    /// count only if its checkpoint moved: a run whose catch-up lost to
+    /// another raises nothing.
     pub fn save_run_digest(
         &self,
         run: &RunRecord,
@@ -109,6 +113,7 @@ impl Store {
         proposals: &[crate::labels::NewProposal],
         faults: &crate::failures::RunFaults,
         marks: &[crate::replies::NewMark],
+        pages: &crate::page_items::RunPages,
     ) -> Result<Vec<bool>> {
         let tx = self.conn.unchecked_transaction()?;
         self.save_run(run)?;
@@ -141,6 +146,29 @@ impl Store {
                 )?
             };
             moved.push(changed == 1);
+        }
+        if !pages.is_empty() {
+            let committed = |node: &str| {
+                advances
+                    .iter()
+                    .zip(&moved)
+                    .any(|(a, m)| *m && a.node_id == node)
+            };
+            let pages = crate::page_items::RunPages {
+                flags: pages
+                    .flags
+                    .iter()
+                    .filter(|f| committed(&f.node_id))
+                    .cloned()
+                    .collect(),
+                gone: pages
+                    .gone
+                    .iter()
+                    .filter(|(node, _)| committed(node))
+                    .cloned()
+                    .collect(),
+            };
+            crate::page_items::record(&tx, &run.workflow_id, &run.id, now_ms(), &pages)?;
         }
         tx.commit()?;
         Ok(moved)

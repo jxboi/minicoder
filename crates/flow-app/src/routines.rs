@@ -1544,6 +1544,21 @@ impl Routines {
             .await
     }
 
+    /// Marks a flagged Notion page's review item reviewed, for the raise
+    /// the person saw (`raised_at`). If a later change raised it since,
+    /// nothing changes and the item comes back with it.
+    pub async fn review_page(
+        &self,
+        id: &str,
+        raised_at: &str,
+    ) -> AppResult<flow_store::page_items::PageReviewed> {
+        let (id, raised_at) = (id.to_string(), raised_at.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.review_page(&id, &raised_at, now))
+            .await
+    }
+
     /// A reply item and its local draft, for **Draft reply**. Drafting
     /// never calls Outlook.
     pub async fn reply_draft(&self, id: &str) -> AppResult<flow_store::replies::DraftView> {
