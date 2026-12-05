@@ -91,6 +91,7 @@ pub fn gmail_connect(
         reconnect,
         read_text.unwrap_or(false),
     )?;
+    #[cfg(not(test))]
     open_in_browser(&sign_in.url);
     Ok(sign_in)
 }
