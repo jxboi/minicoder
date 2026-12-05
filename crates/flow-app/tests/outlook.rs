@@ -81,6 +81,18 @@ fn connect_pick_publish_and_read_one_folder_with_the_editor_closed() {
         assert_eq!(c.connection.host_allowlist, vec!["127.0.0.1".to_string()]);
         // The client ID is remembered for next time.
         assert_eq!(app.mail.setup().client_id, "client-1");
+
+        let report = flow_app::templates::use_template(&app.db, &app.mail, "morning-mail")
+            .await
+            .unwrap();
+        let template = app.db.with(|s| s.load(&report.workflow_id)).unwrap();
+        let mail = template.nodes.iter().find(|n| n.id == "mail").unwrap();
+        let binding = flow_nodes::nodes::outlook::binding(&mail.config).unwrap();
+        assert_eq!(binding.connection, c.connection.name);
+        assert_eq!(binding.account, ACCOUNT);
+        assert_eq!(binding.folder, INBOX);
+        assert_eq!(binding.folder_name, "Posteingang");
+
         // Connecting the same account again renews its connection.
         let again = app.mail.start(None, None, false).unwrap();
         browse(&again.url).await;

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use flow_app::Db;
+use flow_app::mail::Mail;
 use flow_core::{BUNDLE_EXTENSION, Bundle, ImportReport, Template};
 use serde_json::Value;
 use tauri::{AppHandle, Runtime, State};
@@ -32,8 +33,12 @@ pub fn template_list() -> Vec<Template> {
 }
 
 #[tauri::command]
-pub async fn template_use(db: State<'_, Db>, id: String) -> CmdResult<ImportReport> {
-    flow_app::templates::use_template(&db, &id).await
+pub async fn template_use(
+    db: State<'_, Db>,
+    mail: State<'_, Mail>,
+    id: String,
+) -> CmdResult<ImportReport> {
+    flow_app::templates::use_template(&db, &mail, &id).await
 }
 
 /// Asks where to save the workflow's bundle, then saves it there. Resolves
