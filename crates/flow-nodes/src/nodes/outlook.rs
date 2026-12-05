@@ -28,20 +28,21 @@
 //! read message text (Mail.Read), and only the picks and short quotes go
 //! into the output.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use flow_ai::Ai;
 use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::mail::{self, enc, plain, safe_link, triage, when};
+pub use super::mail::{conversations, markdown};
 use super::out;
 use crate::checkpoints::{Checkpoints, NoCheckpoints};
-use crate::oauth::{Microsoft, SignInError};
+use crate::oauth::{Microsoft, Provider, SignInError};
 use crate::secrets::{Redactor, Secrets};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
 
@@ -114,11 +115,7 @@ pub struct Binding {
 /// or a well-known name such as `inbox`), so it can't carry a template, a
 /// path or a query.
 pub fn valid_folder(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 512
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'=')
+    mail::valid_id(id)
 }
 
 /// The config's binding, checked. Shared with publishing, which shows it.
@@ -159,33 +156,6 @@ pub fn binding(config: &Value) -> Result<Binding, String> {
     })
 }
 
-/// Percent-encodes a query value (everything but unreserved characters).
-fn enc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// Text from mail, safe in a Markdown line: one line, no link brackets.
-fn plain(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace(['[', ']', '*', '_', '`', '<', '>'], "")
-}
-
-/// A link Outlook gave, if it's an https URL.
-fn safe_link(link: &str) -> Option<String> {
-    let url = reqwest::Url::parse(link).ok()?;
-    (url.scheme() == "https").then(|| url.to_string())
-}
-
 /// One message, as the node reports it.
 fn message(item: &Value) -> Value {
     let from = &item["from"]["emailAddress"];
@@ -201,137 +171,6 @@ fn message(item: &Value) -> Value {
         "isRead": item["isRead"].as_bool().unwrap_or(false),
         "link": item["webLink"].as_str().and_then(safe_link),
     })
-}
-
-/// Messages grouped by conversation, latest activity first. Each row is
-/// the conversation's latest message (its sender, subject and link), with
-/// how many messages it had in the window.
-pub fn conversations(messages: &[Value]) -> Vec<Value> {
-    let mut groups: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
-    for m in messages {
-        let key = m["conversationId"]
-            .as_str()
-            .filter(|c| !c.is_empty())
-            .or_else(|| m["id"].as_str())
-            .unwrap_or_default()
-            .to_string();
-        groups.entry(key).or_default().push(m);
-    }
-    let time = |m: &Value| {
-        m["received"]
-            .as_str()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.with_timezone(&Utc))
-    };
-    let mut rows: Vec<(Option<DateTime<Utc>>, Value)> = groups
-        .into_iter()
-        .map(|(id, mut ms)| {
-            ms.sort_by_key(|m| std::cmp::Reverse(time(m)));
-            let latest = ms[0];
-            let unread = ms.iter().filter(|m| m["isRead"] == false).count();
-            (
-                time(latest),
-                json!({
-                    "id": id,
-                    "subject": latest["subject"],
-                    "from": latest["from"],
-                    "latest": latest["received"],
-                    "count": ms.len(),
-                    "unread": unread,
-                    "link": latest["link"],
-                    "messages": ms.iter().map(|m| m["id"].clone()).collect::<Vec<_>>(),
-                }),
-            )
-        })
-        .collect();
-    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
-    rows.into_iter().map(|(_, v)| v).collect()
-}
-
-fn when(t: &str) -> String {
-    DateTime::parse_from_rfc3339(t)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%b %-d, %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| t.to_string())
-}
-
-/// The digest as Markdown, for a Display node.
-pub fn markdown(
-    folder_name: &str,
-    hours: i64,
-    since: &str,
-    rows: &[Value],
-    complete: bool,
-    error: Option<&str>,
-) -> String {
-    let mut text = String::new();
-    if !complete {
-        text.push_str(&format!(
-            "> **Incomplete read.** {}\n\n",
-            error.unwrap_or("The read stopped early.")
-        ));
-    }
-    let window = if hours % 24 == 0 {
-        let days = hours / 24;
-        format!("{days} day{}", if days == 1 { "" } else { "s" })
-    } else {
-        format!("{hours} hour{}", if hours == 1 { "" } else { "s" })
-    };
-    let folder = plain(folder_name);
-    if rows.is_empty() && complete {
-        text.push_str(&format!(
-            "**No messages** in **{folder}** in the last {window} (since {}).\n",
-            when(since)
-        ));
-        return text;
-    }
-    let n = rows.len();
-    text.push_str(&format!(
-        "**{n} conversation{}** in **{folder}** · last {window} (since {}){}\n\n",
-        if n == 1 { "" } else { "s" },
-        when(since),
-        if complete { "" } else { " (so far)" },
-    ));
-    text.push_str(&rows_markdown(rows));
-    text
-}
-
-/// One line per conversation: sender, linked subject, count and time.
-fn rows_markdown(rows: &[Value]) -> String {
-    let mut text = String::new();
-    for r in rows {
-        let subject = plain(r["subject"].as_str().unwrap_or_default());
-        let subject = if subject.is_empty() {
-            "(no subject)".to_string()
-        } else {
-            subject
-        };
-        let from = plain(
-            r["from"]["name"]
-                .as_str()
-                .filter(|n| !n.trim().is_empty())
-                .or_else(|| r["from"]["address"].as_str())
-                .unwrap_or("Unknown sender"),
-        );
-        let title = match r["link"].as_str() {
-            Some(link) => format!("[{subject}]({link})"),
-            None => subject,
-        };
-        let count = r["count"].as_u64().unwrap_or(1);
-        text.push_str(&format!(
-            "- **{from}**: {title}{} · {}\n",
-            if count > 1 {
-                format!(" · {count} messages")
-            } else {
-                String::new()
-            },
-            when(r["latest"].as_str().unwrap_or_default())
-        ));
-    }
-    text
 }
 
 /// Graph's answer to a failed request, for a person.
@@ -519,6 +358,70 @@ fn percent_decode(path: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reads message text from the bound folder, for **What needs a reply?**.
+struct FolderText<'a> {
+    graph: &'a Graph,
+    folder: &'a str,
+    may_read: bool,
+}
+
+#[async_trait]
+impl triage::MailText for FolderText<'_> {
+    fn service(&self) -> &'static str {
+        "Outlook"
+    }
+
+    fn may_read_text(&self) -> bool {
+        self.may_read
+    }
+
+    /// The new text of one of the folder's messages (what it adds to the
+    /// conversation, without the quoted history), as plain text: Graph's
+    /// `uniqueBody`. Only from the bound folder: a message elsewhere is a
+    /// 404.
+    async fn text(&self, id: &str) -> Result<String, (u16, String)> {
+        if !valid_folder(id) {
+            return Err((0, "an unusual message id".into()));
+        }
+        let url = format!(
+            "{}/me/mailFolders/{}/messages/{id}?$select=id,uniqueBody,bodyPreview",
+            self.graph.base, self.folder
+        );
+        let response = self
+            .graph
+            .client
+            .get(&url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, format!("Bearer {}", self.graph.token))
+            .header(
+                "prefer",
+                "IdType=\"ImmutableId\", outlook.body-content-type=\"text\"",
+            )
+            .timeout(TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| {
+                (
+                    0,
+                    format!("Outlook couldn't be reached: {}", e.without_url()),
+                )
+            })?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err((status.as_u16(), graph_error(status, &text)));
+        }
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|_| (0, "Outlook's answer wasn't JSON".to_string()))?;
+        let body = v["uniqueBody"]["content"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| v["bodyPreview"].as_str())
+            .unwrap_or_default();
+        Ok(triage::squash(body))
+    }
 }
 
 /// What a read returned.
@@ -741,15 +644,22 @@ impl OutlookMail {
         }
         let outcome = match &self.ai {
             Some(ai) => {
+                let reader = FolderText {
+                    graph,
+                    folder: &b.folder,
+                    may_read: grant.has_scope(crate::oauth::MAIL_READ),
+                };
                 triage::check(
                     ai,
                     ctx,
                     config,
-                    graph,
-                    grant,
+                    &reader,
+                    &grant.account,
                     &b.connection,
-                    &b.folder,
-                    &b.folder_name,
+                    triage::Place {
+                        name: &b.folder_name,
+                        noun: "folder",
+                    },
                     messages,
                 )
                 .await
@@ -762,7 +672,7 @@ impl OutlookMail {
             ),
         };
         let digest = o["markdown"].as_str().unwrap_or_default().to_string();
-        o["markdown"] = json!(format!("{}{digest}", triage::markdown(&outcome)));
+        o["markdown"] = json!(format!("{}{digest}", triage::markdown(&outcome, "folder")));
         o["replies"] = outcome.to_value();
     }
 
@@ -932,11 +842,7 @@ impl OutlookMail {
             applied.new.len(),
             &applied.removed,
         );
-        let removed: Vec<Value> = applied
-            .removed
-            .iter()
-            .map(|m| json!({ "id": m["id"], "subject": m["subject"], "from": m["from"], "received": m["received"] }))
-            .collect();
+        let removed = mail::sync::removed_rows(&applied.removed);
         let mut o = common;
         o["complete"] = json!(true);
         o["error"] = Value::Null;
@@ -1163,7 +1069,6 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
 }
 
 pub mod sync;
-pub mod triage;
 
 #[cfg(test)]
 mod tests;

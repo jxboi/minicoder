@@ -31,7 +31,8 @@ export interface FieldSchema {
     | "mcp_server"
     | "mcp_tool"
     | "mcp_tools"
-    | "mail_folder";
+    | "mail_folder"
+    | "mail_label";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   "x-order"?: string[];
@@ -189,6 +190,16 @@ function Control({
       if (widget === "mail_folder")
         return (
           <MailFolderPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.folder ?? ""))} />
+        );
+      if (widget === "mail_label")
+        return (
+          <MailFolderPicker
+            id={id}
+            value={text}
+            siblings={siblings ?? {}}
+            onPatch={onPatch ?? ((p) => onChange(p.label ?? ""))}
+            service="gmail"
+          />
         );
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
@@ -393,7 +404,12 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
         <option value="">None</option>
         {list.map((c) => (
           <option key={c.id} value={c.name}>
-            {c.name} — {c.kind === "microsoft" ? `Outlook · ${c.account ?? "not signed in"}` : c.hostAllowlist.join(", ")}
+            {c.name} —{" "}
+            {c.kind === "microsoft"
+              ? `Outlook · ${c.account ?? "not signed in"}`
+              : c.kind === "google"
+                ? `Gmail · ${c.account ?? "not signed in"}`
+                : c.hostAllowlist.join(", ")}
           </option>
         ))}
         {missing && <option value={value}>{value} (missing)</option>}

@@ -19,6 +19,7 @@ import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
 import { PluginsSection } from "./PluginsSection";
 import { OutlookCard, OutlookConnect } from "./Outlook";
+import { GmailCard, GmailConnect } from "./Gmail";
 import { Switch } from "./Triggers";
 
 type Section = SettingsSection;
@@ -362,6 +363,7 @@ function ConnectionsSection() {
   const prefill = useAi((s) => s.prefill);
   const [adding, setAdding] = useState(prefill !== null);
   const [connectingOutlook, setConnectingOutlook] = useState(false);
+  const [connectingGmail, setConnectingGmail] = useState(false);
   useEffect(() => {
     void useConnections.getState().load();
   }, []);
@@ -374,8 +376,17 @@ function ConnectionsSection() {
           : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
       </p>
       <div className="flex flex-col gap-3">
-        {list.map((c) => (c.kind === "microsoft" ? <OutlookCard key={c.id} status={c} /> : <ConnectionCard key={c.id} status={c} />))}
+        {list.map((c) =>
+          c.kind === "microsoft" ? (
+            <OutlookCard key={c.id} status={c} />
+          ) : c.kind === "google" ? (
+            <GmailCard key={c.id} status={c} />
+          ) : (
+            <ConnectionCard key={c.id} status={c} />
+          ),
+        )}
         {connectingOutlook && <OutlookConnect onDone={() => setConnectingOutlook(false)} />}
+        {connectingGmail && <GmailConnect onDone={() => setConnectingGmail(false)} />}
         {adding ? (
           <ConnectionCard
             initialName={prefill ?? ""}
@@ -385,7 +396,7 @@ function ConnectionsSection() {
             }}
           />
         ) : (
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
               <Plus size={14} /> Add connection
             </button>
@@ -395,6 +406,13 @@ function ConnectionsSection() {
               className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
             >
               <Mail size={14} /> Connect Outlook
+            </button>
+            <button
+              onClick={() => setConnectingGmail(true)}
+              disabled={connectingGmail}
+              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
+            >
+              <Mail size={14} /> Connect Gmail
             </button>
           </div>
         )}

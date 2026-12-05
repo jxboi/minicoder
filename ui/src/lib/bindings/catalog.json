@@ -1688,6 +1688,135 @@
     }
   },
   {
+    "kind": "data.gmail_mail",
+    "label": "Read Gmail label",
+    "category": "data",
+    "description": "Recent threads in one Gmail label",
+    "icon": "mail",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Start",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Conversations",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "account": {
+          "default": "",
+          "title": "Account",
+          "type": "string",
+          "x-hidden": true
+        },
+        "catchUp": {
+          "default": false,
+          "description": "Show only messages that arrived in the label since the published routine's last successful run, and those that left it, however long the runner was asleep. Preview shows what's new without marking it seen.",
+          "title": "Catch up since the last run",
+          "type": "boolean"
+        },
+        "connection": {
+          "default": "",
+          "description": "A Gmail connection (Settings → Connections → Connect Gmail). Google grants it the mailbox; this step reads only the label below, and only sender, subject, time and threads.",
+          "title": "Connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "hours": {
+          "default": 24,
+          "description": "Messages received in this window, grouped by thread, latest first. With Catch up, the first sync's window.",
+          "maximum": 720,
+          "minimum": 1,
+          "title": "Look back (hours)",
+          "type": "integer"
+        },
+        "label": {
+          "default": "",
+          "description": "Fixed when the routine is published: nothing a run receives can change which label is read.",
+          "title": "Label",
+          "type": "string",
+          "x-placeholder": "Pick a label",
+          "x-widget": "mail_label"
+        },
+        "labelName": {
+          "default": "",
+          "title": "Label name",
+          "type": "string",
+          "x-hidden": true
+        },
+        "maxCost": {
+          "default": 0.05,
+          "description": "For What needs a reply?: each model request is checked against this first, by list prices. If it could go over, the check is skipped and the digest still goes out.",
+          "maximum": 10.0,
+          "minimum": 0.0,
+          "title": "Max cost per run (USD)",
+          "type": "number"
+        },
+        "model": {
+          "default": "",
+          "description": "For What needs a reply?",
+          "title": "Model",
+          "type": "string",
+          "x-placeholder": "Default from Settings",
+          "x-suggestions": [
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+            "anthropic/claude-haiku-5.5",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "gpt-5",
+            "gpt-5-mini",
+            "llama3.2",
+            "qwen3"
+          ]
+        },
+        "provider": {
+          "default": "default",
+          "description": "For What needs a reply?",
+          "enum": [
+            "default",
+            "openrouter",
+            "anthropic",
+            "openai",
+            "ollama"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "replies": {
+          "default": false,
+          "description": "Also read the text of the messages shown (not attachments) and send it to the model below, which marks threads that may need a reply, each with a quote from the message that asks. Needs a connection allowed to read message text. Only the marks and quotes are kept in History.",
+          "title": "What needs a reply?",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "connection",
+        "label",
+        "labelName",
+        "account",
+        "hours",
+        "catchUp",
+        "replies",
+        "provider",
+        "model",
+        "maxCost"
+      ],
+      "x-summary": "labelName"
+    }
+  },
+  {
     "kind": "ai.issue_summary",
     "label": "Summarize issues",
     "category": "ai",

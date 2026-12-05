@@ -23,13 +23,25 @@ pub enum ConnectionKind {
     /// mail steps use it, minting short-lived tokens from it, and nothing
     /// else may send it anywhere (docs/EMAIL-CONNECTOR-PLAN.md).
     Microsoft,
+    /// A Google account signed in with delegated OAuth (**Connect Gmail**),
+    /// like [`Self::Microsoft`]: a renewable grant only the Gmail steps use.
+    Google,
 }
 
 impl ConnectionKind {
     /// Whether the value is a sign-in grant only mail steps may use, not a
     /// secret for HTTP requests or templates.
     pub fn signs_in(self) -> bool {
-        matches!(self, Self::Microsoft)
+        matches!(self, Self::Microsoft | Self::Google)
+    }
+
+    /// The mail service a sign-in connection reads: `Outlook` or `Gmail`.
+    pub fn mail_service(self) -> Option<&'static str> {
+        match self {
+            Self::Microsoft => Some("Outlook"),
+            Self::Google => Some("Gmail"),
+            _ => None,
+        }
     }
 }
 

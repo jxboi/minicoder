@@ -94,6 +94,20 @@ struct OutlookFolders {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GmailConnect {
+    #[serde(default)]
+    client_id: Option<String>,
+    #[serde(default)]
+    client_secret: Option<String>,
+    #[serde(default)]
+    reconnect: Option<String>,
+    /// Ask for gmail.readonly, to read message text.
+    #[serde(default)]
+    read_text: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Id {
     id: String,
 }
@@ -412,6 +426,18 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "outlook_folders" => {
             let c: OutlookFolders = args(body)?;
             ok(s.mail.folders(&c.connection).await?)
+        }
+
+        // Connect Gmail and its label picker
+        "gmail_setup" => ok(s.mail.gmail_setup()),
+        "gmail_connect" => {
+            let c: GmailConnect = args(body)?;
+            ok(s.mail
+                .start_gmail(c.client_id, c.client_secret, c.reconnect, c.read_text)?)
+        }
+        "gmail_labels" => {
+            let c: OutlookFolders = args(body)?;
+            ok(s.mail.labels(&c.connection).await?)
         }
 
         // MCP servers

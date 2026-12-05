@@ -106,6 +106,9 @@ pub struct AppConfig {
     /// Where Outlook steps and **Connect Outlook** reach Microsoft:
     /// [`flow_nodes::oauth::Microsoft::from_env`], or local stand-ins.
     pub microsoft: flow_nodes::oauth::Microsoft,
+    /// Where Gmail steps and **Connect Gmail** reach Google:
+    /// [`flow_nodes::oauth::Google::from_env`], or local stand-ins.
+    pub google: flow_nodes::oauth::Google,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -123,7 +126,8 @@ pub struct AppServices {
     /// Published routines: publish, pause, **Live**, **History**, and the
     /// runner's agent.
     pub routines: routines::Routines,
-    /// **Connect Outlook** and the folder picker.
+    /// **Connect Outlook**, **Connect Gmail**, and the folder and label
+    /// pickers.
     pub mail: mail::Mail,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
@@ -146,6 +150,7 @@ impl AppServices {
             supervisor,
             github_api,
             microsoft,
+            google,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -171,7 +176,8 @@ impl AppServices {
             .with_baselines(Arc::new(db.clone()))
             .with_mcp(Arc::new(mcp.clone()))
             .with_github_api(github_api.clone())
-            .with_microsoft(microsoft.clone());
+            .with_microsoft(microsoft.clone())
+            .with_google(google.clone());
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
         }
@@ -191,7 +197,8 @@ impl AppServices {
         let runtime = Runtime::new(engine, Arc::new(history));
         calls.attach(&runtime);
 
-        let mail = mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone());
+        let mail =
+            mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(
             runtime.clone(),

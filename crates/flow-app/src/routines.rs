@@ -81,6 +81,7 @@ pub const ALLOWED_KINDS: &[&str] = &[
     ISSUE_SUMMARY,
     ISSUE_LABELS,
     OUTLOOK_MAIL,
+    GMAIL_MAIL,
 ];
 
 /// **Read Outlook folder** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 1): a
@@ -89,6 +90,15 @@ pub const ALLOWED_KINDS: &[&str] = &[
 pub const OUTLOOK_MAIL: &str = flow_nodes::nodes::outlook::KIND;
 
 const OUTLOOK: &str = "Outlook";
+
+/// **Read Gmail label** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 6): like
+/// [`OUTLOOK_MAIL`], bound to an account and a label.
+pub const GMAIL_MAIL: &str = flow_nodes::nodes::gmail::KIND;
+
+const GMAIL: &str = "Gmail";
+
+/// The mail-reading kinds, whose runs mark replies and commit sync state.
+pub const MAIL_KINDS: &[&str] = &[OUTLOOK_MAIL, GMAIL_MAIL];
 
 /// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
 /// a read whose repository and connection are fixed in the published
@@ -106,7 +116,13 @@ pub const ISSUE_LABELS: &str = flow_nodes::nodes::issue_labels::KIND;
 
 /// Nodes that reach an outside service. A saved test replays what they
 /// returned in the run it was saved from, so it never reaches out.
-pub const RECORDED_KINDS: &[&str] = &[GITHUB_ISSUES, ISSUE_SUMMARY, ISSUE_LABELS, OUTLOOK_MAIL];
+pub const RECORDED_KINDS: &[&str] = &[
+    GITHUB_ISSUES,
+    ISSUE_SUMMARY,
+    ISSUE_LABELS,
+    OUTLOOK_MAIL,
+    GMAIL_MAIL,
+];
 
 const GITHUB: &str = "GitHub";
 
@@ -181,6 +197,20 @@ fn model_binding(n: &flow_core::Node) -> Option<Binding> {
                 b.folder_name
             } else {
                 format!("{} · {}", b.account, b.folder_name)
+            },
+            permission: "read".into(),
+        })
+    } else if n.kind == GMAIL_MAIL {
+        let b = flow_nodes::nodes::gmail::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: GMAIL.into(),
+            connection: b.connection,
+            resource: if b.account.is_empty() {
+                b.label_name
+            } else {
+                format!("{} · {}", b.account, b.label_name)
             },
             permission: "read".into(),
         })
@@ -281,22 +311,28 @@ pub fn connection_problems(
     github_api: &str,
 ) -> Vec<String> {
     let host = flow_nodes::nodes::github::api_host(github_api);
-    let outlook = bindings(workflow)
+    let mail = bindings(workflow)
         .into_iter()
-        .filter(|b| b.service == OUTLOOK)
-        .filter_map(
-            |b| match connections.iter().find(|c| c.name == b.connection) {
+        .filter(|b| b.service == OUTLOOK || b.service == GMAIL)
+        .filter_map(|b| {
+            let (kind, article) = if b.service == OUTLOOK {
+                (flow_core::ConnectionKind::Microsoft, "an")
+            } else {
+                (flow_core::ConnectionKind::Google, "a")
+            };
+            let service = &b.service;
+            match connections.iter().find(|c| c.name == b.connection) {
                 None => Some(format!(
-                    "“{}”: there's no connection named `{}` (Settings → Connections → Connect Outlook)",
+                    "“{}”: there's no connection named `{}` (Settings → Connections → Connect {service})",
                     b.label, b.connection
                 )),
-                Some(c) if c.kind != flow_core::ConnectionKind::Microsoft => Some(format!(
-                    "“{}”: connection `{}` isn't an Outlook connection; use Connect Outlook",
+                Some(c) if c.kind != kind => Some(format!(
+                    "“{}”: connection `{}` isn't {article} {service} connection; use Connect {service}",
                     b.label, b.connection
                 )),
                 Some(_) => None,
-            },
-        );
+            }
+        });
     bindings(workflow)
         .into_iter()
         .filter(|b| b.service == GITHUB)
@@ -315,7 +351,7 @@ pub fn connection_problems(
                 Some(_) => None,
             },
         )
-        .chain(outlook)
+        .chain(mail)
         .collect()
 }
 
@@ -341,6 +377,10 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == OUTLOOK_MAIL
             && let Err(e) = flow_nodes::nodes::outlook::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == GMAIL_MAIL
+            && let Err(e) = flow_nodes::nodes::gmail::binding(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == ISSUE_LABELS

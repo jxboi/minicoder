@@ -8,6 +8,7 @@ import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
 import { ReplyDraft } from "./ReplyDraft";
 import type { FailureGroup, InboxLabel, ReplyItem } from "../lib/types";
+import { mailService } from "../lib/mail";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
  * sidebar's count. The runner is another process and pushes nothing. */
@@ -129,7 +130,8 @@ function InboxRow({ item }: { item: InboxLabel }) {
 }
 
 /** A conversation a routine marked as possibly needing a reply: who asks,
- * what, and the passage that shows it, linked to the message in Outlook.
+ * what, and the passage that shows it, linked to the message in Outlook
+ * (or the thread in Gmail).
  * **Reviewed** records the question shown; a later one reopens it.
  * **Draft reply** opens the item's local draft below it. */
 function ReplyRow({ item }: { item: ReplyItem }) {
@@ -156,7 +158,7 @@ function ReplyRow({ item }: { item: ReplyItem }) {
         <span className="min-w-0">
           <span className="text-muted">Possible reply needed:</span> {item.question}{" "}
           {item.link ? (
-            <a href={item.link} target="_blank" rel="noreferrer" title="Open in Outlook">
+            <a href={item.link} target="_blank" rel="noreferrer" title={`Open in ${mailService(item.link)}`}>
               {item.subject || "(no subject)"}
             </a>
           ) : (

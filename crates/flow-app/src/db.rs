@@ -222,7 +222,7 @@ fn marks(record: &RunRecord) -> Vec<flow_store::replies::NewMark> {
     let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     let mut out = Vec::new();
     for n in &record.workflow.nodes {
-        if n.kind != flow_nodes::nodes::outlook::KIND || n.config["replies"] != true {
+        if !crate::routines::MAIL_KINDS.contains(&n.kind.as_str()) || n.config["replies"] != true {
             continue;
         }
         let Some(trace) = record.nodes.get(&n.id) else {
@@ -271,7 +271,8 @@ fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {
         .nodes
         .iter()
         .filter(|n| {
-            n.kind == flow_nodes::nodes::github::KIND || n.kind == flow_nodes::nodes::outlook::KIND
+            n.kind == flow_nodes::nodes::github::KIND
+                || crate::routines::MAIL_KINDS.contains(&n.kind.as_str())
         })
         .filter_map(|n| {
             let trace = record.nodes.get(&n.id)?;
@@ -350,7 +351,7 @@ fn proposals(record: &RunRecord) -> Vec<flow_store::labels::NewProposal> {
 }
 
 /// Checkpoints for `data.github_issues`'s changes and
-/// `data.outlook_mail`'s catch-up, from the store.
+/// `data.outlook_mail`'s and `data.gmail_mail`'s catch-up, from the store.
 impl flow_nodes::checkpoints::Checkpoints for Db {
     fn load(
         &self,

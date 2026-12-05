@@ -3,4 +3,4 @@
 /**
  * How a connection's secret is sent.
  */
-export type ConnectionKind = "bearer" | "basic" | "header" | "microsoft";
+export type ConnectionKind = "bearer" | "basic" | "header" | "microsoft" | "google";

@@ -284,6 +284,13 @@ export function httpApi(base: string): Api {
     outlookConnectWait: (id) => call("outlook_connect_wait", { id }),
     outlookConnectCancel: (id) => call("outlook_connect_cancel", { id }),
     outlookFolders: (connection) => call("outlook_folders", { connection }),
+    gmailSetup: () => call("gmail_setup"),
+    gmailConnect: async (clientId, clientSecret, reconnect, readText) => {
+      const signIn = await call<SignIn>("gmail_connect", { clientId, clientSecret, reconnect, readText });
+      window.open(signIn.url, "_blank", "noopener");
+      return signIn;
+    },
+    gmailLabels: (connection) => call("gmail_labels", { connection }),
     runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
   };
 }

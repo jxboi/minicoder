@@ -1,8 +1,9 @@
-//! **Connect Outlook** and the folder picker (docs/EMAIL-CONNECTOR-PLAN.md).
-//! The sign-in happens in the browser; these start it, wait for it, and
-//! list the signed-in mailbox's folders.
+//! **Connect Outlook**, **Connect Gmail**, and the folder and label pickers
+//! (docs/EMAIL-CONNECTOR-PLAN.md). The sign-in happens in the browser;
+//! these start it, wait for it (`outlook_connect_wait` serves both), and
+//! list the signed-in mailbox's folders or labels.
 
-use flow_app::mail::{Mail, OutlookSetup, SignIn};
+use flow_app::mail::{GmailSetup, Mail, OutlookSetup, SignIn};
 use flow_core::ConnectionStatus;
 use flow_nodes::nodes::outlook::Folders;
 use tauri::State;
@@ -64,4 +65,36 @@ pub fn outlook_connect_cancel(mail: State<Mail>, id: String) {
 #[tauri::command]
 pub async fn outlook_folders(mail: State<'_, Mail>, connection: String) -> CmdResult<Folders> {
     mail.folders(&connection).await
+}
+
+/// The Gmail client and scopes a sign-in will use.
+#[tauri::command]
+pub fn gmail_setup(mail: State<Mail>) -> GmailSetup {
+    mail.gmail_setup()
+}
+
+/// Starts a Gmail sign-in and opens Google's sign-in page in the default
+/// browser, which hands the answer back to a loopback port.
+#[tauri::command]
+pub fn gmail_connect(
+    mail: State<Mail>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    reconnect: Option<String>,
+    read_text: Option<bool>,
+) -> CmdResult<SignIn> {
+    let sign_in = mail.start_gmail(
+        client_id,
+        client_secret,
+        reconnect,
+        read_text.unwrap_or(false),
+    )?;
+    open_in_browser(&sign_in.url);
+    Ok(sign_in)
+}
+
+/// The labels of a Gmail connection.
+#[tauri::command]
+pub async fn gmail_labels(mail: State<'_, Mail>, connection: String) -> CmdResult<Folders> {
+    mail.labels(&connection).await
 }

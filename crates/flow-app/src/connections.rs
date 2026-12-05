@@ -90,7 +90,9 @@ pub fn create(
     value: &str,
 ) -> AppResult<Vec<ConnectionStatus>> {
     if new.kind.signs_in() {
-        return Err("Outlook connections are added with Connect Outlook".into());
+        return Err(
+            "Outlook and Gmail connections are added with Connect Outlook and Connect Gmail".into(),
+        );
     }
     let connection = tidy(Connection {
         id: uuid::Uuid::new_v4().to_string(),
@@ -124,10 +126,10 @@ pub fn update(
         // Only the name of a sign-in connection changes here: its kind,
         // hosts and grant come from signing in (Reconnect).
         if before.kind != connection.kind {
-            return Err("an Outlook connection can't change kind; add a new connection".into());
+            return Err("a mail connection can't change kind; add a new connection".into());
         }
         if value.as_deref().is_some_and(|v| !v.is_empty()) {
-            return Err("sign in again with Reconnect to renew an Outlook connection".into());
+            return Err("sign in again with Reconnect to renew a mail connection".into());
         }
         tidy(Connection {
             name: connection.name,
