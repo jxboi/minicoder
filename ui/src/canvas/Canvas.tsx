@@ -377,7 +377,6 @@ export function Canvas() {
         nodesConnectable={!review}
         elementsSelectable={!review}
         className={review ? "is-reviewing" : undefined}
-        proOptions={{ hideAttribution: true }}
       >
         <LodFlag target={wrapper} />
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.2} color="var(--canvas-dot)" />
