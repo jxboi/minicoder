@@ -1,7 +1,6 @@
 {
   "id": "cli-outlook-morning-mail",
   "name": "Morning mail",
-  "description": "Every weekday at 08:00, lists the last day's conversations in one Outlook folder, latest first, with the sender and a link to each. The connection, account and folder are fixed when it's published (docs/EMAIL-CONNECTOR-PLAN.md, Phase 1).",
   "nodes": [
     {
       "id": "morning",

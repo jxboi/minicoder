@@ -113,6 +113,17 @@ pub async fn use_template(db: &Db, mail: &Mail, id: &str) -> AppResult<ImportRep
 mod tests {
     use super::*;
 
+    #[test]
+    fn gallery_lists_only_the_current_morning_mail_template() {
+        let templates = list();
+        let morning_mail: Vec<_> = templates
+            .iter()
+            .filter(|template| template.name == "Morning mail")
+            .map(|template| template.id.as_str())
+            .collect();
+        assert_eq!(morning_mail, ["morning-mail"]);
+    }
+
     /// Every example parses, ids are unique, and every template bundles
     /// (its calls all resolve among the examples).
     #[test]
