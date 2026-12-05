@@ -321,7 +321,22 @@ export function createTriggerHub(deps: HubDeps) {
   return {
     finished,
     async enable(id: string): Promise<WorkflowTriggers> {
-      const status = start(await deps.loadWorkflow(id));
+      const wf = await deps.loadWorkflow(id);
+      // As the desktop hub does: a schedule that can't be read never fires,
+      // so don't let it look live.
+      const unreadable = wf.nodes
+        .filter((n) => n.kind === "trigger.schedule")
+        .flatMap((n) => {
+          const config = (n.config ?? {}) as Record<string, JsonValue>;
+          try {
+            parseCron(text(config, "cron"));
+            return [];
+          } catch (e) {
+            return [`${n.label || "Schedule"}: ${(e as Error).message}`];
+          }
+        });
+      if (unreadable.length) throw new Error(`Fix the schedule before turning triggers on. ${unreadable.join("\n")}`);
+      const status = start(wf);
       saveEnabled([...enabledIds(), id]);
       return status;
     },

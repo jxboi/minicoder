@@ -407,8 +407,11 @@ async fn enabling_needs_a_runnable_workflow_with_a_trigger() {
         node("t", "trigger.schedule", json!({ "cron": "nope" })),
         "x",
     );
-    let status = hub.enable(bad_cron, &[]).await.unwrap();
-    assert_eq!(status.triggers[0].state, TriggerState::Error);
+    let Err(flow_trigger::TriggerError::Invalid(why)) = hub.enable(bad_cron, &[]).await else {
+        panic!("a schedule that can't be read turned on");
+    };
+    assert!(why.contains("Fix the schedule"), "{why}");
+    assert!(!hub.status("wf").enabled);
     let preview = hub
         .preview(
             "wf",

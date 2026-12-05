@@ -55,7 +55,7 @@ export const useTriggers = create<TriggersState>()((set, get) => ({
       if (!on && workflows.currentId === id && !(await workflows.flush())) return;
       applyStatus(on ? await api.disableTriggers(id) : await api.enableTriggers(id));
     } catch (e) {
-      toast(String(e));
+      toast(e instanceof Error ? e.message : String(e), 6000);
     } finally {
       set((s) => ({ busy: { ...s.busy, [id]: false } }));
     }

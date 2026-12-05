@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Check, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag } from "lucide-react";
+import { Check, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
@@ -7,8 +7,10 @@ import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
+import { useWaits, waitId } from "../store/waits";
+import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
-import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, PageItem, ReplyItem } from "../lib/types";
+import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
@@ -21,7 +23,10 @@ const BADGE_POLL_MS = 15_000;
 export function useInboxPoll() {
   const open = useApp((s) => s.inbox);
   useEffect(() => {
-    const refresh = () => void useInbox.getState().refresh();
+    const refresh = () => {
+      void useInbox.getState().refresh();
+      void useWaits.getState().refresh();
+    };
     refresh();
     const t = setInterval(() => document.visibilityState === "visible" && refresh(), open ? OPEN_POLL_MS : BADGE_POLL_MS);
     const onVisible = () => document.visibilityState === "visible" && refresh();
@@ -41,7 +46,9 @@ export function useInboxPoll() {
  * flagged, to review; then label suggestions to approve or skip. Each still
  * belongs to its run, which is a click away. */
 export function Inbox() {
-  const { failures, replies, pages, items, total, next, loaded, loadingMore } = useInbox();
+  const { failures, replies, pages, items, total: inboxTotal, next, loaded, loadingMore } = useInbox();
+  const approvals = useApprovals();
+  const total = inboxTotal + approvals.length;
   return (
     <div className="inbox flex min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
@@ -54,19 +61,23 @@ export function Inbox() {
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!loaded ? (
+        {!loaded && approvals.length === 0 ? (
           <p className="inbox-empty text-muted">Loading…</p>
-        ) : items.length === 0 && failures.length === 0 && replies.length === 0 && pages.length === 0 ? (
+        ) : approvals.length === 0 && items.length === 0 && failures.length === 0 && replies.length === 0 && pages.length === 0 ? (
           <div className="inbox-empty">
             <PartyPopper size={22} className="text-subtle" />
             <p className="font-medium">You're all caught up.</p>
             <p className="text-muted">
-              Mail that may need a reply, Notion pages your rules flag, labels your routines suggest, and failures only you
+              Approvals your workflows wait for, mail that may need a reply, Notion pages your rules flag, labels your routines
+              suggest, and failures only you
               can fix show up here.
             </p>
           </div>
         ) : (
           <ul className="inbox-list" aria-label="Waiting on you">
+            {approvals.map((w) => (
+              <ApprovalRow key={waitId(w)} w={w} />
+            ))}
             {failures.map((group) => (
               <FailureRow key={group.id} group={group} />
             ))}
@@ -84,7 +95,7 @@ export function Inbox() {
                 <button className="routine-secondary" disabled={loadingMore} onClick={() => void useInbox.getState().loadMore()}>
                   {loadingMore
                     ? "Loading…"
-                    : `Show more (${total - failures.length - replies.length - pages.length - items.length} more)`}
+                    : `Show more (${inboxTotal - failures.length - replies.length - pages.length - items.length} more)`}
                 </button>
               </li>
             )}
@@ -92,6 +103,57 @@ export function Inbox() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Approval steps paused on a decision, in any workflow, oldest first. */
+export function useApprovals(): OpenWait[] {
+  const list = useWaits((s) => s.list);
+  return list.filter((w) => w.wait.kind === "approval");
+}
+
+/** A paused **Approve** step: answer it here, or open its run to see what
+ * led up to it. */
+function ApprovalRow({ w }: { w: OpenWait }) {
+  const busy = useWaits((s) => !!s.busy[waitId(w)]);
+  const workflow = useWorkflows((s) => s.list.find((x) => x.id === w.workflowId)?.name);
+  return (
+    <li className="inbox-row label-proposal" data-kind="approval">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{workflow ?? "Workflow"}</span>
+        <span>·</span>
+        <span>Waiting for your approval</span>
+        <span className="flex-1" />
+        <span title={new Date(w.wait.since).toLocaleString()}>paused {relativeTime(w.wait.since)}</span>
+      </div>
+      <div className="label-proposal-ask">
+        <UserCheck size={13} className="mt-0.5 shrink-0 text-subtle" />
+        <span className="min-w-0">{w.wait.message}</span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(w.runId)} title="Open the run in Preview">
+          <ExternalLink size={11} /> Open run
+        </button>
+        {w.wait.deadline && (
+          <span className="text-subtle" title={new Date(w.wait.deadline).toLocaleString()}>
+            until {whenText(w.wait.deadline)}
+          </span>
+        )}
+        <span className="flex-1" />
+        {w.wait.options
+          .map((o, i) => (
+            <button
+              key={o}
+              className={i === 0 ? "label-approve" : "routine-quiet"}
+              disabled={busy}
+              onClick={() => void useWaits.getState().answer(w, o)}
+            >
+              {i === 0 && <Check size={12} />} {busy && i === 0 ? "Working…" : o}
+            </button>
+          ))
+          .reverse()}
+      </div>
+    </li>
   );
 }
 

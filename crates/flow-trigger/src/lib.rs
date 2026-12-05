@@ -599,6 +599,24 @@ impl Inner {
                 .engine()
                 .check(&workflow)
                 .map_err(|e| TriggerError::Invalid(e.0.join("\n")))?;
+            // A schedule that can't be read would never fire, so turning it
+            // on would only look live. Edits to triggers already on (`update`)
+            // skip this: they show the error on the trigger instead.
+            let unreadable: Vec<String> = nodes
+                .iter()
+                .filter(|n| n.kind == SCHEDULE)
+                .filter_map(|n| {
+                    cron_of(&n.config)
+                        .err()
+                        .map(|e| format!("{}: {e}", self.name_of(n)))
+                })
+                .collect();
+            if !unreadable.is_empty() {
+                return Err(TriggerError::Invalid(format!(
+                    "Fix the schedule before turning triggers on. {}",
+                    unreadable.join("\n")
+                )));
+            }
         }
         self.stop(&workflow.id).await;
 

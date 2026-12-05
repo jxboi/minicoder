@@ -145,7 +145,10 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
           await api.deleteWorkflow(wf.id);
           return null;
         }
+        // A new workflow starts empty, and Preview has nothing to show until
+        // the first node is added, so open it where that can happen.
         useApp.getState().setInbox(false);
+        useApp.getState().setMode("editor");
         return wf.id;
       } catch (e) {
         toast(`Couldn't create workflow: ${e}`);
