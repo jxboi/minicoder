@@ -999,7 +999,10 @@ async fn feedback_is_logged_and_only_the_urgent_report_notifies() {
     struct Alerts(Arc<Mutex<Vec<(String, String)>>>);
     impl Notifier for Alerts {
         fn notify(&self, title: &str, body: &str) -> Result<(), String> {
-            self.0.lock().unwrap().push((title.to_owned(), body.to_owned()));
+            self.0
+                .lock()
+                .unwrap()
+                .push((title.to_owned(), body.to_owned()));
             Ok(())
         }
     }
