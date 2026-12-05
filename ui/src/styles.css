@@ -1971,6 +1971,28 @@ select.field {
 .markdown a { color: var(--accent); text-decoration: none; }
 .markdown a:hover { text-decoration: underline; }
 .markdown-h { font-weight: 600; }
+.markdown-h[data-level="3"] {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-top: 0.8em;
+}
+.markdown ul.markdown-sub { margin-top: 0.1em; list-style: circle; color: var(--muted); }
+.markdown del { color: var(--subtle); text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.markdown del + * { color: var(--text); }
+.catch-up-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; font-size: 11px; }
+.catch-up-kind { color: var(--muted); font-weight: 500; }
+.catch-up-chip {
+  padding: 0 6px;
+  border-radius: 999px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line);
+}
+.catch-up-chip[data-kind="new"] { color: var(--ok, #16a34a); border-color: color-mix(in srgb, var(--ok, #16a34a) 35%, var(--line)); }
+.catch-up-chip[data-kind="changed"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.catch-up-chip[data-kind="gone"] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
 .routine-bindings { display: flex; flex-direction: column; gap: 4px; }
 .routine-binding {
   display: grid;

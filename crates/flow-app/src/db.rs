@@ -272,6 +272,7 @@ fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {
         .iter()
         .filter(|n| {
             n.kind == flow_nodes::nodes::github::KIND
+                || n.kind == flow_nodes::nodes::notion::KIND
                 || crate::routines::MAIL_KINDS.contains(&n.kind.as_str())
         })
         .filter_map(|n| {
@@ -351,7 +352,8 @@ fn proposals(record: &RunRecord) -> Vec<flow_store::labels::NewProposal> {
 }
 
 /// Checkpoints for `data.github_issues`'s changes and
-/// `data.outlook_mail`'s and `data.gmail_mail`'s catch-up, from the store.
+/// `data.outlook_mail`'s, `data.gmail_mail`'s and `data.notion_query`'s
+/// catch-up, from the store.
 impl flow_nodes::checkpoints::Checkpoints for Db {
     fn load(
         &self,

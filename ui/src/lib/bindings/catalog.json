@@ -1840,6 +1840,12 @@
     ],
     "configSchema": {
       "properties": {
+        "catchUp": {
+          "default": false,
+          "description": "Show only what changed since the published routine's last successful run, however long the runner was asleep: new entries, the properties that changed (old and new values), and entries that were archived, trashed or left the database. Preview shows the changes without marking them seen.",
+          "title": "Catch up since the last run",
+          "type": "boolean"
+        },
         "connection": {
           "default": "",
           "description": "A Notion connection (Settings → Connections → Connect Notion). It reaches only the pages shared with the integration; this step reads only the database below, and never page bodies.",
@@ -1864,7 +1870,7 @@
         },
         "hours": {
           "default": 168,
-          "description": "Pages edited in this window, latest first.",
+          "description": "Pages edited in this window, latest first. With Catch up, the first sync's window and how long pages are tracked.",
           "maximum": 2160,
           "minimum": 1,
           "title": "Look back (hours)",
@@ -1890,7 +1896,8 @@
         "dataSourceName",
         "workspace",
         "workspaceName",
-        "hours"
+        "hours",
+        "catchUp"
       ],
       "x-summary": "dataSourceName"
     }
