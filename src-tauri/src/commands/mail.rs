@@ -18,19 +18,21 @@ pub fn outlook_setup(mail: State<Mail>) -> OutlookSetup {
 /// Starts a sign-in and opens Microsoft's sign-in page in the default
 /// browser, which hands the answer back to a loopback port.
 #[tauri::command]
-pub fn outlook_connect(
-    mail: State<Mail>,
+pub async fn outlook_connect(
+    mail: State<'_, Mail>,
     client_id: Option<String>,
     reconnect: Option<String>,
     read_text: Option<bool>,
 ) -> CmdResult<SignIn> {
     let sign_in = mail.start(client_id, reconnect, read_text.unwrap_or(false))?;
+    #[cfg(not(test))]
     open_in_browser(&sign_in.url);
     Ok(sign_in)
 }
 
 /// Opens `url` in the default browser. If that fails, the UI still shows
 /// the link.
+#[cfg(not(test))]
 fn open_in_browser(url: &str) {
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
