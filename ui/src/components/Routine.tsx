@@ -345,6 +345,7 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             <span className="text-subtle">No runs yet</span>
           )}
         </div>
+        {last && (last.catchUp ?? []).length > 0 && <CatchUpCounts run={last} />}
         {last && last.shown.length > 0 && <ShownText run={last} />}
       </div>
 
@@ -451,6 +452,7 @@ function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] 
             </span>
           </button>
           {r.run.error && r.run.status !== "succeeded" && <p className="routine-run-error">{r.run.error}</p>}
+          {(r.catchUp ?? []).length > 0 && <CatchUpCounts run={r} />}
           {r.shown.length > 0 && <ShownText run={r} />}
           {r.labels.length > 0 && <LabelOutcomes labels={r.labels} />}
           {(r.canRerun || r.rerun || r.rerunOf || r.run.status === "succeeded") && (
@@ -565,6 +567,48 @@ function WithCode({ text }: { text: string }) {
     <>
       {text.split("`").map((part, i) => (i % 2 ? <code key={i} className="label-chip">{part}</code> : <span key={i}>{part}</span>))}
     </>
+  );
+}
+
+const CATCH_UP_WORD: Record<string, string> = {
+  baseline: "First sync",
+  changes: "Since last run",
+  full: "Full check",
+  rebuilt: "Rebuilt",
+  kept: "Not caught up",
+};
+
+/** What a run's catch-up steps found: new, changed and gone counts. */
+export function CatchUpCounts({ run }: { run: RoutineRun }) {
+  return (
+    <div className="catch-up-counts">
+      {run.catchUp.map((c) => {
+        const quiet = c.new + c.changed + c.gone === 0;
+        return (
+          <span key={c.node} className="contents">
+            <span className="catch-up-kind" data-status={c.status}>
+              {CATCH_UP_WORD[c.status] ?? c.status}
+            </span>
+            {c.new > 0 && (
+              <span className="catch-up-chip" data-kind="new">
+                {c.new} new
+              </span>
+            )}
+            {c.changed > 0 && (
+              <span className="catch-up-chip" data-kind="changed">
+                {c.changed} changed
+              </span>
+            )}
+            {c.gone > 0 && (
+              <span className="catch-up-chip" data-kind="gone">
+                {c.gone} gone
+              </span>
+            )}
+            {quiet && c.status !== "kept" && <span className="text-subtle">nothing changed</span>}
+          </span>
+        );
+      })}
+    </div>
   );
 }
 

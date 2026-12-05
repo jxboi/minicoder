@@ -492,7 +492,7 @@ pub async fn reconnect(app: &AppServices, read_text: bool) {
     app.mail.wait(&sign_in.id).await.unwrap();
 }
 
-fn runner(app: &AppServices, clock: &Arc<PausedClock>) -> Runner {
+pub fn runner(app: &AppServices, clock: &Arc<PausedClock>) -> Runner {
     Runner::new(
         app.db.clone(),
         app.runtime.clone(),

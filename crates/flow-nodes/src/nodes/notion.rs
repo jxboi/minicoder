@@ -20,13 +20,25 @@
 //! for Inbox. A `429` waits for `Retry-After`, up to a minute and at most
 //! [`MAX_RETRIES`] times a run.
 //!
+//! With **Catch up since the last run** (Phase 2, [`sync`]) a published
+//! routine shows only what changed since its last successful run: new
+//! pages, the properties that changed on edited ones, and pages that left.
+//! Its state is committed with the run, like Outlook's catch-up.
+//!
+//! Requests keep to Notion's limit of about three a second per
+//! integration ([`PER_SECOND`]).
+//!
 //! A Notion token is sent only to Notion's API, by these steps:
 //! [`crate::Secrets::resolve`] refuses it, so an HTTP node, a template, an
 //! MCP server or a plugin can't send it anywhere.
 
-use std::sync::Arc;
+pub mod sync;
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -63,6 +75,9 @@ pub const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
 const PAGE_SIZE: usize = 100;
 /// Pages read at most (2 000 rows); past that the read is incomplete.
 const MAX_PAGES: usize = 20;
+/// Requests one integration sends at most in any second: Notion allows an
+/// average of three.
+pub const PER_SECOND: usize = 3;
 /// Search pages the data source picker reads at most.
 const MAX_SEARCH_PAGES: usize = 10;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -197,7 +212,12 @@ pub(crate) struct Client {
     retries: AtomicU32,
     max_wait: Duration,
     cancel: CancellationToken,
+    /// Which integration's request budget this client spends.
+    pace_key: u64,
 }
+
+/// When each integration's latest requests went out, for [`PER_SECOND`].
+static PACE: LazyLock<Mutex<HashMap<u64, VecDeque<Instant>>>> = LazyLock::new(Default::default);
 
 /// The connection named `name`, checked: a Notion connection allowed to go
 /// to `api`'s host, and its token. The token is added to `redactor`.
@@ -254,6 +274,8 @@ impl Client {
             ))
         })?;
         auth.set_sensitive(true);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        token.hash(&mut h);
         Ok(Self {
             http,
             auth,
@@ -261,7 +283,38 @@ impl Client {
             retries: AtomicU32::new(0),
             max_wait: MAX_RETRY_WAIT,
             cancel,
+            pace_key: h.finish(),
         })
+    }
+
+    /// Waits until the integration may send another request: at most
+    /// [`PER_SECOND`] in any second, across every run using its token.
+    async fn pace(&self) -> Result<(), String> {
+        loop {
+            let wait = {
+                let mut all = PACE.lock().unwrap_or_else(|e| e.into_inner());
+                let sent = all.entry(self.pace_key).or_default();
+                let now = Instant::now();
+                while sent
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1))
+                {
+                    sent.pop_front();
+                }
+                if sent.len() < PER_SECOND {
+                    sent.push_back(now);
+                    None
+                } else {
+                    sent.front()
+                        .map(|t| (*t + Duration::from_secs(1)).saturating_duration_since(now))
+                }
+            };
+            let Some(wait) = wait else { return Ok(()) };
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = self.cancel.cancelled() => return Err("cancelled".into()),
+            }
+        }
     }
 
     pub(crate) fn with_max_wait(mut self, max_wait: Duration) -> Self {
@@ -284,6 +337,7 @@ impl Client {
     ) -> Result<Answer, String> {
         let url = format!("{}{path}", self.base);
         loop {
+            self.pace().await?;
             let mut request = self
                 .http
                 .request(method.clone(), &url)
@@ -488,6 +542,9 @@ pub struct NotionQueryConfig {
     pub data_source_name: String,
     /// How far back to look, in hours, by last edit.
     pub hours: i64,
+    /// Show only what changed since the published routine's last
+    /// successful run ([`sync`]).
+    pub catch_up: bool,
 }
 
 impl Default for NotionQueryConfig {
@@ -499,6 +556,7 @@ impl Default for NotionQueryConfig {
             data_source: String::new(),
             data_source_name: String::new(),
             hours: DEFAULT_HOURS,
+            catch_up: false,
         }
     }
 }
@@ -512,6 +570,7 @@ pub struct Binding {
     pub data_source: String,
     pub data_source_name: String,
     pub hours: i64,
+    pub catch_up: bool,
 }
 
 /// The config's binding, checked. Shared with publishing, which shows it.
@@ -552,32 +611,41 @@ pub fn binding(config: &Value) -> Result<Binding, String> {
             .unwrap_or(data_source)
             .to_string(),
         hours: c.hours,
+        catch_up: c.catch_up,
     })
 }
 
 /// What a read returned.
 pub struct Read {
-    pub rows: Vec<Value>,
+    /// The pages, as Notion sent them.
+    pub items: Vec<Value>,
     pub pages: usize,
     /// Why the read stopped early, if it did.
     pub error: Option<String>,
     /// Notion refused the token (`401`) or no longer finds the data source
     /// (`404`).
     pub refused: bool,
+    /// The read stopped at its row limit with more to come: the latest
+    /// edited pages were read, older ones weren't.
+    pub truncated: bool,
 }
 
 impl Client {
     /// The data source's pages edited at or after `since`, latest first.
-    pub(crate) async fn query(&self, data_source: &str, since: &str) -> Read {
+    /// With `limit`, stops once that many pages were read (`truncated`);
+    /// without, after [`MAX_PAGES`] pages of results, as incomplete.
+    pub(crate) async fn query(&self, data_source: &str, since: &str, limit: Option<usize>) -> Read {
         let mut read = Read {
-            rows: Vec::new(),
+            items: Vec::new(),
             pages: 0,
             error: None,
             refused: false,
+            truncated: false,
         };
         let path = format!("/data_sources/{data_source}/query");
         let mut cursor: Option<String> = None;
-        for page in 1..=MAX_PAGES {
+        let most = limit.map_or(MAX_PAGES, |n| n.div_ceil(PAGE_SIZE) + 1);
+        for page in 1..=most {
             let mut body = json!({
                 "filter": {
                     "timestamp": "last_edited_time",
@@ -615,7 +683,7 @@ impl Client {
                 return read;
             };
             read.pages = page;
-            read.rows.extend(
+            read.items.extend(
                 items
                     .iter()
                     .filter(|p| p["object"] == "page")
@@ -625,21 +693,112 @@ impl Client {
                             .as_str()
                             .is_none_or(|id| same_id(id, data_source))
                     })
-                    .map(row),
+                    .cloned(),
             );
             match (v["has_more"].as_bool(), v["next_cursor"].as_str()) {
                 (Some(true), Some(next)) if !next.is_empty() && next.len() <= 1024 => {
+                    if limit.is_some_and(|n| read.items.len() >= n) {
+                        read.truncated = true;
+                        return read;
+                    }
                     cursor = Some(next.to_string());
                 }
                 _ => return read,
             }
         }
         read.error = Some(format!(
-            "Stopped after {MAX_PAGES} pages ({} rows); shorten the time window",
-            read.rows.len()
+            "Stopped after {most} pages ({} rows); shorten the time window",
+            read.items.len()
         ));
         read
     }
+
+    /// The data source's properties Notion's rows can be compared by:
+    /// `GET /data_sources/{id}`, keyed by property id. `Err((status,
+    /// message))` when it can't be read.
+    pub(crate) async fn schema(
+        &self,
+        data_source: &str,
+    ) -> Result<BTreeMap<String, sync::Prop>, (u16, String)> {
+        let a = self
+            .send(
+                reqwest::Method::GET,
+                &format!("/data_sources/{data_source}"),
+                None,
+            )
+            .await
+            .map_err(|e| (0, e))?;
+        if !a.status.is_success() {
+            return Err((a.status.as_u16(), notion_error(a.status, &a.text)));
+        }
+        let v: Value = serde_json::from_str(&a.text)
+            .map_err(|_| (0, "Notion's answer wasn't JSON".to_string()))?;
+        Ok(v["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, p)| {
+                let id = p["id"].as_str().filter(|id| !id.is_empty())?;
+                let ty = p["type"].as_str()?;
+                TRACKED.contains(&ty).then(|| {
+                    (
+                        id.to_string(),
+                        sync::Prop {
+                            name: p["name"].as_str().unwrap_or(name).to_string(),
+                            ty: ty.to_string(),
+                        },
+                    )
+                })
+            })
+            .collect())
+    }
+}
+
+/// The property types rows flatten, and catch-up compares.
+const TRACKED: &[&str] = &[
+    "title",
+    "rich_text",
+    "select",
+    "status",
+    "multi_select",
+    "people",
+    "date",
+    "checkbox",
+    "number",
+    "url",
+    "email",
+    "phone_number",
+];
+
+/// A listed page, read for comparing with its snapshot: its tracked
+/// properties by id. `None` without an id or a readable edit time.
+pub fn seen(page: &Value, schema: &BTreeMap<String, sync::Prop>) -> Option<sync::Seen> {
+    let id = page["id"].as_str().filter(|id| !id.is_empty())?;
+    let edited_text = page["last_edited_time"].as_str()?;
+    let edited = sync::parse_time(edited_text)?;
+    let row = row(page);
+    let props = page["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, p)| {
+            let pid = p["id"].as_str()?;
+            if !schema.contains_key(pid) {
+                return None;
+            }
+            Some((pid.to_string(), property_value(p)?))
+        })
+        .collect();
+    Some(sync::Seen {
+        id: id.to_string(),
+        edited,
+        edited_text: edited_text.to_string(),
+        title: row["title"].as_str().unwrap_or_default().to_string(),
+        url: row["url"].as_str().map(str::to_string),
+        props,
+        removed: page["archived"] == true || page["in_trash"] == true,
+        row,
+    })
 }
 
 /// A data source the token can reach, as the picker shows it.
@@ -734,7 +893,7 @@ fn plain(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .replace(['[', ']', '*', '_', '`', '<', '>'], "")
+        .replace(['[', ']', '*', '_', '`', '<', '>', '~'], "")
 }
 
 fn when(t: &str) -> String {
@@ -833,7 +992,12 @@ pub struct NotionQuery {
     secrets: Secrets,
     api: String,
     max_wait: Duration,
+    checkpoints: Arc<dyn crate::checkpoints::Checkpoints>,
 }
+
+/// How long a run waits for another run of its routine to commit its
+/// catch-up of the same database.
+const HOLD_WAIT: Duration = Duration::from_secs(120);
 
 impl NotionQuery {
     pub fn new(secrets: Secrets, api: impl Into<String>) -> Self {
@@ -841,7 +1005,17 @@ impl NotionQuery {
             secrets,
             api: api.into(),
             max_wait: MAX_RETRY_WAIT,
+            checkpoints: Arc::new(crate::checkpoints::NoCheckpoints),
         }
+    }
+
+    /// Where catch-up reads the last committed state.
+    pub fn with_checkpoints(
+        mut self,
+        checkpoints: Arc<dyn crate::checkpoints::Checkpoints>,
+    ) -> Self {
+        self.checkpoints = checkpoints;
+        self
     }
 
     /// Caps each `Retry-After` wait (tests).
@@ -862,6 +1036,380 @@ fn reauthorize(ctx: &NodeContext, e: NotionError) -> NodeError {
         }
         NotionError::Failed(message) => NodeError(message),
     }
+}
+
+impl NotionQuery {
+    /// **Catch up since the last run**: see [`sync`]. The output proposes
+    /// the next state as `checkpoint`; the app commits it with the run, only
+    /// for a routine run that succeeded. A read that stopped early proposes
+    /// nothing, so the next run starts again from the committed mark.
+    async fn catch_up(
+        &self,
+        b: &Binding,
+        connection: &Connection,
+        client: &Client,
+        workspace: &str,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        use sync::SyncState;
+
+        if !crate::checkpoints::hold(&self.checkpoints, ctx, HOLD_WAIT).await {
+            ctx.log("another run of this routine is still catching up on this database; going on without waiting");
+        }
+        let loaded = crate::checkpoints::load(&self.checkpoints, ctx)
+            .await
+            .map_err(|e| NodeError(format!("Couldn't read the database's last sync: {e}")))?;
+        let mut based_on = 0;
+        let mut previous: Option<SyncState> = None;
+        let mut fresh_because: Option<String> = None;
+        if let Some((version, v)) = loaded {
+            based_on = version;
+            match serde_json::from_value::<SyncState>(v) {
+                Ok(st) if !same_id(&st.data_source, &b.data_source) => {
+                    fresh_because = Some("the database changed".into());
+                }
+                Ok(st) => previous = Some(st),
+                Err(e) => fresh_because = Some(format!("the last sync couldn't be read ({e})")),
+            }
+        }
+        let refused = |e: &str| {
+            ctx.fault(flow_core::Fault::reauthorize(connection.id.clone()));
+            NodeError(format!(
+                "Notion refused connection `{}` or no longer shares {} with it; set the token again or share the database with the integration ({e})",
+                b.connection, b.data_source_name,
+            ))
+        };
+        let schema = match client.schema(&b.data_source).await {
+            Ok(schema) => schema,
+            Err((401 | 404, e)) => return Err(refused(&e)),
+            Err((_, e)) => {
+                return Err(NodeError(format!(
+                    "Couldn't read {}: {e}",
+                    b.data_source_name
+                )));
+            }
+        };
+        let now = Utc::now();
+        let window = chrono::Duration::hours(b.hours);
+        let window_start = now - window;
+        let (kind, why) = sync::kind_of(previous.as_ref(), &schema, now, window);
+        let since = sync::since(kind, previous.as_ref(), window_start);
+        let since_text = sync::time_text(since);
+        let read = client
+            .query(&b.data_source, &since_text, Some(sync::MAX_TRACKED))
+            .await;
+        if client.retries() > 0 {
+            ctx.log(format!("Notion asked to wait {} time(s)", client.retries()));
+        }
+        if read.refused {
+            return Err(refused(read.error.as_deref().unwrap_or("401")));
+        }
+        if read.pages == 0 {
+            return Err(NodeError(format!(
+                "Couldn't read {}: {}",
+                b.data_source_name,
+                read.error.as_deref().unwrap_or("no answer")
+            )));
+        }
+        // What the last committed run saw up to, for showing.
+        let last = previous
+            .as_ref()
+            .map(|p| p.synced_at.clone())
+            .unwrap_or_else(|| sync::time_text(window_start));
+        let common = json!({
+            "workspace": workspace,
+            "dataSource": b.data_source,
+            "dataSourceName": b.data_source_name,
+            "mode": "catchUp",
+            "window": {
+                "hours": b.hours,
+                "since": since_text,
+                "until": sync::time_text(now),
+            },
+            "pages": read.pages,
+            "retries": client.retries(),
+        });
+        if let Some(error) = read.error {
+            // Stopped between pages: nothing counts, nothing is committed.
+            let mut o = common;
+            o["complete"] = json!(false);
+            o["error"] = json!(error);
+            o["sync"] =
+                json!({ "status": "kept", "reason": error, "new": 0, "changed": 0, "gone": 0 });
+            o["count"] = json!(0);
+            o["new"] = json!([]);
+            o["changed"] = json!([]);
+            o["gone"] = json!([]);
+            o["rows"] = json!([]);
+            o["checkpoint"] = Value::Null;
+            o["markdown"] = json!(format!(
+                "> **Couldn't catch up** on **{}**: {}. Nothing was marked as seen; the next run starts again from {}.\n",
+                plain(&b.data_source_name),
+                plain(&error),
+                when(&last)
+            ));
+            return Ok(out("out", o));
+        }
+        let listing: Vec<sync::Seen> = read.items.iter().filter_map(|p| seen(p, &schema)).collect();
+        let truncated_at = read
+            .truncated
+            .then(|| listing.iter().map(|s| s.edited).min())
+            .flatten();
+        let mut applied = sync::apply(
+            kind,
+            previous.as_ref(),
+            &schema,
+            listing,
+            truncated_at,
+            now,
+            window_start,
+        );
+        applied.next.data_source = b.data_source.clone();
+        let new: Vec<Value> = applied.new.iter().map(|s| s.row.clone()).collect();
+        let changed: Vec<Value> = applied
+            .changed
+            .iter()
+            .map(|(s, changes)| {
+                let mut r = s.row.clone();
+                r["changes"] = json!(changes);
+                r
+            })
+            .collect();
+        let rows: Vec<Value> = new.iter().chain(&changed).cloned().collect();
+        let text = sync_markdown(
+            &b.data_source_name,
+            b.hours,
+            kind,
+            why.as_deref().or(fresh_because.as_deref()),
+            &last,
+            &applied,
+        );
+        let mut o = common;
+        o["complete"] = json!(true);
+        o["error"] = Value::Null;
+        o["sync"] = json!({
+            "status": kind.as_str(),
+            "reason": why.or(fresh_because),
+            "new": new.len(),
+            "changed": changed.len(),
+            "gone": applied.gone.len(),
+            "quiet": applied.quiet,
+            "fullPass": kind.full(),
+            "tracked": applied.next.pages.len(),
+            "dropped": applied.dropped,
+            "mark": applied.next.mark,
+            "last": last,
+        });
+        o["count"] = json!(rows.len() + applied.gone.len());
+        o["new"] = json!(new);
+        o["changed"] = json!(changed);
+        o["gone"] = json!(applied.gone);
+        o["rows"] = json!(rows);
+        o["markdown"] = json!(text);
+        o["checkpoint"] = json!({ "basedOn": based_on, "baseline": applied.next });
+        Ok(out("out", o))
+    }
+}
+
+/// A property value in a Markdown line.
+fn value_text(v: &Value) -> String {
+    let text = match v {
+        Value::Null => String::new(),
+        Value::Bool(true) => "Yes".into(),
+        Value::Bool(false) => "No".into(),
+        Value::String(s) => s.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(|i| i.as_str().map_or_else(|| i.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => other.to_string(),
+    };
+    let text = plain(&text);
+    if text.is_empty() {
+        "(empty)".into()
+    } else {
+        text
+    }
+}
+
+fn window_text(hours: i64) -> String {
+    if hours % 24 == 0 {
+        let days = hours / 24;
+        format!("{days} day{}", if days == 1 { "" } else { "s" })
+    } else {
+        format!("{hours} hour{}", if hours == 1 { "" } else { "s" })
+    }
+}
+
+fn linked_title(title: &str, url: Option<&str>) -> String {
+    let title = plain(title);
+    let title = if title.is_empty() {
+        "(untitled)".to_string()
+    } else {
+        title
+    };
+    match url {
+        Some(link) => format!("[{title}]({link})"),
+        None => title,
+    }
+}
+
+/// A row's few short labels: status, select and the like.
+fn labels(r: &Value) -> String {
+    let labels: Vec<String> = r["properties"]
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.values())
+        .filter_map(|v| v.as_str())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 24
+                && !s.contains("://")
+                && Some(*s) != r["title"].as_str()
+                && !looks_like_time(s)
+        })
+        .take(3)
+        .map(plain)
+        .collect();
+    if labels.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", labels.join(" · "))
+    }
+}
+
+fn count_text(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// A catch-up as Markdown, for a Display node: new pages, changed
+/// properties with their old and new values, and pages that left.
+pub fn sync_markdown(
+    name: &str,
+    hours: i64,
+    kind: sync::Kind,
+    reason: Option<&str>,
+    last: &str,
+    a: &sync::Applied,
+) -> String {
+    let name = plain(name);
+    let mut text = String::new();
+    if kind == sync::Kind::Rebuilt {
+        text.push_str(&format!(
+            "> **Snapshot rebuilt.** {}. Entries whose values didn't change aren't shown again.\n\n",
+            plain(reason.unwrap_or("The database's properties changed"))
+        ));
+    }
+    if kind == sync::Kind::Baseline {
+        let because = reason
+            .map(|r| format!(" ({})", plain(r)))
+            .unwrap_or_default();
+        if a.new.is_empty() {
+            text.push_str(&format!(
+                "**First sync** of **{name}**{because}: no entries were edited in the last {}. Later runs show what changes.\n",
+                window_text(hours)
+            ));
+            return text;
+        }
+        text.push_str(&format!(
+            "**First sync** of **{name}**{because}: {} edited in the last {}. Later runs show only what changed.\n\n",
+            count_text(a.new.len(), "entry", "entries"),
+            window_text(hours)
+        ));
+    } else if a.new.is_empty() && a.changed.is_empty() && a.gone.is_empty() {
+        text.push_str(&format!(
+            "**Nothing changed** in **{name}** since {}.\n",
+            when(last)
+        ));
+    } else {
+        let mut parts = Vec::new();
+        if !a.new.is_empty() {
+            parts.push(format!("{} new", a.new.len()));
+        }
+        if !a.changed.is_empty() {
+            parts.push(format!("{} changed", a.changed.len()));
+        }
+        if !a.gone.is_empty() {
+            parts.push(format!("{} gone", a.gone.len()));
+        }
+        text.push_str(&format!(
+            "**{}** in **{name}** since {}.\n\n",
+            parts.join(", "),
+            when(last)
+        ));
+    }
+    if !a.new.is_empty() {
+        text.push_str(&format!("### New · {}\n", a.new.len()));
+        for s in &a.new {
+            text.push_str(&format!(
+                "- {}{} · edited {}\n",
+                linked_title(&s.title, s.url.as_deref()),
+                labels(&s.row),
+                when(&s.edited_text)
+            ));
+        }
+        text.push('\n');
+    }
+    if !a.changed.is_empty() {
+        text.push_str(&format!("### Changed · {}\n", a.changed.len()));
+        for (s, changes) in &a.changed {
+            text.push_str(&format!(
+                "- {} · edited {}\n",
+                linked_title(&s.title, s.url.as_deref()),
+                when(&s.edited_text)
+            ));
+            for c in changes {
+                text.push_str(&format!(
+                    "  - {}: ~~{}~~ → **{}**\n",
+                    plain(&c.property),
+                    value_text(&c.old),
+                    value_text(&c.new)
+                ));
+            }
+        }
+        text.push('\n');
+    }
+    if !a.gone.is_empty() {
+        text.push_str(&format!("### Gone · {}\n", a.gone.len()));
+        for g in &a.gone {
+            text.push_str(&format!(
+                "- {} · {}\n",
+                linked_title(&g.title, g.url.as_deref()),
+                plain(&g.reason)
+            ));
+        }
+        text.push('\n');
+    }
+    let mut notes = Vec::new();
+    if a.quiet > 0 {
+        notes.push(format!(
+            "{} edited without a change to a tracked property",
+            count_text(a.quiet, "entry was", "entries were")
+        ));
+    }
+    if kind == sync::Kind::Full {
+        notes.push(format!(
+            "every tracked entry was checked for removals ({})",
+            plain(reason.unwrap_or("full pass"))
+        ));
+    }
+    if a.dropped > 0 {
+        notes.push(format!(
+            "only the latest {} entries are tracked; {} older {} left out",
+            sync::MAX_TRACKED,
+            a.dropped,
+            if a.dropped == 1 { "one is" } else { "ones are" }
+        ));
+    }
+    if !notes.is_empty() {
+        let mut line = notes.join("; ");
+        if let Some(first) = line.get(..1) {
+            line = first.to_uppercase() + &line[1..];
+        }
+        text.push_str(&format!("{line}.\n"));
+    }
+    text.trim_end().to_string() + "\n"
 }
 
 #[async_trait]
@@ -895,11 +1443,20 @@ impl NodeExecutor for NotionQuery {
         let client = Client::new(&connection, &token.token, &self.api, ctx.cancel.clone())
             .map_err(|e| reauthorize(ctx, e))?
             .with_max_wait(self.max_wait);
+        let workspace = Some(token.workspace_name.as_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&b.workspace_name)
+            .to_string();
+        if b.catch_up {
+            return self
+                .catch_up(&b, &connection, &client, &workspace, ctx)
+                .await;
+        }
         let until = Utc::now();
         let since = (until - chrono::Duration::hours(b.hours))
             .format("%Y-%m-%dT%H:%M:%SZ")
             .to_string();
-        let read = client.query(&b.data_source, &since).await;
+        let read = client.query(&b.data_source, &since, None).await;
         if client.retries() > 0 {
             ctx.log(format!("Notion asked to wait {} time(s)", client.retries()));
         }
@@ -921,18 +1478,19 @@ impl NodeExecutor for NotionQuery {
             )));
         }
         let complete = read.error.is_none();
+        let rows: Vec<Value> = read.items.iter().map(row).collect();
         let text = markdown(
             &b.data_source_name,
             b.hours,
             &since,
-            &read.rows,
+            &rows,
             complete,
             read.error.as_deref(),
         );
         Ok(out(
             "out",
             json!({
-                "workspace": Some(token.workspace_name.as_str()).filter(|n| !n.is_empty()).unwrap_or(&b.workspace_name),
+                "workspace": workspace,
                 "dataSource": b.data_source,
                 "dataSourceName": b.data_source_name,
                 "window": {
@@ -944,8 +1502,8 @@ impl NodeExecutor for NotionQuery {
                 "error": read.error,
                 "pages": read.pages,
                 "retries": client.retries(),
-                "count": read.rows.len(),
-                "rows": read.rows,
+                "count": rows.len(),
+                "rows": rows,
                 "markdown": text,
             }),
         ))
@@ -993,13 +1551,25 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     "hours",
                     about(
                         integer("Look back (hours)", 1, MAX_HOURS, DEFAULT_HOURS),
-                        "Pages edited in this window, latest first.",
+                        "Pages edited in this window, latest first. With Catch up, the first sync's window and how long pages are tracked.",
+                    ),
+                ),
+                (
+                    "catchUp",
+                    about(
+                        boolean("Catch up since the last run", false),
+                        "Show only what changed since the published routine's last successful run, however long the runner was asleep: new entries, the properties that changed (old and new values), and entries that were archived, trashed or left the database. Preview shows the changes without marking them seen.",
                     ),
                 ),
             ],
         )
         .summary("dataSourceName"),
-        |deps| Arc::new(NotionQuery::new(deps.secrets.clone(), deps.notion_api.clone())),
+        |deps| {
+            Arc::new(
+                NotionQuery::new(deps.secrets.clone(), deps.notion_api.clone())
+                    .with_checkpoints(deps.baselines.clone()),
+            )
+        },
     )]
 }
 

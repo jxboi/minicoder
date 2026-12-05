@@ -4,7 +4,7 @@ A user shares their **Customer Feedback** database with MiniCoder and schedules 
 
 This plan reuses the same pieces as the [email connector](EMAIL-CONNECTOR-PLAN.md): the published-routine runner, the connection store, versioned checkpoints (`Store::save_run_advancing`), run History, and the [shared Inbox](ROUTINE-INBOX-PLAN.md). Phase 1 is a usable read-only release. Phases 2 and 3 complete the morning review. Phase 4 adds writes, and each write needs approval. Phase 5, signing in with Notion, can ship any time after Phase 1.
 
-**Where it stands.** Phase 1 is built (below). Phases 2–5 haven't started.
+**Where it stands.** Phases 1 and 2 are built (below). Phases 3–5 haven't started.
 
 ## How MiniCoder signs in
 
@@ -33,6 +33,8 @@ Publishing binds the connection's workspace and the data source ID, refuses temp
 **Release check.** Share one of two databases with the integration, preview it, publish, and quit the editor. Reopen after a scheduled run and verify that only the shared database appears, each link opens the right page, and a page with an empty title still shows. Unshare the database and verify that History reports a connection failure and the Inbox shows one item.
 
 ## Phase 2. Catch up after sleep or restart
+
+**Status: done.** **Read Notion database** has a **Catch up since the last run** option. It reads the data source's schema (`GET /v1/data_sources/{id}`) and tracks title, rich text, select, multi-select, status, date, people, checkbox, number, URL, email and phone properties by id. The first sync shows the window's pages. Later runs list pages edited on or after the committed mark minus two minutes, and compare each with its snapshot (`last_edited_time`, an FNV-1a hash and a short preview of each property): new pages show, edited pages show only the changed properties with old and new values, and edits that touch no tracked property are counted as quiet. A full pass, which lists every stored page and reports the missing ones once as gone, runs on the first sync, once a day, after a gap longer than the window, and when a tracked property is renamed or retyped. A rename or retype rebuilds the snapshot by id without showing unchanged pages again, and retyped values aren't compared. A page Notion still returns as archived or in the trash is gone at once. The output proposes `checkpoint: { basedOn, baseline }`, which the app saves with the run only for a routine run that succeeded, through `Store::save_run_advancing`. A read that stops between pages proposes nothing, and a second run waits for the first to be saved (`checkpoints::hold`). The state keeps the window's pages, up to the 5 000 latest edited; pages the cap left out aren't shown as new when they come back. Every request keeps to three a second per integration, across runs. History shows *First sync / Since last run / Full check / Rebuilt* with new, changed and gone counts, and the Display text lists **New**, **Changed** (old value struck through) and **Gone**. `scripts/notion-standin.mjs` keeps its pages between requests and can edit, add, archive, trash and rename properties. [Sync](../crates/flow-nodes/src/nodes/notion/sync.rs) · [End-to-end test](../crates/flow-app/tests/notion_catch_up.rs) · [Example](examples/cli/notion-catch-up.json)
 
 Notion has no delta cursor for data sources, and its webhooks need a public URL that the local runner doesn't have. So catching up works like the GitHub digest's baselines:
 

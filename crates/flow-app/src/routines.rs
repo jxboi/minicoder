@@ -1384,6 +1384,55 @@ pub struct RoutineRun {
     pub shown: Vec<ShownOutput>,
     /// The labels it suggested, with what became of each (Phase 4).
     pub labels: Vec<crate::labels::LabelProposal>,
+    /// What its catch-up steps found since the last run, for a line of
+    /// counts.
+    pub catch_up: Vec<CatchUp>,
+}
+
+/// What one catch-up step (Notion, Outlook, Gmail) found since the last
+/// successful run.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatchUp {
+    pub node: String,
+    /// `baseline` (first sync), `changes`, `full`, `rebuilt` or
+    /// `kept` (nothing committed).
+    pub status: String,
+    #[ts(type = "number")]
+    pub new: u64,
+    #[ts(type = "number")]
+    pub changed: u64,
+    #[ts(type = "number")]
+    pub gone: u64,
+}
+
+/// The catch-up counts of a run's steps.
+fn catch_ups(record: &flow_core::run::RunRecord) -> Vec<CatchUp> {
+    let mut out = Vec::new();
+    for n in &record.workflow.nodes {
+        let Some(o) = record
+            .nodes
+            .get(&n.id)
+            .and_then(|t| t.outputs.as_ref())
+            .and_then(|o| o.get("out"))
+        else {
+            continue;
+        };
+        let sync = &o["sync"];
+        let (Some("catchUp"), Some(status)) = (o["mode"].as_str(), sync["status"].as_str()) else {
+            continue;
+        };
+        let count = |k: &str| sync[k].as_u64().unwrap_or(0);
+        out.push(CatchUp {
+            node: n.id.clone(),
+            status: status.to_string(),
+            new: count("new"),
+            changed: count("changed"),
+            gone: count("gone") + count("removed"),
+        });
+    }
+    out
 }
 
 /// What one Display node showed.
@@ -1805,17 +1854,20 @@ impl Routines {
                             n
                         }
                     };
-                    let shown = match s.load_run(&run.id) {
-                        Ok(record) => flow_runtime::shown(&record)
-                            .into_iter()
-                            .map(|sh| ShownOutput {
-                                node: sh.node,
-                                title: sh.title,
-                                value: sh.value,
-                                format: sh.format,
-                            })
-                            .collect(),
-                        Err(_) => Vec::new(),
+                    let (shown, catch_up) = match s.load_run(&run.id) {
+                        Ok(record) => (
+                            flow_runtime::shown(&record)
+                                .into_iter()
+                                .map(|sh| ShownOutput {
+                                    node: sh.node,
+                                    title: sh.title,
+                                    value: sh.value,
+                                    format: sh.format,
+                                })
+                                .collect(),
+                            catch_ups(&record),
+                        ),
+                        Err(_) => (Vec::new(), Vec::new()),
                     };
                     let was_rerun = rerun.contains(&run.id);
                     out.push(RoutineRun {
@@ -1829,6 +1881,7 @@ impl Routines {
                         rerun_of: q.rerun_of.clone(),
                         shown,
                         labels: Vec::new(),
+                        catch_up,
                         run,
                     });
                 }

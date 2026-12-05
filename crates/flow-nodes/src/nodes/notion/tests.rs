@@ -582,3 +582,23 @@ async fn the_picker_lists_data_sources_and_the_check_names_the_workspace() {
         Err(NotionError::Reauthorize { .. })
     ));
 }
+
+#[tokio::test]
+async fn requests_keep_to_three_a_second_per_integration() {
+    let (api, seen) = fake(Arc::new(|_, _| (200, json!({ "type": "bot" }).to_string()))).await;
+    let c = connection(ConnectionKind::Notion, &["127.0.0.1"]);
+    let token = "ntn_pacing_only_token";
+    let one = Client::new(&c, token, &api, CancellationToken::new()).unwrap();
+    let other = Client::new(&c, token, &api, CancellationToken::new()).unwrap();
+    let started = std::time::Instant::now();
+    // Seven requests from two runs with the same token: three go at once,
+    // then three a second.
+    for i in 0..7 {
+        let client = if i % 2 == 0 { &one } else { &other };
+        client.me().await.unwrap();
+    }
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(1900), "{took:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(seen.lock().unwrap().len(), 7);
+}
