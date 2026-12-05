@@ -23,13 +23,29 @@ pub enum ConnectionKind {
     /// mail steps use it, minting short-lived tokens from it, and nothing
     /// else may send it anywhere (docs/EMAIL-CONNECTOR-PLAN.md).
     Microsoft,
+    /// A Notion internal integration token (**Connect Notion**), checked
+    /// with Notion when it's saved. Only Notion steps use it, and only
+    /// with Notion's API; nothing else may send it anywhere
+    /// (docs/NOTION-CONNECTOR-PLAN.md).
+    Notion,
 }
 
 impl ConnectionKind {
-    /// Whether the value is a sign-in grant only mail steps may use, not a
-    /// secret for HTTP requests or templates.
+    /// Whether the value belongs to one service's own steps (a mail
+    /// sign-in, a Notion token), not a secret for HTTP requests, templates,
+    /// MCP servers or plugins.
     pub fn signs_in(self) -> bool {
-        matches!(self, Self::Microsoft)
+        matches!(self, Self::Microsoft | Self::Notion)
+    }
+
+    /// The service a [`signs_in`](Self::signs_in) connection is for, as
+    /// messages name it.
+    pub fn service(self) -> Option<&'static str> {
+        match self {
+            Self::Microsoft => Some("Outlook"),
+            Self::Notion => Some("Notion"),
+            _ => None,
+        }
     }
 }
 

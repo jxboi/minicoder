@@ -8,6 +8,7 @@ import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { MailFolderPicker } from "../components/Outlook";
+import { NotionDataSourcePicker } from "../components/Notion";
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 
@@ -31,7 +32,8 @@ export interface FieldSchema {
     | "mcp_server"
     | "mcp_tool"
     | "mcp_tools"
-    | "mail_folder";
+    | "mail_folder"
+    | "notion_data_source";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   "x-order"?: string[];
@@ -189,6 +191,15 @@ function Control({
       if (widget === "mail_folder")
         return (
           <MailFolderPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.folder ?? ""))} />
+        );
+      if (widget === "notion_data_source")
+        return (
+          <NotionDataSourcePicker
+            id={id}
+            value={text}
+            siblings={siblings ?? {}}
+            onPatch={onPatch ?? ((p) => onChange(p.dataSource ?? ""))}
+          />
         );
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
@@ -393,7 +404,12 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
         <option value="">None</option>
         {list.map((c) => (
           <option key={c.id} value={c.name}>
-            {c.name} — {c.kind === "microsoft" ? `Outlook · ${c.account ?? "not signed in"}` : c.hostAllowlist.join(", ")}
+            {c.name} —{" "}
+            {c.kind === "microsoft"
+              ? `Outlook · ${c.account ?? "not signed in"}`
+              : c.kind === "notion"
+                ? `Notion · ${c.account ?? "no token"}`
+                : c.hostAllowlist.join(", ")}
           </option>
         ))}
         {missing && <option value={value}>{value} (missing)</option>}

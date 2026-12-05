@@ -6,7 +6,8 @@ import { useInbox } from "../store/inbox";
 import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
-import type { FailureGroup, InboxLabel } from "../lib/types";
+import { useConnections } from "../store/connections";
+import type { ConnectionKind, FailureGroup, InboxLabel } from "../lib/types";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
  * sidebar's count. The runner is another process and pushes nothing. */
@@ -124,10 +125,16 @@ function InboxRow({ item }: { item: InboxLabel }) {
 }
 
 /** What a failure's reason asks of the person, in a sentence. */
-function failureText(group: FailureGroup) {
+function failureText(group: FailureGroup, kind?: ConnectionKind) {
   const name = group.connection ?? "a deleted connection";
   switch (group.reason) {
     case "reauthorize":
+      if (kind === "notion")
+        return {
+          ask: `Check “${name}” in Notion.`,
+          why: "Notion refused its token, or the database is no longer shared with the integration.",
+        };
+      if (kind === "microsoft") return { ask: `Reconnect “${name}”.`, why: "Microsoft refused the sign-in." };
       return { ask: `Set a new token for “${name}”.`, why: "GitHub refused it, or it has no value saved." };
     default:
       return { ask: `Check “${name}”.`, why: group.reason };
@@ -138,7 +145,11 @@ function failureText(group: FailureGroup) {
  * the way to fix it. It closes by itself once a run uses the connection
  * successfully. */
 function FailureRow({ group }: { group: FailureGroup }) {
-  const { ask, why } = failureText(group);
+  const kind = useConnections((s) => s.list.find((c) => c.id === group.connectionId)?.kind);
+  useEffect(() => {
+    if (!useConnections.getState().loaded) void useConnections.getState().load();
+  }, []);
+  const { ask, why } = failureText(group, kind);
   const times = group.occurrences === 1 ? "1 failed run" : `${group.occurrences} failed runs`;
   return (
     <li className="inbox-row label-proposal inbox-failure">

@@ -81,6 +81,7 @@ pub const ALLOWED_KINDS: &[&str] = &[
     ISSUE_SUMMARY,
     ISSUE_LABELS,
     OUTLOOK_MAIL,
+    NOTION_QUERY,
 ];
 
 /// **Read Outlook folder** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 1): a
@@ -89,6 +90,13 @@ pub const ALLOWED_KINDS: &[&str] = &[
 pub const OUTLOOK_MAIL: &str = flow_nodes::nodes::outlook::KIND;
 
 const OUTLOOK: &str = "Outlook";
+
+/// **Read Notion database** (docs/NOTION-CONNECTOR-PLAN.md, Phase 1): a
+/// read whose connection, workspace and data source are fixed in the
+/// published revision ([`Binding`]).
+pub const NOTION_QUERY: &str = flow_nodes::nodes::notion::KIND;
+
+const NOTION: &str = "Notion";
 
 /// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
 /// a read whose repository and connection are fixed in the published
@@ -106,7 +114,13 @@ pub const ISSUE_LABELS: &str = flow_nodes::nodes::issue_labels::KIND;
 
 /// Nodes that reach an outside service. A saved test replays what they
 /// returned in the run it was saved from, so it never reaches out.
-pub const RECORDED_KINDS: &[&str] = &[GITHUB_ISSUES, ISSUE_SUMMARY, ISSUE_LABELS, OUTLOOK_MAIL];
+pub const RECORDED_KINDS: &[&str] = &[
+    GITHUB_ISSUES,
+    ISSUE_SUMMARY,
+    ISSUE_LABELS,
+    OUTLOOK_MAIL,
+    NOTION_QUERY,
+];
 
 const GITHUB: &str = "GitHub";
 
@@ -181,6 +195,20 @@ fn model_binding(n: &flow_core::Node) -> Option<Binding> {
                 b.folder_name
             } else {
                 format!("{} · {}", b.account, b.folder_name)
+            },
+            permission: "read".into(),
+        })
+    } else if n.kind == NOTION_QUERY {
+        let b = flow_nodes::nodes::notion::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: NOTION.into(),
+            connection: b.connection,
+            resource: if b.workspace_name.is_empty() {
+                b.data_source_name
+            } else {
+                format!("{} · {}", b.workspace_name, b.data_source_name)
             },
             permission: "read".into(),
         })
@@ -297,6 +325,22 @@ pub fn connection_problems(
                 Some(_) => None,
             },
         );
+    let notion = bindings(workflow)
+        .into_iter()
+        .filter(|b| b.service == NOTION)
+        .filter_map(
+            |b| match connections.iter().find(|c| c.name == b.connection) {
+                None => Some(format!(
+                    "“{}”: there's no connection named `{}` (Settings → Connections → Connect Notion)",
+                    b.label, b.connection
+                )),
+                Some(c) if c.kind != flow_core::ConnectionKind::Notion => Some(format!(
+                    "“{}”: connection `{}` isn't a Notion connection; use Connect Notion",
+                    b.label, b.connection
+                )),
+                Some(_) => None,
+            },
+        );
     bindings(workflow)
         .into_iter()
         .filter(|b| b.service == GITHUB)
@@ -316,6 +360,7 @@ pub fn connection_problems(
             },
         )
         .chain(outlook)
+        .chain(notion)
         .collect()
 }
 
@@ -341,6 +386,10 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == OUTLOOK_MAIL
             && let Err(e) = flow_nodes::nodes::outlook::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == NOTION_QUERY
+            && let Err(e) = flow_nodes::nodes::notion::binding(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == ISSUE_LABELS

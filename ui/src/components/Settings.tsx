@@ -19,6 +19,7 @@ import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
 import { PluginsSection } from "./PluginsSection";
 import { OutlookCard, OutlookConnect } from "./Outlook";
+import { NotionCard, NotionConnect, NotionMark } from "./Notion";
 import { Switch } from "./Triggers";
 
 type Section = SettingsSection;
@@ -362,6 +363,7 @@ function ConnectionsSection() {
   const prefill = useAi((s) => s.prefill);
   const [adding, setAdding] = useState(prefill !== null);
   const [connectingOutlook, setConnectingOutlook] = useState(false);
+  const [connectingNotion, setConnectingNotion] = useState(false);
   useEffect(() => {
     void useConnections.getState().load();
   }, []);
@@ -370,12 +372,21 @@ function ConnectionsSection() {
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
         {realBackend
-          ? "Credentials for HTTP requests and sign-ins for mail. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
+          ? "Credentials for HTTP requests, sign-ins for mail and Notion integration tokens. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
           : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
       </p>
       <div className="flex flex-col gap-3">
-        {list.map((c) => (c.kind === "microsoft" ? <OutlookCard key={c.id} status={c} /> : <ConnectionCard key={c.id} status={c} />))}
+        {list.map((c) =>
+          c.kind === "microsoft" ? (
+            <OutlookCard key={c.id} status={c} />
+          ) : c.kind === "notion" ? (
+            <NotionCard key={c.id} status={c} />
+          ) : (
+            <ConnectionCard key={c.id} status={c} />
+          ),
+        )}
         {connectingOutlook && <OutlookConnect onDone={() => setConnectingOutlook(false)} />}
+        {connectingNotion && <NotionConnect onDone={() => setConnectingNotion(false)} />}
         {adding ? (
           <ConnectionCard
             initialName={prefill ?? ""}
@@ -385,7 +396,7 @@ function ConnectionsSection() {
             }}
           />
         ) : (
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
               <Plus size={14} /> Add connection
             </button>
@@ -395,6 +406,14 @@ function ConnectionsSection() {
               className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
             >
               <Mail size={14} /> Connect Outlook
+            </button>
+            <button
+              onClick={() => setConnectingNotion(true)}
+              disabled={connectingNotion}
+              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
+              data-connect-notion
+            >
+              <NotionMark size={14} /> Connect Notion
             </button>
           </div>
         )}

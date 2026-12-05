@@ -46,14 +46,17 @@ pub fn statuses(db: &Db, vault: &Vault) -> AppResult<Vec<ConnectionStatus>> {
                 .map_err(|e| e.to_string())?
                 .filter(|v| !v.is_empty());
             // A sign-in's account isn't secret; Settings shows it.
-            let account = value
-                .as_deref()
-                .filter(|_| connection.kind.signs_in())
-                .and_then(flow_nodes::oauth::account_of);
-            let scope = value
-                .as_deref()
-                .filter(|_| connection.kind.signs_in())
-                .and_then(flow_nodes::oauth::scope_of);
+            let (account, scope) = match (connection.kind, value.as_deref()) {
+                (ConnectionKind::Microsoft, Some(v)) => (
+                    flow_nodes::oauth::account_of(v),
+                    flow_nodes::oauth::scope_of(v),
+                ),
+                // The workspace and bot Notion named when it was saved.
+                (ConnectionKind::Notion, Some(v)) => {
+                    (flow_nodes::nodes::notion::account_of(v), None)
+                }
+                _ => (None, None),
+            };
             Ok(ConnectionStatus {
                 connection,
                 has_value: value.is_some(),
@@ -89,8 +92,10 @@ pub fn create(
     new: NewConnection,
     value: &str,
 ) -> AppResult<Vec<ConnectionStatus>> {
-    if new.kind.signs_in() {
-        return Err("Outlook connections are added with Connect Outlook".into());
+    if let Some(service) = new.kind.service() {
+        return Err(format!(
+            "{service} connections are added with Connect {service}"
+        ));
     }
     let connection = tidy(Connection {
         id: uuid::Uuid::new_v4().to_string(),
@@ -123,11 +128,22 @@ pub fn update(
     let connection = if before.kind.signs_in() || connection.kind.signs_in() {
         // Only the name of a sign-in connection changes here: its kind,
         // hosts and grant come from signing in (Reconnect).
+        let service = before
+            .kind
+            .service()
+            .or(connection.kind.service())
+            .unwrap_or("this");
         if before.kind != connection.kind {
-            return Err("an Outlook connection can't change kind; add a new connection".into());
+            return Err(format!(
+                "a {service} connection can't change kind; add a new connection"
+            ));
         }
         if value.as_deref().is_some_and(|v| !v.is_empty()) {
-            return Err("sign in again with Reconnect to renew an Outlook connection".into());
+            return Err(if before.kind == ConnectionKind::Notion {
+                "replace a Notion connection's token from its card, so Notion can check it".into()
+            } else {
+                "sign in again with Reconnect to renew an Outlook connection".into()
+            });
         }
         tidy(Connection {
             name: connection.name,
