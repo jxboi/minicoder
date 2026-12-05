@@ -362,8 +362,8 @@ function ConnectionsSection() {
   const list = useConnections((s) => s.list);
   const loaded = useConnections((s) => s.loaded);
   const prefill = useAi((s) => s.prefill);
-  const [adding, setAdding] = useState(prefill !== null);
-  const [connectingOutlook, setConnectingOutlook] = useState(false);
+  const [adding, setAdding] = useState(prefill !== null && prefill.kind !== "microsoft");
+  const [connectingOutlook, setConnectingOutlook] = useState(prefill?.kind === "microsoft");
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [connectingNotion, setConnectingNotion] = useState(false);
   useEffect(() => {
@@ -389,12 +389,19 @@ function ConnectionsSection() {
             <ConnectionCard key={c.id} status={c} />
           ),
         )}
-        {connectingOutlook && <OutlookConnect onDone={() => setConnectingOutlook(false)} />}
+        {connectingOutlook && (
+          <OutlookConnect
+            onDone={() => {
+              setConnectingOutlook(false);
+              useAi.setState({ prefill: null });
+            }}
+          />
+        )}
         {connectingGmail && <GmailConnect onDone={() => setConnectingGmail(false)} />}
         {connectingNotion && <NotionConnect onDone={() => setConnectingNotion(false)} />}
         {adding ? (
           <ConnectionCard
-            initialName={prefill ?? ""}
+            initialName={prefill?.name ?? ""}
             onDone={() => {
               setAdding(false);
               useAi.setState({ prefill: null });
@@ -584,7 +591,7 @@ function McpSection() {
         ))}
         {adding ? (
           <McpServerCard
-            initialName={prefill ?? ""}
+            initialName={prefill?.name ?? ""}
             onDone={() => {
               setAdding(false);
               useAi.setState({ prefill: null });

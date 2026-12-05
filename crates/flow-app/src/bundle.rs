@@ -11,8 +11,9 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 
 use flow_core::{
-    BUNDLE_FORMAT, BUNDLE_VERSION, Bundle, Connection, ImportReport, ImportedWorkflow, McpServer,
-    McpTransport, NeededConnection, NeededMcpServer, NodeDescriptor, Requirements, Workflow,
+    BUNDLE_FORMAT, BUNDLE_VERSION, Bundle, Connection, ConnectionKind, ImportReport,
+    ImportedWorkflow, McpServer, McpTransport, NeededConnection, NeededMcpServer, NodeDescriptor,
+    Requirements, Workflow,
 };
 use serde_json::Value;
 
@@ -91,6 +92,7 @@ fn text(v: &Value) -> Option<&str> {
 #[derive(Debug, Default, PartialEq)]
 pub struct References {
     pub connections: BTreeSet<String>,
+    outlook_connections: BTreeSet<String>,
     pub mcp_servers: BTreeSet<String>,
     /// Call workflow targets (an id or a name), in node order.
     pub workflows: Vec<String>,
@@ -104,7 +106,12 @@ pub fn references(wf: &Workflow) -> References {
             continue;
         };
         for (_, v) in widget_fields(d, &node.config, "connection") {
-            refs.connections.extend(text(v).map(String::from));
+            if let Some(name) = text(v) {
+                refs.connections.insert(name.to_string());
+                if node.kind == flow_nodes::nodes::outlook::KIND {
+                    refs.outlook_connections.insert(name.to_string());
+                }
+            }
         }
         for (_, v) in widget_fields(d, &node.config, "mcp_server") {
             refs.mcp_servers.extend(text(v).map(String::from));
@@ -146,18 +153,20 @@ fn transport_name(t: &McpTransport) -> &'static str {
 }
 
 /// What `workflows` need, with kinds taken from this machine's connections
-/// and servers where their names match.
+/// and servers where their names match, or inferred from Outlook nodes.
 fn requirements(
     workflows: &[&Workflow],
     connections: &[Connection],
     servers: &[McpServer],
 ) -> Requirements {
     let mut conns = BTreeSet::new();
+    let mut outlook_connections = BTreeSet::new();
     let mut mcp = BTreeSet::new();
     let mut kinds = BTreeSet::new();
     for wf in workflows {
         let refs = references(wf);
         conns.extend(refs.connections);
+        outlook_connections.extend(refs.outlook_connections);
         mcp.extend(refs.mcp_servers);
         kinds.extend(wf.nodes.iter().map(|n| n.kind.clone()));
     }
@@ -165,7 +174,15 @@ fn requirements(
         connections: conns
             .into_iter()
             .map(|name| NeededConnection {
-                kind: connections.iter().find(|c| c.name == name).map(|c| c.kind),
+                kind: connections
+                    .iter()
+                    .find(|c| c.name == name)
+                    .map(|c| c.kind)
+                    .or_else(|| {
+                        outlook_connections
+                            .contains(&name)
+                            .then_some(ConnectionKind::Microsoft)
+                    }),
                 name,
             })
             .collect(),
@@ -352,7 +369,7 @@ pub async fn import(db: &Db, bundle: Bundle) -> AppResult<ImportReport> {
     let have_mcp: HashSet<&str> = servers.iter().map(|s| s.name.as_str()).collect();
     let refs: Vec<&Workflow> = all.iter().collect();
     let found = requirements(&refs, &[], &[]);
-    // Kinds come from the bundle, which knew the exporter's connections.
+    // Keep the exporter's connection metadata when available.
     let listed_kind = |name: &str| {
         bundle
             .requires
@@ -374,7 +391,7 @@ pub async fn import(db: &Db, bundle: Bundle) -> AppResult<ImportReport> {
         .into_iter()
         .filter(|c| !have_conn.contains(c.name.as_str()))
         .map(|c| NeededConnection {
-            kind: listed_kind(&c.name),
+            kind: listed_kind(&c.name).or(c.kind),
             name: c.name,
         })
         .collect();

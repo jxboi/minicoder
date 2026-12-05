@@ -349,6 +349,21 @@ async fn every_template_imports_without_issues() {
     assert_eq!(trip.requires.mcp_servers[0].name, "atlas");
 }
 
+#[tokio::test]
+async fn morning_mail_template_requires_outlook_sign_in() {
+    let app = services();
+    let report = crate::templates::use_template(&app.db, &app.mail, "morning-mail")
+        .await
+        .unwrap();
+    assert_eq!(
+        report.missing_connections,
+        [NeededConnection {
+            name: "outlook".into(),
+            kind: Some(ConnectionKind::Microsoft),
+        }]
+    );
+}
+
 #[test]
 fn finds_secret_names_in_templates() {
     let mut out = std::collections::BTreeSet::new();
