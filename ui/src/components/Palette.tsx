@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { addAtCenter } from "../canvas/actions";
 import { NODE_WIDTH } from "../canvas/layout";
 import { nodeIcon } from "../lib/icons";
+import { nodeSearchKeywords } from "../lib/node-search";
 import { CATEGORY_LABELS, CATEGORY_ORDER, type NodeDescriptor } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import type { FlowEdge, FlowNode } from "../store/graph";
@@ -39,7 +40,7 @@ export function Palette() {
   const rf = useReactFlow<FlowNode, FlowEdge>();
 
   const index = useMemo(
-    () => nodes.map((n) => ({ node: n, words: words(`${n.label} ${n.description} ${CATEGORY_LABELS[n.category]}`) })),
+    () => nodes.map((n) => ({ node: n, words: words([n.label, ...nodeSearchKeywords(n)].join(" ")) })),
     [nodes],
   );
 
