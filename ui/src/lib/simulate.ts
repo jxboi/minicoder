@@ -482,6 +482,12 @@ export async function simulateRun(
   const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
   const toolIds = new Set(toolEdges.map((e) => e.target));
   const edges = wf.edges.filter((e) => !toolIds.has(e.target));
+  for (const node of wf.nodes) {
+    if (node.kind === "ai.agent" && !node.pinned && !toolIds.has(node.id) &&
+        !edges.some((e) => e.target === node.id && e.targetPort === "in")) {
+      throw new Error(`Connect an input to the Task port on “${node.label || "Agent"}”`);
+    }
+  }
   // A re-run executes its start node and everything downstream.
   let rerun: Set<string> | null = null;
   if (options?.from) {
