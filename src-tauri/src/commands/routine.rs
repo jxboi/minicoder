@@ -109,6 +109,34 @@ pub async fn reply_review(
     routines.review_reply(&id, &message_id).await
 }
 
+/// A possible reply and its local draft, for **Draft reply**.
+#[tauri::command]
+pub async fn reply_draft(
+    routines: State<'_, Routines>,
+    id: String,
+) -> CmdResult<flow_store::replies::DraftView> {
+    routines.reply_draft(&id).await
+}
+
+/// Saves the draft reply to `message_id`. Local only: nothing is sent.
+#[tauri::command]
+pub async fn reply_draft_save(
+    routines: State<'_, Routines>,
+    id: String,
+    message_id: String,
+    body: String,
+) -> CmdResult<flow_store::replies::DraftView> {
+    routines.save_reply_draft(&id, &message_id, &body).await
+}
+
+#[tauri::command]
+pub async fn reply_draft_discard(
+    routines: State<'_, Routines>,
+    id: String,
+) -> CmdResult<flow_store::replies::DraftView> {
+    routines.discard_reply_draft(&id).await
+}
+
 /// Queues an interrupted run again.
 #[tauri::command]
 pub async fn routine_rerun(routines: State<'_, Routines>, run_id: String) -> CmdResult<QueueItem> {
