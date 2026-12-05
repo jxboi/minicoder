@@ -6,10 +6,12 @@ mod code;
 mod data;
 mod dir;
 pub mod github;
+pub mod gmail;
 pub(crate) mod http;
 pub mod issue_labels;
 pub mod issue_summary;
 mod logic;
+pub mod mail;
 mod mcp;
 mod memory;
 pub mod notion;
@@ -61,6 +63,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         http::builtins(),
         github::builtins(),
         outlook::builtins(),
+        gmail::builtins(),
         notion::builtins(),
         issue_summary::builtins(),
         issue_labels::builtins(),

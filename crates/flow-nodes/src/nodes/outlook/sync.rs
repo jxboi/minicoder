@@ -18,26 +18,22 @@
 //! (`429`, `503`) waits for `Retry-After` a few times, then stops the read
 //! without committing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Graph, SELECT, enc, graph_error, message, plain, when};
+use super::{Graph, SELECT, enc, graph_error, message};
+use crate::nodes::mail::sync::{MAX_WAIT, MAX_WAITS};
 
 /// Messages asked for per delta page.
 const DELTA_PAGE_SIZE: usize = 50;
 /// Delta pages followed at most in one run (5 000 messages); past that the
 /// read is incomplete and nothing is committed.
 const MAX_DELTA_PAGES: usize = 100;
-/// Throttled answers waited out per run.
-const MAX_WAITS: usize = 5;
-/// The longest `Retry-After` waited for; a longer one stops the read.
-const MAX_WAIT: Duration = Duration::from_secs(60);
-/// Messages a folder's state keeps at most (the newest).
-pub const MAX_KEPT: usize = 5000;
+pub use crate::nodes::mail::sync::MAX_KEPT;
 
 /// A folder's sync state, as the last successful run committed it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -195,26 +191,7 @@ impl Graph {
     }
 }
 
-/// How a sync compares with the last one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// No state yet (or it was for another folder): the window's messages.
-    Baseline,
-    /// Changes since the committed delta link.
-    Changes,
-    /// The sync point had expired; a fresh baseline compared with the state.
-    Rebuilt,
-}
-
-impl Kind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Kind::Baseline => "baseline",
-            Kind::Changes => "changes",
-            Kind::Rebuilt => "rebuilt",
-        }
-    }
-}
+pub use crate::nodes::mail::sync::Kind;
 
 /// A complete sync, applied to the last state.
 #[derive(Debug, Clone, PartialEq)]
@@ -228,15 +205,10 @@ pub struct Applied {
     pub next: SyncState,
 }
 
-fn time(t: &Value) -> Option<DateTime<Utc>> {
-    t.as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.with_timezone(&Utc))
-}
-
 /// Applies a complete delta read to `previous` (none for a baseline).
 /// `cutoff` is the start of the look-back window now: messages received
-/// before it are dropped from the state, and never count as new.
+/// before it are dropped from the state, and never count as new. See
+/// [`crate::nodes::mail::sync::apply`].
 pub fn apply(
     kind: Kind,
     previous: Option<&SyncState>,
@@ -247,86 +219,34 @@ pub fn apply(
 ) -> Applied {
     let empty = SyncState::default();
     let prev = previous.unwrap_or(&empty);
-    // Nothing older than the last state's start, or the window, is new.
-    let floor = time(&json!(prev.since))
-        .filter(|_| kind != Kind::Baseline)
-        .map_or(cutoff, |s| s.min(cutoff));
-    let now_text = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-
-    // The folder's messages after this sync, by id.
-    let mut messages: BTreeMap<String, Value> = match kind {
-        Kind::Changes => prev.messages.clone(),
-        Kind::Baseline | Kind::Rebuilt => BTreeMap::new(),
-    };
-    let mut removed_ids: BTreeSet<String> = BTreeSet::new();
-    let mut updated: BTreeSet<String> = BTreeSet::new();
-    for item in items {
-        let Some(id) = item["id"].as_str().filter(|i| !i.is_empty()) else {
-            continue;
-        };
-        if !item["@removed"].is_null() {
-            messages.remove(id);
-            removed_ids.insert(id.to_string());
-            continue;
-        }
-        removed_ids.remove(id);
-        let mut m = message(item);
-        let first_seen = prev.messages.get(id).map(|k| k["firstSeen"].clone());
-        if first_seen.is_some() {
-            updated.insert(id.to_string());
-        }
-        m["firstSeen"] = first_seen.unwrap_or_else(|| json!(now_text));
-        messages.insert(id.to_string(), m);
-    }
-    // A rebuild's baseline lists the whole window: what the state had and
-    // it doesn't has left the folder.
-    if kind == Kind::Rebuilt {
-        for id in prev.messages.keys() {
-            if !messages.contains_key(id) {
-                removed_ids.insert(id.clone());
+    let shaped: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            if item["@removed"].is_null() {
+                message(item)
+            } else {
+                json!({ "id": item["id"], "@removed": item["@removed"] })
             }
-        }
-    }
-    let new: Vec<Value> = messages
-        .iter()
-        .filter(|(id, m)| {
-            !prev.messages.contains_key(*id) && time(&m["received"]).is_some_and(|t| t >= floor)
         })
-        .map(|(_, m)| m.clone())
         .collect();
-    let removed: Vec<Value> = removed_ids
-        .iter()
-        .filter_map(|id| prev.messages.get(id).cloned())
-        .collect();
-
-    // Keep the window, newest first, at most MAX_KEPT.
-    let mut kept: Vec<(String, Value)> = messages
-        .into_iter()
-        .filter(|(_, m)| time(&m["received"]).is_some_and(|t| t >= cutoff))
-        .collect();
-    kept.sort_by_key(|(_, m)| std::cmp::Reverse(time(&m["received"])));
-    kept.truncate(MAX_KEPT);
-    let since = match kind {
-        Kind::Baseline => cutoff,
-        _ => time(&json!(prev.since)).map_or(cutoff, |s| s.max(cutoff)),
-    };
+    let a =
+        crate::nodes::mail::sync::apply(kind, &prev.since, &prev.messages, &shaped, cutoff, now);
     Applied {
-        new,
-        removed,
-        updated: updated.len(),
+        new: a.new,
+        removed: a.removed,
+        updated: a.updated,
         next: SyncState {
             account: prev.account.clone(),
             folder: prev.folder.clone(),
             delta_link: delta_link.to_string(),
-            since: since.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-            synced_at: now_text,
-            messages: kept.into_iter().collect(),
+            since: a.since,
+            synced_at: a.synced_at,
+            messages: a.messages,
         },
     }
 }
 
 /// A catch-up digest as Markdown, for a Display node.
-#[allow(clippy::too_many_arguments)]
 pub fn markdown(
     folder_name: &str,
     kind: Kind,
@@ -336,70 +256,18 @@ pub fn markdown(
     new: usize,
     removed: &[Value],
 ) -> String {
-    let folder = plain(folder_name);
-    let mut text = String::new();
-    if kind == Kind::Rebuilt {
-        text.push_str(&format!(
-            "> **Sync rebuilt.** {}. Messages already shown aren't shown again.\n\n",
-            rebuilt_because.unwrap_or("Outlook no longer had the last sync point")
-        ));
-    }
-    let n = rows.len();
-    let s = |n: usize| if n == 1 { "" } else { "s" };
-    if kind == Kind::Baseline {
-        if n == 0 {
-            text.push_str(&format!(
-                "**First sync** of **{folder}**: no messages since {}. Later runs show what arrives after this one.\n",
-                when(since)
-            ));
-            return text;
-        }
-        text.push_str(&format!(
-            "**First sync** of **{folder}**: {n} conversation{} since {}. Later runs show only what arrives after this one.\n\n",
-            s(n),
-            when(since)
-        ));
-    } else if n == 0 {
-        text.push_str(&format!(
-            "**Nothing new** in **{folder}** since {}.\n",
-            when(since)
-        ));
-    } else {
-        text.push_str(&format!(
-            "**{new} new message{}** in **{folder}** since {} · {n} conversation{}\n\n",
-            s(new),
-            when(since),
-            s(n)
-        ));
-    }
-    text.push_str(&super::rows_markdown(rows));
-    if !removed.is_empty() {
-        text.push_str(&format!(
-            "\n{} message{} left the folder (moved or deleted):\n\n",
-            removed.len(),
-            s(removed.len())
-        ));
-        for m in removed.iter().take(20) {
-            let subject = plain(m["subject"].as_str().unwrap_or_default());
-            let from = plain(
-                m["from"]["name"]
-                    .as_str()
-                    .filter(|n| !n.trim().is_empty())
-                    .or_else(|| m["from"]["address"].as_str())
-                    .unwrap_or("Unknown sender"),
-            );
-            text.push_str(&format!(
-                "- {} · {from}\n",
-                if subject.is_empty() {
-                    "(no subject)".to_string()
-                } else {
-                    subject
-                }
-            ));
-        }
-        if removed.len() > 20 {
-            text.push_str(&format!("- and {} more\n", removed.len() - 20));
-        }
-    }
-    text
+    crate::nodes::mail::sync::markdown(
+        crate::nodes::mail::sync::Place {
+            name: folder_name,
+            noun: "folder",
+            leaving: "moved or deleted",
+            expired: "Outlook no longer had the last sync point",
+        },
+        kind,
+        rebuilt_because,
+        since,
+        rows,
+        new,
+        removed,
+    )
 }

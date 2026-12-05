@@ -9,6 +9,7 @@ import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { ReplyDraft } from "./ReplyDraft";
 import type { ConnectionKind, FailureGroup, InboxLabel, ReplyItem } from "../lib/types";
+import { mailService } from "../lib/mail";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
  * sidebar's count. The runner is another process and pushes nothing. */
@@ -130,7 +131,8 @@ function InboxRow({ item }: { item: InboxLabel }) {
 }
 
 /** A conversation a routine marked as possibly needing a reply: who asks,
- * what, and the passage that shows it, linked to the message in Outlook.
+ * what, and the passage that shows it, linked to the message in Outlook
+ * (or the thread in Gmail).
  * **Reviewed** records the question shown; a later one reopens it.
  * **Draft reply** opens the item's local draft below it. */
 function ReplyRow({ item }: { item: ReplyItem }) {
@@ -157,7 +159,7 @@ function ReplyRow({ item }: { item: ReplyItem }) {
         <span className="min-w-0">
           <span className="text-muted">Possible reply needed:</span> {item.question}{" "}
           {item.link ? (
-            <a href={item.link} target="_blank" rel="noreferrer" title="Open in Outlook">
+            <a href={item.link} target="_blank" rel="noreferrer" title={`Open in ${mailService(item.link)}`}>
               {item.subject || "(no subject)"}
             </a>
           ) : (
@@ -204,6 +206,7 @@ function failureText(group: FailureGroup, kind?: ConnectionKind) {
           why: "Notion refused its token, or the database is no longer shared with the integration.",
         };
       if (kind === "microsoft") return { ask: `Reconnect “${name}”.`, why: "Microsoft refused the sign-in." };
+      if (kind === "google") return { ask: `Reconnect “${name}”.`, why: "Google refused the sign-in." };
       return { ask: `Set a new token for “${name}”.`, why: "GitHub refused it, or it has no value saved." };
     default:
       return { ask: `Check “${name}”.`, why: group.reason };

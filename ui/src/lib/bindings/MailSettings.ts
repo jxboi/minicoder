@@ -8,4 +8,15 @@ export type MailSettings = {
  * The Azure app registration's application (client) ID Outlook
  * sign-ins use. `MINICODER_MICROSOFT_CLIENT_ID` wins when set.
  */
-microsoftClientId: string, };
+microsoftClientId: string, 
+/**
+ * The Google Cloud Desktop app client's ID Gmail sign-ins use.
+ * `MINICODER_GOOGLE_CLIENT_ID` wins when set.
+ */
+googleClientId: string, 
+/**
+ * That client's secret, which Google expects in token requests but
+ * says a desktop app can't keep secret.
+ * `MINICODER_GOOGLE_CLIENT_SECRET` wins when set.
+ */
+googleClientSecret: string, };

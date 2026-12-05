@@ -47,7 +47,7 @@ pub fn statuses(db: &Db, vault: &Vault) -> AppResult<Vec<ConnectionStatus>> {
                 .filter(|v| !v.is_empty());
             // A sign-in's account isn't secret; Settings shows it.
             let (account, scope) = match (connection.kind, value.as_deref()) {
-                (ConnectionKind::Microsoft, Some(v)) => (
+                (ConnectionKind::Microsoft | ConnectionKind::Google, Some(v)) => (
                     flow_nodes::oauth::account_of(v),
                     flow_nodes::oauth::scope_of(v),
                 ),
@@ -142,7 +142,7 @@ pub fn update(
             return Err(if before.kind == ConnectionKind::Notion {
                 "replace a Notion connection's token from its card, so Notion can check it".into()
             } else {
-                "sign in again with Reconnect to renew an Outlook connection".into()
+                format!("sign in again with Reconnect to renew a {service} connection")
             });
         }
         tidy(Connection {

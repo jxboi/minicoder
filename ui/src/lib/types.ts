@@ -8,6 +8,7 @@ export type { Connection } from "./bindings/Connection";
 export type { ConnectionKind } from "./bindings/ConnectionKind";
 export type { ConnectionStatus } from "./bindings/ConnectionStatus";
 export type { OutlookSetup } from "./bindings/OutlookSetup";
+export type { GmailSetup } from "./bindings/GmailSetup";
 export type { SignIn } from "./bindings/SignIn";
 
 /** A mail folder, as the folder picker lists it. */

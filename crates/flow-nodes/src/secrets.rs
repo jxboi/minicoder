@@ -296,9 +296,9 @@ pub fn auth_header(connection: &Connection, value: &str, redactor: &Redactor) ->
         ),
         // Never resolved (see `Secrets::resolve`): a sign-in grant isn't a
         // header value, so nothing is sent.
-        flow_core::ConnectionKind::Microsoft | flow_core::ConnectionKind::Notion => {
-            ("Authorization".into(), String::new())
-        }
+        flow_core::ConnectionKind::Microsoft
+        | flow_core::ConnectionKind::Google
+        | flow_core::ConnectionKind::Notion => ("Authorization".into(), String::new()),
     }
 }
 

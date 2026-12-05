@@ -33,6 +33,7 @@ export interface FieldSchema {
     | "mcp_tool"
     | "mcp_tools"
     | "mail_folder"
+    | "mail_label"
     | "notion_data_source";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
@@ -191,6 +192,16 @@ function Control({
       if (widget === "mail_folder")
         return (
           <MailFolderPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.folder ?? ""))} />
+        );
+      if (widget === "mail_label")
+        return (
+          <MailFolderPicker
+            id={id}
+            value={text}
+            siblings={siblings ?? {}}
+            onPatch={onPatch ?? ((p) => onChange(p.label ?? ""))}
+            service="gmail"
+          />
         );
       if (widget === "notion_data_source")
         return (
@@ -407,6 +418,8 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
             {c.name} —{" "}
             {c.kind === "microsoft"
               ? `Outlook · ${c.account ?? "not signed in"}`
+              : c.kind === "google"
+                ? `Gmail · ${c.account ?? "not signed in"}`
               : c.kind === "notion"
                 ? `Notion · ${c.account ?? "no token"}`
                 : c.hostAllowlist.join(", ")}

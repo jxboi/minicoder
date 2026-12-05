@@ -1,12 +1,14 @@
 //! Delegated sign-in for mail connections (docs/EMAIL-CONNECTOR-PLAN.md).
 //!
-//! **Connect Outlook** signs the user in to Microsoft with OAuth (the app
-//! does that part) and saves a [`Grant`] as the connection's value: the
-//! renewable refresh token, the last access token and when it expires, the
-//! client it was issued to, and the account. Mail steps call
-//! [`Microsoft::access_token`], which hands out the saved access token
-//! while it's fresh and otherwise trades the refresh token for a new pair,
-//! saving it back. Refreshes of one connection take turns within a process,
+//! **Connect Outlook** and **Connect Gmail** sign the user in to Microsoft
+//! or Google with OAuth (the app does that part) and save a [`Grant`] as
+//! the connection's value: the renewable refresh token, the last access
+//! token and when it expires, the client it was issued to, and the account.
+//! Mail steps call [`Provider::access_token`], which hands out the saved
+//! access token while it's fresh and otherwise trades the refresh token for
+//! a new pair, saving it back. [`Microsoft`] and [`Google`] differ only in
+//! their endpoints, hosts and refresh request; the turn-taking, rereading
+//! and saving are shared. Refreshes of one connection take turns within a process,
 //! and each rereads the grant after its turn comes, so two steps don't both
 //! spend the same refresh token.
 //!
@@ -43,6 +45,25 @@ pub const SCOPES_TEXT: &str = "offline_access User.Read Mail.ReadBasic Mail.Read
 
 /// The permission that reads message text.
 pub const MAIL_READ: &str = "Mail.Read";
+
+/// Google's sign-in page (the authorization endpoint).
+pub const GOOGLE_AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+/// Google's token endpoint.
+pub const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
+/// The Gmail API.
+pub const GMAIL_API: &str = "https://gmail.googleapis.com/gmail/v1";
+
+/// What **Connect Gmail** asks for by default: message metadata (labels,
+/// sender, subject, time, thread), never bodies.
+/// [gmail.metadata](https://developers.google.com/workspace/gmail/api/auth/scopes)
+pub const GMAIL_METADATA: &str = "https://www.googleapis.com/auth/gmail.metadata";
+/// What it asks for when the user also lets MiniCoder read message text,
+/// for **What needs a reply?**. Asked for alone: Gmail applies the
+/// metadata scope's limits to any request a token with it makes.
+pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+/// The Google scopes a sign-in asks for, by default and with text.
+pub const GOOGLE_SCOPES_BASIC: &str = GMAIL_METADATA;
+pub const GOOGLE_SCOPES_TEXT: &str = GMAIL_READONLY;
 
 /// The permissions a stored value was granted, for Settings.
 pub fn scope_of(value: &str) -> Option<String> {
@@ -88,6 +109,20 @@ pub fn client_id_from_env() -> Option<String> {
     env("MINICODER_MICROSOFT_CLIENT_ID")
 }
 
+/// The OAuth client ID of a Google Cloud "Desktop app" client, from
+/// `MINICODER_GOOGLE_CLIENT_ID`, if set.
+pub fn google_client_id_from_env() -> Option<String> {
+    env("MINICODER_GOOGLE_CLIENT_ID")
+}
+
+/// The Desktop app client's secret, from `MINICODER_GOOGLE_CLIENT_SECRET`.
+/// Google issues one to installed apps and expects it in token requests,
+/// but says it can't be kept secret in a desktop app, so it isn't treated
+/// as one: PKCE protects the sign-in.
+pub fn google_client_secret_from_env() -> Option<String> {
+    env("MINICODER_GOOGLE_CLIENT_SECRET")
+}
+
 /// The host of a base URL.
 pub fn host_of(url: &str) -> String {
     reqwest::Url::parse(url)
@@ -109,6 +144,10 @@ pub fn form(pairs: &[(&str, &str)]) -> String {
 pub struct Grant {
     /// The app registration the tokens were issued to; refreshing needs it.
     pub client_id: String,
+    /// The Desktop app client's secret, for Google (not confidential; see
+    /// [`google_client_secret_from_env`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client_secret: String,
     pub refresh_token: String,
     pub access_token: String,
     /// Unix seconds.
@@ -150,11 +189,11 @@ pub fn account_of(value: &str) -> Option<String> {
 /// Why no token could be had.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInError {
-    /// The user has to connect again: nothing saved, or Microsoft refused
+    /// The user has to connect again: nothing saved, or the service refused
     /// the saved sign-in (revoked, expired, password changed). Carries the
     /// connection's id.
     Reauthorize { connection: String, message: String },
-    /// Anything else: no such connection, the network, Microsoft down.
+    /// Anything else: no such connection, the network, the service down.
     Failed(String),
 }
 
@@ -194,40 +233,26 @@ fn refused(error: &str) -> bool {
     )
 }
 
-impl Microsoft {
-    /// `MINICODER_MICROSOFT_LOGIN` and `MINICODER_GRAPH_API` if set (local
-    /// stand-ins), else the real services.
-    pub fn from_env() -> Self {
-        Self {
-            login: env("MINICODER_MICROSOFT_LOGIN").unwrap_or_else(|| MICROSOFT_LOGIN.into()),
-            graph: env("MINICODER_GRAPH_API").unwrap_or_else(|| GRAPH_API.into()),
-        }
-    }
-
-    pub fn authorize_url(&self) -> String {
-        format!("{}/oauth2/v2.0/authorize", self.login)
-    }
-
-    pub fn token_url(&self) -> String {
-        format!("{}/oauth2/v2.0/token", self.login)
-    }
-
-    /// The hosts a Microsoft connection may be sent to: sign-in and Graph.
-    pub fn hosts(&self) -> Vec<String> {
-        let mut hosts = vec![host_of(&self.login), host_of(&self.graph)];
-        hosts.dedup();
-        hosts.retain(|h| !h.is_empty());
-        hosts
-    }
+/// A sign-in service a mail connection renews its tokens with.
+#[async_trait::async_trait]
+pub trait Provider: Send + Sync {
+    /// The connection kind it signs in.
+    fn kind(&self) -> ConnectionKind;
+    /// `Microsoft` or `Google`, for messages.
+    fn company(&self) -> &'static str;
+    /// `Outlook` or `Gmail`, for messages.
+    fn service(&self) -> &'static str;
+    fn token_url(&self) -> String;
+    /// The hosts its connections may be sent to.
+    fn hosts(&self) -> Vec<String>;
+    /// The body of a refresh request for `grant`.
+    fn refresh_body(&self, grant: &Grant) -> String;
 
     /// Posts a token request; on success, the grant it makes, keeping
-    /// `previous`'s refresh token and account if the answer leaves them
-    /// out.
-    pub async fn token_request(
-        &self,
-        body: &str,
-        previous: &Grant,
-    ) -> Result<Grant, (bool, String)> {
+    /// `previous`'s refresh token, client and account if the answer leaves
+    /// them out.
+    async fn token_request(&self, body: &str, previous: &Grant) -> Result<Grant, (bool, String)> {
+        let company = self.company();
         let response = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -241,7 +266,7 @@ impl Microsoft {
             .map_err(|e| {
                 (
                     false,
-                    format!("Microsoft sign-in couldn't be reached: {}", e.without_url()),
+                    format!("{company} sign-in couldn't be reached: {}", e.without_url()),
                 )
             })?;
         let status = response.status();
@@ -255,7 +280,7 @@ impl Microsoft {
             return Err((
                 refused(error),
                 format!(
-                    "Microsoft sign-in answered {status}{}{}",
+                    "{company} sign-in answered {status}{}{}",
                     if error.is_empty() {
                         String::new()
                     } else {
@@ -272,6 +297,7 @@ impl Microsoft {
         let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
         Ok(Grant {
             client_id: previous.client_id.clone(),
+            client_secret: previous.client_secret.clone(),
             refresh_token: Some(text("refresh_token"))
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| previous.refresh_token.clone()),
@@ -284,122 +310,257 @@ impl Microsoft {
         })
     }
 
-    /// A fresh access token for the Microsoft connection `name`, refreshed
-    /// and saved back if the last one is (nearly) spent. The token is added
-    /// to `redactor`.
-    pub async fn access_token(
+    /// A fresh access token for the connection `name`, refreshed and saved
+    /// back if the last one is (nearly) spent. The token is added to
+    /// `redactor`.
+    async fn access_token(
         &self,
         secrets: &Secrets,
         name: &str,
         redactor: &Redactor,
     ) -> Result<Session, SignInError> {
-        self.token(secrets, name, redactor, None).await
+        token(self, secrets, name, redactor, None).await
     }
 
     /// A new access token in place of `refused`, which the service turned
     /// down before it was due to expire (revoked, or the clock is off).
     /// If another step already renewed it, that token is used.
-    pub async fn renew(
+    async fn renew(
         &self,
         secrets: &Secrets,
         name: &str,
         redactor: &Redactor,
         refused: &str,
     ) -> Result<Session, SignInError> {
-        self.token(secrets, name, redactor, Some(refused)).await
+        token(self, secrets, name, redactor, Some(refused)).await
     }
+}
 
-    async fn token(
-        &self,
-        secrets: &Secrets,
-        name: &str,
-        redactor: &Redactor,
-        refused: Option<&str>,
-    ) -> Result<Session, SignInError> {
-        let connection = secrets
-            .connection(name)
-            .map_err(|e| SignInError::Failed(e.0))?;
-        if connection.kind != ConnectionKind::Microsoft {
+async fn token<P: Provider + ?Sized>(
+    provider: &P,
+    secrets: &Secrets,
+    name: &str,
+    redactor: &Redactor,
+    refused: Option<&str>,
+) -> Result<Session, SignInError> {
+    let (company, service) = (provider.company(), provider.service());
+    let connection = secrets
+        .connection(name)
+        .map_err(|e| SignInError::Failed(e.0))?;
+    if connection.kind != provider.kind() {
+        return Err(SignInError::Failed(format!(
+            "connection `{name}` isn't a{} {service} connection; use Connect {service} in Settings → Connections",
+            if service.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "n"
+            } else {
+                ""
+            }
+        )));
+    }
+    for host in provider.hosts() {
+        if !connection.allows(&host) {
             return Err(SignInError::Failed(format!(
-                "connection `{name}` isn't an Outlook connection; use Connect Outlook in Settings → Connections"
+                "connection `{name}` may only be sent to {}, not `{host}`",
+                connection.host_allowlist.join(", ")
             )));
         }
-        for host in [host_of(&self.login), host_of(&self.graph)] {
-            if !connection.allows(&host) {
-                return Err(SignInError::Failed(format!(
-                    "connection `{name}` may only be sent to {}, not `{host}`",
-                    connection.host_allowlist.join(", ")
-                )));
-            }
-        }
-        let reauthorize = |message: String| SignInError::Reauthorize {
-            connection: connection.id.clone(),
-            message,
-        };
-        let read = || -> Result<Grant, SignInError> {
-            let value = secrets
-                .value(&connection.id)
-                .map_err(|e| SignInError::Failed(e.0))?;
-            value.as_deref().and_then(Grant::parse).ok_or_else(|| {
-                reauthorize(format!(
-                    "connection `{name}` isn't signed in; connect Outlook again in Settings → Connections"
-                ))
-            })
-        };
-        let now = chrono::Utc::now().timestamp();
-        let fresh = |g: &Grant, now: i64| {
-            !g.access_token.is_empty()
-                && g.expires_at - EARLY > now
-                && Some(g.access_token.as_str()) != refused
-        };
-        let grant = read()?;
-        if fresh(&grant, now) {
-            redactor.add(&grant.refresh_token);
-            redactor.add(&grant.access_token);
-            return Ok(Session {
-                token: grant.access_token.clone(),
-                connection,
-                grant,
-            });
-        }
-        let lock = turn(&connection.id);
-        let _turn = lock.lock().await;
-        // Another step may have refreshed while this one waited.
-        let grant = read()?;
+    }
+    let reauthorize = |message: String| SignInError::Reauthorize {
+        connection: connection.id.clone(),
+        message,
+    };
+    let read = || -> Result<Grant, SignInError> {
+        let value = secrets
+            .value(&connection.id)
+            .map_err(|e| SignInError::Failed(e.0))?;
+        value.as_deref().and_then(Grant::parse).ok_or_else(|| {
+            reauthorize(format!(
+                "connection `{name}` isn't signed in; connect {service} again in Settings → Connections"
+            ))
+        })
+    };
+    let now = chrono::Utc::now().timestamp();
+    let fresh = |g: &Grant, now: i64| {
+        !g.access_token.is_empty()
+            && g.expires_at - EARLY > now
+            && Some(g.access_token.as_str()) != refused
+    };
+    let grant = read()?;
+    if fresh(&grant, now) {
         redactor.add(&grant.refresh_token);
-        let now = chrono::Utc::now().timestamp();
-        if fresh(&grant, now) {
-            redactor.add(&grant.access_token);
-            return Ok(Session {
-                token: grant.access_token.clone(),
-                connection,
-                grant,
-            });
+        redactor.add(&grant.access_token);
+        return Ok(Session {
+            token: grant.access_token.clone(),
+            connection,
+            grant,
+        });
+    }
+    let lock = turn(&connection.id);
+    let _turn = lock.lock().await;
+    // Another step may have refreshed while this one waited.
+    let grant = read()?;
+    redactor.add(&grant.refresh_token);
+    let now = chrono::Utc::now().timestamp();
+    if fresh(&grant, now) {
+        redactor.add(&grant.access_token);
+        return Ok(Session {
+            token: grant.access_token.clone(),
+            connection,
+            grant,
+        });
+    }
+    let body = provider.refresh_body(&grant);
+    let fresh = match provider.token_request(&body, &grant).await {
+        Ok(g) => g,
+        Err((true, message)) => {
+            return Err(reauthorize(format!(
+                "{company} refused connection `{name}`'s sign-in; connect {service} again in Settings → Connections ({message})"
+            )));
         }
-        let body = form(&[
+        Err((false, message)) => return Err(SignInError::Failed(message)),
+    };
+    redactor.add(&fresh.refresh_token);
+    redactor.add(&fresh.access_token);
+    secrets
+        .save_value(&connection.id, &fresh.to_value())
+        .map_err(|e| SignInError::Failed(format!("couldn't save the renewed sign-in: {e}")))?;
+    Ok(Session {
+        token: fresh.access_token.clone(),
+        connection,
+        grant: fresh,
+    })
+}
+
+impl Microsoft {
+    /// `MINICODER_MICROSOFT_LOGIN` and `MINICODER_GRAPH_API` if set (local
+    /// stand-ins), else the real services.
+    pub fn from_env() -> Self {
+        Self {
+            login: env("MINICODER_MICROSOFT_LOGIN").unwrap_or_else(|| MICROSOFT_LOGIN.into()),
+            graph: env("MINICODER_GRAPH_API").unwrap_or_else(|| GRAPH_API.into()),
+        }
+    }
+
+    pub fn authorize_url(&self) -> String {
+        format!("{}/oauth2/v2.0/authorize", self.login)
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Microsoft {
+    fn kind(&self) -> ConnectionKind {
+        ConnectionKind::Microsoft
+    }
+    fn company(&self) -> &'static str {
+        "Microsoft"
+    }
+    fn service(&self) -> &'static str {
+        "Outlook"
+    }
+    fn token_url(&self) -> String {
+        format!("{}/oauth2/v2.0/token", self.login)
+    }
+
+    /// Sign-in and Graph.
+    fn hosts(&self) -> Vec<String> {
+        let mut hosts = vec![host_of(&self.login), host_of(&self.graph)];
+        hosts.dedup();
+        hosts.retain(|h| !h.is_empty());
+        hosts
+    }
+
+    fn refresh_body(&self, grant: &Grant) -> String {
+        form(&[
             ("client_id", &grant.client_id),
             ("grant_type", "refresh_token"),
             ("refresh_token", &grant.refresh_token),
             ("scope", &grant.scope),
-        ]);
-        let fresh = match self.token_request(&body, &grant).await {
-            Ok(g) => g,
-            Err((true, message)) => {
-                return Err(reauthorize(format!(
-                    "Microsoft refused connection `{name}`'s sign-in; connect Outlook again in Settings → Connections ({message})"
-                )));
-            }
-            Err((false, message)) => return Err(SignInError::Failed(message)),
-        };
-        redactor.add(&fresh.refresh_token);
-        redactor.add(&fresh.access_token);
-        secrets
-            .save_value(&connection.id, &fresh.to_value())
-            .map_err(|e| SignInError::Failed(format!("couldn't save the renewed sign-in: {e}")))?;
-        Ok(Session {
-            token: fresh.access_token.clone(),
-            connection,
-            grant: fresh,
-        })
+        ])
+    }
+}
+
+/// Where Google is reached: the real services, or local stand-ins for
+/// demos and tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Google {
+    /// The sign-in page: `https://accounts.google.com/o/oauth2/v2/auth`.
+    pub authorize: String,
+    /// The token endpoint: `https://oauth2.googleapis.com/token`.
+    pub token: String,
+    /// The Gmail API's base URL: `https://gmail.googleapis.com/gmail/v1`.
+    pub gmail: String,
+}
+
+impl Default for Google {
+    fn default() -> Self {
+        Self {
+            authorize: GOOGLE_AUTHORIZE.into(),
+            token: GOOGLE_TOKEN.into(),
+            gmail: GMAIL_API.into(),
+        }
+    }
+}
+
+impl Google {
+    /// `MINICODER_GOOGLE_LOGIN` (a stand-in serving both `/auth` and
+    /// `/token`) and `MINICODER_GMAIL_API` if set, else the real services.
+    pub fn from_env() -> Self {
+        let mut google = Self::default();
+        if let Some(login) = env("MINICODER_GOOGLE_LOGIN") {
+            google.authorize = format!("{login}/auth");
+            google.token = format!("{login}/token");
+        }
+        if let Some(api) = env("MINICODER_GMAIL_API") {
+            google.gmail = api;
+        }
+        google
+    }
+
+    /// A stand-in at `base`: `{base}/auth`, `{base}/token` and
+    /// `{base}/gmail/v1`.
+    pub fn local(base: &str) -> Self {
+        let base = base.trim_end_matches('/');
+        Self {
+            authorize: format!("{base}/auth"),
+            token: format!("{base}/token"),
+            gmail: format!("{base}/gmail/v1"),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Google {
+    fn kind(&self) -> ConnectionKind {
+        ConnectionKind::Google
+    }
+    fn company(&self) -> &'static str {
+        "Google"
+    }
+    fn service(&self) -> &'static str {
+        "Gmail"
+    }
+    fn token_url(&self) -> String {
+        self.token.clone()
+    }
+
+    /// The token endpoint and the Gmail API. The sign-in page only ever
+    /// sees the browser, never a token.
+    fn hosts(&self) -> Vec<String> {
+        let mut hosts = vec![host_of(&self.token), host_of(&self.gmail)];
+        hosts.dedup();
+        hosts.retain(|h| !h.is_empty());
+        hosts
+    }
+
+    fn refresh_body(&self, grant: &Grant) -> String {
+        let mut pairs = vec![
+            ("client_id", grant.client_id.as_str()),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", grant.refresh_token.as_str()),
+        ];
+        if !grant.client_secret.is_empty() {
+            pairs.push(("client_secret", grant.client_secret.as_str()));
+        }
+        form(&pairs)
     }
 }

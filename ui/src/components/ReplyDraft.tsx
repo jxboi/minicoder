@@ -5,6 +5,7 @@ import type { DraftView, ReplyItem } from "../lib/types";
 import { relativeTime } from "../preview/History";
 import { useInbox } from "../store/inbox";
 import { toast } from "../store/toast";
+import { mailService } from "../lib/mail";
 
 /** How long typing pauses before the draft saves. It also saves on blur,
  * on closing, and when the window hides. */
@@ -37,7 +38,7 @@ async function copyText(text: string) {
  * locally as it's typed and comes back after a restart. When a newer
  * question has marked the conversation since the draft was started, it
  * shows beside the draft, above **Copy reply**. Nothing here sends or
- * writes to Outlook. */
+ * writes to Outlook or Gmail. */
 export function ReplyDraft({ item }: { item: ReplyItem }) {
   const [view, setView] = useState<DraftView | null>(null);
   const [text, setText] = useState("");
@@ -118,7 +119,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
     await flush();
     try {
       await copyText(latest.current);
-      toast("Reply copied. Paste it into Outlook to send it: MiniCoder doesn't send mail.", 6000);
+      toast(`Reply copied. Paste it into ${mailService(item.link)} to send it: MiniCoder doesn't send mail.`, 6000);
     } catch (e) {
       toast(String(e), 7000);
     }
@@ -227,7 +228,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
             <div className="reply-draft-newer-actions">
               {newer.link && (
                 <a href={newer.link} target="_blank" rel="noreferrer" className="inbox-run">
-                  <ExternalLink size={11} /> Read it in Outlook
+                  <ExternalLink size={11} /> Read it in {mailService(newer.link)}
                 </a>
               )}
               <button

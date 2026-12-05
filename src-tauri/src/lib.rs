@@ -49,6 +49,7 @@ fn manage_services<R: tauri::Runtime>(
     let services = AppServices::build(AppConfig {
         github_api: flow_nodes::nodes::github::api_from_env(),
         microsoft: flow_nodes::oauth::Microsoft::from_env(),
+        google: flow_nodes::oauth::Google::from_env(),
         notion_api: flow_nodes::nodes::notion::api_from_env(),
         store,
         ai,
@@ -134,6 +135,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mail::outlook_connect_wait,
         mail::outlook_connect_cancel,
         mail::outlook_folders,
+        mail::gmail_setup,
+        mail::gmail_connect,
+        mail::gmail_labels,
         notion::notion_connect,
         notion::notion_data_sources,
         connection::connection_create,

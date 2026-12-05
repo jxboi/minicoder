@@ -93,6 +93,7 @@ fn grant(expires_in: i64) -> Grant {
         expires_at: chrono::Utc::now().timestamp() + expires_in,
         account: "sam@contoso.com".into(),
         scope: "offline_access User.Read Mail.ReadBasic".into(),
+        ..Grant::default()
     }
 }
 

@@ -16,6 +16,7 @@ import type {
   MailFolders,
   NotionDataSources,
   OutlookSetup,
+  GmailSetup,
   SignIn,
   Draft,
   ImportReport,
@@ -139,6 +140,14 @@ export interface Api {
   outlookConnectCancel(id: string): Promise<void>;
   /** The folders of an Outlook connection, for the folder picker. */
   outlookFolders(connection: string): Promise<MailFolders>;
+  /** Connect Gmail: the OAuth client and scopes a sign-in uses. */
+  gmailSetup(): Promise<GmailSetup>;
+  /** Starts a Gmail sign-in; wait for it with `outlookConnectWait`, which
+   * serves both. `readText` asks for gmail.readonly instead of
+   * gmail.metadata. Never a scope that sends or changes mail. */
+  gmailConnect(clientId: string | null, clientSecret: string | null, reconnect: string | null, readText: boolean): Promise<SignIn>;
+  /** The labels of a Gmail connection, for the label picker. */
+  gmailLabels(connection: string): Promise<MailFolders>;
   /** Connect Notion: checks an integration token with Notion and saves it,
    * as a new connection or (`reconnect`) as that connection's new token. */
   notionConnect(token: string, reconnect: string | null): Promise<ConnectionStatus[]>;
@@ -302,6 +311,9 @@ const tauriApi: Api = {
   outlookConnectWait: (id) => invoke("outlook_connect_wait", { id }),
   outlookConnectCancel: (id) => invoke("outlook_connect_cancel", { id }),
   outlookFolders: (connection) => invoke("outlook_folders", { connection }),
+  gmailSetup: () => invoke("gmail_setup"),
+  gmailConnect: (clientId, clientSecret, reconnect, readText) => invoke("gmail_connect", { clientId, clientSecret, reconnect, readText }),
+  gmailLabels: (connection) => invoke("gmail_labels", { connection }),
   notionConnect: (token, reconnect) => invoke("notion_connect", { token, reconnect }),
   notionDataSources: (connection) => invoke("notion_data_sources", { connection }),
   listMcpServers: () => invoke("mcp_list"),
@@ -718,6 +730,19 @@ function browserApi(): Api {
     outlookConnectCancel: async () => {},
     outlookFolders: async () => {
       throw "Outlook folders need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    gmailSetup: async () => ({
+      clientId: "",
+      hasClientSecret: false,
+      fromEnv: false,
+      scopes: "https://www.googleapis.com/auth/gmail.metadata",
+      textScopes: "https://www.googleapis.com/auth/gmail.readonly",
+    }),
+    gmailConnect: async () => {
+      throw "Connecting Gmail needs the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    gmailLabels: async () => {
+      throw "Gmail labels need the real backend: run `pnpm dev:ui`, or the desktop app.";
     },
     notionConnect: async () => {
       throw "Connecting Notion needs the real backend: run `pnpm dev:ui`, or the desktop app.";

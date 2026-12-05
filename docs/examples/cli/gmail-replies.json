@@ -1,0 +1,89 @@
+{
+  "id": "cli-gmail-replies",
+  "name": "Gmail: what needs a reply?",
+  "description": "Every weekday at 08:00, catches up on one Gmail label since the last successful run and marks the threads that may need a reply, each linked to the thread in Gmail, with a short quote. Message text goes to the model (gmail.readonly, allowed when connecting); only the marks and quotes are kept in History. Review items appear in Inbox (docs/EMAIL-CONNECTOR-PLAN.md, Phase 6).",
+  "nodes": [
+    {
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Weekday mornings",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "0 8 * * 1-5",
+        "timezone": "local"
+      }
+    },
+    {
+      "id": "mail",
+      "kind": "data.gmail_mail",
+      "label": "Read Gmail label",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "connection": "gmail",
+        "account": "sam@example.com",
+        "label": "Label_7",
+        "labelName": "Customer Support",
+        "hours": 24,
+        "catchUp": true,
+        "replies": true,
+        "provider": "default",
+        "model": "claude-haiku-5-5",
+        "maxCost": 0.05
+      }
+    },
+    {
+      "id": "digest",
+      "kind": "data.transform",
+      "label": "Reply check and new threads",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.markdown }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "What needs a reply?",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "title": "What needs a reply?",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "morning",
+      "sourcePort": "out",
+      "target": "mail",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "mail",
+      "sourcePort": "out",
+      "target": "digest",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "digest",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

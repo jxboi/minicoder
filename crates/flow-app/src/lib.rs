@@ -107,6 +107,9 @@ pub struct AppConfig {
     /// Where Outlook steps and **Connect Outlook** reach Microsoft:
     /// [`flow_nodes::oauth::Microsoft::from_env`], or local stand-ins.
     pub microsoft: flow_nodes::oauth::Microsoft,
+    /// Where Gmail steps and **Connect Gmail** reach Google:
+    /// [`flow_nodes::oauth::Google::from_env`], or local stand-ins.
+    pub google: flow_nodes::oauth::Google,
     /// Where Notion steps and **Connect Notion** reach Notion:
     /// [`flow_nodes::nodes::notion::api_from_env`], or a local stand-in.
     pub notion_api: String,
@@ -127,7 +130,8 @@ pub struct AppServices {
     /// Published routines: publish, pause, **Live**, **History**, and the
     /// runner's agent.
     pub routines: routines::Routines,
-    /// **Connect Outlook** and the folder picker.
+    /// **Connect Outlook**, **Connect Gmail**, and the folder and label
+    /// pickers.
     pub mail: mail::Mail,
     /// **Connect Notion** and the database picker.
     pub notion: notion::Notion,
@@ -152,6 +156,7 @@ impl AppServices {
             supervisor,
             github_api,
             microsoft,
+            google,
             notion_api,
         } = config;
         let db = Db::new(store);
@@ -179,6 +184,7 @@ impl AppServices {
             .with_mcp(Arc::new(mcp.clone()))
             .with_github_api(github_api.clone())
             .with_microsoft(microsoft.clone())
+            .with_google(google.clone())
             .with_notion_api(notion_api.clone());
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
@@ -199,7 +205,8 @@ impl AppServices {
         let runtime = Runtime::new(engine, Arc::new(history));
         calls.attach(&runtime);
 
-        let mail = mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone());
+        let mail =
+            mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
         let notion = notion::Notion::new(db.clone(), &vault, notion_api);
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(

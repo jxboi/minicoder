@@ -38,9 +38,18 @@ export function OutlookPermissions({ scopes, readText }: { scopes?: string; read
   );
 }
 
-/** Signs in to Microsoft, for a new connection or (`reconnect`) an
- * existing one. Waits for the browser to hand the answer back. */
-function useSignIn(onDone: (list: ConnectionStatus[]) => void) {
+/** Signs in to Microsoft (or, with `connect`, Google), for a new
+ * connection or (`reconnect`) an existing one. Waits for the browser to
+ * hand the answer back. */
+export function useSignIn(
+  onDone: (list: ConnectionStatus[]) => void,
+  service = "Outlook",
+  connect: (clientId: string | null, reconnect: string | null, readText: boolean, secret: string | null) => Promise<{ id: string; url: string }> = (
+    clientId,
+    reconnect,
+    readText,
+  ) => api.outlookConnect(clientId, reconnect, readText),
+) {
   const [pending, setPending] = useState<{ id: string; url: string } | null>(null);
   const live = useRef(true);
   useEffect(() => {
@@ -49,9 +58,9 @@ function useSignIn(onDone: (list: ConnectionStatus[]) => void) {
       live.current = false;
     };
   }, []);
-  const start = async (clientId: string | null, reconnect: string | null, readText: boolean) => {
+  const start = async (clientId: string | null, reconnect: string | null, readText: boolean, secret: string | null = null) => {
     try {
-      const signIn = await api.outlookConnect(clientId, reconnect, readText);
+      const signIn = await connect(clientId, reconnect, readText, secret);
       setPending(signIn);
       const list = await api.outlookConnectWait(signIn.id);
       if (!live.current) return;
@@ -60,7 +69,7 @@ function useSignIn(onDone: (list: ConnectionStatus[]) => void) {
     } catch (e) {
       if (!live.current) return;
       setPending(null);
-      toast(`Couldn't connect Outlook: ${String(e)}`);
+      toast(`Couldn't connect ${service}: ${String(e)}`);
     }
   };
   const cancel = () => {
@@ -69,7 +78,7 @@ function useSignIn(onDone: (list: ConnectionStatus[]) => void) {
   return { pending, start, cancel };
 }
 
-function Waiting({ url, onCancel }: { url: string; onCancel: () => void }) {
+export function Waiting({ url, onCancel }: { url: string; onCancel: () => void }) {
   return (
     <div className="flex items-center gap-3 rounded-md bg-[var(--surface-2,transparent)] px-3 py-2 text-[12.5px]" data-outlook-waiting>
       <RefreshCw size={13} className="animate-spin text-muted" />
@@ -153,14 +162,22 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
 }
 
 /** The opt-in to message text, for **What needs a reply?**. */
-function ReadTextToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+export function ReadTextToggle({
+  checked,
+  onChange,
+  asks = "asks Microsoft for Mail.Read",
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  asks?: string;
+}) {
   return (
     <label className="flex items-start gap-2 text-[12.5px]" data-outlook-read-text>
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-[3px]" />
       <span>
         Also read message text
         <span className="block text-[11.5px] text-subtle">
-          For What needs a reply?: asks Microsoft for Mail.Read. Leave it off to share message details only.
+          For What needs a reply?: {asks}. Leave it off to share message details only.
         </span>
       </span>
     </label>
@@ -242,21 +259,27 @@ export function OutlookCard({ status }: { status: ConnectionStatus }) {
   );
 }
 
-/** Picks an Outlook folder of the node's connection. Sets the folder's id,
- * its name and the account together, so a run reads exactly that folder. */
+/** Picks an Outlook folder (or, for `gmail`, a Gmail label) of the node's
+ * connection. Sets the folder's id, its name and the account together, so
+ * a run reads exactly that folder or label. */
 export function MailFolderPicker({
   id,
   value,
   siblings,
   onPatch,
+  service = "outlook",
 }: {
   id: string;
   value: string;
   siblings: Record<string, unknown>;
   onPatch: (patch: Record<string, string>) => void;
+  service?: "outlook" | "gmail";
 }) {
+  const gmail = service === "gmail";
+  const noun = gmail ? "label" : "folder";
+  const nameKey = gmail ? "labelName" : "folderName";
   const connection = typeof siblings.connection === "string" ? siblings.connection : "";
-  const name = typeof siblings.folderName === "string" ? siblings.folderName : "";
+  const name = typeof siblings[nameKey] === "string" ? (siblings[nameKey] as string) : "";
   const account = typeof siblings.account === "string" ? siblings.account : "";
   const [folders, setFolders] = useState<MailFolders | null>(null);
   const [loading, setLoading] = useState(false);
@@ -266,7 +289,7 @@ export function MailFolderPicker({
     setLoading(true);
     setError(null);
     try {
-      setFolders(await api.outlookFolders(connection));
+      setFolders(await (gmail ? api.gmailLabels(connection) : api.outlookFolders(connection)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -277,7 +300,7 @@ export function MailFolderPicker({
     setFolders(null);
     setError(null);
   }, [connection]);
-  if (!connection) return <p className="text-[12px] text-subtle">Choose an Outlook connection first.</p>;
+  if (!connection) return <p className="text-[12px] text-subtle">Choose {gmail ? "a Gmail" : "an Outlook"} connection first.</p>;
   if (!folders) {
     return (
       <div className="flex flex-col gap-1.5" data-folder-picker>
@@ -290,11 +313,11 @@ export function MailFolderPicker({
                 {account && <span className="text-subtle"> · {account}</span>}
               </span>
             ) : (
-              <span className="text-subtle">No folder picked</span>
+              <span className="text-subtle">No {noun} picked</span>
             )}
           </div>
           <button type="button" onClick={() => void load()} disabled={loading} className="btn h-[30px] shrink-0 disabled:opacity-50">
-            {loading ? "Loading…" : value ? "Change" : "Pick folder"}
+            {loading ? "Loading…" : value ? "Change" : `Pick ${noun}`}
           </button>
         </div>
         {error && <p className="text-[11.5px] text-[var(--danger)]">{error}</p>}
@@ -308,11 +331,11 @@ export function MailFolderPicker({
         value={value}
         onChange={(e) => {
           const f = folders.folders.find((x) => x.id === e.target.value);
-          if (f) onPatch({ folder: f.id, folderName: f.name, account: folders.account });
+          if (f) onPatch(gmail ? { label: f.id, labelName: f.name, account: folders.account } : { folder: f.id, folderName: f.name, account: folders.account });
         }}
         className="field"
       >
-        <option value="">Pick a folder…</option>
+        <option value="">Pick a {noun}…</option>
         {folders.folders.map((f) => (
           <option key={f.id} value={f.id}>
             {f.path} ({f.total})
