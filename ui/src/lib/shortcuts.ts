@@ -40,6 +40,14 @@ export function useShortcuts() {
       const key = e.key.toLowerCase();
       const editor = useEditor.getState();
 
+      if (mod && key === ",") {
+        e.preventDefault();
+        const ai = useAi.getState();
+        ai.setOpen(!ai.open);
+        return;
+      }
+      if (useAi.getState().open) return;
+
       if (mod && key === "j") {
         e.preventDefault();
         const c = useCopilot.getState();
@@ -49,7 +57,7 @@ export function useShortcuts() {
         return;
       }
       // A proposal under review: Enter accepts, Escape rejects.
-      if (useCopilot.getState().review && !editor.paletteOpen && !useAi.getState().open) {
+      if (useCopilot.getState().review && !editor.paletteOpen) {
         if (key === "enter" && !mod) {
           e.preventDefault();
           useCopilot.getState().accept();
@@ -82,18 +90,12 @@ export function useShortcuts() {
         void useRun.getState().cancel();
         return;
       }
-      if (mod && key === ",") {
-        e.preventDefault();
-        const ai = useAi.getState();
-        ai.setOpen(!ai.open);
-        return;
-      }
       if (mod && key === "n") {
         e.preventDefault();
         void useWorkflows.getState().create();
         return;
       }
-      if (editor.paletteOpen || editor.quickAdd || useAi.getState().open || isTyping(e.target)) return;
+      if (editor.paletteOpen || editor.quickAdd || isTyping(e.target)) return;
       if (useCopilot.getState().review) return;
       if (useCopilot.getState().open && key === "escape") return run0(() => useCopilot.getState().close());
       if (useApp.getState().mode !== "editor") return;
