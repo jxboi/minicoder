@@ -2,13 +2,41 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AiSettings,
+  InboxPage,
+  Reviewed,
+  DraftView,
+  LabelProposal,
+  CaseDraft,
+  NewCase,
+  TestCase,
+  TestReport,
+  Connection,
+  ConnectionKind,
+  ConnectionStatus,
+  MailFolders,
+  NotionDataSources,
+  OutlookSetup,
+  SignIn,
   Draft,
+  ImportReport,
   InputSet,
+  Template,
   Issue,
   Progress,
   Proposal,
   Suggestion,
   JsonValue,
+  McpServer,
+  McpServerStatus,
+  McpToolInfo,
+  OpenWait,
+  PluginInfo,
+  QueueItem,
+  RoutineRun,
+  RoutineSettings,
+  PublishResult,
+  RoutineStatus,
+  RunnerStatus,
   RunTrigger,
   TriggerPreview,
   TriggerSettings,
@@ -24,9 +52,36 @@ import type {
   WorkflowSummary,
 } from "./types";
 
+import { httpApi } from "./http";
 import { createTriggerHub, type TriggerHubSim } from "./simulate-triggers";
 
 export const inTauri = isTauri();
+
+/** Where the UI's commands go: the desktop app's Rust side over Tauri IPC,
+ * a Minicoder server over HTTP (`minicoder-cli serve --http`, see
+ * docs/PHASE-7-SERVER.md), or the in-browser simulators.
+ *
+ * `pnpm dev:ui` starts a server and sets `MINICODER_SERVER`, so Vite
+ * proxies `/api` to it. `pnpm dev:ui:sim` (plain Vite, no server) uses the
+ * simulators, for screenshots of AI features with no keys or network. A production build outside Tauri is being served by the server
+ * itself (`--ui dist`), so it uses `/api` on its own origin. */
+export const transport: "tauri" | "server" | "simulator" = inTauri
+  ? "tauri"
+  : import.meta.env.VITE_MINICODER_SERVER || !import.meta.env.DEV
+    ? "server"
+    : "simulator";
+
+/** Whether commands reach the real Rust services (keys in a keychain, real
+ * runs), not the browser simulators. */
+export const realBackend = transport !== "simulator";
+
+/** A new connection, before it has an id. */
+export interface ConnectionDraft {
+  name: string;
+  kind: ConnectionKind;
+  header?: string;
+  hostAllowlist: string[];
+}
 
 export interface Api {
   nodeCatalog(): Promise<NodeDescriptor[]>;
@@ -36,6 +91,16 @@ export interface Api {
   saveWorkflow(workflow: Workflow): Promise<void>;
   renameWorkflow(id: string, name: string): Promise<void>;
   deleteWorkflow(id: string): Promise<void>;
+  // `.minicoder` bundles (docs/PHASE-7-BUNDLES.md). Export asks where to
+  // save (a dialog, or a download) and resolves with where it went, or
+  // null if cancelled. Import asks for a file and resolves with the
+  // report, or null if cancelled.
+  exportWorkflow(id: string, name: string): Promise<string | null>;
+  importWorkflow(): Promise<ImportReport | null>;
+  /** The templates gallery, built from the docs/ examples. */
+  listTemplates(): Promise<Template[]>;
+  /** Saves a template as new workflows, like an import. */
+  useTemplate(id: string): Promise<ImportReport>;
   /** Starts a run and resolves with its id; events stream to `onEvent`.
    * Rejects with one validation problem per line if it can't run. The run
    * is in the history by the time `runFinished` arrives. */
@@ -56,6 +121,42 @@ export interface Api {
   aiProviders(): Promise<ProviderStatus[]>;
   setAiKey(provider: ProviderKind, key: string): Promise<ProviderStatus[]>;
   clearAiKey(provider: ProviderKind): Promise<ProviderStatus[]>;
+  /** Connections and whether each has a value. Values never reach the UI:
+   * they go in through create/update and stay in the keychain. */
+  listConnections(): Promise<ConnectionStatus[]>;
+  createConnection(draft: ConnectionDraft, value: string): Promise<ConnectionStatus[]>;
+  /** `value` null keeps the stored value. */
+  updateConnection(connection: Connection, value: string | null): Promise<ConnectionStatus[]>;
+  deleteConnection(id: string): Promise<ConnectionStatus[]>;
+  /** Connect Outlook: the client ID and permissions a sign-in uses. */
+  outlookSetup(): Promise<OutlookSetup>;
+  /** Starts a sign-in (opening the browser on the desktop); `reconnect`
+   * is the id of the connection to sign in again for. `readText` also asks
+   * for Mail.Read, so **What needs a reply?** can read message text. */
+  outlookConnect(clientId: string | null, reconnect: string | null, readText: boolean): Promise<SignIn>;
+  /** Resolves with the connections once the sign-in finishes. */
+  outlookConnectWait(id: string): Promise<ConnectionStatus[]>;
+  outlookConnectCancel(id: string): Promise<void>;
+  /** The folders of an Outlook connection, for the folder picker. */
+  outlookFolders(connection: string): Promise<MailFolders>;
+  /** Connect Notion: checks an integration token with Notion and saves it,
+   * as a new connection or (`reconnect`) as that connection's new token. */
+  notionConnect(token: string, reconnect: string | null): Promise<ConnectionStatus[]>;
+  /** The data sources a Notion connection can reach, for the picker. */
+  notionDataSources(connection: string): Promise<NotionDataSources>;
+  // MCP servers. The app starts each on first use and stops it on exit.
+  listMcpServers(): Promise<McpServerStatus[]>;
+  /** Creates or updates; `previous` is the old name when renamed. */
+  saveMcpServer(server: McpServer, previous: string | null): Promise<McpServerStatus[]>;
+  deleteMcpServer(name: string): Promise<McpServerStatus[]>;
+  /** The server's tools, starting it if need be. */
+  mcpTools(name: string): Promise<McpToolInfo[]>;
+  // Plugin nodes (WebAssembly components). Installing or removing one
+  // changes `nodeCatalog`.
+  listPlugins(): Promise<PluginInfo[]>;
+  /** Installs a `.wasm` file, sent as base64; rejects with why it can't. */
+  installPlugin(data: string): Promise<PluginInfo[]>;
+  removePlugin(id: string): Promise<PluginInfo[]>;
   // Copilot. Failures reject with a `CopilotError` (see `copilotError`).
   /** What would stop the workflow from running, nodes named by label. */
   copilotValidate(workflow: Workflow): Promise<Issue[]>;
@@ -76,7 +177,65 @@ export interface Api {
   triggerSettings(): Promise<TriggerSettings>;
   saveTriggerSettings(settings: TriggerSettings): Promise<void>;
   /** Live updates: status changes and finished trigger runs. */
+  /** Every open wait (paused runs), oldest first. */
+  listWaits(): Promise<OpenWait[]>;
+  /** Answers an approval; resumes the paused node. */
+  answerWait(runId: string, key: string, choice: string, comment?: string): Promise<void>;
+  /** Calls `on` when a run is saved (a checkpoint or its end) or a wait
+   * opens or closes. Resolves with an unsubscribe. */
+  onRunsChanged(on: () => void): Promise<() => void>;
   onTriggers(on: { status: (s: WorkflowTriggers) => void; run: (r: RunSummary) => void }): Promise<() => void>;
+  // Published routines (docs/PUBLISHED-ROUTINES-PLAN.md). The background
+  // runner is another process: nothing is pushed, so callers poll.
+  /** Publishes the saved draft as the active revision, once its saved
+   * tests pass on it (Phase 7): a failed or outdated check comes back with
+   * `published: false` and says why. */
+  publishRoutine(workflowId: string): Promise<PublishResult>;
+  pauseRoutine(workflowId: string): Promise<RoutineStatus>;
+  resumeRoutine(workflowId: string): Promise<RoutineStatus>;
+  unpublishRoutine(workflowId: string): Promise<RoutineStatus>;
+  /** Live: the active revision, unpublished edits, next run, last result,
+   * queue and runner, for any workflow (published or not). */
+  routineStatus(workflowId: string): Promise<RoutineStatus>;
+  /** The runs the background runner admitted, newest first. */
+  routineHistory(workflowId: string): Promise<RoutineRun[]>;
+  /** The labels a routine's digests suggested, newest first (pending
+   * ones past their expiry come back expired). */
+  labelProposals(workflowId: string): Promise<LabelProposal[]>;
+  /** Approves (adds the label after rechecking the issue) or skips one
+   * suggestion. Deciding again changes nothing. */
+  decideLabel(id: string, approve: boolean): Promise<LabelProposal>;
+  /** Inbox: one page of every routine's pending label suggestions,
+   * soonest to expire first, after `after` (a page's `next`), with how
+   * many are pending across all pages. Decide them with `decideLabel`. */
+  inbox(after?: string, limit?: number): Promise<InboxPage>;
+  /** Marks a possible reply reviewed, for the question the person saw
+   * (`messageId`). A newer question leaves it open: outcome `newer`. */
+  reviewReply(id: string, messageId: string): Promise<Reviewed>;
+  /** A possible reply and its local draft. Drafting never calls Outlook. */
+  replyDraft(id: string): Promise<DraftView>;
+  /** Saves the draft reply's text. `messageId` is the message the draft
+   * answers; naming the item's newer question answers that one instead. */
+  saveReplyDraft(id: string, messageId: string, body: string): Promise<DraftView>;
+  discardReplyDraft(id: string): Promise<DraftView>;
+  /** Queues an interrupted run again on its revision. */
+  rerunRoutine(runId: string): Promise<QueueItem>;
+  runnerStatus(): Promise<RunnerStatus>;
+  /** Installs, reloads or removes the runner's agent to match. */
+  repairRunner(): Promise<RunnerStatus>;
+  /** Settings for published routines: published webhooks (on by
+   * default), the runner's webhook port, the queue's capacity. */
+  routineSettings(): Promise<RoutineSettings>;
+  saveRoutineSettings(settings: RoutineSettings): Promise<void>;
+  // Saved workflow tests (Phase 6).
+  /** Save as test, first step: a History run as a case to review. */
+  captureTest(runId: string): Promise<CaseDraft>;
+  /** Saves a reviewed case; values at `redact` are replaced first. */
+  saveTest(testCase: NewCase): Promise<TestCase>;
+  listTests(workflowId: string): Promise<TestCase[]>;
+  deleteTest(testId: string): Promise<void>;
+  /** Runs saved tests against the saved draft; nothing goes to History. */
+  runTests(workflowId: string, testIds?: string[]): Promise<TestReport>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -109,6 +268,10 @@ const tauriApi: Api = {
   saveWorkflow: (workflow) => invoke("workflow_save", { workflow }),
   renameWorkflow: (id, name) => invoke("workflow_rename", { id, name }),
   deleteWorkflow: (id) => invoke("workflow_delete", { id }),
+  exportWorkflow: (id) => invoke("bundle_export_file", { id, description: null }),
+  importWorkflow: () => invoke("bundle_import_file"),
+  listTemplates: () => invoke("template_list"),
+  useTemplate: (id) => invoke("template_use", { id }),
   runWorkflow: (workflow, input, onEvent, options) => {
     const onEventChannel = new Channel<RunEvent>();
     onEventChannel.onmessage = onEvent;
@@ -123,6 +286,31 @@ const tauriApi: Api = {
   aiProviders: () => invoke("ai_providers"),
   setAiKey: (provider, key) => invoke("ai_set_key", { provider, key }),
   clearAiKey: (provider) => invoke("ai_clear_key", { provider }),
+  listConnections: () => invoke("connection_list"),
+  createConnection: (draft, value) =>
+    invoke("connection_create", {
+      name: draft.name,
+      kind: draft.kind,
+      header: draft.header ?? null,
+      hostAllowlist: draft.hostAllowlist,
+      value,
+    }),
+  updateConnection: (connection, value) => invoke("connection_update", { connection, value }),
+  deleteConnection: (id) => invoke("connection_delete", { id }),
+  outlookSetup: () => invoke("outlook_setup"),
+  outlookConnect: (clientId, reconnect, readText) => invoke("outlook_connect", { clientId, reconnect, readText }),
+  outlookConnectWait: (id) => invoke("outlook_connect_wait", { id }),
+  outlookConnectCancel: (id) => invoke("outlook_connect_cancel", { id }),
+  outlookFolders: (connection) => invoke("outlook_folders", { connection }),
+  notionConnect: (token, reconnect) => invoke("notion_connect", { token, reconnect }),
+  notionDataSources: (connection) => invoke("notion_data_sources", { connection }),
+  listMcpServers: () => invoke("mcp_list"),
+  saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
+  deleteMcpServer: (name) => invoke("mcp_delete", { name }),
+  mcpTools: (name) => invoke("mcp_tools", { name }),
+  listPlugins: () => invoke("plugin_list"),
+  installPlugin: (data) => invoke("plugin_install", { data }),
+  removePlugin: (id) => invoke("plugin_remove", { id }),
   copilotValidate: (workflow) => invoke("copilot_validate", { workflow }),
   copilotDescribe: (prompt, onProgress) => invoke("copilot_describe", { prompt, onProgress: channel(onProgress) }),
   copilotEdit: (workflow, prompt, onProgress) =>
@@ -137,6 +325,12 @@ const tauriApi: Api = {
   triggerPreview: (workflowId, kind, config) => invoke("trigger_preview", { workflowId, kind, config }),
   triggerSettings: () => invoke("trigger_settings"),
   saveTriggerSettings: (settings) => invoke("trigger_save_settings", { settings }),
+  listWaits: () => invoke("waits_list"),
+  answerWait: (runId, key, choice, comment) => invoke("run_answer", { runId, key, choice, comment }),
+  onRunsChanged: async (on) => {
+    const stops = await Promise.all([listen("run-saved", () => on()), listen("waits-changed", () => on())]);
+    return () => stops.forEach((stop) => stop());
+  },
   onTriggers: async (on) => {
     const stops = await Promise.all([
       listen<WorkflowTriggers>("trigger-status", (e) => on.status(e.payload)),
@@ -144,7 +338,112 @@ const tauriApi: Api = {
     ]);
     return () => stops.forEach((stop) => stop());
   },
+  publishRoutine: (workflowId) => invoke("routine_publish", { workflowId }),
+  pauseRoutine: (workflowId) => invoke("routine_pause", { workflowId }),
+  resumeRoutine: (workflowId) => invoke("routine_resume", { workflowId }),
+  unpublishRoutine: (workflowId) => invoke("routine_unpublish", { workflowId }),
+  routineStatus: (workflowId) => invoke("routine_status", { workflowId }),
+  routineHistory: (workflowId) => invoke("routine_history", { workflowId }),
+  labelProposals: (workflowId) => invoke("label_proposals", { workflowId }),
+  decideLabel: (id, approve) => invoke("label_decide", { id, approve }),
+  inbox: (after, limit) => invoke("inbox", { after: after ?? null, limit: limit ?? null }),
+  reviewReply: (id, messageId) => invoke("reply_review", { id, messageId }),
+  replyDraft: (id) => invoke("reply_draft", { id }),
+  saveReplyDraft: (id, messageId, body) => invoke("reply_draft_save", { id, messageId, body }),
+  discardReplyDraft: (id) => invoke("reply_draft_discard", { id }),
+  rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
+  runnerStatus: () => invoke("runner_status"),
+  repairRunner: () => invoke("runner_repair"),
+  routineSettings: () => invoke("routine_settings"),
+  saveRoutineSettings: (settings) => invoke("routine_save_settings", { settings }),
+  captureTest: (runId) => invoke("test_capture", { runId }),
+  saveTest: (testCase) => invoke("test_save", { case: testCase }),
+  listTests: (workflowId) => invoke("test_list", { workflowId }),
+  deleteTest: (testId) => invoke("test_delete", { testId }),
+  runTests: (workflowId, testIds) => invoke("test_run", { workflowId, testIds: testIds ?? null }),
 };
+
+/** The simulators have no background runner: Live says so, and the
+ * controls ask for the real backend. */
+function browserRoutines(): Pick<
+  Api,
+  | "publishRoutine"
+  | "pauseRoutine"
+  | "resumeRoutine"
+  | "unpublishRoutine"
+  | "routineStatus"
+  | "routineHistory"
+  | "labelProposals"
+  | "decideLabel"
+  | "inbox"
+  | "reviewReply"
+  | "replyDraft"
+  | "saveReplyDraft"
+  | "discardReplyDraft"
+  | "rerunRoutine"
+  | "runnerStatus"
+  | "repairRunner"
+  | "routineSettings"
+  | "saveRoutineSettings"
+  | "captureTest"
+  | "saveTest"
+  | "listTests"
+  | "deleteTest"
+  | "runTests"
+> {
+  const why = "Publishing needs the background runner: run `pnpm dev:ui`, or the desktop app.";
+  const runner: RunnerStatus = {
+    online: false,
+    agent: { state: "unsupported", repairable: false, detail: why },
+  };
+  const refuse = async (): Promise<never> => {
+    throw why;
+  };
+  return {
+    publishRoutine: refuse,
+    pauseRoutine: refuse,
+    resumeRoutine: refuse,
+    unpublishRoutine: refuse,
+    rerunRoutine: refuse,
+    routineStatus: async (workflowId) => ({
+      workflowId,
+      unpublishedEdits: false,
+      problems: [why],
+      draftBindings: [],
+      queue: [],
+      runner,
+    }),
+    routineHistory: async () => [],
+    labelProposals: async () => [],
+    decideLabel: refuse,
+    inbox: async () => ({ failures: [], replies: [], items: [], total: 0 }),
+    reviewReply: refuse,
+    replyDraft: refuse,
+    saveReplyDraft: refuse,
+    discardReplyDraft: refuse,
+    runnerStatus: async () => runner,
+    repairRunner: async () => runner,
+    routineSettings: async () => {
+      const defaults: RoutineSettings = { publishedWebhooks: true, webhookPort: 8788, queueCapacity: 32 };
+      try {
+        return { ...defaults, ...JSON.parse(localStorage.getItem(ROUTINE_SETTINGS) ?? "{}") };
+      } catch {
+        return defaults;
+      }
+    },
+    saveRoutineSettings: async (settings) => localStorage.setItem(ROUTINE_SETTINGS, JSON.stringify(settings)),
+    // Saved tests replay runs in the backend's runtime.
+    captureTest: async () => {
+      throw "Saved tests need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    saveTest: refuse,
+    listTests: async () => [],
+    deleteTest: refuse,
+    runTests: refuse,
+  };
+}
+
+const ROUTINE_SETTINGS = "minicoder.dev.routine-settings";
 
 /** Browser dev build: settings in localStorage. Keys are never stored, only
  * whether one was "set", so the simulator can act on missing keys. */
@@ -188,6 +487,57 @@ function browserAi(): Pick<Api, "aiSettings" | "saveAiSettings" | "aiProviders" 
   };
 }
 
+/** Browser dev build: connection metadata in localStorage. Values are never
+ * stored, only whether one was "set" — the same contract as the keychain. */
+function browserConnections(): Pick<Api, "listConnections" | "createConnection" | "updateConnection" | "deleteConnection"> {
+  const KEY = "minicoder.dev.connections";
+  const read = (): ConnectionStatus[] => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    } catch {
+      return [];
+    }
+  };
+  const write = (rows: ConnectionStatus[]) => {
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    localStorage.setItem(KEY, JSON.stringify(rows));
+    return rows;
+  };
+  const tidy = <T extends ConnectionDraft>(c: T): T => {
+    const name = c.name.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+      throw new Error(`\`${name}\` can't be a connection name: use letters, digits and \`_\`, starting with a letter`);
+    const hostAllowlist = c.hostAllowlist.map((h) => h.trim().toLowerCase()).filter(Boolean);
+    if (!hostAllowlist.length) throw new Error("list at least one host this connection may be sent to");
+    const bad = hostAllowlist.find((h) => !/^(\*\.)?[a-z0-9.-]+$/.test(h));
+    if (bad) throw new Error(`\`${bad}\` isn't a host: write \`api.example.com\`, or \`*.example.com\` for its subdomains`);
+    if (c.kind === "header" && !/^[A-Za-z0-9_-]+$/.test(c.header?.trim() ?? "")) throw new Error("a header connection needs a valid header name");
+    return { ...c, name, hostAllowlist, header: c.kind === "header" ? c.header?.trim() : undefined };
+  };
+  const taken = (rows: ConnectionStatus[], name: string, id: string) => {
+    if (rows.some((r) => r.name === name && r.id !== id)) throw new Error(`there's already a connection named \`${name}\``);
+  };
+  return {
+    listConnections: async () => read(),
+    createConnection: async (draft, value) => {
+      const c = tidy(draft);
+      if (!value) throw new Error("enter the connection's value");
+      const rows = read();
+      taken(rows, c.name, "");
+      return write([...rows, { ...c, id: crypto.randomUUID(), hasValue: true }]);
+    },
+    updateConnection: async (connection, value) => {
+      const c = tidy(connection);
+      const rows = read();
+      const old = rows.find((r) => r.id === c.id);
+      if (!old) throw new Error(`connection \`${c.id}\` not found`);
+      taken(rows, c.name, c.id);
+      return write(rows.map((r) => (r.id === c.id ? { ...c, hasValue: old.hasValue || !!value } : r)));
+    },
+    deleteConnection: async (id) => write(read().filter((r) => r.id !== id)),
+  };
+}
+
 const RUNS_KEPT = 100;
 
 /** Browser dev build: run history in localStorage. */
@@ -223,20 +573,51 @@ async function record(
   const recorder = new Recorder(wf, input, options?.from ?? null, trigger);
   const apply = (e: RunEvent) => {
     recorder.apply(e);
+    // Like the runtime's checkpoints: a paused run shows in history.
+    if (e.type === "nodeWaiting" || e.type === "nodeResumed") {
+      const rec = recorder.checkpoint();
+      history.write([rec, ...history.read().filter((r) => r.id !== rec.id)]);
+      void import("./simulate-waits").then((w) => w.changed());
+    }
     if (e.type === "runFinished") {
       const rec = recorder.finish();
       const rest = history.read().filter((r) => r.id !== rec.id);
       const mine = rest.filter((r) => r.workflowId === rec.workflowId).slice(0, RUNS_KEPT - 1);
       const others = rest.filter((r) => r.workflowId !== rec.workflowId);
       history.write([rec, ...mine, ...others]);
-      if (trigger) triggers.finished(summarize(rec));
+      if (trigger && !trigger.parent) triggers.finished(summarize(rec));
     }
     onEvent(e);
   };
-  return (await import("./simulate")).simulateRun(wf, input, apply, options);
+  return (await import("./simulate")).simulateRun(wf, input, apply, options, trigger?.parent?.depth ?? 0);
 }
 
-/** `pnpm dev:ui` in a plain browser: the catalog snapshot plus localStorage. */
+/** Call workflow nodes in the simulator run saved workflows as recorded
+ * child runs, like `flow_runtime::SubRuns`. */
+async function childRunner(load: (ref: string) => Workflow | undefined) {
+  (await import("./simulate")).setChildRunner({
+    load,
+    run: (wf, input, parent) =>
+      new Promise((resolve, reject) => {
+        const trigger: RunTrigger = {
+          kind: "logic.call_workflow",
+          node: parent.nodeId,
+          detail: `called by run ${parent.runId.slice(0, 8)}`,
+          parent,
+        };
+        const done = (e: RunEvent) => {
+          if (e.type !== "runFinished") return;
+          const rec = history.read().find((r) => r.id === e.runId);
+          if (rec) resolve(rec);
+          else reject(new Error("the sub-workflow's run wasn't saved"));
+        };
+        record(wf, input, done, undefined, trigger).catch(reject);
+      }),
+  });
+}
+
+/** `pnpm dev:ui:sim` in a plain browser with no server: the catalog snapshot
+ * plus localStorage, and runs in the simulators. */
 function browserApi(): Api {
   const KEY = "minicoder.dev.workflows";
   type Row = Workflow & { updatedAt: number };
@@ -253,6 +634,12 @@ function browserApi(): Api {
     if (!row) throw new Error(`workflow \`${id}\` not found`);
     return row;
   };
+  void childRunner((ref) => {
+    const row = read().find((r) => r.id === ref) ?? read().find((r) => r.name === ref);
+    if (!row) return undefined;
+    const { updatedAt: _, ...wf } = row;
+    return wf;
+  });
   const update = (id: string, patch: Partial<Row>) => {
     find(id);
     write(read().map((r) => (r.id === id ? { ...r, ...patch, updatedAt: Date.now() } : r)));
@@ -289,6 +676,17 @@ function browserApi(): Api {
       write(read().filter((r) => r.id !== id));
       history.write(history.read().filter((r) => r.workflowId !== id));
     },
+    // Bundles are built by flow-app in Rust; the simulators have no copy.
+    exportWorkflow: async () => {
+      throw "Export needs the server or the desktop app: run `pnpm dev:ui`.";
+    },
+    importWorkflow: async () => {
+      throw "Import needs the server or the desktop app: run `pnpm dev:ui`.";
+    },
+    listTemplates: async () => [],
+    useTemplate: async () => {
+      throw "Templates need the server or the desktop app: run `pnpm dev:ui`.";
+    },
     runWorkflow: (wf, input, onEvent, options) => record(wf, input, onEvent, options),
     cancelRun: async (runId) => (await import("./simulate")).cancelSimulatedRun(runId),
     listRuns: async (workflowId) => {
@@ -306,6 +704,37 @@ function browserApi(): Api {
     },
     deleteRun: async (id) => history.write(history.read().filter((r) => r.id !== id)),
     ...browserAi(),
+    ...browserConnections(),
+    outlookSetup: async () => ({
+      clientId: "",
+      fromEnv: false,
+      scopes: "offline_access User.Read Mail.ReadBasic",
+      textScopes: "offline_access User.Read Mail.ReadBasic Mail.Read",
+    }),
+    outlookConnect: async () => {
+      throw "Connecting Outlook needs the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    outlookConnectWait: async () => [],
+    outlookConnectCancel: async () => {},
+    outlookFolders: async () => {
+      throw "Outlook folders need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    notionConnect: async () => {
+      throw "Connecting Notion needs the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    notionDataSources: async () => {
+      throw "Notion databases need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    listMcpServers: async () => (await import("./simulate-mcp")).browserMcp.list(),
+    saveMcpServer: async (server, previous) => (await import("./simulate-mcp")).browserMcp.save(server, previous),
+    deleteMcpServer: async (name) => (await import("./simulate-mcp")).browserMcp.remove(name),
+    mcpTools: async (name) => (await import("./simulate-mcp")).browserMcp.tools(name),
+    // Plugins run on wasmtime, which the simulators can't stand in for.
+    listPlugins: async () => [],
+    installPlugin: async () => {
+      throw new Error("plugins need the real backend: run pnpm dev:ui, or the desktop app");
+    },
+    removePlugin: async () => [],
     ...browserCopilot(),
     enableTriggers: (id) => triggers.enable(id),
     disableTriggers: (id) => triggers.disable(id),
@@ -314,6 +743,10 @@ function browserApi(): Api {
     triggerSettings: () => triggers.settings(),
     saveTriggerSettings: (s) => triggers.saveSettings(s),
     onTriggers: async (on) => triggers.listen(on),
+    listWaits: async () => (await import("./simulate-waits")).list(),
+    answerWait: async (runId, key, choice, comment) => (await import("./simulate-waits")).answer(runId, key, choice, comment),
+    onRunsChanged: async (on) => (await import("./simulate-waits")).onChange(on),
+    ...browserRoutines(),
   };
 }
 
@@ -340,10 +773,15 @@ function browserCopilot(): Pick<
   };
 }
 
-// The browser dev build's stand-in trigger hub (unused in the desktop app).
+// The browser dev build's stand-in trigger hub (simulator only).
 let triggers: TriggerHubSim;
-export const api: Api = inTauri ? tauriApi : browserApi();
-if (!inTauri) {
+export const api: Api =
+  transport === "tauri"
+    ? tauriApi
+    : transport === "server"
+      ? httpApi(import.meta.env.VITE_MINICODER_SERVER || "/api")
+      : browserApi();
+if (transport === "simulator") {
   triggers = createTriggerHub({
     loadWorkflow: (id) => api.loadWorkflow(id),
     runWorkflow: (wf, input, trigger) =>

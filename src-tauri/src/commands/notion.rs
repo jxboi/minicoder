@@ -1,0 +1,30 @@
+//! **Connect Notion** and the database picker
+//! (docs/NOTION-CONNECTOR-PLAN.md, Phase 1): checks and saves an
+//! integration token, and lists the data sources it can reach.
+
+use flow_app::notion::Notion;
+use flow_core::ConnectionStatus;
+use flow_nodes::nodes::notion::DataSources;
+use tauri::State;
+
+use crate::CmdResult;
+
+/// Checks `token` with Notion and saves it: as a new connection, or as
+/// `reconnect`'s new token.
+#[tauri::command]
+pub async fn notion_connect(
+    notion: State<'_, Notion>,
+    token: String,
+    reconnect: Option<String>,
+) -> CmdResult<Vec<ConnectionStatus>> {
+    notion.connect(&token, reconnect).await
+}
+
+/// The data sources a Notion connection can reach.
+#[tauri::command]
+pub async fn notion_data_sources(
+    notion: State<'_, Notion>,
+    connection: String,
+) -> CmdResult<DataSources> {
+    notion.data_sources(&connection).await
+}

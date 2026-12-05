@@ -1,0 +1,28 @@
+[package]
+name = "flow-plugins"
+description = "Plugin node types: sandboxed WebAssembly components run on wasmtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+flow-core.workspace = true
+flow-nodes.workspace = true
+async-trait.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy"] }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "component-model", "std", "anyhow"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "test-util"] }
+flow-ai.workspace = true
+flow-engine.workspace = true
+
+[lints]
+workspace = true

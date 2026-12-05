@@ -1,6 +1,14 @@
 node_modules/
 dist/
 target/
+.dev-data/
 src-tauri/gen/schemas/
 .DS_Store
 *.log
+
+# SQLite scratch files next to the test fixtures
+crates/flow-app/tests/fixtures/**/*.db-shm
+crates/flow-app/tests/fixtures/**/*.db-wal
+
+# The CLI copied in for bundling (scripts/build.mjs)
+src-tauri/binaries/

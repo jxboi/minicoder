@@ -1,38 +1,6 @@
-use flow_nodes::Ports;
-use serde::{Deserialize, Serialize};
+use flow_core::run::{Answer, NodeStatus, Origin, Ports, RunStatus, Wait};
+use serde::Serialize;
 use ts_rs::TS;
-
-/// How a node's run ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum NodeStatus {
-    Done,
-    Failed,
-    /// Never ran: its branch wasn't taken, or something upstream failed.
-    Skipped,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum RunStatus {
-    Succeeded,
-    Failed,
-    Cancelled,
-}
-
-/// Where a node's outputs came from when it didn't execute.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub enum Origin {
-    /// Mock data pinned on the node.
-    Pinned,
-    /// The previous run's outputs, kept for a re-run from a later node.
-    Reused,
-}
 
 /// What the engine reports while a workflow runs, in order. Inside a loop,
 /// events for the loop's branch carry the item's `iteration`; when the loop
@@ -104,6 +72,15 @@ pub enum RunEvent {
         attempt: u32,
         will_retry: bool,
     },
+    /// Why the node is failing, when a person can fix it (sent before its
+    /// `nodeError`).
+    NodeFault {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        fault: flow_core::Fault,
+    },
     NodeFinished {
         node: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +103,25 @@ pub enum RunEvent {
         #[ts(optional)]
         origin: Option<Origin>,
     },
+    /// The node paused until `wait` is answered; the run goes on elsewhere.
+    NodeWaiting {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        wait: Wait,
+    },
+    /// A wait ended: answered, or with no answer when it timed out.
+    NodeResumed {
+        node: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        iteration: Option<u32>,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        answer: Option<Answer>,
+    },
     RunFinished {
         run_id: String,
         status: RunStatus,
@@ -138,6 +134,43 @@ pub enum RunEvent {
 }
 
 impl RunEvent {
+    /// Masks every secret `redactor` knows in the event's values and text.
+    pub fn redact(&mut self, redactor: &flow_nodes::Redactor) {
+        if redactor.is_empty() {
+            return;
+        }
+        match self {
+            RunEvent::NodeStarted { inputs: ports, .. }
+            | RunEvent::NodeOutput { outputs: ports, .. } => redactor.mask_map(ports),
+            RunEvent::NodeToken { text, .. } => redactor.mask_string(text),
+            RunEvent::NodeLog { line, .. } => redactor.mask_string(line),
+            RunEvent::NodeError { message, .. } => redactor.mask_string(message),
+            RunEvent::NodeFinished { reason, .. } => {
+                if let Some(reason) = reason {
+                    redactor.mask_string(reason)
+                }
+            }
+            RunEvent::RunFinished { error, .. } => {
+                if let Some(error) = error {
+                    redactor.mask_string(error)
+                }
+            }
+            RunEvent::NodeWaiting { wait, .. } => redactor.mask_string(&mut wait.message),
+            RunEvent::NodeResumed { answer, .. } => {
+                if let Some(answer) = answer {
+                    if let Some(comment) = &mut answer.comment {
+                        redactor.mask_string(comment);
+                    }
+                    redactor.mask_value(&mut answer.data);
+                }
+            }
+            // A reason word and a connection id: nothing secret.
+            RunEvent::RunStarted { .. }
+            | RunEvent::NodeUsage { .. }
+            | RunEvent::NodeFault { .. } => {}
+        }
+    }
+
     /// The node this event is about, if any.
     pub fn node(&self) -> Option<&str> {
         match self {
@@ -147,7 +180,10 @@ impl RunEvent {
             | RunEvent::NodeUsage { node, .. }
             | RunEvent::NodeOutput { node, .. }
             | RunEvent::NodeError { node, .. }
-            | RunEvent::NodeFinished { node, .. } => Some(node),
+            | RunEvent::NodeFault { node, .. }
+            | RunEvent::NodeFinished { node, .. }
+            | RunEvent::NodeWaiting { node, .. }
+            | RunEvent::NodeResumed { node, .. } => Some(node),
             RunEvent::RunStarted { .. } | RunEvent::RunFinished { .. } => None,
         }
     }

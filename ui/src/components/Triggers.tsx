@@ -7,6 +7,7 @@ import { api } from "../lib/ipc";
 import { BACKGROUND_TRIGGERS, type JsonValue, type TriggerPreview, type TriggerStatus } from "../lib/types";
 import { useGraph } from "../store/graph";
 import { healthOf, triggerKindLabel, untilText, useTriggers, whenText } from "../store/triggers";
+import { useRoutines } from "../store/routines";
 import { useWorkflows } from "../store/workflows";
 
 const KIND_ICON = {
@@ -49,6 +50,8 @@ export function TriggerToggle() {
   const busy = useTriggers((s) => !!(id && s.busy[id]));
   const pulse = useTriggers((s) => (id ? s.pulse[id] : undefined));
   const triggerCount = useGraph((s) => s.nodes.filter((n) => BACKGROUND_TRIGGERS.has(n.data.kind)).length);
+  // Published: the background runner owns its triggers (see Routine).
+  const published = useRoutines((s) => !!(id && s.byWorkflow[id]?.revision));
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -58,7 +61,7 @@ export function TriggerToggle() {
     return () => window.removeEventListener("mousedown", close);
   }, [open]);
 
-  if (!id || (!triggerCount && !status)) return null;
+  if (!id || published || (!triggerCount && !status)) return null;
   const on = !!status?.enabled;
   const health = healthOf(status);
   return (

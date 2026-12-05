@@ -1,17 +1,17 @@
 import { Copy, KeyRound, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { deleteSelection, duplicateSelection, renameNode, updateConfig } from "../canvas/commands";
+import { deleteSelection, duplicateSelection, renameNode, setErrorOutput, updateConfig } from "../canvas/commands";
 import { nodeIcon } from "../lib/icons";
 import { PROVIDER_LABELS } from "../lib/ipc";
 import { CATEGORY_LABELS, PORT_TYPE_LABELS, type PortSpec } from "../lib/types";
 import { MODEL_KINDS, nodeModel, useAi, useMissingKey } from "../store/ai";
-import { useCatalog } from "../store/catalog";
+import { canRouteErrors, ON_ERROR, outputsOf, useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
 import { NodeAssist } from "./NodeAssist";
 import { TriggerPanel } from "../components/Triggers";
 import { BACKGROUND_TRIGGERS } from "../lib/types";
 import { CopyButton, RunPanel } from "./RunPanel";
-import { SchemaForm, type FieldSchema } from "./SchemaForm";
+import { Field, SchemaForm, type FieldSchema } from "./SchemaForm";
 
 export function Inspector() {
   // Granular selectors: dragging a node changes its position, not its id
@@ -40,7 +40,7 @@ function NodeInspector({ id }: { id: string }) {
   const missingKey = useMissingKey(data?.kind ?? "", data?.config ?? {});
   const defaultModel = useAi((s) => (data && MODEL_KINDS.has(data.kind) ? nodeModel({ ...data.config, model: "" }, s.settings) : null));
   if (!data || !d) return null;
-  const Icon = nodeIcon(d.icon);
+  const Icon = nodeIcon(d.icon, d.kind);
 
   return (
     <div className="flex flex-col">
@@ -92,16 +92,26 @@ function NodeInspector({ id }: { id: string }) {
           onChange={(key, value) => updateConfig(id, key, value)}
           placeholders={defaultModel ? { model: `${defaultModel} (default)` } : undefined}
         />
+        {canRouteErrors(d) && (
+          <div className="mt-3 border-t border-line pt-3">
+            <Field
+              name={ON_ERROR}
+              schema={ERROR_OUTPUT_FIELD}
+              value={data.config[ON_ERROR] === true}
+              onChange={(v) => setErrorOutput(id, v === true)}
+            />
+          </div>
+        )}
       </section>
 
-      {(d.inputs.length > 0 || d.outputs.length > 0) && (
+      {(d.inputs.length > 0 || outputsOf(d, data.config).length > 0) && (
         <section className="p-3">
           <h4 className="section-title">Ports</h4>
           <div className="flex flex-col gap-1">
             {d.inputs.map((p) => (
               <PortLine key={`in-${p.id}`} port={p} dir="in" />
             ))}
-            {d.outputs.map((p) => (
+            {outputsOf(d, data.config).map((p) => (
               <PortLine key={`out-${p.id}`} port={p} dir="out" reference={`{{ nodes.${id}.output.${p.id} }}`} />
             ))}
           </div>
@@ -110,6 +120,12 @@ function NodeInspector({ id }: { id: string }) {
     </div>
   );
 }
+
+const ERROR_OUTPUT_FIELD: FieldSchema = {
+  type: "boolean",
+  title: "Error output",
+  description: "On failure, send { error, input } to an Error port instead of failing the run.",
+};
 
 function PortLine({ port, dir, reference }: { port: PortSpec; dir: "in" | "out"; reference?: string }) {
   return (

@@ -521,10 +521,182 @@ async fn openrouter_over_http_is_the_default_and_uses_bearer_auth() {
         .await
         .unwrap();
     assert_eq!(r.text(), r#"{"label":"positive"}"#);
+    assert_eq!(r.cost, None);
     let request = server.await.unwrap();
     let lower = request.to_ascii_lowercase();
     assert!(lower.starts_with("post /v1/chat/completions"), "{request}");
     assert!(lower.contains("authorization: bearer sk-or-test"));
     assert!(lower.contains("x-title: minicoder"));
     assert!(request.contains(r#""model":"anthropic/claude-sonnet-5.5""#));
+}
+
+#[tokio::test]
+async fn openrouter_reports_billed_usage_and_accepts_a_price_ceiling() {
+    let sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":17,\"completion_tokens\":4,\"cost\":0.000061}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (base, server) = serve("200 OK", "text/event-stream", sse).await;
+    let provider = OpenAi::openrouter(reqwest::Client::new(), base, "sk-or-test")
+        .with_price_ceiling(3.0, 15.0);
+    let req = ChatRequest::new("anthropic/claude-sonnet-5.5", vec![Message::user("hi")]);
+    let response = provider.chat(&req, &|_| {}).await.unwrap();
+    assert_eq!(response.text(), "ok");
+    assert_eq!(response.usage.input_tokens, 17);
+    assert_eq!(response.usage.output_tokens, 4);
+    assert_eq!(response.cost, Some(0.000061));
+    let request = server.await.unwrap();
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        body["provider"],
+        json!({
+            "require_parameters": true,
+            "max_price": { "prompt": 3.0, "completion": 15.0, "request": 0 }
+        })
+    );
+}
+
+#[tokio::test]
+async fn openai_embeds_over_http() {
+    let body = r#"{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.25,-0.5,1]}],"model":"text-embedding-3-small","usage":{"prompt_tokens":3,"total_tokens":3}}"#;
+    let (base, server) = serve("200 OK", "application/json", body).await;
+    let ai = Ai::new(
+        Arc::new(MemoryKeys::with(ProviderKind::Openai, "sk-oa-test")),
+        AiSettings::default(),
+    )
+    .with_endpoints(Endpoints {
+        openrouter: base.clone(),
+        anthropic: base.clone(),
+        openai: base,
+    });
+    // Embedding model names pick OpenAI on their own.
+    let (provider, model) = ai.resolve(None, "text-embedding-3-small").unwrap();
+    assert_eq!(provider.kind(), ProviderKind::Openai);
+    let e = provider.embed(&model, "hello there").await.unwrap();
+    assert_eq!(e.vector, [0.25, -0.5, 1.0]);
+    assert_eq!(e.model, "text-embedding-3-small");
+    assert_eq!(e.usage.input_tokens, 3);
+    let request = server.await.unwrap();
+    let lower = request.to_ascii_lowercase();
+    assert!(lower.starts_with("post /v1/embeddings"), "{request}");
+    assert!(lower.contains("authorization: bearer sk-oa-test"));
+    assert!(request.contains(r#""input":"hello there""#), "{request}");
+}
+
+#[tokio::test]
+async fn ollama_embeds_over_http() {
+    let body = r#"{"model":"nomic-embed-text","embeddings":[[0.1,0.2]],"prompt_eval_count":2}"#;
+    let (base, server) = serve("200 OK", "application/json", body).await;
+    let e = Ollama::new(reqwest::Client::new(), base)
+        .embed("nomic-embed-text", "hi")
+        .await
+        .unwrap();
+    assert_eq!(e.vector, [0.1, 0.2]);
+    assert_eq!(e.usage.input_tokens, 2);
+    let request = server.await.unwrap();
+    assert!(request.starts_with("POST /api/embed "), "{request}");
+    assert!(request.contains(r#""model":"nomic-embed-text""#));
+
+    let (base, _server) = serve("200 OK", "application/json", r#"{"embeddings":[]}"#).await;
+    let err = Ollama::new(reqwest::Client::new(), base)
+        .embed("nomic-embed-text", "hi")
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Ollama sent no embedding");
+}
+
+#[tokio::test]
+async fn anthropic_says_it_has_no_embeddings() {
+    let ai = ai_against("http://127.0.0.1:9");
+    let (provider, model) = ai
+        .resolve(Some(ProviderKind::Anthropic), "voyage-3")
+        .unwrap();
+    let err = provider.embed(&model, "hi").await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Anthropic doesn't offer embeddings; pick OpenAI or Ollama as this node's provider"
+    );
+}
+
+fn with_attachments() -> ChatRequest {
+    ChatRequest::new(
+        "m",
+        vec![Message::user_with(
+            "What's here?",
+            vec![
+                Part::Image {
+                    media_type: "image/png".into(),
+                    data: "iVBO".into(),
+                },
+                Part::Document {
+                    media_type: "application/pdf".into(),
+                    data: "JVBE".into(),
+                    name: "report.pdf".into(),
+                },
+            ],
+        )],
+    )
+}
+
+#[test]
+fn attachments_take_each_providers_shape() {
+    let req = with_attachments();
+    let a = crate::anthropic::body(&req);
+    assert_eq!(
+        a["messages"][0]["content"],
+        json!([
+            { "type": "text", "text": "What's here?" },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBO" } },
+            { "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBE" }, "title": "report.pdf" },
+        ])
+    );
+    let o = crate::openai::body(&req, ProviderKind::Openai);
+    assert_eq!(
+        o["messages"][0]["content"],
+        json!([
+            { "type": "text", "text": "What's here?" },
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBO" } },
+            { "type": "file", "file": { "filename": "report.pdf", "file_data": "data:application/pdf;base64,JVBE" } },
+        ])
+    );
+    let mut images_only = req.clone();
+    images_only.messages[0].parts.pop();
+    let l = crate::ollama::body(&images_only);
+    assert_eq!(
+        l["messages"][0],
+        json!({ "role": "user", "content": "What's here?", "images": ["iVBO"] })
+    );
+    // Plain messages keep the plain shape.
+    let plain = crate::openai::body(&conversation(), ProviderKind::Openai);
+    assert!(plain["messages"][1]["content"].is_string());
+}
+
+#[test]
+fn unsupported_attachments_are_refused_with_what_would_work() {
+    let req = with_attachments();
+    assert!(req.check_attachments(ProviderKind::Anthropic).is_ok());
+    assert!(req.check_attachments(ProviderKind::Openrouter).is_ok());
+    let err = req.check_attachments(ProviderKind::Ollama).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Ollama can't read documents like report.pdf"),
+        "{err}"
+    );
+    let tiff = ChatRequest::new(
+        "m",
+        vec![Message::user_with(
+            "x",
+            vec![Part::Image {
+                media_type: "image/tiff".into(),
+                data: "".into(),
+            }],
+        )],
+    );
+    let err = tiff.check_attachments(ProviderKind::Openai).unwrap_err();
+    assert!(
+        err.to_string().contains("use PNG, JPEG, GIF or WebP"),
+        "{err}"
+    );
 }

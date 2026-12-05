@@ -6,12 +6,12 @@ import { createServer } from "vite";
 globalThis.window = new EventTarget();
 globalThis.document = new EventTarget();
 const storage = new Map();
-globalThis.localStorage = {
+globalThis.localStorage = window.localStorage = {
   getItem: (key) => storage.get(key) ?? null,
   setItem: (key, value) => storage.set(key, value),
 };
 const server = await createServer({
-  root: "ui", configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  root: "ui", cacheDir: "../node_modules/.vite-autosave-tests", configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
 });
 after(() => server.close());
 const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");

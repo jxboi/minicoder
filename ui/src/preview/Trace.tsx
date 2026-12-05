@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
-import { Block, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
+import { Block, ChildRunLink, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
 import { nodeIcon } from "../lib/icons";
 import { estimateCost, formatCost, formatTokens } from "../lib/pricing";
 import type { JsonValue, TokenUsage } from "../lib/types";
@@ -19,6 +19,7 @@ const STATUS_TEXT: Record<NodeRun["status"], string> = {
   failed: "Failed",
   skipped: "Skipped",
   cancelled: "Cancelled",
+  waiting: "Waiting",
 };
 
 /** The right column: the selected node's trace, else the run's timeline. */
@@ -80,6 +81,7 @@ function NodeTrace({ id }: { id: string }) {
               </p>
             )}
             {run.error && <RunError message={run.error} />}
+            <ChildRunLink outputs={run.outputs} />
             {run.tokens && <StreamBlock text={run.tokens} live={run.status === "running"} />}
             {run.inputs && Object.keys(run.inputs).length > 0 && <PortsBlock title="Inputs" ports={run.inputs} open />}
             {display ? (
@@ -125,7 +127,7 @@ function Metrics({ run }: { run: NodeRun }) {
       )}
       {run.retries > 0 && <Metric label="Retries">{run.retries}</Metric>}
       {run.reason && (
-        <Metric label="Skipped" wide>
+        <Metric label={run.status === "skipped" ? "Skipped" : "Note"} wide>
           {run.reason}
         </Metric>
       )}
@@ -272,7 +274,7 @@ function Timeline() {
   const runs = useAllNodeRuns();
   const summary = useViewSummary();
   const catalog = useCatalog((s) => s.byKind);
-  const live = summary.status === "running" || summary.status === "starting";
+  const live = summary.status === "running" || summary.status === "starting" || summary.status === "waiting";
   const now = useNow(live);
   const startedAt = useRun((s) => s.startedAt);
 

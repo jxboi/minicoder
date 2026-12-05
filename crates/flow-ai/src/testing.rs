@@ -91,10 +91,67 @@ impl Provider for Scripted {
         Ok(ChatResponse {
             message,
             stop,
+            cost: None,
             usage: Usage {
                 input_tokens: 10,
                 output_tokens,
             },
+        })
+    }
+}
+
+/// A deterministic, offline embedder for tests and demos: each word
+/// (lowercased, common words dropped) adds 1 to one of [`HashEmbedder::DIMS`]
+/// slots picked by its hash, so texts that share words score close. Chat
+/// isn't offered.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct HashEmbedder;
+
+impl HashEmbedder {
+    pub const DIMS: usize = 256;
+
+    const COMMON: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from", "how", "i", "in",
+        "is", "it", "my", "of", "on", "or", "the", "to", "was", "we", "what", "when", "where",
+        "which", "who", "with", "you",
+    ];
+
+    pub fn vector(text: &str) -> Vec<f64> {
+        let mut v = vec![0.0; Self::DIMS];
+        let lower = text.to_lowercase();
+        for word in lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty() && !Self::COMMON.contains(w))
+        {
+            // FNV-1a, so slots don't change between Rust versions.
+            let hash = word.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
+            v[(hash % Self::DIMS as u64) as usize] += 1.0;
+        }
+        v
+    }
+}
+
+#[async_trait]
+impl Provider for HashEmbedder {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Ollama
+    }
+
+    async fn chat(
+        &self,
+        _req: &ChatRequest,
+        _on_delta: OnDelta<'_>,
+    ) -> Result<ChatResponse, AiError> {
+        Err(AiError::Protocol("the hash embedder only embeds".into()))
+    }
+
+    async fn embed(&self, model: &str, input: &str) -> Result<crate::Embedding, AiError> {
+        Ok(crate::Embedding {
+            vector: Self::vector(input),
+            model: model.to_string(),
+            usage: Usage::default(),
         })
     }
 }

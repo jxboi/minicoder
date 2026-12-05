@@ -1,0 +1,54 @@
+{
+  "id": "plugin-headline",
+  "name": "Headline slug",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger.manual",
+      "position": { "x": 0, "y": 80 },
+      "config": { "fields": [{ "name": "title", "type": "text", "value": "Plugins: add a node without rebuilding the app" }] }
+    },
+    {
+      "id": "title",
+      "kind": "logic.code",
+      "label": "Title",
+      "position": { "x": 260, "y": 80 },
+      "config": { "script": "input.title" }
+    },
+    {
+      "id": "slug",
+      "kind": "plugin.text-tools.transform",
+      "label": "Slug it",
+      "position": { "x": 520, "y": 0 },
+      "config": { "mode": "slug", "prefix": "/posts/" }
+    },
+    {
+      "id": "words",
+      "kind": "plugin.text-tools.transform",
+      "label": "Count words",
+      "position": { "x": 520, "y": 160 },
+      "config": { "mode": "words", "prefix": "" }
+    },
+    {
+      "id": "show_slug",
+      "kind": "output.display",
+      "label": "Show slug",
+      "position": { "x": 780, "y": 0 },
+      "config": { "title": "Slug" }
+    },
+    {
+      "id": "show_words",
+      "kind": "output.display",
+      "label": "Show words",
+      "position": { "x": 780, "y": 160 },
+      "config": { "title": "Words" }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start", "sourcePort": "out", "target": "title", "targetPort": "in" },
+    { "id": "e2", "source": "title", "sourcePort": "out", "target": "slug", "targetPort": "in" },
+    { "id": "e3", "source": "title", "sourcePort": "out", "target": "words", "targetPort": "in" },
+    { "id": "e4", "source": "slug", "sourcePort": "out", "target": "show_slug", "targetPort": "in" },
+    { "id": "e5", "source": "words", "sourcePort": "out", "target": "show_words", "targetPort": "in" }
+  ]
+}

@@ -1,0 +1,1935 @@
+//! Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phases 1–7).
+//!
+//! [`publish`] checks a workflow's draft and stores it as the workflow's
+//! next immutable revision, making that the active one. From then on the
+//! background [`Runner`] owns the workflow's schedules: it admits each due
+//! time into the run queue (with a new run id and the active revision,
+//! pinned), claims queued runs and dispatches the pinned revision through
+//! the [`Runtime`]. The editor's hub stops admitting work for a published
+//! workflow (see [`crate::triggers::guard`]), and edits stay drafts until
+//! the next publish.
+//!
+//! Phases 4 and 5: with [`RoutineSettings::published_webhooks`] on (the
+//! default), the runner also serves published Webhook triggers on its own
+//! port ([`flow_trigger::admission`]). Each request is saved (its event,
+//! the pinned revision and a queued run, in one transaction) before it is
+//! answered, so an acknowledged request runs even if the runner stops
+//! first; a routine with [`RoutineSettings::queue_capacity`] runs waiting
+//! or going answers 429. A Webhook with a delivery-id header requires it,
+//! and a retry with an id it admitted within [`DEDUP_WINDOW`] gets the
+//! first delivery's run back instead of a new one.
+//!
+//! Phase 7: a workflow with saved tests publishes only the draft snapshot
+//! they passed on, and only while the draft and tests are still the ones
+//! checked ([`publish_checked`]).
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use chrono::{DateTime, TimeZone, Utc};
+use flow_core::Workflow;
+use flow_core::run::{RunRecord, RunStatus, RunSummary, RunTrigger};
+use flow_engine::{Engine, RunOptions};
+use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE, WEBHOOK};
+use flow_runtime::{RunRequest, Runtime};
+use flow_store::routines::{
+    Admission, Admitted, CheckedPublish, DeliveryKey, QueuedRun, Recovered, Revision,
+};
+use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery};
+use flow_trigger::schedule::LATE_AFTER;
+use flow_trigger::{Clock, CronSpec, Route, SystemClock, route_path};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::{Notify, Semaphore, oneshot};
+use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
+
+use crate::cases::{self, CaseDraft, NewCase, TestCase, TestReport};
+use crate::supervisor::{AgentStatus, Supervisor};
+use crate::{AppResult, Db};
+
+pub use flow_store::routines::{Published, QueueState, RunnerLock};
+
+const TRANSFORM: &str = "data.transform";
+const IF: &str = "logic.if";
+/// The sandboxed Rhai executor (`flow_nodes::nodes::Code`): no file
+/// system, network, processes or module imports, and bounded operations,
+/// time, memory and call depth. Its only effects are its output and log
+/// lines, so it may run unattended.
+const CODE: &str = "logic.code";
+
+/// The node kinds a published routine may use in this release: what
+/// Singapore Shift Brief (schedule, manual, transform, Display) and
+/// Shipment Intake (webhook, code, if) need. Everything else stays in the
+/// editor until the runner can run it unattended: Call workflow, AI and
+/// its tools, HTTP, files, plugins and approvals (see the plan's later
+/// phases).
+pub const ALLOWED_KINDS: &[&str] = &[
+    SCHEDULE,
+    WEBHOOK,
+    MANUAL,
+    TRANSFORM,
+    CODE,
+    IF,
+    DISPLAY,
+    GITHUB_ISSUES,
+    ISSUE_SUMMARY,
+    ISSUE_LABELS,
+    OUTLOOK_MAIL,
+    NOTION_QUERY,
+];
+
+/// **Read Outlook folder** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 1): a
+/// metadata read whose connection, account and folder are fixed in the
+/// published revision ([`Binding`]).
+pub const OUTLOOK_MAIL: &str = flow_nodes::nodes::outlook::KIND;
+
+const OUTLOOK: &str = "Outlook";
+
+/// **Read Notion database** (docs/NOTION-CONNECTOR-PLAN.md, Phase 1): a
+/// read whose connection, workspace and data source are fixed in the
+/// published revision ([`Binding`]).
+pub const NOTION_QUERY: &str = flow_nodes::nodes::notion::KIND;
+
+const NOTION: &str = "Notion";
+
+/// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
+/// a read whose repository and connection are fixed in the published
+/// revision ([`Binding`]), so a run's input can't redirect it.
+pub const GITHUB_ISSUES: &str = flow_nodes::nodes::github::KIND;
+
+/// **Summarize issues** (the plan's Phase 2): an optional model call with
+/// a per-run budget; publishing shows the model and the budget.
+pub const ISSUE_SUMMARY: &str = flow_nodes::nodes::issue_summary::KIND;
+
+/// **Suggest labels** (the plan's Phase 4): a budgeted model call whose
+/// proposals the author approves; publishing shows the model, the budget
+/// and, with label writing on, the repository it may add labels to.
+pub const ISSUE_LABELS: &str = flow_nodes::nodes::issue_labels::KIND;
+
+/// Nodes that reach an outside service. A saved test replays what they
+/// returned in the run it was saved from, so it never reaches out.
+pub const RECORDED_KINDS: &[&str] = &[
+    GITHUB_ISSUES,
+    ISSUE_SUMMARY,
+    ISSUE_LABELS,
+    OUTLOOK_MAIL,
+    NOTION_QUERY,
+];
+
+const GITHUB: &str = "GitHub";
+
+/// What a published routine may reach outside Minicoder: one per node
+/// that reads an outside service, as publishing shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Binding {
+    pub node: String,
+    pub label: String,
+    /// The service, e.g. `GitHub`.
+    pub service: String,
+    /// The connection's name (Settings → Connections).
+    pub connection: String,
+    /// What it reads, e.g. `owner/name`.
+    pub resource: String,
+    /// `read`: the routine can't change anything there. `labels`: it
+    /// adds labels the author approves, one issue at a time. Otherwise
+    /// the spending limit, e.g. `up to $0.05 a run`.
+    pub permission: String,
+}
+
+/// The outside reads (and approved writes) a workflow is bound to, in
+/// node order. Nodes whose config doesn't bind (no repository yet) are left
+/// out; [`check`] says why.
+pub fn bindings(workflow: &Workflow) -> Vec<Binding> {
+    workflow
+        .nodes
+        .iter()
+        .flat_map(|n| {
+            let mut out: Vec<Binding> = model_binding(n).into_iter().collect();
+            if n.kind == ISSUE_LABELS
+                && flow_nodes::nodes::issue_labels::writes(&n.config)
+                && let Ok((connection, repository)) = flow_nodes::nodes::github::binding(&n.config)
+            {
+                out.push(Binding {
+                    node: n.id.clone(),
+                    label: n.label.clone().unwrap_or_else(|| n.id.clone()),
+                    service: GITHUB.into(),
+                    connection,
+                    resource: repository,
+                    permission: "labels".into(),
+                });
+            }
+            out
+        })
+        .collect()
+}
+
+/// A node's read binding, or its model's budget.
+fn model_binding(n: &flow_core::Node) -> Option<Binding> {
+    let label = n.label.clone().unwrap_or_else(|| n.id.clone());
+    if n.kind == GITHUB_ISSUES {
+        let (connection, repository) = flow_nodes::nodes::github::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: GITHUB.into(),
+            connection,
+            resource: repository,
+            permission: "read".into(),
+        })
+    } else if n.kind == OUTLOOK_MAIL {
+        let b = flow_nodes::nodes::outlook::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: OUTLOOK.into(),
+            connection: b.connection,
+            resource: if b.account.is_empty() {
+                b.folder_name
+            } else {
+                format!("{} · {}", b.account, b.folder_name)
+            },
+            permission: "read".into(),
+        })
+    } else if n.kind == NOTION_QUERY {
+        let b = flow_nodes::nodes::notion::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: NOTION.into(),
+            connection: b.connection,
+            resource: if b.workspace_name.is_empty() {
+                b.data_source_name
+            } else {
+                format!("{} · {}", b.workspace_name, b.data_source_name)
+            },
+            permission: "read".into(),
+        })
+    } else if n.kind == ISSUE_SUMMARY || n.kind == ISSUE_LABELS {
+        let text = |key: &str| n.config[key].as_str().unwrap_or_default().trim();
+        let provider = match text("provider") {
+            "" | "default" => "AI providers".to_string(),
+            p => p.to_string(),
+        };
+        let model = match text("model") {
+            "" => "default model".to_string(),
+            m => m.to_string(),
+        };
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: "AI model".into(),
+            connection: provider,
+            resource: model,
+            permission: format!("up to ${} a run", max_cost(&n.config)),
+        })
+    } else {
+        None
+    }
+}
+
+/// A Summarize issues or Suggest labels node's per-run budget in USD.
+fn max_cost(config: &serde_json::Value) -> f64 {
+    config["maxCost"]
+        .as_f64()
+        .unwrap_or(flow_nodes::nodes::issue_summary::DEFAULT_MAX_COST)
+}
+
+/// Settings for published routines, kept in the data folder
+/// (`routine-settings.json`), where the runner reads them as it goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct RoutineSettings {
+    /// The runner serves published Webhook triggers (on by default since
+    /// Phase 5). While off, a workflow with a Webhook trigger can't be
+    /// published and the runner listens on nothing.
+    pub published_webhooks: bool,
+    /// The runner's webhook port on 127.0.0.1. Not the editor's (Settings
+    /// → Triggers): the app and the runner may both listen at once.
+    pub webhook_port: u16,
+    /// Runs a routine may have queued or going; a webhook request beyond
+    /// that is answered 429 (with `Retry-After`) and not saved.
+    pub queue_capacity: u32,
+}
+
+impl Default for RoutineSettings {
+    fn default() -> Self {
+        Self {
+            published_webhooks: true,
+            webhook_port: 8788,
+            queue_capacity: 32,
+        }
+    }
+}
+
+impl RoutineSettings {
+    /// The settings file inside a data folder.
+    pub const FILE: &'static str = "routine-settings.json";
+
+    /// The settings saved in `data_dir`, or the defaults.
+    pub fn read(data_dir: &Path) -> Self {
+        crate::read_settings(Some(&data_dir.join(Self::FILE)))
+    }
+}
+
+/// Where a runner reads its settings from, each time round.
+pub type SettingsSource = Arc<dyn Fn() -> RoutineSettings + Send + Sync>;
+
+/// How long the runner remembers a webhook delivery's id (Phase 5): a
+/// retry with the same id, to the same webhook path, within 7 days of the
+/// first delivery gets the first delivery's run instead of a new one.
+/// Delivery keys are kept this long whatever happens to History or the
+/// queue; after it, the same id is a new delivery. Senders retry for hours
+/// to a few days (GitHub, Stripe), so a week covers them.
+pub const DEDUP_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// How long a caller refused for a full queue is told to wait.
+pub const FULL_RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// Runs one routine may have going at once.
+pub const MAX_CONCURRENT_RUNS: usize = flow_trigger::MAX_CONCURRENT_RUNS;
+
+/// A runner stopped longer than this doesn't look further back for
+/// missed times: what it missed is still one run.
+pub const LOOKBACK: chrono::Duration = chrono::Duration::days(7);
+
+/// Problems with the connections a workflow's bindings name: missing, or
+/// not allowed to be sent to `github_api`, the API they read.
+pub fn connection_problems(
+    workflow: &Workflow,
+    connections: &[flow_core::Connection],
+    github_api: &str,
+) -> Vec<String> {
+    let host = flow_nodes::nodes::github::api_host(github_api);
+    let outlook = bindings(workflow)
+        .into_iter()
+        .filter(|b| b.service == OUTLOOK)
+        .filter_map(
+            |b| match connections.iter().find(|c| c.name == b.connection) {
+                None => Some(format!(
+                    "“{}”: there's no connection named `{}` (Settings → Connections → Connect Outlook)",
+                    b.label, b.connection
+                )),
+                Some(c) if c.kind != flow_core::ConnectionKind::Microsoft => Some(format!(
+                    "“{}”: connection `{}` isn't an Outlook connection; use Connect Outlook",
+                    b.label, b.connection
+                )),
+                Some(_) => None,
+            },
+        );
+    let notion = bindings(workflow)
+        .into_iter()
+        .filter(|b| b.service == NOTION)
+        .filter_map(
+            |b| match connections.iter().find(|c| c.name == b.connection) {
+                None => Some(format!(
+                    "“{}”: there's no connection named `{}` (Settings → Connections → Connect Notion)",
+                    b.label, b.connection
+                )),
+                Some(c) if c.kind != flow_core::ConnectionKind::Notion => Some(format!(
+                    "“{}”: connection `{}` isn't a Notion connection; use Connect Notion",
+                    b.label, b.connection
+                )),
+                Some(_) => None,
+            },
+        );
+    bindings(workflow)
+        .into_iter()
+        .filter(|b| b.service == GITHUB)
+        .filter_map(
+            |b| match connections.iter().find(|c| c.name == b.connection) {
+                None => Some(format!(
+                    "“{}”: there's no connection named `{}` (Settings → Connections)",
+                    b.label, b.connection
+                )),
+                Some(c) if !c.allows(&host) => Some(format!(
+                    "“{}”: connection `{}` may only be sent to {}, not {host}",
+                    b.label,
+                    b.connection,
+                    c.host_allowlist.join(", ")
+                )),
+                Some(_) => None,
+            },
+        )
+        .chain(outlook)
+        .chain(notion)
+        .collect()
+}
+
+/// What stops a draft from being published, one problem per line; `Ok`
+/// if nothing does.
+pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -> AppResult<()> {
+    let mut problems = Vec::new();
+    let mut paths = HashSet::new();
+    for node in &workflow.nodes {
+        let name = node.label.as_deref().unwrap_or(&node.id);
+        if !ALLOWED_KINDS.contains(&node.kind.as_str()) {
+            problems.push(format!(
+                "“{name}” ({}) can't run as a published routine yet",
+                node.kind
+            ));
+        } else if node.kind == SCHEDULE
+            && let Err(e) = cron_of(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == GITHUB_ISSUES
+            && let Err(e) = flow_nodes::nodes::github::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == OUTLOOK_MAIL
+            && let Err(e) = flow_nodes::nodes::outlook::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == NOTION_QUERY
+            && let Err(e) = flow_nodes::nodes::notion::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == ISSUE_LABELS
+            && let Err(e) = flow_nodes::nodes::github::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if (node.kind == ISSUE_SUMMARY || node.kind == ISSUE_LABELS)
+            && max_cost(&node.config) <= 0.0
+        {
+            problems.push(format!(
+                "“{name}”: set Max cost per run, so a published routine's model spend has a limit"
+            ));
+        } else if node.kind == WEBHOOK {
+            if !settings.published_webhooks {
+                problems.push(format!(
+                    "“{name}”: published webhooks are turned off \
+                     (Settings → Routines → Published webhooks)"
+                ));
+            }
+            if !paths.insert(webhook_path(&workflow.id, &node.config)) {
+                problems.push(format!(
+                    "“{name}”: another Webhook trigger here has the same path"
+                ));
+            }
+        }
+    }
+    if !workflow
+        .nodes
+        .iter()
+        .any(|n| n.kind == SCHEDULE || n.kind == WEBHOOK)
+    {
+        problems.push("It has no Schedule or Webhook trigger to run on".into());
+    }
+    if let Err(invalid) = engine.check(workflow) {
+        problems.extend(invalid.0);
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// Publishes a workflow's draft as its next revision and makes that the
+/// active one, in one transaction, with the default settings. See
+/// [`publish_with`].
+pub async fn publish(db: &Db, engine: &Engine, workflow_id: &str) -> AppResult<Revision> {
+    publish_with(db, engine, workflow_id, &RoutineSettings::default()).await
+}
+
+/// Publishes a workflow's draft as its next revision and makes that the
+/// active one, in one transaction. A draft that fails [`check`], whose
+/// webhook path another published routine serves, whose saved tests fail
+/// or change during the check (see [`publish_checked`]), or whose write
+/// fails leaves the active revision as it was; the error says why.
+pub async fn publish_with(
+    db: &Db,
+    engine: &Engine,
+    workflow_id: &str,
+    settings: &RoutineSettings,
+) -> AppResult<Revision> {
+    match publish_checked(db, engine, workflow_id, settings, None).await? {
+        Publication::Published { revision, .. } => Ok(revision),
+        Publication::Blocked(check) => Err(check.message),
+    }
+}
+
+/// Runs between a publish check and its commit, for tests: an edit saved
+/// here is one saved while the check ran.
+pub type BeforeCommit = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// What [`publish_checked`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Publication {
+    /// The checked draft is the active revision now. `check` is how its
+    /// saved tests went; `None` if it has none.
+    Published {
+        revision: Revision,
+        check: Option<PublishCheck>,
+    },
+    /// Nothing was published: a test failed, or the draft or its tests
+    /// changed while they ran. The active revision (if any) stays.
+    Blocked(PublishCheck),
+}
+
+/// How a publish check went (Phase 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CheckOutcome {
+    /// Every saved test passed, and the checked draft was published.
+    Passed,
+    /// A saved test failed.
+    Failed,
+    /// The tests passed, but the draft or the tests changed while they
+    /// ran, so what passed is no longer what's there.
+    Changed,
+}
+
+/// The saved tests a publish ran against the draft, and what came of it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PublishCheck {
+    pub outcome: CheckOutcome,
+    /// The draft was saved again while the tests ran.
+    pub draft_changed: bool,
+    /// A saved test was added, edited or deleted while the tests ran.
+    pub tests_changed: bool,
+    pub report: TestReport,
+    /// What happened and how to retry, in words.
+    pub message: String,
+}
+
+/// Publishes a workflow's draft (Phase 7). If the workflow has saved
+/// tests, they run first against a snapshot of the draft, and that
+/// snapshot is published only if every test passed and, in the commit's
+/// own transaction, the stored draft and tests still equal what was
+/// checked ([`flow_store::Store::publish_checked`]). Otherwise nothing is
+/// written, the active revision stays, and [`Publication::Blocked`] says
+/// which test failed or what changed. A workflow without saved tests
+/// publishes as before. `before_commit` runs between the check and the
+/// commit (tests only).
+pub async fn publish_checked(
+    db: &Db,
+    engine: &Engine,
+    workflow_id: &str,
+    settings: &RoutineSettings,
+    before_commit: Option<BeforeCommit>,
+) -> AppResult<Publication> {
+    let id = workflow_id.to_string();
+    let (draft, tests, active, taken) = db
+        .call(move |s| {
+            let draft = s.load(&id)?;
+            let tests = s.cases(&id)?;
+            let active = s.published(&id)?.map(|p| p.number);
+            let mut taken = HashMap::new();
+            for p in s.published_all()? {
+                if p.workflow_id == id {
+                    continue;
+                }
+                let revision = s.revision(&p.revision_id)?;
+                for n in revision.workflow.nodes.iter().filter(|n| n.kind == WEBHOOK) {
+                    taken.insert(
+                        webhook_path(&p.workflow_id, &n.config),
+                        revision.workflow.name.clone(),
+                    );
+                }
+            }
+            Ok((draft, tests, active, taken))
+        })
+        .await?;
+    let mut problems = match check(engine, &draft, settings) {
+        Ok(()) => Vec::new(),
+        Err(e) => vec![e],
+    };
+    for n in draft.nodes.iter().filter(|n| n.kind == WEBHOOK) {
+        let path = webhook_path(&draft.id, &n.config);
+        if let Some(other) = taken.get(&path) {
+            problems.push(format!(
+                "“{}”: /hooks/{path} is served by “{other}”, published already",
+                n.label.as_deref().unwrap_or(&n.id)
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    let report = if tests.is_empty() {
+        None
+    } else {
+        let report = cases::run_against(engine, &draft, tests.clone(), None).await?;
+        if !report.ok() {
+            let message = failed_message(&report, active);
+            return Ok(Publication::Blocked(PublishCheck {
+                outcome: CheckOutcome::Failed,
+                draft_changed: false,
+                tests_changed: false,
+                report,
+                message,
+            }));
+        }
+        Some(report)
+    };
+    if let Some(hook) = before_commit {
+        hook().await;
+    }
+    let schedules: Vec<String> = draft
+        .nodes
+        .iter()
+        .filter(|n| n.kind == SCHEDULE)
+        .map(|n| n.id.clone())
+        .collect();
+    let now = Utc::now().timestamp_millis();
+    let committed = db
+        .call(move |s| s.publish_checked(&draft, &tests, &schedules, now))
+        .await?;
+    let passed = |report: TestReport| PublishCheck {
+        outcome: CheckOutcome::Passed,
+        draft_changed: false,
+        tests_changed: false,
+        message: format!(
+            "{} saved test{} passed",
+            report.passed,
+            if report.passed == 1 { "" } else { "s" }
+        ),
+        report,
+    };
+    Ok(match committed {
+        CheckedPublish::Published(revision) => Publication::Published {
+            revision,
+            check: report.map(passed),
+        },
+        CheckedPublish::Changed { draft, tests } => Publication::Blocked(PublishCheck {
+            outcome: CheckOutcome::Changed,
+            draft_changed: draft,
+            tests_changed: tests,
+            message: changed_message(draft, tests, active),
+            // A draft without tests that changed under its publish: there
+            // was no check to report, so an empty one.
+            report: report.unwrap_or_else(|| TestReport {
+                workflow_id: workflow_id.to_string(),
+                passed: 0,
+                failed: 0,
+                cases: Vec::new(),
+            }),
+        }),
+    })
+}
+
+/// “… stays active”, for the revision a blocked publish left in service.
+fn stays(active: Option<i64>) -> String {
+    match active {
+        Some(n) => format!(", and revision {n} stays active"),
+        None => String::new(),
+    }
+}
+
+/// Which saved tests failed and why, and how to retry.
+fn failed_message(report: &TestReport, active: Option<i64>) -> String {
+    let total = report.cases.len();
+    let mut lines = vec![format!(
+        "{} of {total} saved test{} failed, so nothing was published{}.",
+        report.failed,
+        if total == 1 { "" } else { "s" },
+        stays(active)
+    )];
+    for case in report.cases.iter().filter(|c| !c.passed) {
+        let why = case
+            .assertions
+            .iter()
+            .find(|a| !a.passed)
+            .map(|a| a.message.clone())
+            .or_else(|| case.error.clone())
+            .unwrap_or_else(|| "it failed".into());
+        lines.push(format!("“{}”: {why}", case.name));
+    }
+    lines.push(
+        "Fix the draft (or the test, if the new behavior is right) and publish again.".into(),
+    );
+    lines.join("\n")
+}
+
+/// What changed while the tests ran, and how to retry.
+fn changed_message(draft: bool, tests: bool, active: Option<i64>) -> String {
+    let what = match (draft, tests) {
+        (true, true) => "The draft and its saved tests changed while the tests ran",
+        (false, true) => "The saved tests changed while they ran",
+        _ => "The draft changed while its tests ran",
+    };
+    format!(
+        "{what}, so nothing was published{}. Publish again to check what's there now.",
+        stays(active)
+    )
+}
+
+/// Where a Webhook trigger is served, below `/hooks/`.
+fn webhook_path(workflow_id: &str, config: &Value) -> String {
+    route_path(config["path"].as_str().unwrap_or(""), workflow_id)
+}
+
+fn cron_of(config: &Value) -> Result<CronSpec, String> {
+    CronSpec::parse(
+        config["cron"].as_str().unwrap_or(""),
+        config["timezone"].as_str().unwrap_or("local"),
+    )
+}
+
+/// What a runner tells its adapter.
+pub trait RunnerHost: Send + Sync + 'static {
+    /// A trigger event was admitted (`coalesced` earlier due times were
+    /// folded into it), or folded into a run already queued.
+    fn admitted(&self, _admitted: &AdmitReport) {}
+    /// A webhook request was saved and its run queued (or refused: full,
+    /// paused, not published).
+    fn delivered(&self, _delivery: &Delivery, _admitted: &Admitted) {}
+    /// The runner started (or stopped) serving published webhooks: the
+    /// port, or `None`.
+    fn webhooks(&self, _port: Option<u16>) {}
+    /// A dispatched run ended; its record is saved.
+    fn finished(&self, _run: &QueuedRun, _record: &RunRecord) {}
+    /// Something a routine needs fixing (an expression that no longer
+    /// parses, a revision that can't run). Said once per problem.
+    fn problem(&self, _workflow_id: &str, _message: &str) {}
+}
+
+/// A host that hears nothing.
+pub struct Silent;
+impl RunnerHost for Silent {}
+
+/// One admission.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdmitReport {
+    pub workflow_id: String,
+    pub node: String,
+    /// The due time admitted: the latest one that had passed.
+    pub scheduled_at: DateTime<Utc>,
+    /// Earlier due times folded into this one.
+    pub missed: u32,
+    pub admitted: Admitted,
+}
+
+pub struct RunnerOptions {
+    /// Written on each run it claims.
+    pub name: String,
+    pub clock: Arc<dyn Clock>,
+    /// How often it looks for new publications when no schedule is due
+    /// sooner.
+    pub poll: Duration,
+    /// Runs going at once, across routines.
+    pub max_concurrent: usize,
+    /// Admit work but don't dispatch it, until [`Runner::hold`] releases
+    /// it. For tests that stop the runner between the two.
+    pub hold_dispatch: bool,
+    /// The routine settings (published webhooks, their port, the
+    /// queue's capacity), read each time round.
+    pub settings: SettingsSource,
+    /// How long an "after run" webhook waits for its run before it is
+    /// answered 202 (saved, still to run).
+    pub after_run_timeout: Duration,
+    /// How long a webhook delivery's id is remembered ([`DEDUP_WINDOW`]).
+    pub dedup_window: Duration,
+}
+
+impl Default for RunnerOptions {
+    fn default() -> Self {
+        Self {
+            name: format!("runner-{}", std::process::id()),
+            clock: Arc::new(SystemClock),
+            poll: Duration::from_secs(5),
+            max_concurrent: MAX_CONCURRENT_RUNS,
+            hold_dispatch: false,
+            settings: Arc::new(RoutineSettings::default),
+            after_run_timeout: flow_trigger::AFTER_RUN_TIMEOUT,
+            dedup_window: DEDUP_WINDOW,
+        }
+    }
+}
+
+struct Inner {
+    db: Db,
+    runtime: Runtime,
+    host: Arc<dyn RunnerHost>,
+    name: String,
+    clock: Arc<dyn Clock>,
+    poll: Duration,
+    max_concurrent: usize,
+    held: AtomicBool,
+    permits: Arc<Semaphore>,
+    wake: Notify,
+    told: Mutex<HashSet<(String, String)>>,
+    settings: SettingsSource,
+    after_run_timeout: Duration,
+    dedup_window: Duration,
+    /// Serves published webhooks while the setting is on.
+    hooks: AdmissionServer,
+    /// "After run" requests waiting for their run to end.
+    waiters: Mutex<HashMap<String, Vec<oneshot::Sender<RunRecord>>>>,
+}
+
+/// The background runner: admits due schedule times of published
+/// workflows and dispatches queued runs. One per data folder (hold a
+/// [`RunnerLock`] while it runs). Cheap to clone.
+#[derive(Clone)]
+pub struct Runner(Arc<Inner>);
+
+impl Runner {
+    pub fn new(
+        db: Db,
+        runtime: Runtime,
+        host: Arc<dyn RunnerHost>,
+        options: RunnerOptions,
+    ) -> Self {
+        Self(Arc::new_cyclic(|weak: &Weak<Inner>| Inner {
+            db,
+            runtime,
+            host,
+            name: options.name,
+            clock: options.clock,
+            poll: options.poll,
+            max_concurrent: options.max_concurrent.max(1),
+            held: AtomicBool::new(options.hold_dispatch),
+            permits: Arc::new(Semaphore::new(options.max_concurrent.max(1))),
+            wake: Notify::new(),
+            told: Mutex::default(),
+            settings: options.settings,
+            after_run_timeout: options.after_run_timeout,
+            dedup_window: options.dedup_window,
+            hooks: AdmissionServer::new(Arc::new(Hooks(weak.clone()))),
+            waiters: Mutex::default(),
+        }))
+    }
+
+    /// Starts or stops serving published webhooks to match the settings
+    /// (and moves to a new port). The run loop does it each time round.
+    pub async fn serve_webhooks(&self) {
+        let settings = (self.0.settings)();
+        let before = self.0.hooks.port().await;
+        if !settings.published_webhooks {
+            if before.is_some() {
+                self.0.hooks.stop().await;
+                self.0.host.webhooks(None);
+            }
+            return;
+        }
+        match self.0.hooks.listen(settings.webhook_port).await {
+            Ok(port) => {
+                if before != Some(port) {
+                    self.0.host.webhooks(Some(port));
+                }
+            }
+            Err(e) => self.tell("", &format!("Published webhooks: {e}")),
+        }
+    }
+
+    /// The port published webhooks are served on, while they are.
+    pub async fn webhook_port(&self) -> Option<u16> {
+        self.0.hooks.port().await
+    }
+
+    /// Says a problem once.
+    fn tell(&self, workflow_id: &str, message: &str) {
+        let first = self
+            .0
+            .told
+            .lock()
+            .map(|mut told| told.insert((workflow_id.to_string(), message.to_string())))
+            .unwrap_or(true);
+        if first {
+            self.0.host.problem(workflow_id, message);
+        }
+    }
+
+    /// Call once on start, before [`Runner::run`]: runs that were going
+    /// when the last runner stopped are saved as interrupted; queued runs
+    /// stay queued and are dispatched next, under their own ids and
+    /// revisions.
+    pub async fn recover(&self) -> AppResult<Recovered> {
+        self.0.db.call(|s| s.recover_queue()).await
+    }
+
+    /// Holds (or releases) dispatch: admitted runs stay queued meanwhile.
+    pub fn hold(&self, held: bool) {
+        self.0.held.store(held, Ordering::SeqCst);
+        self.0.wake.notify_one();
+    }
+
+    /// Runs until `cancel`: admits what's due, dispatches what's queued,
+    /// sleeps until the next due time (or `poll`), and again.
+    pub async fn run(&self, cancel: CancellationToken) {
+        loop {
+            self.serve_webhooks().await;
+            let next = match self.admit_due().await {
+                Ok(next) => next,
+                Err(e) => {
+                    self.0.host.problem("", &e);
+                    None
+                }
+            };
+            if let Err(e) = self.dispatch().await {
+                self.0.host.problem("", &e);
+            }
+            let now = self.0.clock.now();
+            // A due time that passed since it was looked up (dispatching
+            // took a moment) means go again now, not after a full poll.
+            let wait = next
+                .map(|at| (at - now).to_std().unwrap_or_default())
+                .map_or(self.0.poll, |d| d.min(self.0.poll));
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    self.0.hooks.stop().await;
+                    return;
+                }
+                _ = tokio::time::sleep(wait) => {}
+                _ = self.0.wake.notified() => {}
+            }
+        }
+    }
+
+    /// Waits (up to `within`) for the runs it dispatched to end.
+    pub async fn drain(&self, within: Duration) -> bool {
+        let all = self.0.max_concurrent as u32;
+        tokio::time::timeout(within, self.0.permits.acquire_many(all))
+            .await
+            .is_ok()
+    }
+
+    /// Admits every published schedule's due time, in one transaction
+    /// each. Missed times are coalesced: a trigger whose cursor is several
+    /// times behind gets one run for the latest of them (keeping its
+    /// scheduled time and time zone, and how many it stands for). Returns
+    /// the next due time across routines.
+    pub async fn admit_due(&self) -> AppResult<Option<DateTime<Utc>>> {
+        let now = self.0.clock.now();
+        let (reports, problems, next) = self
+            .0
+            .db
+            .call(move |s| {
+                let mut reports = Vec::new();
+                let mut problems = Vec::new();
+                let mut next: Option<DateTime<Utc>> = None;
+                for p in s.published_all()? {
+                    // Paused: it admits nothing, and has no next time.
+                    if p.paused_at.is_some() {
+                        continue;
+                    }
+                    let revision = match s.revision(&p.revision_id) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            problems.push((p.workflow_id.clone(), e.to_string()));
+                            continue;
+                        }
+                    };
+                    for node in revision
+                        .workflow
+                        .nodes
+                        .iter()
+                        .filter(|n| n.kind == SCHEDULE)
+                    {
+                        let spec = match cron_of(&node.config) {
+                            Ok(spec) => spec,
+                            Err(e) => {
+                                problems.push((p.workflow_id.clone(), e));
+                                continue;
+                            }
+                        };
+                        let cursor = s
+                            .trigger_cursor(&p.workflow_id, &node.id)?
+                            .unwrap_or(p.published_at);
+                        let mut t = Utc
+                            .timestamp_millis_opt(cursor)
+                            .single()
+                            .unwrap_or(now)
+                            .max(now - LOOKBACK);
+                        let (mut due, mut count) = (None, 0u32);
+                        while let Some(at) = spec.next_after(t)
+                            && at <= now
+                        {
+                            due = Some(at);
+                            count += 1;
+                            t = at;
+                        }
+                        if let Some(at) = spec.next_after(now) {
+                            next = Some(next.map_or(at, |n| n.min(at)));
+                        }
+                        let Some(at) = due else { continue };
+                        let missed = count - 1;
+                        let late = missed > 0 || now - at > LATE_AFTER;
+                        let mut input = spec.event(at, late);
+                        input["missed"] = missed.into();
+                        let detail = match missed {
+                            0 if late => format!("{} (late: the runner was stopped)", spec.expr),
+                            0 => spec.expr.clone(),
+                            n => format!("{} (1 run for {} missed times)", spec.expr, n + 1),
+                        };
+                        let admitted = s.admit(&Admission::schedule(
+                            &p.workflow_id,
+                            &node.id,
+                            SCHEDULE,
+                            input,
+                            detail,
+                            at.timestamp_millis(),
+                        ))?;
+                        reports.push(AdmitReport {
+                            workflow_id: p.workflow_id.clone(),
+                            node: node.id.clone(),
+                            scheduled_at: at,
+                            missed,
+                            admitted,
+                        });
+                    }
+                }
+                Ok((reports, problems, next))
+            })
+            .await?;
+        for (workflow_id, message) in problems {
+            self.tell(&workflow_id, &message);
+        }
+        for report in &reports {
+            self.0.host.admitted(report);
+        }
+        Ok(next)
+    }
+
+    /// Claims queued runs, oldest first, and starts their pinned revision
+    /// on the runtime, while it has room and isn't held. Returns the ids
+    /// started.
+    pub async fn dispatch(&self) -> AppResult<Vec<String>> {
+        let mut started = Vec::new();
+        while !self.0.held.load(Ordering::SeqCst) {
+            let Ok(permit) = self.0.permits.clone().try_acquire_owned() else {
+                break;
+            };
+            let name = self.0.name.clone();
+            let Some(run) = self.0.db.call(move |s| s.claim_next(&name)).await? else {
+                break;
+            };
+            let revision_id = run.revision_id.clone();
+            let revision = self.0.db.call(move |s| s.revision(&revision_id)).await;
+            let trigger = RunTrigger {
+                kind: run.kind.clone(),
+                node: run.node.clone(),
+                detail: run.detail.clone(),
+                parent: None,
+            };
+            let begun = revision.and_then(|revision| {
+                let request = RunRequest::new(revision.workflow.clone(), run.input.clone())
+                    .with_options(RunOptions {
+                        trigger: Some(run.node.clone()),
+                        run_id: Some(run.run_id.clone()),
+                        ..Default::default()
+                    })
+                    .triggered_by(trigger.clone());
+                self.0
+                    .runtime
+                    .start(request, Arc::new(|_| {}))
+                    .map_err(|e| e.0.join("; "))
+                    .map(|s| (s, revision))
+            });
+            match begun {
+                Ok((handle, _)) => {
+                    started.push(run.run_id.clone());
+                    let inner = self.0.clone();
+                    tokio::spawn(async move {
+                        let record = handle.wait().await;
+                        let id = run.run_id.clone();
+                        let _ = inner.db.call(move |s| s.finish_queued(&id)).await;
+                        if let Some(record) = record {
+                            inner.ended(&record);
+                            inner.host.finished(&run, &record);
+                        }
+                        drop(permit);
+                        inner.wake.notify_one();
+                    });
+                }
+                Err(e) => {
+                    // It can't run: History says why, and the queue moves on.
+                    let record = failed(&run, trigger, &e, self.0.clock.now());
+                    let saved = record.clone();
+                    let id = run.run_id.clone();
+                    self.0
+                        .db
+                        .call(move |s| {
+                            s.save_run(&saved)?;
+                            s.finish_queued(&id)
+                        })
+                        .await?;
+                    self.0.ended(&record);
+                    self.0.host.finished(&run, &record);
+                }
+            }
+        }
+        Ok(started)
+    }
+}
+
+impl Inner {
+    /// Answers the "after run" requests waiting for this run. Called once
+    /// its queue row is marked done (see [`Hooks::wait`]).
+    fn ended(&self, record: &RunRecord) {
+        let waiting = self
+            .waiters
+            .lock()
+            .ok()
+            .and_then(|mut w| w.remove(&record.id))
+            .unwrap_or_default();
+        for tx in waiting {
+            let _ = tx.send(record.clone());
+        }
+    }
+}
+
+/// The runner, as its webhook server sees it.
+struct Hooks(Weak<Inner>);
+
+impl Admitter for Hooks {
+    fn route(&self, path: &str) -> Option<Route> {
+        let inner = self.0.upgrade()?;
+        if !(inner.settings)().published_webhooks {
+            return None;
+        }
+        inner
+            .db
+            .with(|s| {
+                for p in s.published_all()? {
+                    let revision = s.revision(&p.revision_id)?;
+                    for n in revision.workflow.nodes.iter().filter(|n| n.kind == WEBHOOK) {
+                        if webhook_path(&p.workflow_id, &n.config) == path {
+                            return Ok(Some(Route::from_config(&p.workflow_id, &n.id, &n.config)));
+                        }
+                    }
+                }
+                Ok(None)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn admit(&self, delivery: Delivery) -> Admit {
+        let Some(inner) = self.0.upgrade() else {
+            return Admit::Failed("the runner is stopping".into());
+        };
+        let settings = (inner.settings)();
+        let capacity = settings.queue_capacity.max(1) as usize;
+        let key = delivery.delivery_id.as_ref().map(|id| DeliveryKey {
+            binding: delivery.path.clone(),
+            id: id.clone(),
+            window_ms: inner.dedup_window.as_millis() as i64,
+        });
+        let event = Admission::delivery(
+            &delivery.workflow_id,
+            &delivery.node,
+            WEBHOOK,
+            delivery.event.clone(),
+            delivery.detail.clone(),
+            capacity,
+        )
+        .keyed(key);
+        let admitted = match inner.db.with(|s| s.admit(&event)) {
+            Ok(a) => a,
+            Err(e) => return Admit::Failed(e),
+        };
+        inner.host.delivered(&delivery, &admitted);
+        match admitted {
+            Admitted::Queued { run_id, .. } | Admitted::Coalesced { run_id } => {
+                inner.wake.notify_one();
+                Admit::Queued { run_id }
+            }
+            Admitted::Duplicate { run_id, .. } => Admit::Duplicate { run_id },
+            Admitted::Full { .. } => Admit::Full {
+                retry_after: FULL_RETRY_AFTER,
+            },
+            Admitted::Paused => Admit::Paused,
+            Admitted::NotPublished => Admit::NotPublished,
+        }
+    }
+
+    fn after_run_timeout(&self) -> Duration {
+        self.0
+            .upgrade()
+            .map_or(flow_trigger::AFTER_RUN_TIMEOUT, |i| i.after_run_timeout)
+    }
+
+    fn wait(&self, run_id: &str) -> oneshot::Receiver<RunRecord> {
+        let (tx, rx) = oneshot::channel();
+        let Some(inner) = self.0.upgrade() else {
+            return rx;
+        };
+        // Checked under the lock: a run marked done before this finds its
+        // record here; one marked done after finds this waiter.
+        let Ok(mut waiters) = inner.waiters.lock() else {
+            return rx;
+        };
+        // Queued or going: wait. Otherwise (done, interrupted, or a retry's
+        // run that has left the queue) answer with its record now, or, if
+        // History no longer has it, drop the sender: there's nothing to wait
+        // for.
+        let going = inner
+            .db
+            .with(|s| {
+                Ok(match s.queued_run(run_id)? {
+                    Some(q) if matches!(q.state, QueueState::Queued | QueueState::Running) => None,
+                    _ => Some(s.load_run(run_id).ok().filter(|r| r.status.is_finished())),
+                })
+            })
+            .unwrap_or(None);
+        match going {
+            None => waiters.entry(run_id.to_string()).or_default().push(tx),
+            Some(Some(record)) => {
+                let _ = tx.send(record);
+            }
+            Some(None) => {}
+        }
+        rx
+    }
+}
+
+/// The record of a queued run that couldn't start.
+fn failed(run: &QueuedRun, trigger: RunTrigger, error: &str, now: DateTime<Utc>) -> RunRecord {
+    RunRecord {
+        id: run.run_id.clone(),
+        workflow_id: run.workflow_id.clone(),
+        started_at: now.timestamp_millis(),
+        duration_ms: 0,
+        status: RunStatus::Failed,
+        error: Some(format!("Couldn't start a run: {error}")),
+        input: run.input.clone(),
+        from_node: None,
+        trigger: Some(trigger),
+        workflow: Workflow {
+            id: run.workflow_id.clone(),
+            ..Default::default()
+        },
+        nodes: Default::default(),
+        waits: Vec::new(),
+    }
+}
+
+/// The published routines, with their active revision's workflow.
+pub async fn list(db: &Db) -> AppResult<Vec<(Published, Revision)>> {
+    db.call(|s| {
+        s.published_all()?
+            .into_iter()
+            .map(|p| {
+                let revision = s.revision(&p.revision_id)?;
+                Ok((p, revision))
+            })
+            .collect()
+    })
+    .await
+}
+
+/// A routine as **Live** shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RoutineStatus {
+    pub workflow_id: String,
+    /// The active revision; `None` if the workflow isn't published.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<RevisionInfo>,
+    /// When it was paused; `None` while it runs.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused_at: Option<i64>,
+    /// Whether the draft differs from the active revision (edits that
+    /// aren't published).
+    pub unpublished_edits: bool,
+    /// Why the draft can't be published, one problem each; empty if it can.
+    pub problems: Vec<String>,
+    /// What publishing the draft would bind it to (connection, resource,
+    /// permission), shown before **Publish**.
+    pub draft_bindings: Vec<Binding>,
+    /// When the next scheduled run is due (ms since the epoch).
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_run: Option<i64>,
+    /// The earliest due time the runner hasn't admitted yet, if one has
+    /// passed: it was offline then.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overdue_since: Option<i64>,
+    /// The last run the runner finished (or is running).
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RoutineRun>,
+    /// Runs admitted and not started yet, or going, oldest first.
+    pub queue: Vec<QueueItem>,
+    pub runner: RunnerStatus,
+}
+
+/// What **Publish** did: the routine's status after it, and how its
+/// saved tests went.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PublishResult {
+    /// Whether the draft is the active revision now. `false` when a saved
+    /// test failed or the draft or tests changed during the check.
+    pub published: bool,
+    /// The saved tests' check; `None` for a workflow without tests.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<PublishCheck>,
+    pub status: RoutineStatus,
+}
+
+/// An active revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RevisionInfo {
+    pub id: String,
+    #[ts(type = "number")]
+    pub number: i64,
+    #[ts(type = "number")]
+    pub published_at: i64,
+    /// What it reads outside Minicoder, fixed at publish.
+    pub bindings: Vec<Binding>,
+}
+
+/// A run in the queue.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct QueueItem {
+    pub run_id: String,
+    /// The revision it's pinned to.
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub detail: String,
+    /// `queued` or `running`.
+    pub state: String,
+    #[ts(type = "number")]
+    pub admitted_at: i64,
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<i64>,
+}
+
+/// Whether published routines run: the runner process, and the agent
+/// that keeps it alive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunnerStatus {
+    /// A runner holds this data folder's lock right now.
+    pub online: bool,
+    pub agent: AgentStatus,
+    /// The data folder it serves.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
+}
+
+/// One run of a routine, as **History** shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RoutineRun {
+    pub run: RunSummary,
+    /// The revision it ran.
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub revision_id: String,
+    /// For a rerun: the interrupted run it reruns.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rerun_of: Option<String>,
+    /// Whether it can be rerun now: it was interrupted, hasn't been rerun,
+    /// and the workflow is still published.
+    pub can_rerun: bool,
+    /// Whether it was rerun already.
+    pub rerun: bool,
+    /// What its Display nodes showed, in graph order.
+    pub shown: Vec<ShownOutput>,
+    /// The labels it suggested, with what became of each (Phase 4).
+    pub labels: Vec<crate::labels::LabelProposal>,
+}
+
+/// What one Display node showed.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShownOutput {
+    pub node: String,
+    pub title: Value,
+    pub value: Value,
+    /// The Display's format: `text`, `markdown`, `json` or `table`.
+    pub format: String,
+}
+
+/// Runs **History** lists per routine.
+pub const HISTORY_SHOWN: usize = 50;
+
+/// Published routines for one data folder, for the adapters: publish,
+/// pause, resume, unpublish and rerun, **Live** and **History**, and the
+/// agent that keeps the runner alive ([`Supervisor`]), kept in step with
+/// them. Cheap to clone.
+#[derive(Clone)]
+pub struct Routines {
+    db: Db,
+    engine: Engine,
+    data_dir: Option<PathBuf>,
+    supervisor: Supervisor,
+    /// The settings, when there's no data folder to keep them in.
+    memory: Arc<Mutex<RoutineSettings>>,
+    /// The GitHub API the engine reads, for checking connections.
+    github_api: String,
+    /// Approving the labels digests suggest (Phase 4).
+    labels: crate::labels::Labels,
+}
+
+impl Routines {
+    pub fn new(db: Db, engine: Engine, data_dir: Option<PathBuf>, supervisor: Supervisor) -> Self {
+        Self {
+            engine,
+            data_dir,
+            supervisor,
+            memory: Arc::default(),
+            github_api: flow_nodes::nodes::github::GITHUB_API.into(),
+            labels: crate::labels::Labels::new(
+                db.clone(),
+                flow_nodes::nodes::github::Labeler::new(
+                    flow_nodes::Secrets::none(),
+                    flow_nodes::nodes::github::GITHUB_API,
+                ),
+            ),
+            db,
+        }
+    }
+
+    /// Approves labels with this (the app's connections and GitHub API).
+    pub fn with_labels(mut self, labels: crate::labels::Labels) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// The label proposals (Phase 4) a routine's digests made, newest
+    /// first; see [`crate::labels`].
+    pub async fn label_proposals(
+        &self,
+        workflow_id: &str,
+    ) -> AppResult<Vec<crate::labels::LabelProposal>> {
+        self.labels.list(workflow_id).await
+    }
+
+    /// Approves (`approve`) or skips a label proposal.
+    pub async fn decide_label(
+        &self,
+        id: &str,
+        approve: bool,
+    ) -> AppResult<crate::labels::LabelProposal> {
+        let decision = if approve {
+            crate::labels::Decision::Approve
+        } else {
+            crate::labels::Decision::Skip
+        };
+        self.labels.decide(id, decision).await
+    }
+
+    /// One page of **Inbox** (docs/ROUTINE-INBOX-PLAN.md): every routine's
+    /// pending label suggestions; see [`crate::labels::Labels::inbox`].
+    /// Decide them with [`Routines::decide_label`], as in **Live**.
+    pub async fn inbox(
+        &self,
+        after: Option<&str>,
+        limit: Option<usize>,
+    ) -> AppResult<crate::labels::InboxPage> {
+        self.labels
+            .inbox(after, limit.unwrap_or(crate::labels::INBOX_PAGE))
+            .await
+    }
+
+    /// Marks a reply item reviewed, for the question in `message_id`: the
+    /// one the person saw. If a newer question has arrived since, nothing
+    /// changes and the item comes back with it.
+    pub async fn review_reply(
+        &self,
+        id: &str,
+        message_id: &str,
+    ) -> AppResult<flow_store::replies::Reviewed> {
+        let (id, message_id) = (id.to_string(), message_id.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.review_reply(&id, &message_id, now))
+            .await
+    }
+
+    /// A reply item and its local draft, for **Draft reply**. Drafting
+    /// never calls Outlook.
+    pub async fn reply_draft(&self, id: &str) -> AppResult<flow_store::replies::DraftView> {
+        let id = id.to_string();
+        self.db.call(move |s| s.draft_view(&id)).await
+    }
+
+    /// Saves the draft reply to `message_id` on item `id`; see
+    /// [`flow_store::Store::save_draft`].
+    pub async fn save_reply_draft(
+        &self,
+        id: &str,
+        message_id: &str,
+        body: &str,
+    ) -> AppResult<flow_store::replies::DraftView> {
+        let (id, message_id, body) = (id.to_string(), message_id.to_string(), body.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.save_draft(&id, &message_id, &body, now))
+            .await
+    }
+
+    /// Discards item `id`'s draft reply.
+    pub async fn discard_reply_draft(&self, id: &str) -> AppResult<flow_store::replies::DraftView> {
+        let id = id.to_string();
+        self.db.call(move |s| s.discard_draft(&id)).await
+    }
+
+    /// The label service, for tests and recovery at startup.
+    pub fn labels(&self) -> &crate::labels::Labels {
+        &self.labels
+    }
+
+    /// Checks connections against this GitHub API (the engine's).
+    pub fn with_github_api(mut self, api: impl Into<String>) -> Self {
+        self.github_api = api.into();
+        self
+    }
+
+    /// Why the draft's connections won't do, one problem each.
+    async fn connection_problems(&self, workflow_id: &str) -> AppResult<Vec<String>> {
+        let id = workflow_id.to_string();
+        let (draft, connections) = self
+            .db
+            .call(move |s| Ok((s.load(&id)?, s.list_connections()?)))
+            .await?;
+        Ok(connection_problems(&draft, &connections, &self.github_api))
+    }
+
+    /// The routine settings: saved in the data folder (where the
+    /// runner reads them), else kept for this process.
+    pub fn settings(&self) -> RoutineSettings {
+        match &self.data_dir {
+            Some(dir) => RoutineSettings::read(dir),
+            None => self.memory.lock().map(|s| s.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Saves the routine settings. A runner picks them up within its
+    /// poll (5 s): it starts or stops serving published webhooks.
+    pub fn save_settings(&self, settings: RoutineSettings) -> AppResult<()> {
+        match &self.data_dir {
+            Some(dir) => crate::write_settings(Some(&dir.join(RoutineSettings::FILE)), &settings),
+            None => {
+                if let Ok(mut s) = self.memory.lock() {
+                    *s = settings;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The settings as a runner reads them, each time round.
+    pub fn settings_source(&self) -> SettingsSource {
+        let this = self.clone();
+        Arc::new(move || this.settings())
+    }
+
+    /// Publishes the draft as the active revision once its saved tests
+    /// pass (see [`publish_checked`]), and installs the runner's agent if
+    /// this is the first routine. A failed or outdated check isn't an
+    /// error: the result says it wasn't published, and why. A draft that
+    /// can't be published at all is.
+    pub async fn publish(&self, workflow_id: &str) -> AppResult<PublishResult> {
+        self.publish_hooked(workflow_id, None).await
+    }
+
+    /// [`Routines::publish`] with a hook between the check and the commit
+    /// (tests only).
+    pub async fn publish_hooked(
+        &self,
+        workflow_id: &str,
+        before_commit: Option<BeforeCommit>,
+    ) -> AppResult<PublishResult> {
+        let problems = self.connection_problems(workflow_id).await?;
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
+        let publication = publish_checked(
+            &self.db,
+            &self.engine,
+            workflow_id,
+            &self.settings(),
+            before_commit,
+        )
+        .await?;
+        let (published, check) = match publication {
+            Publication::Published { check, .. } => {
+                self.supervise().await;
+                (true, check)
+            }
+            Publication::Blocked(check) => (false, Some(check)),
+        };
+        Ok(PublishResult {
+            published,
+            check,
+            status: self.status(workflow_id).await?,
+        })
+    }
+
+    /// Pauses a routine: it admits nothing, and its queued runs wait. The
+    /// agent goes if no other routine needs it.
+    pub async fn pause(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        self.set_paused(workflow_id, true).await
+    }
+
+    /// Resumes a paused routine from now: times missed while paused are
+    /// skipped. Its queued runs go next.
+    pub async fn resume(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        self.set_paused(workflow_id, false).await
+    }
+
+    async fn set_paused(&self, workflow_id: &str, paused: bool) -> AppResult<RoutineStatus> {
+        let id = workflow_id.to_string();
+        let now = Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.set_paused(&id, paused, now))
+            .await?;
+        self.supervise().await;
+        self.status(workflow_id).await
+    }
+
+    /// Hands the workflow back to the editor: the runner stops running it,
+    /// runs still queued are dropped, and revisions and History stay. The
+    /// agent goes if no other routine needs it.
+    pub async fn unpublish(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        let id = workflow_id.to_string();
+        self.db.call(move |s| s.unpublish(&id)).await?;
+        self.supervise().await;
+        self.status(workflow_id).await
+    }
+
+    /// Queues an interrupted run again (same input and revision, new id).
+    /// The runner dispatches it like any queued run.
+    pub async fn rerun(&self, run_id: &str) -> AppResult<QueueItem> {
+        let id = run_id.to_string();
+        let (run, number) = self
+            .db
+            .call(move |s| {
+                let run = s.rerun(&id)?;
+                let number = s.revision(&run.revision_id)?.number;
+                Ok((run, number))
+            })
+            .await?;
+        Ok(queue_item(&run, number))
+    }
+
+    /// The runner and its agent.
+    pub async fn runner(&self) -> RunnerStatus {
+        let wanted = self.wanted().await;
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.runner_now(wanted))
+            .await
+            .unwrap_or_else(|e| this_failed(&e.to_string()))
+    }
+
+    /// Makes the agent match the routines (installed and going while one
+    /// is active, gone otherwise): "Repair" in **Live**.
+    pub async fn repair(&self) -> RunnerStatus {
+        self.supervise().await;
+        self.runner().await
+    }
+
+    async fn wanted(&self) -> bool {
+        self.db
+            .call(|s| Ok(s.published_all()?.iter().any(|p| p.paused_at.is_none())))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn supervise(&self) {
+        let wanted = self.wanted().await;
+        let (supervisor, dir) = (self.supervisor.clone(), self.data_dir.clone());
+        let _ = tokio::task::spawn_blocking(move || supervisor.sync(dir.as_deref(), wanted)).await;
+    }
+
+    fn runner_now(&self, wanted: bool) -> RunnerStatus {
+        let dir = self.data_dir.as_deref();
+        RunnerStatus {
+            online: dir.is_some_and(RunnerLock::is_held),
+            agent: self.supervisor.status(dir, wanted),
+            data_dir: dir.map(|d| d.display().to_string()),
+        }
+    }
+
+    /// A routine's **Live** status (for a workflow that isn't published:
+    /// whether it could be, and the runner).
+    pub async fn status(&self, workflow_id: &str) -> AppResult<RoutineStatus> {
+        let runner = self.runner().await;
+        let history = self.history(workflow_id).await?;
+        let id = workflow_id.to_string();
+        let engine = self.engine.clone();
+        let settings = self.settings();
+        let github_api = self.github_api.clone();
+        self.db
+            .call(move |s| {
+                let draft = s.load(&id)?;
+                let published = s.published(&id)?;
+                let revision = match &published {
+                    Some(p) => Some(s.revision(&p.revision_id)?),
+                    None => None,
+                };
+                let mut cursors = Vec::new();
+                if let Some(r) = &revision {
+                    for node in r.workflow.nodes.iter().filter(|n| n.kind == SCHEDULE) {
+                        cursors.push((node.config.clone(), s.trigger_cursor(&id, &node.id)?));
+                    }
+                }
+                let mut queue = Vec::new();
+                for q in s.queue(Some(&id))? {
+                    if matches!(q.state, QueueState::Queued | QueueState::Running) {
+                        let number = s.revision(&q.revision_id).map(|r| r.number).unwrap_or(0);
+                        queue.push(queue_item(&q, number));
+                    }
+                }
+                let mut problems: Vec<String> = match check(&engine, &draft, &settings) {
+                    Ok(()) => Vec::new(),
+                    Err(e) => e.lines().map(String::from).collect(),
+                };
+                problems.extend(connection_problems(
+                    &draft,
+                    &s.list_connections()?,
+                    &github_api,
+                ));
+                Ok(live(LiveParts {
+                    draft,
+                    published,
+                    revision,
+                    cursors,
+                    queue,
+                    problems,
+                    last_run: history.into_iter().next(),
+                    runner,
+                    now: Utc::now(),
+                }))
+            })
+            .await
+    }
+
+    /// Every published routine's status.
+    pub async fn statuses(&self) -> AppResult<Vec<RoutineStatus>> {
+        let ids: Vec<String> = self
+            .db
+            .call(|s| {
+                Ok(s.published_all()?
+                    .into_iter()
+                    .map(|p| p.workflow_id)
+                    .collect())
+            })
+            .await?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.push(self.status(&id).await?);
+        }
+        Ok(out)
+    }
+
+    /// The runs the background runner admitted for a workflow, newest
+    /// first (at most [`HISTORY_SHOWN`]), with their revision and what
+    /// they showed. Runs started in the editor aren't listed.
+    pub async fn history(&self, workflow_id: &str) -> AppResult<Vec<RoutineRun>> {
+        let id = workflow_id.to_string();
+        self.db
+            .call(move |s| {
+                let runs = s.list_runs(&id)?;
+                let ids: Vec<String> = runs.iter().map(|r| r.id.clone()).collect();
+                let queued: std::collections::HashMap<String, QueuedRun> = s
+                    .queued_runs(&ids)?
+                    .into_iter()
+                    .map(|q| (q.run_id.clone(), q))
+                    .collect();
+                let rerun: HashSet<String> = s.reruns_of(&ids)?.into_iter().collect();
+                let published = s.is_published(&id)?;
+                let mut numbers = std::collections::HashMap::new();
+                let mut out = Vec::new();
+                for run in runs {
+                    let Some(q) = queued.get(&run.id) else {
+                        continue;
+                    };
+                    if out.len() == HISTORY_SHOWN {
+                        break;
+                    }
+                    let number = match numbers.get(&q.revision_id) {
+                        Some(n) => *n,
+                        None => {
+                            let n = s.revision(&q.revision_id).map(|r| r.number).unwrap_or(0);
+                            numbers.insert(q.revision_id.clone(), n);
+                            n
+                        }
+                    };
+                    let shown = match s.load_run(&run.id) {
+                        Ok(record) => flow_runtime::shown(&record)
+                            .into_iter()
+                            .map(|sh| ShownOutput {
+                                node: sh.node,
+                                title: sh.title,
+                                value: sh.value,
+                                format: sh.format,
+                            })
+                            .collect(),
+                        Err(_) => Vec::new(),
+                    };
+                    let was_rerun = rerun.contains(&run.id);
+                    out.push(RoutineRun {
+                        can_rerun: published
+                            && !was_rerun
+                            && q.state == QueueState::Interrupted
+                            && run.status == RunStatus::Interrupted,
+                        rerun: was_rerun,
+                        revision: number,
+                        revision_id: q.revision_id.clone(),
+                        rerun_of: q.rerun_of.clone(),
+                        shown,
+                        labels: Vec::new(),
+                        run,
+                    });
+                }
+                let listed: Vec<String> = out.iter().map(|r| r.run.id.clone()).collect();
+                for p in s.label_proposals_of(&listed)? {
+                    if let Some(r) = out.iter_mut().find(|r| r.run.id == p.run_id) {
+                        r.labels.push(p);
+                    }
+                }
+                Ok(out)
+            })
+            .await
+    }
+}
+
+impl Routines {
+    /// **Save as test**, first step: a History run as a test case to
+    /// review (Phase 6, [`crate::cases`]).
+    pub async fn capture_test(&self, run_id: &str) -> AppResult<CaseDraft> {
+        cases::capture(&self.db, run_id).await
+    }
+
+    /// Saves a reviewed test case, its redacted values replaced first.
+    pub async fn save_test(&self, case: NewCase) -> AppResult<TestCase> {
+        cases::save(&self.db, case).await
+    }
+
+    /// A workflow's saved tests, flagged with nodes the draft lost.
+    pub async fn tests(&self, workflow_id: &str) -> AppResult<Vec<TestCase>> {
+        cases::list(&self.db, workflow_id).await
+    }
+
+    pub async fn delete_test(&self, test_id: &str) -> AppResult<()> {
+        cases::delete(&self.db, test_id).await
+    }
+
+    /// Runs a workflow's saved tests (all, or `only` these) against its
+    /// saved draft, with the runner's node kinds and nothing saved.
+    pub async fn run_tests(
+        &self,
+        workflow_id: &str,
+        only: Option<&[String]>,
+    ) -> AppResult<TestReport> {
+        cases::run(&self.db, &self.engine, workflow_id, only).await
+    }
+}
+
+fn this_failed(e: &str) -> RunnerStatus {
+    RunnerStatus {
+        online: false,
+        agent: AgentStatus {
+            state: crate::supervisor::AgentState::Unsupported,
+            repairable: false,
+            detail: format!("Couldn't check the runner: {e}"),
+            label: None,
+            plist: None,
+            program: None,
+            pid: None,
+            last_exit: None,
+        },
+        data_dir: None,
+    }
+}
+
+fn queue_item(q: &QueuedRun, revision: i64) -> QueueItem {
+    QueueItem {
+        run_id: q.run_id.clone(),
+        revision,
+        detail: q.detail.clone(),
+        state: match q.state {
+            QueueState::Running => "running".into(),
+            _ => "queued".into(),
+        },
+        admitted_at: q.admitted_at,
+        scheduled_at: q.scheduled_at,
+    }
+}
+
+struct LiveParts {
+    draft: Workflow,
+    published: Option<Published>,
+    revision: Option<Revision>,
+    /// Each schedule of the active revision: its config and cursor.
+    cursors: Vec<(Value, Option<i64>)>,
+    queue: Vec<QueueItem>,
+    problems: Vec<String>,
+    last_run: Option<RoutineRun>,
+    runner: RunnerStatus,
+    now: DateTime<Utc>,
+}
+
+fn live(p: LiveParts) -> RoutineStatus {
+    let paused_at = p.published.as_ref().and_then(|x| x.paused_at);
+    let (mut next_run, mut overdue_since) = (None::<i64>, None::<i64>);
+    if let (Some(published), None) = (&p.published, paused_at) {
+        for (config, cursor) in &p.cursors {
+            let Ok(spec) = cron_of(config) else { continue };
+            if let Some(at) = spec.next_after(p.now) {
+                let at = at.timestamp_millis();
+                next_run = Some(next_run.map_or(at, |n| n.min(at)));
+            }
+            let from = Utc
+                .timestamp_millis_opt(cursor.unwrap_or(published.published_at))
+                .single()
+                .unwrap_or(p.now)
+                .max(p.now - LOOKBACK);
+            if let Some(due) = spec.next_after(from)
+                // A grace period: a runner admits a due time within its poll.
+                && due + chrono::Duration::seconds(15) < p.now
+            {
+                let due = due.timestamp_millis();
+                overdue_since = Some(overdue_since.map_or(due, |o| o.min(due)));
+            }
+        }
+    }
+    let unpublished_edits = p.revision.as_ref().is_some_and(|r| r.workflow != p.draft);
+    RoutineStatus {
+        workflow_id: p.draft.id.clone(),
+        revision: p.published.as_ref().map(|x| RevisionInfo {
+            id: x.revision_id.clone(),
+            number: x.number,
+            published_at: x.published_at,
+            bindings: p
+                .revision
+                .as_ref()
+                .map(|r| bindings(&r.workflow))
+                .unwrap_or_default(),
+        }),
+        paused_at,
+        unpublished_edits,
+        problems: p.problems,
+        draft_bindings: bindings(&p.draft),
+        next_run,
+        overdue_since,
+        last_run: p.last_run,
+        queue: p.queue,
+        runner: p.runner,
+    }
+}

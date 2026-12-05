@@ -5,186 +5,11 @@ use std::collections::BTreeMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use flow_core::Workflow;
-use flow_nodes::Ports;
-use serde::{Deserialize, Serialize};
+use flow_core::run::{NodeTrace, RunRecord, RunStatus, RunTrigger, TokenUsage};
 use serde_json::Value;
-use ts_rs::TS;
 
-use crate::events::{NodeStatus, Origin, RunEvent, RunStatus};
-
-/// Tokens a node's model calls used, summed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct TokenUsage {
-    /// The model of the last call.
-    pub model: String,
-    #[ts(type = "number")]
-    pub input_tokens: u64,
-    #[ts(type = "number")]
-    pub output_tokens: u64,
-    pub calls: u32,
-}
-
-/// One node's part of a finished run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct NodeTrace {
-    pub status: NodeStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub inputs: Option<Ports>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub outputs: Option<Ports>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub reason: Option<String>,
-    /// When it started, in ms after the run started.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
-    pub started_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
-    pub duration_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub iterations: Option<u32>,
-    #[serde(default)]
-    pub retries: u32,
-    #[serde(default)]
-    pub logs: Vec<String>,
-    /// Streamed text (model tokens).
-    #[serde(default)]
-    pub tokens: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub usage: Option<TokenUsage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub origin: Option<Origin>,
-}
-
-impl NodeTrace {
-    fn new() -> Self {
-        Self {
-            // Until it finishes; a run that ends first leaves it skipped.
-            status: NodeStatus::Skipped,
-            inputs: None,
-            outputs: None,
-            error: None,
-            reason: None,
-            started_ms: None,
-            duration_ms: None,
-            iterations: None,
-            retries: 0,
-            logs: Vec::new(),
-            tokens: String::new(),
-            usage: None,
-            origin: None,
-        }
-    }
-}
-
-/// What started a run that no one started by hand.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RunTrigger {
-    /// The trigger node's kind, e.g. `trigger.webhook`.
-    pub kind: String,
-    /// The trigger node's id.
-    pub node: String,
-    /// A one-line description for the history, e.g. `POST /hooks/digest`.
-    pub detail: String,
-}
-
-/// A finished run: what went in, the graph it ran, and every node's trace.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RunRecord {
-    pub id: String,
-    pub workflow_id: String,
-    /// Milliseconds since the Unix epoch.
-    #[ts(type = "number")]
-    pub started_at: i64,
-    #[ts(type = "number")]
-    pub duration_ms: u64,
-    pub status: RunStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub error: Option<String>,
-    /// The run's input payload (the Manual trigger's form).
-    pub input: Value,
-    /// For a re-run: the node it started from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub from_node: Option<String>,
-    /// Set when a schedule, webhook or file watcher started the run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub trigger: Option<RunTrigger>,
-    /// The workflow as it was when the run started.
-    pub workflow: Workflow,
-    pub nodes: BTreeMap<String, NodeTrace>,
-}
-
-impl RunRecord {
-    /// Input plus output tokens over every node.
-    pub fn total_tokens(&self) -> u64 {
-        self.nodes
-            .values()
-            .filter_map(|n| n.usage.as_ref())
-            .map(|u| u.input_tokens + u.output_tokens)
-            .sum()
-    }
-
-    pub fn summary(&self) -> RunSummary {
-        RunSummary {
-            id: self.id.clone(),
-            workflow_id: self.workflow_id.clone(),
-            started_at: self.started_at,
-            duration_ms: self.duration_ms,
-            status: self.status,
-            error: self.error.clone(),
-            input: self.input.clone(),
-            from_node: self.from_node.clone(),
-            tokens: self.total_tokens(),
-            trigger: self.trigger.clone(),
-        }
-    }
-}
-
-/// A history row: a run without its traces.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RunSummary {
-    pub id: String,
-    pub workflow_id: String,
-    #[ts(type = "number")]
-    pub started_at: i64,
-    #[ts(type = "number")]
-    pub duration_ms: u64,
-    pub status: RunStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub error: Option<String>,
-    pub input: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub from_node: Option<String>,
-    #[ts(type = "number")]
-    pub tokens: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub trigger: Option<RunTrigger>,
-}
+use crate::events::RunEvent;
+use flow_core::run::NodeStatus;
 
 /// Builds a [`RunRecord`] from a run's events, in order. Events inside a
 /// loop's branch (with an `iteration`) only add logs, tokens and usage;
@@ -192,6 +17,8 @@ pub struct RunSummary {
 pub struct Recorder {
     record: RunRecord,
     clock: Instant,
+    /// For a resumed run: how long it had run before.
+    before_ms: u64,
 }
 
 const MAX_LOG_LINES: usize = 500;
@@ -215,9 +42,37 @@ impl Recorder {
                 trigger: None,
                 workflow,
                 nodes: BTreeMap::new(),
+                waits: Vec::new(),
             },
             clock: Instant::now(),
+            before_ms: 0,
         }
+    }
+
+    /// Carries on recording a run picked up from its last checkpoint.
+    pub fn resume(record: RunRecord) -> Self {
+        Self {
+            before_ms: record.duration_ms,
+            record,
+            clock: Instant::now(),
+        }
+    }
+
+    /// The run so far, saved as `waiting` while a wait is open, else
+    /// `running`; resuming starts from it.
+    pub fn checkpoint(&self) -> RunRecord {
+        let mut record = self.record.clone();
+        record.status = if record.waits.is_empty() {
+            RunStatus::Running
+        } else {
+            RunStatus::Waiting
+        };
+        record.duration_ms = self.now();
+        record
+    }
+
+    fn now(&self) -> u64 {
+        self.before_ms + self.clock.elapsed().as_millis() as u64
     }
 
     /// Marks the run as started by a trigger rather than by hand.
@@ -227,14 +82,11 @@ impl Recorder {
     }
 
     fn node(&mut self, id: &str) -> &mut NodeTrace {
-        self.record
-            .nodes
-            .entry(id.to_string())
-            .or_insert_with(NodeTrace::new)
+        self.record.nodes.entry(id.to_string()).or_default()
     }
 
     pub fn apply(&mut self, event: &RunEvent) {
-        let now = self.clock.elapsed().as_millis() as u64;
+        let now = self.now();
         match event {
             RunEvent::RunStarted { run_id, nodes, .. } => {
                 self.record.id = run_id.clone();
@@ -313,10 +165,22 @@ impl Recorder {
                 let n = self.node(node);
                 n.status = *status;
                 n.duration_ms = Some(*duration_ms);
+                // A later attempt that succeeded: whatever failed is fixed.
+                if *status != NodeStatus::Failed {
+                    n.fault = None;
+                }
                 n.reason = reason.clone();
                 n.iterations = *iterations;
                 n.origin = *origin;
             }
+            // Per item of a loop it would describe one item: kept for the node.
+            RunEvent::NodeFault { node, fault, .. } => self.node(node).fault = Some(fault.clone()),
+            RunEvent::NodeWaiting { node, wait, .. } => {
+                self.node(node).status = NodeStatus::Waiting;
+                self.record.waits.retain(|w| w.key != wait.key);
+                self.record.waits.push(wait.clone());
+            }
+            RunEvent::NodeResumed { key, .. } => self.record.waits.retain(|w| &w.key != key),
             RunEvent::RunFinished {
                 run_id,
                 status,
@@ -325,13 +189,15 @@ impl Recorder {
             } => {
                 self.record.id = run_id.clone();
                 self.record.status = *status;
-                self.record.duration_ms = *duration_ms;
+                self.record.duration_ms = self.before_ms + *duration_ms;
                 self.record.error = error.clone();
-                if *status == RunStatus::Cancelled {
-                    for n in self.record.nodes.values_mut() {
-                        if n.started_ms.is_some() && n.duration_ms.is_none() {
-                            n.status = NodeStatus::Cancelled;
-                        }
+                self.record.waits.clear();
+                for n in self.record.nodes.values_mut() {
+                    let cut_off = *status == RunStatus::Cancelled
+                        && n.started_ms.is_some()
+                        && n.duration_ms.is_none();
+                    if n.status == NodeStatus::Waiting || cut_off {
+                        n.status = NodeStatus::Cancelled;
                     }
                 }
             }

@@ -61,33 +61,14 @@ pub struct Invalid(pub Vec<String>);
 
 impl Plan {
     pub fn build(wf: &Workflow, registry: &Registry) -> Result<Plan, Invalid> {
-        let name_of = |id: &str| -> String {
-            wf.nodes
-                .iter()
-                .find(|n| n.id == id)
-                .map(|n| match &n.label {
-                    Some(l) if !l.trim().is_empty() => l.clone(),
-                    _ => registry
-                        .describe(&n.kind)
-                        .map(|d| d.label.clone())
-                        .unwrap_or_else(|| n.kind.clone()),
-                })
-                .unwrap_or_else(|| id.to_string())
-        };
-        // Validation errors mention ids in backticks; show names instead.
-        let humanize = |message: String| -> String {
-            let mut out = message;
-            for n in &wf.nodes {
-                out = out.replace(&format!("`{}`", n.id), &format!("“{}”", name_of(&n.id)));
-            }
-            out
-        };
-
-        let mut errors: Vec<String> = wf
-            .validate()
+        let describe = |k: &str| registry.describe(k);
+        let name_of = |id: &str| flow_core::check::name_of(wf, describe, id);
+        let humanize = |message: String| flow_core::check::humanize(wf, describe, &message);
+        // The same checks the editor and the copilot show, worded with
+        // node names instead of ids.
+        let mut errors: Vec<String> = flow_core::check::problems(wf, describe)
             .into_iter()
-            .chain(wf.validate_ports(|k| registry.describe(k)))
-            .map(|e| humanize(e.to_string()))
+            .map(humanize)
             .collect();
         if wf.nodes.is_empty() {
             errors.push("add a node first".into());
@@ -106,11 +87,19 @@ impl Plan {
                 continue;
             };
             let config = n.config.clone();
+            // The error output is the same for every node, whatever its
+            // executor says about timeouts and retries.
+            let policy = RunPolicy {
+                on_error: descriptor
+                    .output_for(&config, flow_core::ERROR_PORT)
+                    .is_some(),
+                ..executor.policy(&config)
+            };
             nodes.push(PlanNode {
                 id: n.id.clone(),
                 kind: n.kind.clone(),
                 name: name_of(&n.id),
-                policy: executor.policy(&config),
+                policy,
                 join: executor.join(&config),
                 map: executor.map(&config),
                 multiple: descriptor

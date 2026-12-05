@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "ui", "runtimeExecutable": "pnpm", "runtimeArgs": ["dev:ui"], "port": 1420 }
+    { "name": "ui", "runtimeExecutable": "pnpm", "runtimeArgs": ["dev:ui"], "port": 1420 },
+    { "name": "ui-sim", "runtimeExecutable": "pnpm", "runtimeArgs": ["dev:ui:sim"], "port": 1420 }
   ]
 }

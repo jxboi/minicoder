@@ -52,14 +52,34 @@ function devWebhooks(): Plugin {
   };
 }
 
+/**
+ * With `MINICODER_SERVER` set (a running `minicoder-cli serve --http`, e.g.
+ * `http://127.0.0.1:4317`), the dev UI talks to it: `/api` is proxied
+ * there, adding `MINICODER_SERVER_TOKEN` as a bearer token if set, and the
+ * in-browser simulators stay off. `pnpm dev:ui` starts both; without it
+ * (`pnpm dev:ui:sim`) the UI runs on the simulators.
+ */
+const server = process.env.MINICODER_SERVER?.replace(/\/+$/, "");
+const token = process.env.MINICODER_SERVER_TOKEN;
+
 export default defineConfig({
   root: "ui",
-  plugins: [react(), tailwindcss(), devWebhooks()],
+  plugins: [react(), tailwindcss(), ...(server ? [] : [devWebhooks()])],
   clearScreen: false,
+  define: server ? { "import.meta.env.VITE_MINICODER_SERVER": JSON.stringify("/api") } : {},
   server: {
     port: 1420,
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**", "**/target/**", "**/crates/**"] },
+    proxy: server
+      ? {
+          "/api": {
+            target: server,
+            changeOrigin: true,
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          },
+        }
+      : undefined,
   },
   build: {
     outDir: "../dist",

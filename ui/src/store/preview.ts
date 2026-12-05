@@ -5,6 +5,7 @@ import { useApp } from "./app";
 import { useGraph, type FlowNode, type Ports } from "./graph";
 import { fromTrace, isActive, useRun, type EdgeRun, type NodeRun } from "./run";
 import { toast } from "./toast";
+import { onRunsChanged } from "./waits";
 import { useWorkflows } from "./workflows";
 
 /** A Manual trigger's form field, as its config stores it. */
@@ -56,6 +57,8 @@ const readValues = () => {
     return {};
   }
 };
+
+const isFinished = (s: RunRecord["status"]) => s !== "running" && s !== "waiting";
 
 function openedFrom(record: RunRecord): OpenedRun {
   const nodes = Object.fromEntries(Object.entries(record.nodes).map(([id, t]) => [id, fromTrace(t)]));
@@ -219,6 +222,28 @@ export function runFromForm() {
   void run.start({ input: fields.length ? input : null });
 }
 
+/** Opens a saved run on the Preview page, switching to its workflow: a
+ * Call workflow node's child run, or the run that called this one. */
+export async function openRun(runId: string) {
+  let record: RunRecord;
+  try {
+    record = await api.loadRun(runId);
+  } catch (e) {
+    toast(`Couldn't open that run: ${e}`);
+    return;
+  }
+  await useWorkflows.getState().open(record.workflowId);
+  if (useWorkflows.getState().currentId !== record.workflowId) return;
+  useApp.getState().setMode("preview");
+  usePreview.setState({ opened: openedFrom(record), comparing: null });
+}
+
+/** The child run a Call workflow node's outputs point at. */
+export function childRunOf(outputs: Ports | undefined | null): string | null {
+  const run = outputs?.run as { runId?: unknown } | undefined;
+  return typeof run?.runId === "string" ? run.runId : null;
+}
+
 /** Runs again with a past run's input. */
 export async function replay(id: string) {
   try {
@@ -256,4 +281,19 @@ useRun.subscribe((s, prev) => {
 });
 useApp.subscribe((s, prev) => {
   if (s.mode === "preview" && prev.mode !== "preview") void usePreview.getState().refresh();
+});
+// Paused runs show in history as they pause, and an opened run that is
+// still going (picked up after a restart, say) follows along.
+onRunsChanged(() => {
+  const p = usePreview.getState();
+  if (useApp.getState().mode === "preview") void p.refresh();
+  const opened = p.opened?.record;
+  if (opened && !isFinished(opened.status)) {
+    void api
+      .loadRun(opened.id)
+      .then((record) => {
+        if (usePreview.getState().opened?.record.id === record.id) usePreview.setState({ opened: openedFrom(record) });
+      })
+      .catch(() => {});
+  }
 });

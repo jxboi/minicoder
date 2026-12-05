@@ -1,15 +1,17 @@
 import { useEffect } from "react";
-import { ArrowLeft, Play } from "lucide-react";
+import { ArrowLeft, CornerLeftUp, Play } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
-import { replay, usePreview } from "../store/preview";
+import { openRun, replay, usePreview } from "../store/preview";
 import { useGraph } from "../store/graph";
 import { Compare } from "./Compare";
 import { ExecutionMap } from "./ExecutionMap";
 import { History } from "./History";
 import { InputForm } from "./InputForm";
+import { SaveTestButton, Tests } from "./Tests";
 import { Outputs } from "./Outputs";
 import { TracePanel } from "./Trace";
 import { useViewGraph, useViewSummary } from "./view";
+import { Waits } from "./Waits";
 
 /** The Preview page: run the workflow the way its user would (a form in,
  * results out) and look inside each run. */
@@ -31,9 +33,10 @@ export function Preview() {
   }, []);
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <aside className="flex w-[284px] shrink-0 flex-col border-r border-line bg-surface">
         <InputForm />
+        <Tests />
         <History />
       </aside>
       <main className="flex min-w-0 flex-1 flex-col bg-bg">
@@ -42,6 +45,7 @@ export function Preview() {
         ) : (
           <>
             <RunBar />
+            <Waits />
             <div className="relative h-[44%] min-h-[220px] shrink-0 border-b border-line">
               <ExecutionMap />
             </div>
@@ -56,7 +60,14 @@ export function Preview() {
   );
 }
 
-const RESULT = { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled" } as const;
+const RESULT = {
+  succeeded: "Succeeded",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  running: "Running…",
+  waiting: "Paused, waiting",
+  interrupted: "Interrupted",
+} as const;
 
 /** What's on screen: the latest run, or a past one opened from history. */
 function RunBar() {
@@ -71,6 +82,7 @@ function RunBar() {
   const number = opened ? runs.length - runs.findIndex((r) => r.id === opened.record.id) : null;
   const status = summary.status;
   const mark = status === "succeeded" ? "done" : status === "starting" ? "running" : status;
+  const going = status === "starting" || status === "running" || status === "waiting";
 
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface px-4 text-[12px]">
@@ -91,7 +103,7 @@ function RunBar() {
             ? hasNodes
               ? "Ready to run"
               : "Add nodes in the editor first"
-            : status === "starting" || status === "running"
+            : status === "starting"
               ? "Running…"
               : RESULT[status]}
       </span>
@@ -108,7 +120,7 @@ function RunBar() {
           {RESULT[opened.record.status]}
         </span>
       )}
-      {status !== "idle" && status !== "starting" && status !== "running" && (
+      {status !== "idle" && !going && (
         <span className="tabular-nums text-subtle">{formatDuration(summary.durationMs)}</span>
       )}
       {fromName && <span className="history-tag">re-run from {fromName}</span>}
@@ -118,6 +130,16 @@ function RunBar() {
         </span>
       )}
       <span className="flex-1" />
+      {opened?.record.trigger?.parent && (
+        <button
+          className="btn h-7"
+          onClick={() => void openRun(opened.record.trigger!.parent!.runId)}
+          title="Open the run whose Call workflow node started this one"
+        >
+          <CornerLeftUp size={11} /> Parent run
+        </button>
+      )}
+      {opened?.record.status === "succeeded" && !opened.record.fromNode && <SaveTestButton runId={opened.record.id} className="btn h-7" label="Save as test" />}
       {opened && (
         <button className="btn h-7" onClick={() => void replay(opened.record.id)} title="Run again with this run's input">
           <Play size={11} /> Replay

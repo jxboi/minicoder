@@ -1,0 +1,55 @@
+{
+  "id": "m6-shift-brief",
+  "name": "M6 · Singapore Shift Brief",
+  "description": "Every minute, shows the scheduled time in Asia/Singapore. Its Manual trigger formats a desk handover instead. The first published routine (docs/PUBLISHED-ROUTINES-PLAN.md).",
+  "nodes": [
+    {
+      "id": "clock",
+      "kind": "trigger.schedule",
+      "label": "Singapore minute tick",
+      "position": { "x": 60, "y": 80 },
+      "config": { "cron": "* * * * *", "timezone": "Asia/Singapore" }
+    },
+    {
+      "id": "brief",
+      "kind": "data.transform",
+      "label": "Format scheduled brief",
+      "position": { "x": 380, "y": 80 },
+      "config": { "template": "Shift pulse at {{ input.time }} ({{ input.timezone }})" }
+    },
+    {
+      "id": "scheduled",
+      "kind": "output.display",
+      "label": "Scheduled shift pulse",
+      "position": { "x": 700, "y": 80 },
+      "config": { "title": "Scheduled shift pulse" }
+    },
+    {
+      "id": "desk",
+      "kind": "trigger.manual",
+      "label": "Handover form",
+      "position": { "x": 60, "y": 260 },
+      "config": { "fields": [{ "name": "note", "type": "text", "value": "Night shift handed over" }] }
+    },
+    {
+      "id": "handover",
+      "kind": "data.transform",
+      "label": "Format desk handover",
+      "position": { "x": 380, "y": 260 },
+      "config": { "template": "Desk handover: {{ input.note }}" }
+    },
+    {
+      "id": "manual",
+      "kind": "output.display",
+      "label": "Manual handover",
+      "position": { "x": 700, "y": 260 },
+      "config": { "title": "Manual handover" }
+    }
+  ],
+  "edges": [
+    { "id": "clock.out-brief", "source": "clock", "sourcePort": "out", "target": "brief", "targetPort": "in" },
+    { "id": "brief.out-scheduled", "source": "brief", "sourcePort": "out", "target": "scheduled", "targetPort": "in" },
+    { "id": "desk.out-handover", "source": "desk", "sourcePort": "out", "target": "handover", "targetPort": "in" },
+    { "id": "handover.out-manual", "source": "handover", "sourcePort": "out", "target": "manual", "targetPort": "in" }
+  ]
+}

@@ -9,7 +9,7 @@ import { NODE_WIDTH } from "../canvas/layout";
 import { api } from "../lib/ipc";
 import type { CopilotError, InputSet, Issue, Progress, Proposal, ProviderKind, Suggestion, Workflow } from "../lib/types";
 import { useAi } from "./ai";
-import { describe as describeKind } from "./catalog";
+import { describe as describeKind, useCatalog } from "./catalog";
 import { emptyDiff, fromWireEdge, fromWireNode, newId, useGraph, type Diff, type FlowEdge, type FlowNode } from "./graph";
 import { DEFAULT_NAME, useWorkflows } from "./workflows";
 
@@ -62,6 +62,8 @@ interface CopilotState {
   appear: Record<string, number>;
   /** Bumps when the canvas should fit the graph (after accepting). */
   fitRequest: number;
+  /** A template the copilot said already does what was described. */
+  templateHint: string | null;
 
   openComposer: (mode?: ComposerMode, text?: string) => void;
   close: () => void;
@@ -109,6 +111,7 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     hover: null,
     appear: {},
     fitRequest: 0,
+    templateHint: null,
 
     openComposer: (mode, text) => {
       if (get().review) return;
@@ -138,7 +141,7 @@ export const useCopilot = create<CopilotState>()((set, get) => {
           const draft = await api.copilotDescribe(prompt, job.onProgress);
           if (!job.live()) return null;
           await placeDraft(draft.name, draft.nodes, draft.edges);
-          set({ busy: null, open: false, text: "" });
+          set({ busy: null, open: false, text: "", templateHint: draft.template });
           return "draft";
         }
         const proposal = await api.copilotEdit(currentWorkflow(), prompt, job.onProgress);
@@ -322,6 +325,10 @@ function scheduleValidation() {
 }
 useGraph.subscribe((s, prev) => {
   if (s.revision !== prev.revision || s.nodes.length !== prev.nodes.length) scheduleValidation();
+});
+// Installing or removing a plugin changes which node kinds exist.
+useCatalog.subscribe((s, prev) => {
+  if (s.list !== prev.list) scheduleValidation();
 });
 useWorkflows.subscribe((s, prev) => {
   if (s.currentId !== prev.currentId) {

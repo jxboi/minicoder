@@ -345,6 +345,7 @@ async fn schedules_fire_through_the_engine_on_the_paused_clock() {
             kind: "trigger.schedule".into(),
             node: "tick".into(),
             detail: String::new(),
+            parent: None,
         }),
     };
     let status = hub.enable(wf, &[earlier]).await.unwrap();
@@ -423,4 +424,125 @@ async fn enabling_needs_a_runnable_workflow_with_a_trigger() {
         .unwrap();
     assert_eq!(url, "http://127.0.0.1:0/hooks/3f2a9c01");
     hub.shutdown().await;
+}
+
+fn get(path: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n")
+}
+
+fn form(path: &str, body: &str) -> String {
+    format!(
+        "POST {path} HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// A paused run brings the server up on its own (no Webhook trigger):
+/// its approval link shows the question and takes the answer, and a
+/// Wait for webhook node resumes on a request to its key.
+#[tokio::test]
+async fn paused_runs_are_answered_over_http() {
+    use flow_runtime::{RunRequest, Runtime};
+    let host = Arc::new(Host::default());
+    let runtime = Runtime::from(Engine::builtin());
+    let hub = TriggerHub::new(runtime.clone(), host, TriggerSettings { webhook_port: 0 });
+    hub.set_link_secret(b"test secret");
+    hub.set_wait_linger(Duration::from_millis(300));
+    let mut wf = Workflow {
+        id: "wf-wait".into(),
+        name: "Wait".into(),
+        nodes: vec![
+            node("start", "trigger.manual", json!({})),
+            node(
+                "approve",
+                "logic.approve",
+                json!({ "message": "Refund <{{ input.order }}>?", "options": ["Refund", "Decline"] }),
+            ),
+            node(
+                "paid",
+                "logic.wait_for_webhook",
+                json!({ "key": "pay-{{ input.input.order }}" }),
+            ),
+            node("show", "output.display", json!({})),
+        ],
+        edges: vec![wire("start", "approve"), wire("paid", "show")],
+        frames: Vec::new(),
+    };
+    wf.edges.push(Edge {
+        id: "approve->paid".into(),
+        source: "approve".into(),
+        source_port: "choice:Refund".into(),
+        target: "paid".into(),
+        target_port: "in".into(),
+    });
+    let started = runtime
+        .start(
+            RunRequest::new(wf, json!({ "order": "A7" })),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+    let run_id = started.run_id.clone();
+
+    let url = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if !runtime.waits().open().is_empty()
+                && let Some(url) = hub.approval_url(&run_id, "approve").await
+            {
+                return url;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the server comes up for the wait");
+    let port: u16 = url[17..].split('/').next().unwrap().parse().unwrap();
+    let path = &url[url.find("/approve").unwrap()..];
+
+    let (status, page) = http(port, get(path)).await;
+    assert_eq!(status, 200);
+    let page = page.as_str().unwrap();
+    assert!(page.contains("Refund &lt;A7&gt;?"), "escaped: {page}");
+    assert!(page.contains(r#"value="Decline""#), "{page}");
+    let forged = path.replace("sig=", "sig=0");
+    assert_eq!(http(port, get(&forged)).await.0, 403);
+    assert_eq!(
+        http(port, post("/wait/pay-A7", "", "{}")).await.0,
+        404,
+        "the webhook wait hasn't opened yet"
+    );
+
+    let (status, page) = http(port, form(path, "choice=Refund&comment=ok")).await;
+    assert_eq!(status, 200, "{page}");
+    let (status, _) = http(port, form(path, "choice=Refund")).await;
+    assert_eq!(status, 200, "a second answer finds nothing to answer");
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while runtime.waits().by_correlation("pay-A7").is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the webhook wait opens");
+    assert_eq!(
+        hub.wait_url("pay-A7").await.unwrap(),
+        format!("http://127.0.0.1:{port}/wait/pay-A7")
+    );
+    let (status, body) = http(port, post("/wait/pay-A7", "", r#"{"paid":true}"#)).await;
+    assert_eq!((status, &body["runId"]), (200, &json!(run_id)));
+
+    let record = started.wait().await.unwrap();
+    assert_eq!(record.status, RunStatus::Succeeded, "{:?}", record.error);
+    let shown = &record.nodes["show"].outputs.as_ref().unwrap()["display"]["value"];
+    assert_eq!(shown["body"], json!({ "paid": true }));
+    assert_eq!(shown["input"]["comment"], json!("ok"));
+    assert_eq!(shown["input"]["via"], json!("link"));
+
+    // Nothing waits and no workflow has a webhook: the server stops.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while hub.webhook_port().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the server stops");
 }

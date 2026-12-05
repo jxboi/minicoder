@@ -1,6 +1,7 @@
 //! The local webhook server: one axum server on 127.0.0.1 for every
 //! enabled workflow, routing `/hooks/<path>` to the Webhook node that owns
-//! the path. It runs while at least one route exists.
+//! the path. It also serves paused runs (see `waits.rs`). It runs while at
+//! least one route or wait exists.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -24,7 +25,7 @@ use crate::{FireError, Inner};
 pub const SECRET_HEADER: &str = "x-webhook-secret";
 /// How long an "after run" webhook waits before answering anyway.
 pub const AFTER_RUN_TIMEOUT: Duration = Duration::from_secs(30);
-const BODY_LIMIT: usize = 4 * 1024 * 1024;
+pub(crate) const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Route {
@@ -36,6 +37,11 @@ pub struct Route {
     pub after_run: bool,
     pub status: u16,
     pub body: String,
+    /// Published routines (Phase 5): the request header (lower case) that
+    /// carries each delivery's id. When set, the runner requires it and
+    /// answers a retry with the same id with its first run. The editor's
+    /// webhooks don't use it.
+    pub delivery_header: Option<String>,
 }
 
 impl Route {
@@ -53,6 +59,8 @@ impl Route {
                 .filter(|s| (200..300).contains(s))
                 .unwrap_or(202),
             body: text("responseBody", ""),
+            delivery_header: Some(text("deliveryIdHeader", "").trim().to_ascii_lowercase())
+                .filter(|h| !h.is_empty()),
         }
     }
 }
@@ -83,8 +91,8 @@ pub fn url(port: u16, path: &str) -> String {
     format!("http://127.0.0.1:{port}/hooks/{path}")
 }
 
-struct Listening {
-    port: u16,
+pub(crate) struct Listening {
+    pub(crate) port: u16,
     stop: CancellationToken,
     task: tokio::task::JoinHandle<()>,
 }
@@ -92,7 +100,7 @@ struct Listening {
 impl Listening {
     /// Stops serving and waits until the port is released: graceful for
     /// up to a second (requests in flight finish), then forced.
-    async fn shut(self) {
+    pub(crate) async fn shut(self) {
         self.stop.cancel();
         let mut task = self.task;
         if tokio::time::timeout(Duration::from_secs(1), &mut task)
@@ -158,32 +166,19 @@ impl Server {
                 l.shut().await;
             }
         }
-        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
-            .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::AddrInUse => format!(
-                    "Port {port} is in use by another app; choose another webhook port in Settings"
-                ),
-                _ => format!("Couldn't listen on 127.0.0.1:{port}: {e}"),
-            })?;
-        let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let stop = CancellationToken::new();
         let app = Router::new()
             .route("/hooks/{*path}", any(handle))
+            .route(
+                "/approve/{run}/{key}",
+                axum::routing::get(crate::waits::approve).post(crate::waits::approve),
+            )
+            .route("/wait/{*key}", any(crate::waits::webhook))
             .fallback(|| async { problem(StatusCode::NOT_FOUND, "No webhook here") })
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(hub);
-        let shutdown = stop.clone();
-        let task = tokio::spawn(async move {
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown.cancelled_owned())
-                .await;
-        });
-        *listening = Some(Listening {
-            port: bound,
-            stop,
-            task,
-        });
+        let l = listen(port, app).await?;
+        let bound = l.port;
+        *listening = Some(l);
         Ok(bound)
     }
 
@@ -199,16 +194,41 @@ impl Server {
     }
 }
 
-fn problem(status: StatusCode, message: &str) -> Response {
+/// Serves `app` on 127.0.0.1:`port` (0 picks a free one) until shut.
+pub(crate) async fn listen(port: u16, app: Router) -> Result<Listening, String> {
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => format!(
+                "Port {port} is in use by another app; choose another webhook port in Settings"
+            ),
+            _ => format!("Couldn't listen on 127.0.0.1:{port}: {e}"),
+        })?;
+    let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let stop = CancellationToken::new();
+    let shutdown = stop.clone();
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown.cancelled_owned())
+            .await;
+    });
+    Ok(Listening {
+        port: bound,
+        stop,
+        task,
+    })
+}
+
+pub(crate) fn problem(status: StatusCode, message: &str) -> Response {
     (status, axum::Json(json!({ "ok": false, "error": message }))).into_response()
 }
 
 /// Equal-time comparison, so the secret can't be guessed byte by byte.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn parse_body(headers: &HeaderMap, bytes: &Bytes) -> Value {
+pub(crate) fn parse_body(headers: &HeaderMap, bytes: &Bytes) -> Value {
     if bytes.is_empty() {
         return Value::Null;
     }
@@ -229,7 +249,7 @@ fn parse_body(headers: &HeaderMap, bytes: &Bytes) -> Value {
 }
 
 /// A URI's query string as an object (later keys win).
-fn pairs(uri: &Uri) -> Option<Map<String, Value>> {
+pub(crate) fn pairs(uri: &Uri) -> Option<Map<String, Value>> {
     let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(uri).ok()?;
     Some(
         pairs
@@ -254,48 +274,10 @@ async fn handle(
     let Some(route) = hub.web.route(&path) else {
         return problem(StatusCode::NOT_FOUND, "No webhook here");
     };
-    if route.method != "ANY" && route.method != method.as_str() {
-        let mut r = problem(
-            StatusCode::METHOD_NOT_ALLOWED,
-            &format!("This webhook takes {}", route.method),
-        );
-        if let Ok(v) = route.method.parse() {
-            r.headers_mut().insert(header::ALLOW, v);
-        }
-        return r;
+    if let Some(refused) = refusal(&route, &method, &headers) {
+        return refused;
     }
-    if !route.secret.is_empty() {
-        let given = headers
-            .get(SECRET_HEADER)
-            .map(|v| v.as_bytes())
-            .unwrap_or_default();
-        if !same(given, route.secret.as_bytes()) {
-            return problem(
-                StatusCode::UNAUTHORIZED,
-                "Missing or wrong X-Webhook-Secret",
-            );
-        }
-    }
-
-    let mut header_map = Map::new();
-    for (name, value) in &headers {
-        if name.as_str() == SECRET_HEADER {
-            continue; // never into run history
-        }
-        header_map.insert(
-            name.as_str().into(),
-            Value::String(String::from_utf8_lossy(value.as_bytes()).into_owned()),
-        );
-    }
-    let query = pairs(&uri).unwrap_or_default();
-    let event = flow_nodes::nodes::webhook_event(
-        method.as_str(),
-        &format!("/hooks/{path}"),
-        header_map,
-        query,
-        parse_body(&headers, &body),
-    );
-    let detail = format!("{method} /hooks/{path}");
+    let (event, detail) = event(&path, &method, &headers, &uri, &body, None);
 
     let fired = match hub.fire(&route.workflow, &route.node, event, detail) {
         Ok(f) => f,
@@ -306,6 +288,7 @@ async fn handle(
             );
         }
         Err(FireError::Disabled) => return problem(StatusCode::NOT_FOUND, "No webhook here"),
+        Err(FireError::Refused(reason)) => return problem(StatusCode::CONFLICT, &reason),
         Err(FireError::Invalid(msg)) => {
             return problem(StatusCode::INTERNAL_SERVER_ERROR, &msg);
         }
@@ -314,25 +297,103 @@ async fn handle(
     if route.after_run {
         return match tokio::time::timeout(AFTER_RUN_TIMEOUT, fired.done).await {
             Ok(Ok(record)) => after_run(&record),
-            _ => (
-                StatusCode::GATEWAY_TIMEOUT,
-                axum::Json(json!({ "ok": false, "runId": fired.run_id, "error": "The run is still going" })),
-            )
-                .into_response(),
+            _ => still_going(&fired.run_id),
         };
     }
+    acknowledge(&route, &fired.run_id)
+}
+
+/// The answer to a request its route doesn't take (the wrong method, or
+/// a missing or wrong secret); `None` if it takes it.
+pub(crate) fn refusal(route: &Route, method: &Method, headers: &HeaderMap) -> Option<Response> {
+    if route.method != "ANY" && route.method != method.as_str() {
+        let mut r = problem(
+            StatusCode::METHOD_NOT_ALLOWED,
+            &format!("This webhook takes {}", route.method),
+        );
+        if let Ok(v) = route.method.parse() {
+            r.headers_mut().insert(header::ALLOW, v);
+        }
+        return Some(r);
+    }
+    if !route.secret.is_empty() {
+        let given = headers
+            .get(SECRET_HEADER)
+            .map(|v| v.as_bytes())
+            .unwrap_or_default();
+        if !same(given, route.secret.as_bytes()) {
+            return Some(problem(
+                StatusCode::UNAUTHORIZED,
+                "Missing or wrong X-Webhook-Secret",
+            ));
+        }
+    }
+    None
+}
+
+/// Request headers that authenticate it. A stored event (a published
+/// routine's queued delivery) never keeps them.
+pub const AUTH_HEADERS: &[&str] = &[
+    SECRET_HEADER,
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "x-auth-token",
+    "x-hub-signature",
+    "x-hub-signature-256",
+];
+
+/// A request as a Webhook trigger's event, with a one-line detail for the
+/// history. The secret header never goes in. With `redact` (the route's
+/// secret, for an event that is stored before it runs), no authentication
+/// header goes in either ([`AUTH_HEADERS`]), nor any header or query value
+/// that contains the secret.
+pub(crate) fn event(
+    path: &str,
+    method: &Method,
+    headers: &HeaderMap,
+    uri: &Uri,
+    body: &Bytes,
+    redact: Option<&str>,
+) -> (Value, String) {
+    let leaks =
+        |value: &str| redact.is_some_and(|secret| !secret.is_empty() && value.contains(secret));
+    let mut header_map = Map::new();
+    for (name, value) in headers {
+        let skip = match redact {
+            Some(_) => AUTH_HEADERS.contains(&name.as_str()),
+            None => name.as_str() == SECRET_HEADER, // never into run history
+        };
+        let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+        if skip || leaks(&value) {
+            continue;
+        }
+        header_map.insert(name.as_str().into(), Value::String(value));
+    }
+    let mut query = pairs(uri).unwrap_or_default();
+    query.retain(|_, v| !v.as_str().is_some_and(leaks));
+    let event = flow_nodes::nodes::webhook_event(
+        method.as_str(),
+        &format!("/hooks/{path}"),
+        header_map,
+        query,
+        parse_body(headers, body),
+    );
+    (event, format!("{method} /hooks/{path}"))
+}
+
+/// The reply once a run is admitted: the route's status and body (with
+/// `{{ runId }}` filled in), or `{ ok, runId }`.
+pub(crate) fn acknowledge(route: &Route, run_id: &str) -> Response {
     let status = StatusCode::from_u16(route.status).unwrap_or(StatusCode::ACCEPTED);
     if route.body.trim().is_empty() {
-        return (
-            status,
-            axum::Json(json!({ "ok": true, "runId": fired.run_id })),
-        )
-            .into_response();
+        return (status, axum::Json(json!({ "ok": true, "runId": run_id }))).into_response();
     }
     let body = route
         .body
-        .replace("{{ runId }}", &fired.run_id)
-        .replace("{{runId}}", &fired.run_id);
+        .replace("{{ runId }}", run_id)
+        .replace("{{runId}}", run_id);
     let content_type = if serde_json::from_str::<Value>(&body).is_ok() {
         "application/json"
     } else {
@@ -341,18 +402,18 @@ async fn handle(
     (status, [(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
+/// The reply for "after run" when the run didn't end in time.
+pub(crate) fn still_going(run_id: &str) -> Response {
+    (
+        StatusCode::GATEWAY_TIMEOUT,
+        axum::Json(json!({ "ok": false, "runId": run_id, "error": "The run is still going" })),
+    )
+        .into_response()
+}
+
 /// The reply for "after run": the run's status and its Display outputs.
-fn after_run(record: &RunRecord) -> Response {
-    let outputs: Vec<Value> = record
-        .workflow
-        .nodes
-        .iter()
-        .filter(|n| n.kind == "output.display")
-        .filter_map(|n| {
-            let shown = record.nodes.get(&n.id)?.outputs.as_ref()?.get("display")?;
-            Some(json!({ "node": n.id, "title": shown["title"], "value": shown["value"] }))
-        })
-        .collect();
+pub(crate) fn after_run(record: &RunRecord) -> Response {
+    let outputs = flow_runtime::shown(record);
     let ok = record.status == RunStatus::Succeeded;
     let status = if ok {
         StatusCode::OK

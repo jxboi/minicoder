@@ -1,0 +1,253 @@
+import { useEffect } from "react";
+import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag } from "lucide-react";
+import { relativeTime } from "../preview/History";
+import { openRun } from "../store/preview";
+import { useInbox } from "../store/inbox";
+import { useApp } from "../store/app";
+import { whenText } from "../store/triggers";
+import { useAi } from "../store/ai";
+import { useConnections } from "../store/connections";
+import { ReplyDraft } from "./ReplyDraft";
+import type { ConnectionKind, FailureGroup, InboxLabel, ReplyItem } from "../lib/types";
+
+/** How often Inbox refreshes: often while it's open, now and then for the
+ * sidebar's count. The runner is another process and pushes nothing. */
+const OPEN_POLL_MS = 4_000;
+const BADGE_POLL_MS = 15_000;
+
+/** Keeps the Inbox list (and so the sidebar's count) fresh: on opening it,
+ * while it's open, and when the window comes back. */
+export function useInboxPoll() {
+  const open = useApp((s) => s.inbox);
+  useEffect(() => {
+    const refresh = () => void useInbox.getState().refresh();
+    refresh();
+    const t = setInterval(() => document.visibilityState === "visible" && refresh(), open ? OPEN_POLL_MS : BADGE_POLL_MS);
+    const onVisible = () => document.visibilityState === "visible" && refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [open]);
+}
+
+/** Inbox: what every routine is waiting on a person for. First, failures
+ * only they can fix (one item per routine and connection, however many
+ * runs hit it); then mail that may need a reply, to review; then label
+ * suggestions to approve or skip. Each still
+ * belongs to its run, which is a click away. */
+export function Inbox() {
+  const { failures, replies, items, total, next, loaded, loadingMore } = useInbox();
+  return (
+    <div className="inbox flex min-w-0 flex-1 flex-col">
+      <header data-tauri-drag-region className="inbox-head">
+        <InboxIcon size={15} className="text-subtle" />
+        <h1>Inbox</h1>
+        {total > 0 && (
+          <span className="text-muted">
+            {total} waiting on you
+          </span>
+        )}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {!loaded ? (
+          <p className="inbox-empty text-muted">Loading…</p>
+        ) : items.length === 0 && failures.length === 0 && replies.length === 0 ? (
+          <div className="inbox-empty">
+            <PartyPopper size={22} className="text-subtle" />
+            <p className="font-medium">You're all caught up.</p>
+            <p className="text-muted">
+              Mail that may need a reply, labels your routines suggest, and failures only you can fix show up here.
+            </p>
+          </div>
+        ) : (
+          <ul className="inbox-list" aria-label="Waiting on you">
+            {failures.map((group) => (
+              <FailureRow key={group.id} group={group} />
+            ))}
+            {replies.map((item) => (
+              <ReplyRow key={item.id} item={item} />
+            ))}
+            {items.map((item) => (
+              <InboxRow key={item.id} item={item} />
+            ))}
+            {next && (
+              <li className="inbox-more">
+                <button className="routine-secondary" disabled={loadingMore} onClick={() => void useInbox.getState().loadMore()}>
+                  {loadingMore ? "Loading…" : `Show more (${total - failures.length - replies.length - items.length} more)`}
+                </button>
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InboxRow({ item }: { item: InboxLabel }) {
+  const deciding = useInbox((s) => !!s.deciding[item.id]);
+  const { decide } = useInbox.getState();
+  return (
+    <li className="inbox-row label-proposal" data-state={item.state}>
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{item.routine}</span>
+        <span>·</span>
+        <span>{item.repository}</span>
+        <span className="flex-1" />
+        <span title={new Date(item.createdAt).toLocaleString()}>suggested {relativeTime(item.createdAt)}</span>
+      </div>
+      <div className="label-proposal-ask">
+        <Tag size={13} className="mt-0.5 shrink-0 text-subtle" />
+        <span className="min-w-0">
+          Add <code className="label-chip">{item.label}</code> to{" "}
+          <a href={item.url} target="_blank" rel="noreferrer" title={item.url}>
+            #{item.number} {item.title}
+          </a>
+          ? <span className="text-muted">{item.reason}</span>
+        </span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(item.runId)} title="Open the run that suggested it">
+          <ExternalLink size={11} /> Open run
+        </button>
+        <span className="text-subtle" title={new Date(item.expiresAt).toLocaleString()}>
+          until {whenText(item.expiresAt)}
+        </span>
+        <span className="flex-1" />
+        <button className="routine-quiet" disabled={deciding} onClick={() => void decide(item, false)}>
+          Skip
+        </button>
+        <button className="label-approve" disabled={deciding} onClick={() => void decide(item, true)}>
+          <Check size={12} /> {deciding ? "Working…" : "Approve"}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** A conversation a routine marked as possibly needing a reply: who asks,
+ * what, and the passage that shows it, linked to the message in Outlook.
+ * **Reviewed** records the question shown; a later one reopens it.
+ * **Draft reply** opens the item's local draft below it. */
+function ReplyRow({ item }: { item: ReplyItem }) {
+  const deciding = useInbox((s) => !!s.deciding[item.id]);
+  const drafting = useInbox((s) => s.drafting === item.id);
+  const { review, openDraft } = useInbox.getState();
+  const received = Date.parse(item.received);
+  const from = item.fromName || item.fromAddress;
+  return (
+    <li className="inbox-row label-proposal inbox-reply">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{item.routine}</span>
+        <span>·</span>
+        <span title={item.fromAddress}>{from}</span>
+        {item.reopened > 0 && <span className="inbox-reply-new">New question</span>}
+        {item.draftSavedAt != null && !drafting && <span className="inbox-reply-drafted">Draft saved</span>}
+        <span className="flex-1" />
+        {!Number.isNaN(received) && (
+          <span title={new Date(received).toLocaleString()}>received {relativeTime(received)}</span>
+        )}
+      </div>
+      <div className="label-proposal-ask">
+        <Mail size={13} className="mt-0.5 shrink-0 text-subtle" />
+        <span className="min-w-0">
+          <span className="text-muted">Possible reply needed:</span> {item.question}{" "}
+          {item.link ? (
+            <a href={item.link} target="_blank" rel="noreferrer" title="Open in Outlook">
+              {item.subject || "(no subject)"}
+            </a>
+          ) : (
+            <span>{item.subject || "(no subject)"}</span>
+          )}
+          <q className="inbox-reply-quote">{item.quote}</q>
+        </span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(item.runId)} title="Open the run that marked it">
+          <ExternalLink size={11} /> Open run
+        </button>
+        <span className="flex-1" />
+        <button
+          className="routine-secondary"
+          aria-expanded={drafting}
+          onClick={() => openDraft(item.id)}
+          title="Write a reply here, saved on this computer. Nothing is sent."
+        >
+          <PenLine size={12} /> {item.draftSavedAt != null ? "Edit draft" : "Draft reply"}
+        </button>
+        <button
+          className="label-approve"
+          disabled={deciding}
+          onClick={() => void review(item)}
+          title="You've handled this question. A later one in the conversation brings it back."
+        >
+          <Check size={12} /> {deciding ? "Working…" : "Reviewed"}
+        </button>
+      </div>
+      {drafting && <ReplyDraft item={item} />}
+    </li>
+  );
+}
+
+/** What a failure's reason asks of the person, in a sentence. */
+function failureText(group: FailureGroup, kind?: ConnectionKind) {
+  const name = group.connection ?? "a deleted connection";
+  switch (group.reason) {
+    case "reauthorize":
+      if (kind === "notion")
+        return {
+          ask: `Check “${name}” in Notion.`,
+          why: "Notion refused its token, or the database is no longer shared with the integration.",
+        };
+      if (kind === "microsoft") return { ask: `Reconnect “${name}”.`, why: "Microsoft refused the sign-in." };
+      return { ask: `Set a new token for “${name}”.`, why: "GitHub refused it, or it has no value saved." };
+    default:
+      return { ask: `Check “${name}”.`, why: group.reason };
+  }
+}
+
+/** One routine failing on one connection: when it started, how often, and
+ * the way to fix it. It closes by itself once a run uses the connection
+ * successfully. */
+function FailureRow({ group }: { group: FailureGroup }) {
+  const kind = useConnections((s) => s.list.find((c) => c.id === group.connectionId)?.kind);
+  useEffect(() => {
+    if (!useConnections.getState().loaded) void useConnections.getState().load();
+  }, []);
+  const { ask, why } = failureText(group, kind);
+  const times = group.occurrences === 1 ? "1 failed run" : `${group.occurrences} failed runs`;
+  return (
+    <li className="inbox-row label-proposal inbox-failure">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{group.routine}</span>
+        <span>·</span>
+        <span className="inbox-failure-count">{times}</span>
+        <span className="flex-1" />
+        <span title={`${new Date(group.firstAt).toLocaleString()} – ${new Date(group.latestAt).toLocaleString()}`}>
+          {group.occurrences === 1
+            ? `failed ${relativeTime(group.latestAt)}`
+            : `since ${relativeTime(group.firstAt)}, latest ${relativeTime(group.latestAt)}`}
+        </span>
+      </div>
+      <div className="label-proposal-ask">
+        <KeyRound size={13} className="mt-0.5 shrink-0 text-danger" />
+        <span className="min-w-0">
+          {ask} <span className="text-muted">{why} It clears once a run gets through.</span>
+        </span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(group.latestRun)} title="Open the latest failed run">
+          <ExternalLink size={11} /> Open latest run
+        </button>
+        <span className="flex-1" />
+        <button className="label-approve" onClick={() => useAi.getState().openSettings("connections")}>
+          <KeyRound size={12} /> Fix in Settings
+        </button>
+      </div>
+    </li>
+  );
+}

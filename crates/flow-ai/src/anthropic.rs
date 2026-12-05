@@ -61,6 +61,19 @@ pub(crate) fn body(req: &ChatRequest) -> Value {
                         "is_error": is_error,
                     }),
                     Part::Opaque(block) => block.clone(),
+                    Part::Image { media_type, data } => json!({
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": media_type, "data": data },
+                    }),
+                    Part::Document {
+                        media_type,
+                        data,
+                        name,
+                    } => json!({
+                        "type": "document",
+                        "source": { "type": "base64", "media_type": media_type, "data": data },
+                        "title": name,
+                    }),
                 })
                 .collect();
             let role = match m.role {
@@ -221,6 +234,7 @@ impl Decoder {
                 parts,
             },
             stop: StopReason::parse(&stop),
+            cost: None,
             usage: self.usage,
         })
     }
@@ -244,6 +258,7 @@ impl Provider for Anthropic {
         req: &ChatRequest,
         on_delta: OnDelta<'_>,
     ) -> Result<ChatResponse, AiError> {
+        req.check_attachments(ProviderKind::Anthropic)?;
         let body = body(req);
         let mut request = self
             .http

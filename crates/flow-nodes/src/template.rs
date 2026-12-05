@@ -43,9 +43,12 @@ fn single_expression(template: &str) -> Option<&str> {
 
 /// Renders a template to text.
 pub fn render(template: &str, scope: &Value) -> Result<String, NodeError> {
-    env()
-        .render_str(template, Jinja::from(Serde(scope)))
-        .map_err(error)
+    render_value(template, Jinja::from(Serde(scope)))
+}
+
+/// Renders a template against a scope that is already a template value.
+pub(crate) fn render_value(template: &str, scope: Jinja) -> Result<String, NodeError> {
+    env().render_str(template, scope).map_err(error)
 }
 
 /// Evaluates a template to a value. A template that is a single

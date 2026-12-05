@@ -57,6 +57,7 @@ impl ProviderKind {
         } else if m.starts_with("claude-") {
             Some(Self::Anthropic)
         } else if m.starts_with("gpt-")
+            || m.starts_with("text-embedding-")
             || m.starts_with("chatgpt-")
             || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
         {
@@ -92,6 +93,31 @@ pub enum Part {
     /// A provider-specific block (e.g. Claude's thinking blocks) that must
     /// be sent back unchanged on the next turn. Other providers skip it.
     Opaque(Value),
+    /// A picture for the model to look at, in a user message.
+    Image {
+        /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+        media_type: String,
+        /// The file's bytes, base64-encoded.
+        data: String,
+    },
+    /// A document for the model to read, in a user message: a PDF.
+    Document {
+        media_type: String,
+        /// The file's bytes, base64-encoded.
+        data: String,
+        /// The file name, shown to the model.
+        name: String,
+    },
+}
+
+/// Image types every provider that takes images accepts.
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+impl Part {
+    /// Whether this is an attached file (an image or a document).
+    pub fn is_attachment(&self) -> bool {
+        matches!(self, Part::Image { .. } | Part::Document { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,6 +127,16 @@ pub struct Message {
 }
 
 impl Message {
+    /// A user message with `text` followed by `attachments`.
+    pub fn user_with(text: impl Into<String>, attachments: Vec<Part>) -> Self {
+        let mut parts = vec![Part::Text(text.into())];
+        parts.extend(attachments);
+        Self {
+            role: Role::User,
+            parts,
+        }
+    }
+
     pub fn user(text: impl Into<String>) -> Self {
         Self {
             role: Role::User,
@@ -176,6 +212,38 @@ impl ChatRequest {
     }
 }
 
+impl ChatRequest {
+    /// Refuses attachments `provider` can't take, with a message that says
+    /// what would work. Providers call this before sending.
+    pub fn check_attachments(&self, provider: ProviderKind) -> Result<(), AiError> {
+        for part in self.messages.iter().flat_map(|m| &m.parts) {
+            match part {
+                Part::Image { media_type, .. } if !IMAGE_TYPES.contains(&media_type.as_str()) => {
+                    return Err(AiError::Protocol(format!(
+                        "models can't read {media_type} images; use PNG, JPEG, GIF or WebP"
+                    )));
+                }
+                Part::Document {
+                    media_type, name, ..
+                } => {
+                    if provider == ProviderKind::Ollama {
+                        return Err(AiError::Protocol(format!(
+                            "Ollama can't read documents like {name}; pick Anthropic, OpenAI or OpenRouter for this node, or turn the file into text with a Parse node first"
+                        )));
+                    }
+                    if media_type != "application/pdf" {
+                        return Err(AiError::Protocol(format!(
+                            "{name} is {media_type}; models read PDF documents only, so turn it into text with a Parse node first"
+                        )));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Streamed while a reply is generated.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delta {
@@ -205,6 +273,43 @@ impl StopReason {
     }
 }
 
+/// A text's embedding vector, from [`crate::Provider::embed`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embedding {
+    pub vector: Vec<f64>,
+    /// The model that made it, as the provider names it.
+    pub model: String,
+    pub usage: Usage,
+}
+
+impl Embedding {
+    /// Reads `vector` from a provider's JSON reply.
+    pub(crate) fn parse(
+        provider: &str,
+        vector: &serde_json::Value,
+        model: &str,
+        usage: Usage,
+    ) -> Result<Self, AiError> {
+        let values = vector
+            .as_array()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| AiError::Protocol(format!("{provider} sent no embedding")))?;
+        let vector = values
+            .iter()
+            .map(|x| {
+                x.as_f64().ok_or_else(|| {
+                    AiError::Protocol(format!("{provider} sent an embedding that isn't numbers"))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            vector,
+            model: model.to_string(),
+            usage,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -217,6 +322,8 @@ pub struct ChatResponse {
     pub message: Message,
     pub stop: StopReason,
     pub usage: Usage,
+    /// Billed USD from the provider, when it includes a charge in the reply.
+    pub cost: Option<f64>,
 }
 
 impl ChatResponse {

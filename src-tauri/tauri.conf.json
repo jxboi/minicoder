@@ -3,7 +3,7 @@
   "productName": "Minicoder",
   "identifier": "dev.minicoder.desktop",
   "build": {
-    "beforeDevCommand": "pnpm dev:ui",
+    "beforeDevCommand": "pnpm exec vite",
     "beforeBuildCommand": "pnpm build:ui",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"

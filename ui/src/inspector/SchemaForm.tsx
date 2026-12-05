@@ -1,10 +1,16 @@
 // Renders a form from a node's JSON Schema config (the subset our node
 // descriptors use: string / enum / number / integer / boolean / arrays of
 // strings or flat objects, plus `x-widget` and `x-order` hints).
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
+import { useAi } from "../store/ai";
+import { useConnections } from "../store/connections";
+import { MailFolderPicker } from "../components/Outlook";
+import { NotionDataSourcePicker } from "../components/Notion";
+import { useMcp } from "../store/mcp";
+import { useWorkflows } from "../store/workflows";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -16,7 +22,20 @@ export interface FieldSchema {
   maximum?: number;
   items?: FieldSchema;
   properties?: Record<string, FieldSchema>;
-  "x-widget"?: "textarea" | "code" | "template" | "secret";
+  "x-widget"?:
+    | "textarea"
+    | "code"
+    | "template"
+    | "secret"
+    | "connection"
+    | "workflow"
+    | "mcp_server"
+    | "mcp_tool"
+    | "mcp_tools"
+    | "mail_folder"
+    | "notion_data_source";
+  /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
+  "x-hidden"?: boolean;
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -43,7 +62,7 @@ export function SchemaForm({
   /** Overrides `x-placeholder` per field (e.g. the resolved default model). */
   placeholders?: Record<string, string>;
 }) {
-  const keys = orderedKeys(schema);
+  const keys = orderedKeys(schema).filter((k) => !schema.properties![k]["x-hidden"]);
   if (keys.length === 0) return <p className="text-muted">This node has no settings.</p>;
   return (
     <div className="flex flex-col gap-4">
@@ -56,28 +75,38 @@ export function SchemaForm({
           name={key}
           value={value[key] ?? schema.properties![key].default ?? null}
           onChange={(v) => onChange(key, v)}
+          onPatch={(patch) => Object.entries(patch).forEach(([k, v]) => onChange(k, v))}
+          siblings={value}
         />
       ))}
     </div>
   );
 }
 
-function Field({
+export function Field({
   schema,
   name,
   value,
   onChange,
   compact,
+  siblings,
+  onPatch,
 }: {
   schema: FieldSchema;
   name: string;
   value: JsonValue;
   onChange: (v: JsonValue) => void;
   compact?: boolean;
+  /** The rest of the config, for pickers that depend on another field. */
+  siblings?: Obj;
+  /** Sets several config fields at once (a picker that fills hidden ones). */
+  onPatch?: (patch: Record<string, string>) => void;
 }) {
   const id = useId();
   const label = schema.title ?? name;
-  const control = <Control id={id} schema={schema} value={value} onChange={onChange} label={label} />;
+  const control = (
+    <Control id={id} schema={schema} value={value} onChange={onChange} label={label} siblings={siblings} onPatch={onPatch} />
+  );
   if (compact) return control;
   if (schema.type === "boolean") {
     return (
@@ -109,13 +138,21 @@ function Control({
   value,
   onChange,
   label,
+  siblings,
+  onPatch,
 }: {
   id: string;
   schema: FieldSchema;
   value: JsonValue;
   onChange: (v: JsonValue) => void;
   label: string;
+  siblings?: Obj;
+  onPatch?: (patch: Record<string, string>) => void;
 }) {
+  const server = typeof siblings?.server === "string" ? siblings.server : "";
+  if (schema["x-widget"] === "mcp_tools") {
+    return <McpToolsPicker server={server} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />;
+  }
   switch (schema.type) {
     case "boolean":
       return (
@@ -150,6 +187,23 @@ function Control({
       }
       const widget = schema["x-widget"];
       if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
+      if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mail_folder")
+        return (
+          <MailFolderPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.folder ?? ""))} />
+        );
+      if (widget === "notion_data_source")
+        return (
+          <NotionDataSourcePicker
+            id={id}
+            value={text}
+            siblings={siblings ?? {}}
+            onPatch={onPatch ?? ((p) => onChange(p.dataSource ?? ""))}
+          />
+        );
+      if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mcp_tool") return <McpToolPicker id={id} server={server} value={text} onChange={onChange} />;
       if (widget) {
         return (
           <textarea
@@ -331,6 +385,177 @@ function ArrayControl({
       >
         <Plus size={13} /> Add {isObject ? "row" : "item"}
       </button>
+    </div>
+  );
+}
+
+/** Picks a connection by name (Settings → Connections). A name that no
+ * longer exists stays selected, flagged, so a run's error makes sense. */
+function ConnectionPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const list = useConnections((s) => s.list);
+  const loaded = useConnections((s) => s.loaded);
+  useEffect(() => {
+    if (!loaded) void useConnections.getState().load();
+  }, [loaded]);
+  const missing = value !== "" && loaded && !list.some((c) => c.name === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        <option value="">None</option>
+        {list.map((c) => (
+          <option key={c.id} value={c.name}>
+            {c.name} —{" "}
+            {c.kind === "microsoft"
+              ? `Outlook · ${c.account ?? "not signed in"}`
+              : c.kind === "notion"
+                ? `Notion · ${c.account ?? "no token"}`
+                : c.hostAllowlist.join(", ")}
+          </option>
+        ))}
+        {missing && <option value={value}>{value} (missing)</option>}
+      </select>
+      {(missing || (loaded && list.length === 0)) && (
+        <button
+          type="button"
+          onClick={() => useAi.getState().setOpen(true)}
+          className="self-start text-[11.5px] text-subtle underline-offset-2 hover:text-text hover:underline"
+        >
+          {missing ? `No connection named “${value}”. Add it in Settings → Connections` : "Add one in Settings → Connections"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A saved workflow, by id, for Call workflow nodes. */
+function WorkflowPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const list = useWorkflows((s) => s.list);
+  const current = useWorkflows((s) => s.currentId);
+  // The copilot may name a workflow; the runtime takes an id or a name.
+  const selected = list.find((w) => w.id === value || w.name === value)?.id ?? value;
+  const known = list.some((w) => w.id === selected);
+  return (
+    <select id={id} value={selected} onChange={(e) => onChange(e.target.value)} className="field">
+      <option value="">Pick a workflow…</option>
+      {list.map((w) => (
+        <option key={w.id} value={w.id}>
+          {w.name}
+          {w.id === current ? " (this one)" : ""}
+        </option>
+      ))}
+      {value !== "" && !known && <option value={value}>{value} (missing)</option>}
+    </select>
+  );
+}
+
+/** Loads the MCP server list once, and a server's tools when it's picked. */
+function useMcpTools(server: string) {
+  const loaded = useMcp((s) => s.loaded);
+  const tools = useMcp((s) => (server ? s.tools[server] : undefined));
+  useEffect(() => {
+    if (!loaded) void useMcp.getState().load();
+  }, [loaded]);
+  useEffect(() => {
+    if (server) void useMcp.getState().loadTools(server);
+  }, [server]);
+  return tools;
+}
+
+function SettingsLink({ children }: { children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => useAi.getState().setOpen(true)}
+      className="self-start text-left text-[11.5px] text-subtle underline-offset-2 hover:text-text hover:underline"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** An MCP server by name (Settings → MCP servers). */
+function McpServerPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const list = useMcp((s) => s.list);
+  const loaded = useMcp((s) => s.loaded);
+  useMcpTools("");
+  const missing = value !== "" && loaded && !list.some((s) => s.name === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        <option value="">Pick a server…</option>
+        {list.map((s) => (
+          <option key={s.name} value={s.name}>
+            {s.name}
+          </option>
+        ))}
+        {missing && <option value={value}>{value} (missing)</option>}
+      </select>
+      {(missing || (loaded && list.length === 0)) && (
+        <SettingsLink>{missing ? `No MCP server named “${value}”. Add it in Settings → MCP servers` : "Add one in Settings → MCP servers"}</SettingsLink>
+      )}
+    </div>
+  );
+}
+
+/** One of the picked server's tools; free text until the list arrives. */
+function McpToolPicker({ id, server, value, onChange }: { id: string; server: string; value: string; onChange: (v: JsonValue) => void }) {
+  const tools = useMcpTools(server);
+  if (!server) return <p className="text-[12px] text-subtle">Pick a server first.</p>;
+  if (!tools || "error" in tools) {
+    return (
+      <div className="flex flex-col gap-1">
+        <input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="tool_name" spellCheck={false} className="field font-mono text-[12px]" />
+        {tools && <p className="text-[11.5px] text-[var(--danger)]">{tools.error}</p>}
+      </div>
+    );
+  }
+  const picked = tools.find((t) => t.name === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        <option value="">Pick a tool…</option>
+        {tools.map((t) => (
+          <option key={t.name} value={t.name}>
+            {t.name}
+          </option>
+        ))}
+        {value !== "" && !picked && <option value={value}>{value} (missing)</option>}
+      </select>
+      {picked?.description && <p className="text-[12px] text-subtle">{picked.description}</p>}
+    </div>
+  );
+}
+
+/** Which of the server's tools an agent gets; none ticked means all. */
+function McpToolsPicker({ server, value, onChange }: { server: string; value: string[]; onChange: (v: JsonValue) => void }) {
+  const tools = useMcpTools(server);
+  if (!server) return <p className="text-[12px] text-subtle">Pick a server first.</p>;
+  if (!tools) return <p className="text-[12px] text-subtle">Starting “{server}” to list its tools…</p>;
+  if ("error" in tools) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-[11.5px] text-[var(--danger)]">{tools.error}</p>
+        <button type="button" onClick={() => void useMcp.getState().loadTools(server, true)} className="btn h-7 self-start">
+          Try again
+        </button>
+      </div>
+    );
+  }
+  const names = new Set(value);
+  const stale = value.filter((v) => !tools.some((t) => t.name === v));
+  const toggle = (name: string) => onChange(names.has(name) ? value.filter((v) => v !== name) : [...value, name]);
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-[12px] text-subtle">{value.length ? `${value.length} of ${tools.length} tools` : `All ${tools.length} tools; tick some to offer only those`}</p>
+      {[...tools.map((t) => ({ name: t.name, description: t.description })), ...stale.map((name) => ({ name, description: "(missing)" }))].map((t) => (
+        <label key={t.name} className="flex items-start gap-2 text-[12.5px]">
+          <input type="checkbox" checked={names.has(t.name)} onChange={() => toggle(t.name)} className="mt-[3px]" />
+          <span className="min-w-0">
+            <span className="font-mono">{t.name}</span>
+            {t.description && <span className="text-subtle"> — {t.description}</span>}
+          </span>
+        </label>
+      ))}
     </div>
   );
 }

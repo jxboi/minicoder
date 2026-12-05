@@ -1,6 +1,6 @@
 // Higher-level editor actions shared by keyboard shortcuts and ⌘K.
 import type { ReactFlowInstance, XYPosition } from "@xyflow/react";
-import { describe, useCatalog } from "../store/catalog";
+import { describe, outputsOf, useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
 import { emptyDiff, useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 import { useWorkflows } from "../store/workflows";
@@ -37,12 +37,13 @@ export function quickAdd(rf: RF, pointer: XYPosition | null) {
   if (selected.length === 1) {
     const n = selected[0];
     const d = describe(n.data.kind);
-    if (d?.outputs[0]) {
+    const first = d && outputsOf(d, n.data.config)[0];
+    if (first) {
       const at = {
         x: n.position.x + (n.measured?.width ?? NODE_WIDTH) + 4 * GRID,
         y: n.position.y + portCenterY(0),
       };
-      openQuickAdd(rf, at, { nodeId: n.id, portId: d.outputs[0].id });
+      openQuickAdd(rf, at, { nodeId: n.id, portId: first.id });
       return;
     }
   }
@@ -82,7 +83,7 @@ export async function generateStressTest(rf: RF, count = 500) {
     const node = makeNode(kind.kind, { x: col * 320, y: Math.floor(i / cols) * 200 })!;
     diff.nodes[node.id] = [null, node];
     if (prev && col > 0) {
-      const out = describe(prev.data.kind)!.outputs[0];
+      const out = outputsOf(describe(prev.data.kind)!, prev.data.config)[0];
       const inp = compatiblePort(kind, "target", out.type);
       if (inp) {
         const e: FlowEdge = {

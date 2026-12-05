@@ -1,14 +1,15 @@
-import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { memo, useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import clsx from "clsx";
 import { CircleAlert, KeyRound, Pin } from "lucide-react";
 import { nodeIcon } from "../lib/icons";
 import type { JsonValue, NodeDescriptor, PortSpec } from "../lib/types";
 import { useMissingKey } from "../store/ai";
-import { useCatalog } from "../store/catalog";
+import { outputsOf, useCatalog } from "../store/catalog";
 import { useCopilot, useIssues } from "../store/copilot";
 import type { FlowNode, NodeConfig } from "../store/graph";
 import { useRun, type NodeRun } from "../store/run";
+import { useWorkflows } from "../store/workflows";
 import { BODY_PAD, HEADER_H, NODE_WIDTH, ROW_H } from "./layout";
 
 /** A short line under the ports: the schema's `x-summary` field, else the
@@ -24,7 +25,11 @@ function summary(d: NodeDescriptor, config: NodeConfig): string | null {
     const prop = schema.properties?.[key];
     const value: JsonValue | undefined = config[key];
     if (prop?.type === "string" && prop["x-widget"] !== "code" && prop["x-widget"] !== "textarea") {
-      if (typeof value === "string" && value.trim() && value !== "https://") return value.replace(/\s+/g, " ");
+      if (typeof value === "string" && value.trim() && value !== "https://") {
+        // A Call workflow node shows the workflow's name, not its id.
+        if (prop["x-widget"] === "workflow") return useWorkflows.getState().list.find((w) => w.id === value)?.name ?? value;
+        return value.replace(/\s+/g, " ");
+      }
     }
   }
   return null;
@@ -78,6 +83,7 @@ const STATUS_LABEL: Record<NodeRun["status"], string> = {
   failed: "Failed",
   skipped: "Skipped",
   cancelled: "Cancelled",
+  waiting: "Waiting",
 };
 
 /** The right side of the header: a status mark, plus duration once done. */
@@ -123,6 +129,12 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   const appear = useCopilot((s) => s.appear[id]);
   const hovered = useCopilot((s) => s.hover === id);
   const issues = useIssues((s) => s.byNode[id]);
+  // A Switch's ports follow its cases; React Flow must re-measure handles
+  // when they change.
+  const outputs = d ? outputsOf(d, data.config) : [];
+  const portKey = outputs.map((p) => p.id).join("\n");
+  const updateInternals = useUpdateNodeInternals();
+  useEffect(() => updateInternals(id), [id, portKey, updateInternals]);
   if (!d) {
     return (
       <div className="flow-node rounded-lg border border-dashed border-line-strong px-3 py-2 text-muted" style={{ width: NODE_WIDTH }}>
@@ -130,8 +142,8 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
       </div>
     );
   }
-  const Icon = nodeIcon(d.icon);
-  const rows = Math.max(d.inputs.length, d.outputs.length);
+  const Icon = nodeIcon(d.icon, d.kind);
+  const rows = Math.max(d.inputs.length, outputs.length);
   const line = summary(d, data.config);
 
   return (
@@ -166,7 +178,7 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
       {rows > 0 && (
         <div className="border-t border-line" style={{ paddingBlock: BODY_PAD }}>
           {Array.from({ length: rows }, (_, i) => (
-            <PortRow key={i} input={d.inputs[i]} output={d.outputs[i]} />
+            <PortRow key={i} input={d.inputs[i]} output={outputs[i]} />
           ))}
         </div>
       )}

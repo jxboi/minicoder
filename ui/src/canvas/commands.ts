@@ -1,7 +1,7 @@
 // Editing operations. Each builds a diff against the current graph and runs
 // it through `exec`, so every one of them is a single undo step.
 import type { Connection, XYPosition } from "@xyflow/react";
-import { defaultConfig, describe } from "../store/catalog";
+import { defaultConfig, describe, ERROR_PORT, ON_ERROR, outputsOf } from "../store/catalog";
 import {
   emptyDiff,
   mergeDiffs,
@@ -23,14 +23,14 @@ export function portOf(nodeId: string, side: HandleSide, portId: string | null |
   const node = g().nodes.find((n) => n.id === nodeId);
   const d = node && describe(node.data.kind);
   if (!d) return undefined;
-  return (side === "source" ? d.outputs : d.inputs).find((p) => p.id === portId);
+  return (side === "source" ? outputsOf(d, node.data.config) : d.inputs).find((p) => p.id === portId);
 }
 
 /** First port on `d`'s `side` that can connect to a port of type `other`. */
 export function compatiblePort(d: NodeDescriptor, side: HandleSide, other: PortType): PortSpec | undefined {
   return side === "target"
     ? d.inputs.find((p) => accepts(p.type, other))
-    : d.outputs.find((p) => accepts(other, p.type));
+    : outputsOf(d).find((p) => accepts(other, p.type));
 }
 
 export function isValidConnection(c: Connection | FlowEdge): boolean {
@@ -80,9 +80,9 @@ export function makeNode(kind: string, position: XYPosition, config?: NodeConfig
 }
 
 /** Center a new node on `at` (both axes), the way a drop feels natural. */
-export function rowsOf(kind: string): number {
+export function rowsOf(kind: string, config?: NodeConfig | null): number {
   const d = describe(kind);
-  return Math.max(d?.inputs.length ?? 0, d?.outputs.length ?? 0);
+  return d ? Math.max(d.inputs.length, outputsOf(d, config).length) : 0;
 }
 
 export function centeredAt(kind: string, at: XYPosition): XYPosition {
@@ -116,7 +116,7 @@ function edgeUnder(node: FlowNode, dropPoint?: XYPosition): FlowEdge | null {
   const probes = [
     dropPoint,
     { x, y: node.position.y + portCenterY(0) },
-    { x, y: node.position.y + nodeHeight(rowsOf(node.data.kind)) / 2 },
+    { x, y: node.position.y + nodeHeight(rowsOf(node.data.kind, node.data.config)) / 2 },
   ];
   for (const p of probes) {
     const edge = p && edgeAtPoint(p);
@@ -132,7 +132,7 @@ export function insertPorts(kind: string, edge: FlowEdge): { input: PortSpec; ou
   const inp = portOf(edge.target, "target", edge.targetHandle);
   if (!d || !out || !inp || edge.source === undefined) return null;
   const input = d.inputs.find((p) => accepts(p.type, out.type));
-  const output = d.outputs.find((p) => accepts(inp.type, p.type));
+  const output = outputsOf(d).find((p) => accepts(inp.type, p.type));
   return input && output ? { input, output } : null;
 }
 
@@ -176,7 +176,7 @@ export function addConnected(kind: string, at: XYPosition, from: { nodeId: strin
   // Dragged from an output → the new node needs a matching input, and v.v.
   const port = from.side === "source" ? compatiblePort(d, "target", fromPort.type) : compatiblePort(d, "source", fromPort.type);
   if (!port) return;
-  const ports = from.side === "source" ? d.inputs : d.outputs;
+  const ports = from.side === "source" ? d.inputs : outputsOf(d);
   const row = ports.indexOf(port);
   const position = {
     x: from.side === "source" ? at.x : at.x - NODE_WIDTH,
@@ -230,6 +230,24 @@ export function updateConfig(nodeId: string, key: string, value: JsonValue) {
   const diff = emptyDiff();
   diff.nodes[nodeId] = [node, next];
   g().exec("Edit config", diff, { coalesceKey: `${nodeId}.${key}` });
+}
+
+/** Turns a node's error output on or off. Off also removes the
+ * connections that left from it. */
+export function setErrorOutput(nodeId: string, on: boolean) {
+  const node = g().nodes.find((n) => n.id === nodeId);
+  if (!node) return;
+  const config = { ...node.data.config };
+  if (on) config[ON_ERROR] = true;
+  else delete config[ON_ERROR];
+  const diff = emptyDiff();
+  diff.nodes[nodeId] = [node, { ...node, data: { ...node.data, config } }];
+  if (!on) {
+    for (const e of g().edges) {
+      if (e.source === nodeId && e.sourceHandle === ERROR_PORT) diff.edges[e.id] = [e, null];
+    }
+  }
+  g().exec(on ? "Add error output" : "Remove error output", diff);
 }
 
 export function renameNode(nodeId: string, label: string) {

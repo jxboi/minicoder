@@ -1,0 +1,23 @@
+[package]
+name = "flow-runtime"
+description = "Starts, tracks, records and saves workflow runs, whoever starts them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+flow-core.workspace = true
+flow-engine.workspace = true
+flow-nodes.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread", "net", "io-util"] }
+
+[lints]
+workspace = true

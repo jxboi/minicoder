@@ -65,6 +65,7 @@ fn descriptor(kind: &str, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> Node
         icon: "box".into(),
         inputs,
         outputs,
+        outputs_from: None,
         config_schema: json!({ "type": "object", "properties": {} }),
     }
 }
@@ -90,9 +91,62 @@ fn harness() -> Harness {
             }),
         );
     }
+    registry.register(
+        descriptor("t.ask", vec![any("in")], vec![any("out")]),
+        Arc::new(Ask),
+    );
     Harness {
         engine: Engine::new(Arc::new(registry)),
         log,
+    }
+}
+
+/// A test node that pauses on an approval, then emits the choice. Its
+/// timeout comes from the config, like any node's.
+struct Ask;
+
+#[async_trait]
+impl NodeExecutor for Ask {
+    async fn execute(
+        &self,
+        _inputs: Ports,
+        _config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let answer = ctx
+            .wait(flow_core::Wait {
+                key: ctx.wait_key(None),
+                node: String::new(),
+                iteration: None,
+                kind: flow_core::WaitKind::Approval,
+                message: "go?".into(),
+                options: vec!["Go".into(), "Stop".into()],
+                correlation: None,
+                since: flow_nodes::now_ms(),
+                deadline: None,
+            })
+            .await;
+        let mut out = Ports::new();
+        out.insert("out".into(), json!(answer.and_then(|a| a.choice)));
+        Ok(out)
+    }
+}
+
+fn go() -> flow_core::Answer {
+    flow_core::Answer {
+        choice: Some("Go".into()),
+        via: "test".into(),
+        ..Default::default()
+    }
+}
+
+/// Waits until `waits` has an open wait and returns its run and key.
+async fn opened(waits: &Waits) -> (String, String) {
+    loop {
+        if let Some((run, w)) = waits.open().into_iter().next() {
+            return (run, w.key);
+        }
+        tokio::task::yield_now().await;
     }
 }
 
@@ -437,6 +491,45 @@ async fn if_skips_the_branch_not_taken() {
 }
 
 #[tokio::test]
+async fn switch_runs_only_the_matching_case() {
+    let h = harness();
+    let wf = |kind: &str| {
+        workflow(
+            vec![
+                step("src", json!({ "value": { "kind": kind } })),
+                node(
+                    "route",
+                    "logic.switch",
+                    json!({ "value": "{{ input.kind }}", "cases": ["bug", "idea"] }),
+                ),
+                step("bug", json!({})),
+                step("idea", json!({})),
+                step("other", json!({})),
+            ],
+            vec![
+                wire("src", "route"),
+                edge("route", "case:bug", "bug", "in"),
+                edge("route", "case:idea", "idea", "in"),
+                edge("route", "default", "other", "in"),
+            ],
+        )
+    };
+    let events = run(&h.engine, &wf("idea")).await;
+    assert_eq!(finished(&events, "bug").1, NodeStatus::Skipped);
+    assert_eq!(finished(&events, "idea").1, NodeStatus::Done);
+    assert_eq!(finished(&events, "other").1, NodeStatus::Skipped);
+    let events = run(&h.engine, &wf("chat")).await;
+    assert_eq!(finished(&events, "other").1, NodeStatus::Done);
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+
+    // A wire from a case that's no longer configured is caught up front.
+    let mut stale = wf("bug");
+    stale.edges[1].source_port = "case:question".into();
+    let err = h.engine.check(&stale).unwrap_err();
+    assert!(err.0[0].contains("case:question"), "{err}");
+}
+
+#[tokio::test]
 async fn loops_run_their_branch_per_item_and_collect_results() {
     let h = harness();
     let wf = workflow(
@@ -520,6 +613,179 @@ async fn a_failing_item_fails_the_loop() {
 }
 
 #[tokio::test]
+async fn an_error_output_catches_a_failure_and_the_run_goes_on() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": "payload" })),
+            step("flaky", json!({ "fail": true, "onError": true })),
+            step("next", json!({})),
+            step("handle", json!({})),
+        ],
+        vec![
+            wire("src", "flaky"),
+            wire("flaky", "next"),
+            edge("flaky", "error", "handle", "in"),
+        ],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events), (RunStatus::Succeeded, None));
+    assert_eq!(
+        outputs(&events, "flaky")["error"],
+        json!({ "error": "boom", "input": "payload" })
+    );
+    assert_eq!(finished(&events, "flaky").1, NodeStatus::Done);
+    assert_eq!(finished(&events, "next").1, NodeStatus::Skipped);
+    assert_eq!(
+        outputs(&events, "handle")["out"],
+        json!({ "error": "boom", "input": "payload" })
+    );
+
+    // The Recorder keeps the error and why the node still counts as done.
+    let mut recorder = Recorder::new(wf.clone(), Value::Null, None);
+    for e in &events {
+        recorder.apply(e);
+    }
+    let trace = &recorder.record().nodes["flaky"];
+    assert_eq!(trace.error.as_deref(), Some("boom"));
+    assert_eq!(
+        trace.reason.as_deref(),
+        Some("failed; sent to its error output")
+    );
+
+    // Without the flag there's no error output to connect.
+    let mut off = wf.clone();
+    off.nodes[1].config = json!({ "fail": true });
+    let err = h
+        .engine
+        .start(&off, Value::Null, Arc::new(|_| {}))
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("missing port `error`"), "{err}");
+}
+
+#[tokio::test]
+async fn a_successful_node_with_an_error_output_skips_the_error_branch() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("ok", json!({ "value": 1, "onError": true })),
+            step("next", json!({})),
+            step("handle", json!({})),
+        ],
+        vec![wire("ok", "next"), edge("ok", "error", "handle", "in")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(outputs(&events, "next")["out"], json!(1));
+    assert_eq!(finished(&events, "handle").1, NodeStatus::Skipped);
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+}
+
+fn checking_loop(loop_config: Value) -> Workflow {
+    workflow(
+        vec![
+            step("src", json!({ "value": [1, 0, 3, 4, 5] })),
+            node("each", "logic.loop", loop_config),
+            node(
+                "check",
+                "logic.code",
+                json!({ "script": "if input == 0 || input == [3, 4] { throw \"zero\" } input" }),
+            ),
+            step("after", json!({})),
+        ],
+        vec![
+            wire("src", "each"),
+            edge("each", "item", "check", "in"),
+            edge("each", "done", "after", "in"),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn loops_can_continue_past_failed_items() {
+    let h = harness();
+    let wf = checking_loop(json!({ "continueOnError": true }));
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    let done = outputs(&events, "each")["done"].clone();
+    assert_eq!(done[0], json!(1));
+    assert_eq!(done[1]["item"], json!(0));
+    assert!(
+        done[1]["error"].as_str().unwrap().contains("zero"),
+        "{done}"
+    );
+    assert_eq!(
+        done.as_array().unwrap()[2..],
+        [json!(3), json!(4), json!(5)]
+    );
+    assert!(matches!(
+        &events[finished(&events, "check").0],
+        RunEvent::NodeFinished { status: NodeStatus::Done, reason: Some(r), .. } if r == "failed for 1 of 5 items"
+    ));
+    assert_eq!(finished(&events, "after").1, NodeStatus::Done);
+}
+
+#[tokio::test]
+async fn loops_run_batches_and_can_flatten_or_pass_items_through() {
+    let h = harness();
+    // Batches of two: [1, 2], [3, 4], [5]; the branch sees each list.
+    let wf = workflow(
+        vec![
+            step("src", json!({ "value": [1, 2, 3, 4, 5] })),
+            node(
+                "each",
+                "logic.loop",
+                json!({ "batchSize": 2, "collect": "flattened results" }),
+            ),
+            node(
+                "double",
+                "logic.code",
+                json!({ "script": "input.map(|x| x * 2)" }),
+            ),
+        ],
+        vec![wire("src", "each"), edge("each", "item", "double", "in")],
+    );
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(
+        outputs(&events, "double")["out"],
+        json!([[2, 4], [6, 8], [10]])
+    );
+    assert_eq!(outputs(&events, "each")["done"], json!([2, 4, 6, 8, 10]));
+
+    let mut items = wf.clone();
+    items.nodes[1].config = json!({ "batchSize": 2, "collect": "the input items" });
+    let events = run(&h.engine, &items).await;
+    assert_eq!(outputs(&events, "each")["done"], json!([1, 2, 3, 4, 5]));
+
+    // A failing batch names the batch.
+    let wf = checking_loop(json!({ "batchSize": 2 }));
+    let events = run(&h.engine, &wf).await;
+    let (status, error) = run_finished(&events);
+    assert_eq!(status, RunStatus::Failed);
+    assert!(error.unwrap().contains("batch 2 failed"));
+}
+
+#[tokio::test]
+async fn a_loop_with_an_error_output_routes_its_failure() {
+    let h = harness();
+    let mut wf = checking_loop(json!({ "onError": true }));
+    wf.nodes.push(step("handle", json!({})));
+    wf.edges.push(edge("each", "error", "handle", "in"));
+    let events = run(&h.engine, &wf).await;
+    assert_eq!(run_finished(&events).0, RunStatus::Succeeded);
+    let caught = outputs(&events, "handle")["out"].clone();
+    assert!(
+        caught["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("item 2 failed"),
+        "{caught}"
+    );
+    assert_eq!(caught["input"], json!([1, 0, 3, 4, 5]));
+    assert_eq!(finished(&events, "after").1, NodeStatus::Skipped);
+}
+
+#[tokio::test]
 async fn transform_reads_any_finished_node_by_id() {
     let h = harness();
     let wf = workflow(
@@ -581,8 +847,10 @@ fn rejects_invalid_workflows_before_running() {
     let err = h.engine.check(&cyclic).unwrap_err();
     assert_eq!(err.0, ["these nodes form a cycle: “t.step”, “Fetch”"]);
 
-    let ai = workflow(vec![node("p", "ai.embed", json!({}))], vec![]);
-    let err = h.engine.check(&ai).unwrap_err();
+    let mut registry = Registry::builtin();
+    registry.register_planned(descriptor("t.later", vec![], vec![]));
+    let later = workflow(vec![node("p", "t.later", json!({}))], vec![]);
+    let err = Engine::new(Arc::new(registry)).check(&later).unwrap_err();
     assert!(err.0[0].contains("can't run yet"), "{err}");
 
     assert_eq!(
@@ -726,7 +994,15 @@ fn tool_nodes_cannot_have_other_connections() {
 #[tokio::test]
 async fn feedback_is_logged_and_only_the_urgent_report_notifies() {
     use flow_nodes::flow_ai::{Ai, testing::Scripted};
-    use flow_nodes::nodes::Notify;
+    use flow_nodes::{FsPolicy, NodeDeps, Notifier};
+
+    struct Alerts(Arc<Mutex<Vec<(String, String)>>>);
+    impl Notifier for Alerts {
+        fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push((title.to_owned(), body.to_owned()));
+            Ok(())
+        }
+    }
 
     let provider = Arc::new(
         Scripted::new()
@@ -734,21 +1010,12 @@ async fn feedback_is_logged_and_only_the_urgent_report_notifies() {
             .text(r#"{"label":"urgent"}"#)
             .text(r#"{"label":"unrecognized"}"#),
     );
-    let mut registry = Registry::builtin_with(Arc::new(Ai::with_provider(provider.clone())));
     let alerts = Arc::new(Mutex::new(Vec::new()));
-    let sent = alerts.clone();
-    let notify = Notify::new(move |title, body| {
-        sent.lock()
-            .unwrap()
-            .push((title.to_owned(), body.to_owned()));
-        Ok(())
-    });
-    registry.register(
-        registry.describe("output.notify").unwrap().clone(),
-        Arc::new(notify),
-    );
-    let engine = Engine::new(Arc::new(registry));
     let folder = tempfile::tempdir().unwrap();
+    let mut deps = NodeDeps::new(Arc::new(Ai::with_provider(provider.clone())));
+    deps.fs = FsPolicy::sandbox(folder.path());
+    deps.notifier = Arc::new(Alerts(alerts.clone()));
+    let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
     let file = folder.path().join("records").join("feedback.txt");
     let mut wf = workflow(
         vec![
@@ -894,6 +1161,7 @@ async fn a_rerun_executes_only_the_node_and_its_downstream() {
             from: Some("b".into()),
             reuse,
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -922,6 +1190,7 @@ async fn a_rerun_skips_nodes_the_last_run_has_no_outputs_for() {
             from: Some("b".into()),
             reuse: HashMap::new(),
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -955,6 +1224,7 @@ async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
                     from: Some(from.into()),
                     reuse: HashMap::new(),
                     trigger: None,
+                    ..Default::default()
                 },
                 Arc::new(|_| {}),
             )
@@ -973,6 +1243,7 @@ async fn reruns_reject_nodes_inside_a_loop_and_unknown_ids() {
             from: Some("each".into()),
             reuse,
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -1066,6 +1337,7 @@ async fn a_rerun_that_reaches_into_a_loop_branch_reruns_the_loop() {
             from: Some("x".into()),
             reuse,
             trigger: None,
+            ..Default::default()
         },
     )
     .await;
@@ -1135,4 +1407,199 @@ async fn a_fired_trigger_emits_the_event_and_other_triggers_skip() {
     };
     assert!(bad("from_hook").0[0].contains("no trigger"));
     assert!(bad("ghost").0[0].contains("no trigger"));
+}
+
+/// The Run button reports config problems the same way the editor's
+/// issue list (the copilot's `validate`) does: both use flow_core::check.
+#[test]
+fn config_errors_stop_a_run_with_the_shared_wording() {
+    let mut show = node("show", "output.display", json!({ "format": "loud" }));
+    show.label = Some("Show".into());
+    let wf = workflow(
+        vec![node("start", "trigger.manual", json!({})), show],
+        vec![wire("start", "show")],
+    );
+    let registry = Registry::builtin();
+    let shared = flow_core::check::validate(&wf, |k| registry.describe(k));
+    assert_eq!(shared.len(), 1, "{shared:?}");
+    assert_eq!(shared[0].node.as_deref(), Some("show"));
+
+    let Err(Invalid(errors)) = Engine::builtin().check(&wf) else {
+        panic!("a config error should stop the run");
+    };
+    assert_eq!(errors, vec![shared[0].message.clone()]);
+    assert!(errors[0].starts_with("“Show”"), "{}", errors[0]);
+}
+
+#[tokio::test]
+async fn an_approval_pauses_its_branch_while_the_rest_runs() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("a", json!({ "value": "draft" })),
+            node(
+                "approve",
+                flow_nodes::kinds::APPROVE,
+                json!({ "message": "Publish {{ input }}?", "options": ["Publish", "Drop"] }),
+            ),
+            step("publish", json!({})),
+            step("drop", json!({})),
+            step("other", json!({})),
+        ],
+        vec![
+            wire("a", "approve"),
+            edge("approve", "choice:Publish", "publish", "in"),
+            edge("approve", "choice:Drop", "drop", "in"),
+            wire("a", "other"),
+        ],
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = h
+        .engine
+        .start(&wf, Value::Null, Arc::new(move |e| drop(tx.send(e))))
+        .unwrap();
+    let (run_id, key) = opened(h.engine.waits()).await;
+    assert_eq!(
+        (run_id.as_str(), key.as_str()),
+        (handle.run_id.as_str(), "approve")
+    );
+    // Everything that doesn't wait on the approval finishes.
+    while !h.log.lock().unwrap().contains(&"other".to_string()) {
+        tokio::task::yield_now().await;
+    }
+    h.engine
+        .waits()
+        .answer(
+            &run_id,
+            &key,
+            flow_core::Answer {
+                choice: Some("Publish".into()),
+                comment: Some("lgtm".into()),
+                via: "test".into(),
+                data: Value::Null,
+            },
+        )
+        .unwrap();
+    assert_eq!(handle.wait().await, RunStatus::Succeeded);
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    let waiting = position(&events, |e| {
+        matches!(e, RunEvent::NodeWaiting { node, wait, .. }
+        if node == "approve" && wait.message == "Publish draft?")
+    });
+    let resumed = position(
+        &events,
+        |e| matches!(e, RunEvent::NodeResumed { key, answer: Some(_), .. } if key == "approve"),
+    );
+    assert!(waiting < finished(&events, "other").0);
+    assert!(resumed > waiting);
+    assert_eq!(outputs(&events, "publish")["out"]["comment"], json!("lgtm"));
+    assert_eq!(finished(&events, "drop").1, NodeStatus::Skipped);
+    assert!(h.engine.waits().open().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_spent_waiting_doesnt_count_against_a_timeout() {
+    let h = harness();
+    let wf = workflow(
+        vec![node("ask", "t.ask", json!({ "timeoutSeconds": 1 }))],
+        vec![],
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let handle = h
+        .engine
+        .start(&wf, Value::Null, Arc::new(move |e| drop(tx.send(e))))
+        .unwrap();
+    let (run_id, key) = opened(h.engine.waits()).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    h.engine.waits().answer(&run_id, &key, go()).unwrap();
+    assert_eq!(handle.wait().await, RunStatus::Succeeded);
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    assert_eq!(outputs(&events, "ask")["out"], json!("Go"));
+}
+
+#[tokio::test]
+async fn cancelling_a_waiting_run_closes_its_wait() {
+    let h = harness();
+    let wf = workflow(vec![node("ask", "t.ask", json!({}))], vec![]);
+    let handle = h.engine.start(&wf, Value::Null, Arc::new(|_| {})).unwrap();
+    opened(h.engine.waits()).await;
+    handle.cancel();
+    assert_eq!(handle.wait().await, RunStatus::Cancelled);
+    assert!(h.engine.waits().open().is_empty());
+}
+
+#[tokio::test]
+async fn a_resumed_run_keeps_what_settled_and_runs_the_rest() {
+    let h = harness();
+    let wf = workflow(
+        vec![
+            step("a", json!({})),
+            node("ask", "t.ask", json!({})),
+            step("after", json!({})),
+            step("skipped", json!({})),
+        ],
+        vec![wire("a", "ask"), wire("ask", "after")],
+    );
+    // As saved before a restart: `a` done, `skipped` skipped, `ask` waiting.
+    let settled = HashMap::from([
+        (
+            "a".to_string(),
+            (
+                NodeStatus::Done,
+                Ports::from_iter([("out".to_string(), json!("from before"))]),
+            ),
+        ),
+        ("skipped".to_string(), (NodeStatus::Skipped, Ports::new())),
+    ]);
+    let answered = flow_core::Wait {
+        key: "ask".into(),
+        node: "ask".into(),
+        iteration: None,
+        kind: flow_core::WaitKind::Approval,
+        message: "go?".into(),
+        options: vec!["Go".into(), "Stop".into()],
+        correlation: None,
+        since: 0,
+        deadline: None,
+    };
+    h.engine
+        .waits()
+        .preload("old-run", &answered, go())
+        .unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let options = RunOptions {
+        resume: Some(Resume {
+            run_id: "old-run".into(),
+            settled,
+        }),
+        ..RunOptions::default()
+    };
+    let handle = h
+        .engine
+        .start_with(
+            &wf,
+            Value::Null,
+            options,
+            Arc::new(move |e| drop(tx.send(e))),
+        )
+        .unwrap();
+    assert_eq!(handle.run_id, "old-run");
+    assert_eq!(handle.wait().await, RunStatus::Succeeded);
+    let mut events = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    assert_eq!(
+        *h.log.lock().unwrap(),
+        ["after"],
+        "settled nodes don't run again"
+    );
+    assert_eq!(outputs(&events, "after")["out"], json!("Go"));
+    assert!(!events.iter().any(|e| e.node() == Some("a")), "{events:?}");
 }

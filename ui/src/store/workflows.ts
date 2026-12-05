@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/ipc";
 import type { Workflow, WorkflowSummary } from "../lib/types";
 import { toast } from "./toast";
+import { useApp } from "./app";
 import { useGraph } from "./graph";
 
 const LAST_KEY = "minicoder.lastWorkflow";
@@ -18,7 +19,8 @@ interface WorkflowsState {
 
   init: () => Promise<void>;
   refresh: () => Promise<void>;
-  open: (id: string) => Promise<void>;
+  /** Opens a workflow (leaving Inbox for it, unless `keepInbox`). */
+  open: (id: string, keepInbox?: boolean) => Promise<void>;
   create: (name?: string) => Promise<string | null>;
   rename: (id: string, name: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -110,7 +112,7 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
         set({ list });
         const last = localStorage.getItem(LAST_KEY);
         const target = list.find((w) => w.id === last) ?? list[0];
-        if (target) await get().open(target.id);
+        if (target) await get().open(target.id, true);
         else await get().create();
       } catch (e) {
         toast(`Couldn't load workflows: ${e}`);
@@ -120,8 +122,9 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
 
     refresh: async () => set({ list: await api.listWorkflows() }),
 
-    open: async (id) => {
+    open: async (id, keepInbox = false) => {
       const request = ++navigation;
+      if (!keepInbox) useApp.getState().setInbox(false);
       if (id === get().currentId || deleting.has(id)) return;
       try {
         if (!(await flushSaves()) || request !== navigation) return;
@@ -142,6 +145,7 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
           await api.deleteWorkflow(wf.id);
           return null;
         }
+        useApp.getState().setInbox(false);
         return wf.id;
       } catch (e) {
         toast(`Couldn't create workflow: ${e}`);
@@ -184,7 +188,7 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
         cancelTimer();
         useGraph.getState().load({ id: "", name: "", nodes: [], edges: [] });
         set({ currentId: null, saveState: "saved" });
-        if (list[0]) await get().open(list[0].id);
+        if (list[0]) await get().open(list[0].id, true);
         else await get().create();
       }
     },

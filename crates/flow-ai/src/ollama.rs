@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::stream::{LineDecoder, post, read_body};
 use crate::{
-    AiError, ChatRequest, ChatResponse, Delta, Message, OnDelta, Output, Part, Provider,
+    AiError, ChatRequest, ChatResponse, Delta, Embedding, Message, OnDelta, Output, Part, Provider,
     ProviderKind, Role, StopReason, Usage,
 };
 
@@ -23,6 +23,19 @@ impl Ollama {
             http,
             base_url: base_url.into(),
         }
+    }
+
+    async fn post(&self, path: &str, body: &Value) -> Result<reqwest::Response, AiError> {
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base_url.trim_end_matches('/')));
+        post(NAME, request, body).await.map_err(|e| match e {
+            AiError::Network { provider, message } => AiError::Network {
+                provider,
+                message: format!("{message}. Is Ollama running at {}?", self.base_url),
+            },
+            other => other,
+        })
     }
 }
 
@@ -116,6 +129,7 @@ impl Decoder {
             } else {
                 StopReason::parse(&stop)
             },
+            cost: None,
             usage: self.usage,
         })
     }
@@ -127,21 +141,33 @@ impl Provider for Ollama {
         ProviderKind::Ollama
     }
 
+    /// `POST /api/embed`, one input.
+    async fn embed(&self, model: &str, input: &str) -> Result<Embedding, AiError> {
+        let response = self
+            .post("/api/embed", &json!({ "model": model, "input": input }))
+            .await?;
+        let reply: Value = response
+            .json()
+            .await
+            .map_err(|e| AiError::Protocol(format!("Ollama sent bad JSON: {e}")))?;
+        Embedding::parse(
+            NAME,
+            &reply["embeddings"][0],
+            reply["model"].as_str().unwrap_or(model),
+            Usage {
+                input_tokens: reply["prompt_eval_count"].as_u64().unwrap_or(0),
+                output_tokens: 0,
+            },
+        )
+    }
+
     async fn chat(
         &self,
         req: &ChatRequest,
         on_delta: OnDelta<'_>,
     ) -> Result<ChatResponse, AiError> {
-        let request = self
-            .http
-            .post(format!("{}/api/chat", self.base_url.trim_end_matches('/')));
-        let response = post(NAME, request, &body(req)).await.map_err(|e| match e {
-            AiError::Network { provider, message } => AiError::Network {
-                provider,
-                message: format!("{message}. Is Ollama running at {}?", self.base_url),
-            },
-            other => other,
-        })?;
+        req.check_attachments(ProviderKind::Ollama)?;
+        let response = self.post("/api/chat", &body(req)).await?;
         let mut lines = LineDecoder::default();
         let mut decoder = Decoder::default();
         read_body(NAME, response, |chunk| {

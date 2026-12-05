@@ -1,0 +1,84 @@
+{
+  "id": "tpl-outlook-morning-mail",
+  "name": "Morning mail",
+  "description": "Every weekday morning, lists the last day's conversations in one Outlook folder, latest first, with the sender and a link to each message in Outlook. Connect Outlook in Settings \u2192 Connections, pick the folder in Read Outlook folder, then publish it as a routine to get the list while the editor is closed (docs/EMAIL-CONNECTOR-PLAN.md).",
+  "nodes": [
+    {
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Weekday mornings",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "0 8 * * 1-5",
+        "timezone": "local"
+      }
+    },
+    {
+      "id": "mail",
+      "kind": "data.outlook_mail",
+      "label": "Read Outlook folder",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "connection": "outlook",
+        "account": "",
+        "folder": "",
+        "folderName": "",
+        "hours": 24
+      }
+    },
+    {
+      "id": "digest",
+      "kind": "data.transform",
+      "label": "Conversation list",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.markdown }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Morning mail",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "title": "Morning mail",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "morning",
+      "sourcePort": "out",
+      "target": "mail",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "mail",
+      "sourcePort": "out",
+      "target": "digest",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "digest",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

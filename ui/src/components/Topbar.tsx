@@ -1,4 +1,5 @@
-import { ChevronRight, Command as CommandIcon, Play, Redo2, Square, Undo2 } from "lucide-react";
+import { ChevronRight, Command as CommandIcon, Download, Play, Redo2, Square, Undo2 } from "lucide-react";
+import { useBundles } from "../store/bundles";
 import { formatDuration } from "../canvas/FlowNode";
 import { isActive, useRun } from "../store/run";
 import { runFromForm, usePreview } from "../store/preview";
@@ -8,6 +9,7 @@ import { useEditor } from "../store/editor";
 import { useGraph } from "../store/graph";
 import { useWorkflows, type SaveState } from "../store/workflows";
 import { InlineName } from "./InlineName";
+import { RoutineButton } from "./Routine";
 import { TriggerToggle } from "./Triggers";
 
 const MODES: { value: Mode; label: string }[] = [
@@ -85,6 +87,13 @@ export function Topbar() {
         <IconButton title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={() => useGraph.getState().redo()}>
           <Redo2 size={14} />
         </IconButton>
+        <IconButton
+          title="Export as a .minicoder file"
+          disabled={!currentId}
+          onClick={() => currentId && void useBundles.getState().exportWorkflow(currentId)}
+        >
+          <Download size={14} />
+        </IconButton>
         <button
           onClick={() => useEditor.getState().setPaletteOpen(true)}
           className="mx-1 flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-muted transition-colors hover:bg-hover hover:text-text"
@@ -94,6 +103,7 @@ export function Topbar() {
           <span className="text-[12px]">K</span>
         </button>
         <TriggerToggle />
+        <RoutineButton />
         <RunControl />
       </div>
     </header>
@@ -132,6 +142,19 @@ function RunControl() {
           <span className="run-mark" data-status={status === "succeeded" ? "done" : status} />
           {RESULT_LABEL[status as keyof typeof RESULT_LABEL]}
           <span className="text-subtle tabular-nums">{formatDuration(durationMs)}</span>
+        </button>
+      )}
+      {status === "waiting" && (
+        <button
+          onClick={() => {
+            useApp.getState().setMode("preview");
+            usePreview.setState({ opened: null, comparing: null });
+          }}
+          title="The run is paused on an approval or a webhook; answer it in Preview"
+          className="run-result pop-in flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-hover"
+        >
+          <span className="run-mark" data-status="waiting" />
+          Waiting
         </button>
       )}
       {running ? (

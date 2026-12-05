@@ -1,14 +1,37 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Monitor, Moon, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Check, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
-import { api, inTauri, PROVIDER_LABELS } from "../lib/ipc";
+import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { toast } from "../store/toast";
-import type { AiSettings, ProviderKind, ProviderStatus } from "../lib/types";
-import { useAi } from "../store/ai";
+import type {
+  AiSettings,
+  ConnectionKind,
+  ConnectionStatus,
+  McpServerStatus,
+  McpTransport,
+  ProviderKind,
+  ProviderStatus,
+  RoutineSettings,
+} from "../lib/types";
+import { useAi, type SettingsSection } from "../store/ai";
+import { useConnections } from "../store/connections";
+import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
+import { PluginsSection } from "./PluginsSection";
+import { OutlookCard, OutlookConnect } from "./Outlook";
+import { NotionCard, NotionConnect, NotionMark } from "./Notion";
+import { Switch } from "./Triggers";
 
-type Section = "ai" | "triggers" | "appearance";
-const TITLES: Record<Section, string> = { ai: "AI providers", triggers: "Triggers", appearance: "Appearance" };
+type Section = SettingsSection;
+const TITLES: Record<Section, string> = {
+  ai: "AI providers",
+  connections: "Connections",
+  mcp: "MCP servers",
+  plugins: "Plugins",
+  triggers: "Triggers",
+  routines: "Routines",
+  appearance: "Appearance",
+};
 
 const PROVIDERS: {
   kind: ProviderKind;
@@ -51,7 +74,8 @@ const PROVIDERS: {
  * appearance. Opens from the sidebar, ⌘, or ⌘K. */
 export function Settings() {
   const open = useAi((s) => s.open);
-  const [section, setSection] = useState<Section>("ai");
+  const section = useAi((s) => s.section);
+  const setSection = (section: Section) => useAi.setState({ section, prefill: null });
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -79,8 +103,20 @@ export function Settings() {
           <NavItem active={section === "ai"} onClick={() => setSection("ai")} icon={<Sparkles size={14} />}>
             AI providers
           </NavItem>
+          <NavItem active={section === "connections"} onClick={() => setSection("connections")} icon={<Link2 size={14} />}>
+            Connections
+          </NavItem>
+          <NavItem active={section === "mcp"} onClick={() => setSection("mcp")} icon={<Plug size={14} />}>
+            MCP servers
+          </NavItem>
+          <NavItem active={section === "plugins"} onClick={() => setSection("plugins")} icon={<Puzzle size={14} />}>
+            Plugins
+          </NavItem>
           <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
             Triggers
+          </NavItem>
+          <NavItem active={section === "routines"} onClick={() => setSection("routines")} icon={<CloudUpload size={14} />}>
+            Routines
           </NavItem>
           <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
             Appearance
@@ -98,7 +134,21 @@ export function Settings() {
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            {section === "ai" ? <AiSection /> : section === "triggers" ? <TriggersSection /> : <AppearanceSection />}
+            {section === "ai" ? (
+              <AiSection />
+            ) : section === "connections" ? (
+              <ConnectionsSection />
+            ) : section === "mcp" ? (
+              <McpSection />
+            ) : section === "plugins" ? (
+              <PluginsSection />
+            ) : section === "triggers" ? (
+              <TriggersSection />
+            ) : section === "routines" ? (
+              <RoutinesSection />
+            ) : (
+              <AppearanceSection />
+            )}
           </div>
         </div>
       </div>
@@ -131,8 +181,10 @@ function AiSection() {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
-        {inTauri
-          ? "API keys are stored in your system keychain. They stay on the Rust side of the app: this window only knows whether a key is set."
+        {realBackend
+          ? transport === "server"
+            ? "API keys are stored on the Minicoder server, in its system keychain. They never come back to this page: it only knows whether a key is set."
+            : "API keys are stored in your system keychain. They stay on the Rust side of the app: this window only knows whether a key is set."
           : "Browser preview: keys aren't stored here, and AI nodes stream simulated replies. Use the desktop app for real models."}
       </p>
 
@@ -228,52 +280,479 @@ function ProviderCard({
 }
 
 function KeyField({ kind, hint, hasKey }: { kind: ProviderKind; hint: string; hasKey: boolean }) {
+  const { setKey, clearKey } = useAi.getState();
+  return (
+    <Row label="API key">
+      <SecretField
+        hasValue={hasKey}
+        placeholder={`Paste your key (${hint})`}
+        onSave={(v) => setKey(kind, v)}
+        onClear={() => void clearKey(kind)}
+      />
+    </Row>
+  );
+}
+
+/** A write-only secret: paste, save, and the field empties again. The value
+ * goes straight to the keychain; nothing here keeps a copy. */
+function SecretField({
+  hasValue,
+  placeholder,
+  onSave,
+  onClear,
+}: {
+  hasValue: boolean;
+  placeholder: string;
+  onSave: (value: string) => Promise<boolean>;
+  onClear?: () => void;
+}) {
   const [value, setValue] = useState("");
   const [saved, setSaved] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const { setKey, clearKey } = useAi.getState();
   const save = async () => {
     if (!value.trim()) return;
-    if (await setKey(kind, value)) {
-      // The key goes straight to the keychain; nothing keeps a copy here.
+    if (await onSave(value)) {
       setValue("");
       setSaved(true);
       setTimeout(() => setSaved(false), 1600);
     }
   };
   return (
-    <Row label="API key">
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
-          <input
-            ref={input}
-            type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void save()}
-            placeholder={hasKey ? "•••••••••••••••• (saved — paste to replace)" : `Paste your key (${hint})`}
-            autoComplete="off"
-            spellCheck={false}
-            style={{ paddingLeft: 28 }}
-            className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
-          />
-        </div>
-        {value.trim() ? (
-          <button onClick={() => void save()} className="btn-primary">
-            Save
-          </button>
-        ) : saved ? (
-          <span className="flex h-[30px] items-center gap-1 px-2 text-[12px] text-[var(--ok)]">
-            <Check size={13} /> Saved
-          </span>
-        ) : hasKey ? (
-          <button onClick={() => void clearKey(kind)} className="btn h-[30px] text-muted">
-            Remove
-          </button>
-        ) : null}
+    <div className="flex gap-2">
+      <div className="relative flex-1">
+        <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
+        <input
+          ref={input}
+          type="password"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void save()}
+          placeholder={hasValue ? "•••••••••••••••• (saved — paste to replace)" : placeholder}
+          autoComplete="off"
+          spellCheck={false}
+          style={{ paddingLeft: 28 }}
+          className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+        />
       </div>
-    </Row>
+      {value.trim() ? (
+        <button onClick={() => void save()} className="btn-primary">
+          Save
+        </button>
+      ) : saved ? (
+        <span className="flex h-[30px] items-center gap-1 px-2 text-[12px] text-[var(--ok)]">
+          <Check size={13} /> Saved
+        </span>
+      ) : hasValue && onClear ? (
+        <button onClick={onClear} className="btn h-[30px] text-muted">
+          Remove
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const CONNECTION_KINDS: { value: ConnectionKind; label: string; hint: string }[] = [
+  { value: "bearer", label: "Bearer token", hint: "Sent as Authorization: Bearer <value>" },
+  { value: "basic", label: "Basic auth", hint: "Value is user:password, sent as Authorization: Basic …" },
+  { value: "header", label: "API key header", hint: "Sent in a header you name, e.g. X-Api-Key" },
+];
+
+function ConnectionsSection() {
+  const list = useConnections((s) => s.list);
+  const loaded = useConnections((s) => s.loaded);
+  const prefill = useAi((s) => s.prefill);
+  const [adding, setAdding] = useState(prefill !== null);
+  const [connectingOutlook, setConnectingOutlook] = useState(false);
+  const [connectingNotion, setConnectingNotion] = useState(false);
+  useEffect(() => {
+    void useConnections.getState().load();
+  }, []);
+  if (!loaded) return <div className="h-40" />;
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        {realBackend
+          ? "Credentials for HTTP requests, sign-ins for mail and Notion integration tokens. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
+          : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
+      </p>
+      <div className="flex flex-col gap-3">
+        {list.map((c) =>
+          c.kind === "microsoft" ? (
+            <OutlookCard key={c.id} status={c} />
+          ) : c.kind === "notion" ? (
+            <NotionCard key={c.id} status={c} />
+          ) : (
+            <ConnectionCard key={c.id} status={c} />
+          ),
+        )}
+        {connectingOutlook && <OutlookConnect onDone={() => setConnectingOutlook(false)} />}
+        {connectingNotion && <NotionConnect onDone={() => setConnectingNotion(false)} />}
+        {adding ? (
+          <ConnectionCard
+            initialName={prefill ?? ""}
+            onDone={() => {
+              setAdding(false);
+              useAi.setState({ prefill: null });
+            }}
+          />
+        ) : (
+          <div className="grid grid-cols-3 gap-2">
+            <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
+              <Plus size={14} /> Add connection
+            </button>
+            <button
+              onClick={() => setConnectingOutlook(true)}
+              disabled={connectingOutlook}
+              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
+            >
+              <Mail size={14} /> Connect Outlook
+            </button>
+            <button
+              onClick={() => setConnectingNotion(true)}
+              disabled={connectingNotion}
+              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
+              data-connect-notion
+            >
+              <NotionMark size={14} /> Connect Notion
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One connection, or (without `status`) the form for a new one. */
+function ConnectionCard({ status, onDone, initialName = "" }: { status?: ConnectionStatus; onDone?: () => void; initialName?: string }) {
+  const { create, update, remove } = useConnections.getState();
+  const [name, setName] = useState(status?.name ?? initialName);
+  const [kind, setKind] = useState<ConnectionKind>(status?.kind ?? "bearer");
+  const [header, setHeader] = useState(status?.header ?? "X-Api-Key");
+  const [hosts, setHosts] = useState((status?.hostAllowlist ?? []).join(", "));
+  const [value, setValue] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const hostList = hosts.split(/[\s,]+/).filter(Boolean);
+  const draft = { name, kind, header: kind === "header" ? header : undefined, hostAllowlist: hostList };
+  const dirty =
+    !status ||
+    name !== status.name ||
+    kind !== status.kind ||
+    (kind === "header" && header !== (status.header ?? "")) ||
+    hostList.join(",") !== status.hostAllowlist.join(",");
+  const kindSpec = CONNECTION_KINDS.find((k) => k.value === kind)!;
+
+  const save = async () => {
+    if (status) await update({ ...draft, id: status.id }, null);
+    else if (await create(draft, value)) onDone?.();
+  };
+
+  return (
+    <section className="rounded-lg border border-line" data-connection={status?.name ?? "new"}>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <span className="provider-mark">
+          <Link2 size={13} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13px] font-medium">{status?.name ?? "New connection"}</div>
+          <div className="truncate text-[12px] text-muted">{kindSpec.hint}</div>
+        </div>
+        {status && (
+          <span className="key-status" data-ready={status.hasValue}>
+            <span className="key-status-dot" />
+            {status.hasValue ? "Value saved" : "No value"}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        <Row label="Name">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="github"
+            spellCheck={false}
+            className="field font-mono text-[12px]"
+          />
+        </Row>
+        <Row label="Type">
+          <select value={kind} onChange={(e) => setKind(e.target.value as ConnectionKind)} className="field">
+            {CONNECTION_KINDS.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+        {kind === "header" && (
+          <Row label="Header">
+            <input value={header} onChange={(e) => setHeader(e.target.value)} spellCheck={false} className="field font-mono text-[12px]" />
+          </Row>
+        )}
+        <Row label="Allowed hosts">
+          <input
+            value={hosts}
+            onChange={(e) => setHosts(e.target.value)}
+            placeholder="api.github.com, *.example.com"
+            spellCheck={false}
+            className="field font-mono text-[12px]"
+          />
+        </Row>
+        <Row label="Value">
+          {status ? (
+            <SecretField
+              hasValue={status.hasValue}
+              placeholder={kind === "basic" ? "user:password" : "Paste the secret"}
+              onSave={(v) => {
+                const { hasValue: _, ...connection } = status;
+                return update(connection, v);
+              }}
+            />
+          ) : (
+            <div className="relative">
+              <KeyRound size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
+              <input
+                type="password"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder={kind === "basic" ? "user:password" : "Paste the secret"}
+                autoComplete="off"
+                spellCheck={false}
+                style={{ paddingLeft: 28 }}
+                className="field font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+              />
+            </div>
+          )}
+        </Row>
+        <div className="flex justify-end gap-2 pt-1">
+          {status ? (
+            <button
+              onClick={() => (confirming ? void remove(status.id) : setConfirming(true))}
+              onBlur={() => setConfirming(false)}
+              className={clsx("btn h-[30px]", confirming ? "text-[var(--danger)]" : "text-muted")}
+            >
+              {confirming ? "Click again to delete" : "Delete"}
+            </button>
+          ) : (
+            <button onClick={onDone} className="btn h-[30px] text-muted">
+              Cancel
+            </button>
+          )}
+          <button
+            onClick={() => void save()}
+            disabled={!dirty || !name.trim() || !hostList.length || (!status && !value)}
+            className="btn-primary disabled:opacity-50"
+          >
+            {status ? "Save" : "Add"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function McpSection() {
+  const list = useMcp((s) => s.list);
+  const loaded = useMcp((s) => s.loaded);
+  const prefill = useAi((s) => s.prefill);
+  const [adding, setAdding] = useState(prefill !== null);
+  useEffect(() => {
+    void useMcp.getState().load();
+    void useConnections.getState().load();
+  }, []);
+  if (!loaded) return <div className="h-40" />;
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        {realBackend
+          ? "Servers that give agents more tools. Minicoder starts each one the first time a run needs it, shares it across runs, and stops it when you quit. Wire an MCP tools node to an agent's Tools port, or call one tool with an MCP call node. Environment values may use {{ secrets.name }}; an HTTP server authenticates with a connection."
+          : "Browser preview: servers are saved here but never started. Each offers sample tools so you can wire workflows; use the desktop app to run real servers."}
+      </p>
+      <div className="flex flex-col gap-3">
+        {list.map((s) => (
+          <McpServerCard key={s.name} status={s} />
+        ))}
+        {adding ? (
+          <McpServerCard
+            initialName={prefill ?? ""}
+            onDone={() => {
+              setAdding(false);
+              useAi.setState({ prefill: null });
+            }}
+          />
+        ) : (
+          <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
+            <Plus size={14} /> Add MCP server
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+
+/** One MCP server, or (without `status`) the form for a new one. */
+function McpServerCard({ status, onDone, initialName = "" }: { status?: McpServerStatus; onDone?: () => void; initialName?: string }) {
+  const { save, remove, loadTools } = useMcp.getState();
+  const tools = useMcp((s) => (status ? s.tools[status.name] : undefined));
+  const connections = useConnections((s) => s.list);
+  const t = status?.transport;
+  const [name, setName] = useState(status?.name ?? initialName);
+  const [type, setType] = useState<McpTransport["type"]>(t?.type ?? "stdio");
+  const [command, setCommand] = useState(t?.type === "stdio" ? t.command : "");
+  const [args, setArgs] = useState(t?.type === "stdio" ? t.args.join("\n") : "");
+  const [env, setEnv] = useState(t?.type === "stdio" ? Object.entries(t.env).map(([k, v]) => `${k}=${v}`).join("\n") : "");
+  const [url, setUrl] = useState(t?.type === "http" ? t.url : "");
+  const [connection, setConnection] = useState(t?.type === "http" ? (t.connection ?? "") : "");
+  const [confirming, setConfirming] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  const transport: McpTransport =
+    type === "stdio"
+      ? {
+          type: "stdio",
+          command: command.trim(),
+          args: lines(args),
+          env: Object.fromEntries(
+            lines(env).map((l) => {
+              const i = l.indexOf("=");
+              return i < 0 ? [l, ""] : [l.slice(0, i).trim(), l.slice(i + 1).trim()];
+            }),
+          ),
+        }
+      : { type: "http", url: url.trim(), ...(connection ? { connection } : {}) };
+  const server = { name: name.trim(), transport };
+  const dirty = !status || JSON.stringify(server) !== JSON.stringify({ name: status.name, transport: status.transport });
+  const ready = !!server.name && (type === "stdio" ? !!command.trim() : !!url.trim());
+
+  const submit = async () => {
+    if ((await save(server, status?.name ?? null)) && !status) onDone?.();
+  };
+  const test = async () => {
+    setTesting(true);
+    await loadTools(status!.name, true);
+    setTesting(false);
+  };
+
+  return (
+    <section className="rounded-lg border border-line" data-mcp-server={status?.name ?? "new"}>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+        <span className="provider-mark">
+          <Plug size={13} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13px] font-medium">{status?.name ?? "New MCP server"}</div>
+          <div className="truncate text-[12px] text-muted">
+            {type === "stdio" ? "Runs a local command and talks over stdin/stdout" : "Connects to a streamable HTTP endpoint"}
+          </div>
+        </div>
+        {status && (
+          <span className="key-status" data-ready={status.running}>
+            <span className="key-status-dot" />
+            {status.running ? "Running" : "Starts when used"}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
+        <Row label="Name">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="github" spellCheck={false} className="field font-mono text-[12px]" />
+        </Row>
+        <Row label="Transport">
+          <Segmented
+            value={type}
+            onChange={(v) => setType(v as McpTransport["type"])}
+            options={[
+              { value: "stdio", label: "Command" },
+              { value: "http", label: "URL" },
+            ]}
+          />
+        </Row>
+        {type === "stdio" ? (
+          <>
+            <Row label="Command">
+              <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" spellCheck={false} className="field font-mono text-[12px]" />
+            </Row>
+            <Row label="Arguments">
+              <textarea
+                value={args}
+                onChange={(e) => setArgs(e.target.value)}
+                placeholder={"One per line, e.g.\n-y\n@modelcontextprotocol/server-filesystem"}
+                rows={2}
+                spellCheck={false}
+                className="field resize-y py-1.5 font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+              />
+            </Row>
+            <Row label="Environment">
+              <textarea
+                value={env}
+                onChange={(e) => setEnv(e.target.value)}
+                placeholder={"NAME=value, one per line; values may use {{ secrets.name }}"}
+                rows={2}
+                spellCheck={false}
+                className="field resize-y py-1.5 font-mono text-[12px] placeholder:font-sans placeholder:text-subtle"
+              />
+            </Row>
+          </>
+        ) : (
+          <>
+            <Row label="URL">
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" spellCheck={false} className="field font-mono text-[12px]" />
+            </Row>
+            <Row label="Auth">
+              <select value={connection} onChange={(e) => setConnection(e.target.value)} className="field">
+                <option value="">None</option>
+                {connections.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name} — {c.hostAllowlist.join(", ")}
+                  </option>
+                ))}
+                {connection && !connections.some((c) => c.name === connection) && <option value={connection}>{connection} (missing)</option>}
+              </select>
+            </Row>
+          </>
+        )}
+        {tools && (
+          <div className="rounded-md bg-hover px-3 py-2 text-[12px]" data-mcp-tools>
+            {"error" in tools ? (
+              <span className="text-[var(--danger)]">{tools.error}</span>
+            ) : tools.length ? (
+              <ul className="flex flex-col gap-1">
+                {tools.map((tool) => (
+                  <li key={tool.name}>
+                    <span className="font-mono">{tool.name}</span>
+                    {tool.description && <span className="text-muted"> — {tool.description}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="text-muted">The server offers no tools.</span>
+            )}
+          </div>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          {status ? (
+            <>
+              <button
+                onClick={() => (confirming ? void remove(status.name) : setConfirming(true))}
+                onBlur={() => setConfirming(false)}
+                className={clsx("btn h-[30px]", confirming ? "text-[var(--danger)]" : "text-muted")}
+              >
+                {confirming ? "Click again to delete" : "Delete"}
+              </button>
+              <button onClick={() => void test()} disabled={dirty || testing} className="btn h-[30px] disabled:opacity-50" title={dirty ? "Save first" : "Start it and list its tools"}>
+                {testing ? "Starting…" : "Test"}
+              </button>
+            </>
+          ) : (
+            <button onClick={onDone} className="btn h-[30px] text-muted">
+              Cancel
+            </button>
+          )}
+          <button onClick={() => void submit()} disabled={!dirty || !ready} className="btn-primary disabled:opacity-50">
+            {status ? "Save" : "Add"}
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -370,8 +849,115 @@ function TriggersSection() {
             ? "Only this computer can reach it. Enabled workflows move to the new port right away."
             : "Use a port between 1024 and 65535."}
         </p>
-        {!inTauri && <p className="mt-1 text-[12px] text-subtle">Browser preview: webhooks arrive through the dev server instead.</p>}
+        {transport === "simulator" && <p className="mt-1 text-[12px] text-subtle">Browser preview: webhooks arrive through the dev server instead.</p>}
       </div>
+    </div>
+  );
+}
+
+/** Settings for published routines (docs/PUBLISHED-ROUTINES-PLAN.md,
+ * Phases 4 and 5). The background runner reads them within a few seconds. */
+function RoutinesSection() {
+  const [settings, setSettings] = useState<RoutineSettings | null>(null);
+  const [port, setPort] = useState("");
+  const [capacity, setCapacity] = useState("");
+  useEffect(() => {
+    void api.routineSettings().then((s) => {
+      setSettings(s);
+      setPort(String(s.webhookPort));
+      setCapacity(String(s.queueCapacity));
+    });
+  }, []);
+  if (!settings) return <div className="h-40" />;
+  const portValue = Number(port);
+  const portValid = Number.isInteger(portValue) && portValue >= 1024 && portValue <= 65535;
+  const capacityValue = Number(capacity);
+  const capacityValid = Number.isInteger(capacityValue) && capacityValue >= 1 && capacityValue <= 10000;
+  const save = async (next: RoutineSettings, message: string) => {
+    try {
+      await api.saveRoutineSettings(next);
+      setSettings(next);
+      toast(message);
+    } catch (e) {
+      toast(`Couldn't save: ${e}`);
+    }
+  };
+  const savePort = () => {
+    if (portValid && portValue !== settings.webhookPort)
+      void save({ ...settings, webhookPort: portValue }, `Published webhooks now use port ${portValue}`);
+  };
+  const saveCapacity = () => {
+    if (capacityValid && capacityValue !== settings.queueCapacity)
+      void save({ ...settings, queueCapacity: capacityValue }, `Routines now queue at most ${capacityValue} runs`);
+  };
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        How the background runner serves published routines. It reads these within a few seconds.
+      </p>
+      <div>
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="section-title !mb-0">Published webhooks</h3>
+          <Switch
+            on={settings.publishedWebhooks}
+            title={settings.publishedWebhooks ? "Turn published webhooks off" : "Turn published webhooks on"}
+            onClick={() =>
+              void save(
+                { ...settings, publishedWebhooks: !settings.publishedWebhooks },
+                settings.publishedWebhooks ? "Published webhooks are off" : "Published webhooks are on",
+              )
+            }
+          />
+        </div>
+        <p className="mt-2 text-[12px] leading-relaxed text-subtle">
+          Lets a workflow with a Webhook trigger be published. The runner saves each request before answering it, so it runs even if
+          the runner stops first, and answers 429 when the routine's queue is full. Give the Webhook a{" "}
+          <span className="font-medium text-muted">Delivery ID header</span> (such as X-Delivery-Id) and a retried request is answered
+          with its first run instead of running again, for 7 days.
+        </p>
+      </div>
+      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+        <h3 className="section-title">Runner's webhook port</h3>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] text-subtle">http://127.0.0.1:</span>
+          <input
+            value={port}
+            onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))}
+            onBlur={savePort}
+            onKeyDown={(e) => e.key === "Enter" && savePort()}
+            inputMode="numeric"
+            aria-label="Runner's webhook port"
+            className="field w-24 font-mono text-[12px]"
+          />
+          <span className="font-mono text-[12px] text-subtle">/hooks/…</span>
+        </div>
+        <p className={clsx("mt-2 text-[12px]", portValid ? "text-subtle" : "text-[var(--danger)]")}>
+          {portValid
+            ? "Not the editor's webhook port (Triggers): the app and the runner can listen at the same time."
+            : "Use a port between 1024 and 65535."}
+        </p>
+      </div>
+      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+        <h3 className="section-title">Queue per routine</h3>
+        <div className="flex items-center gap-2">
+          <input
+            value={capacity}
+            onChange={(e) => setCapacity(e.target.value.replace(/\D/g, "").slice(0, 5))}
+            onBlur={saveCapacity}
+            onKeyDown={(e) => e.key === "Enter" && saveCapacity()}
+            inputMode="numeric"
+            aria-label="Queue per routine"
+            className="field w-20 font-mono text-[12px]"
+          />
+          <span className="text-[12px] text-subtle">runs waiting or going</span>
+        </div>
+        <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")}>
+          {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
+        </p>
+      </div>
+      {transport === "simulator" && (
+        <p className="text-[12px] text-subtle">Browser preview: there's no background runner here, so these are only remembered.</p>
+      )}
     </div>
   );
 }

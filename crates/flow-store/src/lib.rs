@@ -1,15 +1,27 @@
-//! SQLite persistence for workflows and their run history. One row per
+//! SQLite persistence for workflows, their run history and connection
+//! metadata (never secret values; those live in the OS keychain), the
+//! values workflows remember between runs, and MCP server settings. One row per
 //! workflow and per run; graphs and traces are stored as JSON so the
-//! schema doesn't churn as node types evolve.
+//! schema doesn't churn as node types evolve. Embedded chunks for the
+//! retrieval nodes live here too (see `vectors.rs`).
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use flow_core::run::{RunRecord, RunStatus, RunSummary};
 use flow_core::{Edge, Frame, Node, Workflow};
-use flow_engine::{RunRecord, RunStatus, RunSummary};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub mod cases;
+pub mod digest;
+pub mod failures;
+pub mod labels;
+mod memory;
+pub mod replies;
+pub mod routines;
+mod vectors;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -17,10 +29,20 @@ pub enum StoreError {
     NotFound(String),
     #[error("run `{0}` not found")]
     RunNotFound(String),
+    #[error("connection `{0}` not found")]
+    ConnectionNotFound(String),
+    #[error("there's already a connection named `{0}`")]
+    ConnectionNameTaken(String),
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("stored graph is corrupt: {0}")]
     Corrupt(#[from] serde_json::Error),
+    #[error("{0}")]
+    Vector(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("workflow `{0}` was saved by a newer version of the app (graph format {1})")]
+    TooNew(String, u32),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -41,8 +63,19 @@ pub struct WorkflowSummary {
     pub triggers_enabled: bool,
 }
 
+/// The format of the `graph` JSON column. Bump it (and teach [`Store::load`]
+/// to upgrade older graphs) when a change can't be read by `serde(default)`
+/// alone. Graphs saved before versioning have none and count as 1.
+const GRAPH_VERSION: u32 = 1;
+
+fn first_graph_version() -> u32 {
+    1
+}
+
 #[derive(Serialize, Deserialize)]
 struct Graph {
+    #[serde(default = "first_graph_version")]
+    version: u32,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     #[serde(default)]
@@ -78,6 +111,52 @@ const MIGRATIONS: &[&str] = &[
     // (JSON, null for runs started from the editor).
     "ALTER TABLE workflows ADD COLUMN triggers_enabled INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE runs ADD COLUMN trigger TEXT;",
+    // Connections: metadata only. The secret is in the keychain under `id`.
+    "CREATE TABLE connections (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL UNIQUE,
+        kind            TEXT NOT NULL,
+        header          TEXT,
+        host_allowlist  TEXT NOT NULL,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL
+    );",
+    // Embedded chunks for data.index / data.retrieve (see vectors.rs).
+    "CREATE TABLE vector_chunks (
+        collection  TEXT NOT NULL,
+        source      TEXT NOT NULL,
+        seq         INTEGER NOT NULL,
+        text        TEXT NOT NULL,
+        model       TEXT NOT NULL,
+        dims        INTEGER NOT NULL,
+        vector      BLOB NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        PRIMARY KEY (collection, source, seq)
+    );",
+    // Memory for data.kv_get / data.kv_set (`scope` is `workflow:<id>` or
+    // `global`), and the MCP servers Settings lists (see memory.rs).
+    "CREATE TABLE kv (
+        scope       TEXT NOT NULL,
+        key         TEXT NOT NULL,
+        value       TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        PRIMARY KEY (scope, key)
+    );
+    CREATE TABLE mcp_servers (
+        name        TEXT PRIMARY KEY,
+        transport   TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
+    );",
+    routines::MIGRATION,
+    routines::MIGRATION_PAUSE,
+    routines::MIGRATION_DELIVERY_KEYS,
+    cases::MIGRATION,
+    cases::MIGRATION_RECORDED,
+    digest::MIGRATION,
+    labels::MIGRATION,
+    failures::MIGRATION,
+    replies::MIGRATION,
+    replies::MIGRATION_DRAFTS,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -99,6 +178,9 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // The desktop app and `minicoder-cli` may share the file: wait for
+        // the other's write instead of failing with "database is locked".
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::init(conn)
     }
 
@@ -179,10 +261,14 @@ impl Store {
             .optional()?;
         let (name, graph) = row.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
         let Graph {
+            version,
             nodes,
             edges,
             frames,
         } = serde_json::from_str(&graph)?;
+        if version > GRAPH_VERSION {
+            return Err(StoreError::TooNew(id.to_string(), version));
+        }
         Ok(Workflow {
             id: id.to_string(),
             name,
@@ -208,6 +294,21 @@ impl Store {
         self.expect_one(changed, &wf.id)
     }
 
+    /// Saves a workflow under its own id, adding it if it's new (a workflow
+    /// file loaded from disk). An existing one keeps its creation time and
+    /// triggers switch.
+    pub fn import(&self, wf: &Workflow) -> Result<()> {
+        let now = now_ms();
+        self.conn.execute(
+            "INSERT INTO workflows (id, name, graph, node_count, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (id) DO UPDATE SET name = excluded.name, graph = excluded.graph,
+                 node_count = excluded.node_count, updated_at = excluded.updated_at",
+            params![wf.id, wf.name, graph_json(wf)?, wf.nodes.len() as i64, now],
+        )?;
+        Ok(())
+    }
+
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE workflows SET name = ?2, updated_at = ?3 WHERE id = ?1",
@@ -216,25 +317,46 @@ impl Store {
         self.expect_one(changed, id)
     }
 
-    /// Deletes the workflow and its run history.
+    /// Deletes the workflow, its published routine, its run history, its
+    /// saved tests, its label suggestions and its failure groups together.
     pub fn delete(&self, id: &str) -> Result<()> {
-        let changed = self
-            .conn
-            .execute("DELETE FROM workflows WHERE id = ?1", [id])?;
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = tx.execute("DELETE FROM workflows WHERE id = ?1", [id])?;
         self.expect_one(changed, id)?;
-        self.conn
-            .execute("DELETE FROM runs WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM runs WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM run_queue WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM trigger_cursors WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM published WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM delivery_keys WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM workflow_tests WHERE workflow_id = ?1", [id])?;
+        tx.execute("DELETE FROM label_proposals WHERE workflow_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM failure_runs WHERE group_id IN
+               (SELECT id FROM failure_groups WHERE workflow_id = ?1)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM failure_groups WHERE workflow_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM reply_drafts WHERE item_id IN
+               (SELECT id FROM reply_items WHERE workflow_id = ?1)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM reply_items WHERE workflow_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
-    /// Saves a finished run (replacing one with the same id) and drops the
-    /// workflow's runs beyond the newest [`RUNS_KEPT`].
+    /// Saves a run (replacing one with the same id): a finished one, or a
+    /// checkpoint of one still going. Then drops the workflow's finished
+    /// runs beyond the newest [`RUNS_KEPT`]; unfinished ones are kept.
+    /// Finished rows of the background runner's queue go with their runs
+    /// ([`Store::prune_queue`]).
     pub fn save_run(&self, run: &RunRecord) -> Result<()> {
-        let status = match run.status {
-            RunStatus::Succeeded => "succeeded",
-            RunStatus::Failed => "failed",
-            RunStatus::Cancelled => "cancelled",
-        };
+        let status = status_name(run.status);
         self.conn.execute(
             "INSERT OR REPLACE INTO runs
                (id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, record, trigger)
@@ -254,11 +376,14 @@ impl Store {
             ],
         )?;
         self.conn.execute(
-            "DELETE FROM runs WHERE workflow_id = ?1 AND id NOT IN (
+            "DELETE FROM runs WHERE workflow_id = ?1
+               AND status NOT IN ('running', 'waiting') AND id NOT IN (
                SELECT id FROM runs WHERE workflow_id = ?1
                ORDER BY started_at DESC, rowid DESC LIMIT ?2)",
             params![run.workflow_id, RUNS_KEPT as i64],
         )?;
+        // The runner's queue rows go with their runs.
+        self.prune_queue(&run.workflow_id)?;
         Ok(())
     }
 
@@ -275,11 +400,7 @@ impl Store {
                     workflow_id: r.get(1)?,
                     started_at: r.get(2)?,
                     duration_ms: r.get::<_, i64>(3)? as u64,
-                    status: match r.get::<_, String>(4)?.as_str() {
-                        "succeeded" => RunStatus::Succeeded,
-                        "failed" => RunStatus::Failed,
-                        _ => RunStatus::Cancelled,
-                    },
+                    status: status_from(&r.get::<_, String>(4)?),
                     error: r.get(5)?,
                     input: serde_json::Value::Null,
                     from_node: r.get(7)?,
@@ -309,9 +430,95 @@ impl Store {
         Ok(serde_json::from_str(&record)?)
     }
 
+    /// Runs saved as `running` or `waiting` that the app can restore,
+    /// oldest first. The background runner recovers runs in its queue.
+    pub fn unfinished_runs(&self) -> Result<Vec<RunRecord>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT record FROM runs WHERE status IN ('running', 'waiting')
+             AND NOT EXISTS (SELECT 1 FROM run_queue WHERE run_id = runs.id)
+             ORDER BY started_at, rowid",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(serde_json::from_str(&row?)?);
+        }
+        Ok(out)
+    }
+
     pub fn delete_run(&self, id: &str) -> Result<()> {
         match self.conn.execute("DELETE FROM runs WHERE id = ?1", [id])? {
             0 => Err(StoreError::RunNotFound(id.to_string())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Every connection, by name.
+    pub fn list_connections(&self) -> Result<Vec<flow_core::Connection>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, name, kind, header, host_allowlist FROM connections ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], connection_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row??);
+        }
+        Ok(out)
+    }
+
+    pub fn connection_by_name(&self, name: &str) -> Result<Option<flow_core::Connection>> {
+        self.conn
+            .query_row(
+                "SELECT id, name, kind, header, host_allowlist FROM connections WHERE name = ?1",
+                [name],
+                connection_row,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    pub fn connection(&self, id: &str) -> Result<flow_core::Connection> {
+        self.conn
+            .query_row(
+                "SELECT id, name, kind, header, host_allowlist FROM connections WHERE id = ?1",
+                [id],
+                connection_row,
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::ConnectionNotFound(id.to_string()))?
+    }
+
+    /// Creates the connection, or updates the one with its id.
+    pub fn save_connection(&self, c: &flow_core::Connection) -> Result<()> {
+        if let Some(other) = self.connection_by_name(&c.name)?
+            && other.id != c.id
+        {
+            return Err(StoreError::ConnectionNameTaken(c.name.clone()));
+        }
+        let now = now_ms();
+        self.conn.execute(
+            "INSERT INTO connections (id, name, kind, header, host_allowlist, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT (id) DO UPDATE SET name = ?2, kind = ?3, header = ?4,
+               host_allowlist = ?5, updated_at = ?6",
+            params![
+                c.id,
+                c.name,
+                serde_json::to_value(c.kind)?.as_str().unwrap_or_default(),
+                c.header,
+                serde_json::to_string(&c.host_allowlist)?,
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_connection(&self, id: &str) -> Result<()> {
+        match self
+            .conn
+            .execute("DELETE FROM connections WHERE id = ?1", [id])?
+        {
+            0 => Err(StoreError::ConnectionNotFound(id.to_string())),
             _ => Ok(()),
         }
     }
@@ -324,15 +531,54 @@ impl Store {
     }
 }
 
+fn status_name(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Succeeded => "succeeded",
+        RunStatus::Failed => "failed",
+        RunStatus::Cancelled => "cancelled",
+        RunStatus::Running => "running",
+        RunStatus::Waiting => "waiting",
+        RunStatus::Interrupted => "interrupted",
+    }
+}
+
+fn status_from(name: &str) -> RunStatus {
+    match name {
+        "succeeded" => RunStatus::Succeeded,
+        "failed" => RunStatus::Failed,
+        "running" => RunStatus::Running,
+        "waiting" => RunStatus::Waiting,
+        "interrupted" => RunStatus::Interrupted,
+        _ => RunStatus::Cancelled,
+    }
+}
+
+fn connection_row(r: &rusqlite::Row) -> rusqlite::Result<Result<flow_core::Connection>> {
+    let kind: String = r.get(2)?;
+    let hosts: String = r.get(4)?;
+    let parsed = (|| {
+        Ok(flow_core::Connection {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            kind: serde_json::from_value(serde_json::Value::String(kind))?,
+            header: r.get(3)?,
+            host_allowlist: serde_json::from_str(&hosts)?,
+        })
+    })();
+    Ok(parsed)
+}
+
 fn graph_json(wf: &Workflow) -> Result<String> {
     #[derive(Serialize)]
     struct GraphRef<'a> {
+        version: u32,
         nodes: &'a [Node],
         edges: &'a [Edge],
         #[serde(skip_serializing_if = "<[Frame]>::is_empty")]
         frames: &'a [Frame],
     }
     Ok(serde_json::to_string(&GraphRef {
+        version: GRAPH_VERSION,
         nodes: &wf.nodes,
         edges: &wf.edges,
         frames: &wf.frames,
@@ -379,6 +625,24 @@ mod tests {
             target: "b".into(),
             target_port: "in".into(),
         }];
+    }
+
+    #[test]
+    fn import_adds_a_workflow_under_its_id_then_updates_it() {
+        let store = Store::open_in_memory().unwrap();
+        let mut wf = Workflow {
+            id: "from-file".into(),
+            name: "From file".into(),
+            ..Default::default()
+        };
+        store.import(&wf).unwrap();
+        store.set_triggers_enabled(&wf.id, true).unwrap();
+        wf.name = "Renamed".into();
+        store.import(&wf).unwrap();
+        assert_eq!(store.load("from-file").unwrap().name, "Renamed");
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].triggers_enabled);
     }
 
     #[test]
@@ -551,6 +815,7 @@ mod tests {
             kind: "trigger.webhook".into(),
             node: "a".into(),
             detail: "POST /hooks/x".into(),
+            parent: None,
         });
         store.save_run(&hooked).unwrap();
         assert_eq!(store.list_runs(&wf.id).unwrap()[2].trigger, hooked.trigger);
@@ -611,6 +876,43 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_runs_are_listed_and_never_pruned() {
+        let store = Store::open_in_memory().unwrap();
+        let wf = store.create("Paused").unwrap();
+        let mut waiting = record(&wf, "w", 0, RunStatus::Succeeded);
+        waiting.status = RunStatus::Waiting;
+        store.save_run(&waiting).unwrap();
+        let mut running = record(&wf, "g", 1, RunStatus::Succeeded);
+        running.status = RunStatus::Running;
+        store.save_run(&running).unwrap();
+        for i in 0..RUNS_KEPT + 2 {
+            store
+                .save_run(&record(
+                    &wf,
+                    &format!("r{i}"),
+                    10 + i as i64,
+                    RunStatus::Failed,
+                ))
+                .unwrap();
+        }
+        let unfinished: Vec<String> = store
+            .unfinished_runs()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(unfinished, ["w", "g"], "oldest first, and kept");
+        let list = store.list_runs(&wf.id).unwrap();
+        assert_eq!(list.len(), RUNS_KEPT + 2);
+        assert!(list.iter().any(|r| r.status == RunStatus::Waiting));
+
+        // Finishing it makes it an ordinary run.
+        waiting.status = RunStatus::Succeeded;
+        store.save_run(&waiting).unwrap();
+        assert_eq!(store.unfinished_runs().unwrap().len(), 1);
+    }
+
+    #[test]
     fn history_survives_reopen_and_upgrades_an_old_database() {
         let dir = std::env::temp_dir().join(format!("flow-store-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -634,5 +936,104 @@ mod tests {
             json!({ "topic": "r" })
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn workflows_from_the_first_schema_load_and_newer_graphs_are_refused() {
+        let dir = std::env::temp_dir().join(format!("flow-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("v1.db");
+        // Schema version 1, with a graph as M1 wrote it: no version, no
+        // frames, no trigger columns.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            let graph = json!({
+                "nodes": [{ "id": "a", "kind": "trigger.manual", "position": { "x": 0.0, "y": 0.0 }, "config": {} }],
+                "edges": []
+            });
+            conn.execute(
+                "INSERT INTO workflows (id, name, graph, node_count, created_at, updated_at)
+                 VALUES ('old', 'Old', ?1, 1, 0, 0)",
+                [graph.to_string()],
+            )
+            .unwrap();
+            let newer = json!({ "version": GRAPH_VERSION + 1, "nodes": [], "edges": [] });
+            conn.execute(
+                "INSERT INTO workflows (id, name, graph, node_count, created_at, updated_at)
+                 VALUES ('new', 'New', ?1, 0, 0, 0)",
+                [newer.to_string()],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let old = store.load("old").unwrap();
+        assert_eq!(old.nodes[0].kind, "trigger.manual");
+        assert!(old.frames.is_empty());
+        assert!(!store.list().unwrap()[0].triggers_enabled);
+        assert!(matches!(store.load("new"), Err(StoreError::TooNew(_, _))));
+
+        // Saving writes the current version.
+        store.save(&old).unwrap();
+        let raw: String = store
+            .conn
+            .query_row("SELECT graph FROM workflows WHERE id = 'old'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&raw).unwrap()["version"],
+            GRAPH_VERSION
+        );
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn connections_keep_metadata_and_unique_names() {
+        use flow_core::{Connection, ConnectionKind};
+        let store = Store::open_in_memory().unwrap();
+        let mut gh = Connection {
+            id: "c1".into(),
+            name: "github".into(),
+            kind: ConnectionKind::Bearer,
+            header: None,
+            host_allowlist: vec!["api.github.com".into()],
+        };
+        store.save_connection(&gh).unwrap();
+        let key = Connection {
+            id: "c2".into(),
+            name: "weather".into(),
+            kind: ConnectionKind::Header,
+            header: Some("X-Api-Key".into()),
+            host_allowlist: vec!["*.weather.io".into()],
+        };
+        store.save_connection(&key).unwrap();
+        assert_eq!(
+            store.list_connections().unwrap(),
+            vec![gh.clone(), key.clone()]
+        );
+
+        gh.host_allowlist.push("uploads.github.com".into());
+        store.save_connection(&gh).unwrap();
+        assert_eq!(store.connection("c1").unwrap(), gh);
+        assert_eq!(store.connection_by_name("weather").unwrap(), Some(key));
+
+        let clash = Connection {
+            id: "c3".into(),
+            ..gh.clone()
+        };
+        assert!(matches!(
+            store.save_connection(&clash),
+            Err(StoreError::ConnectionNameTaken(_))
+        ));
+
+        store.delete_connection("c2").unwrap();
+        assert_eq!(store.connection_by_name("weather").unwrap(), None);
+        assert!(matches!(
+            store.delete_connection("c2"),
+            Err(StoreError::ConnectionNotFound(_))
+        ));
     }
 }

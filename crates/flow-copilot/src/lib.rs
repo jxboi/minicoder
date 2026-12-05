@@ -16,23 +16,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use flow_ai::{Ai, AiError, ChatRequest, Message, Output, ProviderKind, StopReason};
+pub use flow_core::Issue;
 use flow_core::{Edge, Node, NodeDescriptor, Workflow};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
 use crate::check::{Catalog, check_config, check_workflow};
-
-/// A problem that stops a workflow from running.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct Issue {
-    /// The node it's about, when there is one.
-    pub node: Option<String>,
-    /// Names nodes by label, for people.
-    pub message: String,
-}
 
 /// A new workflow from a description. Positions are left at zero: the
 /// editor lays the graph out.
@@ -47,6 +37,9 @@ pub struct Draft {
     pub notes: Vec<String>,
     /// Model calls made (2 when the first reply needed another try).
     pub attempts: u32,
+    /// The id of a template that already does what was asked, which the
+    /// user may start from instead.
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -194,9 +187,48 @@ enum ModelUse {
     NextNode,
 }
 
+/// The names of the connections set up in Settings, read fresh for each
+/// request. Only names: the copilot never sees a connection's value.
+pub type ConnectionNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The names of the saved workflows, which Call workflow nodes can run.
+pub type WorkflowNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The names of the MCP servers set up in Settings.
+pub type McpServerNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The node types the copilot may use, read fresh for each request.
+pub type CatalogSource = Arc<dyn Fn() -> Vec<NodeDescriptor> + Send + Sync>;
+
+enum Catalogs {
+    Fixed(Arc<Catalog>),
+    Live(CatalogSource),
+}
+
+/// The names of the published workflows (routines the background runner
+/// runs), read fresh for each request.
+pub type PublishedNames = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Workflows with saved tests, by name, and how many each has; read
+/// fresh for each request.
+pub type TestedWorkflows = Arc<dyn Fn() -> Vec<(String, usize)> + Send + Sync>;
+
+/// The templates gallery, which "describe" may point the user to.
+pub type TemplateList = Arc<dyn Fn() -> Vec<flow_core::Template> + Send + Sync>;
+
 pub struct Copilot {
     ai: Arc<Ai>,
-    catalog: Catalog,
+    catalog: Catalogs,
+    connections: ConnectionNames,
+    workflows: WorkflowNames,
+    mcp_servers: McpServerNames,
+    templates: TemplateList,
+    /// Node kinds a published routine may use; empty if publishing isn't
+    /// offered.
+    publishable: Vec<String>,
+    published: PublishedNames,
+    /// `None` if saved tests aren't offered.
+    tested: Option<TestedWorkflows>,
 }
 
 impl Copilot {
@@ -208,57 +240,97 @@ impl Copilot {
     pub fn with_catalog(ai: Arc<Ai>, catalog: Vec<NodeDescriptor>) -> Self {
         Self {
             ai,
-            catalog: Catalog::new(catalog),
+            catalog: Catalogs::Fixed(Arc::new(Catalog::new(catalog))),
+            connections: Arc::new(Vec::new),
+            workflows: Arc::new(Vec::new),
+            mcp_servers: Arc::new(Vec::new),
+            templates: Arc::new(Vec::new),
+            publishable: Vec::new(),
+            published: Arc::new(Vec::new),
+            tested: None,
+        }
+    }
+
+    /// Reads the node catalog from `source` on each request, so node types
+    /// added while the app runs (plugins) are known.
+    pub fn with_catalog_source(mut self, source: CatalogSource) -> Self {
+        self.catalog = Catalogs::Live(source);
+        self
+    }
+
+    fn catalog(&self) -> Arc<Catalog> {
+        match &self.catalog {
+            Catalogs::Fixed(c) => c.clone(),
+            Catalogs::Live(source) => Arc::new(Catalog::new(source())),
+        }
+    }
+
+    /// Lets the copilot reference the connections `names` lists.
+    pub fn with_connections(mut self, names: ConnectionNames) -> Self {
+        self.connections = names;
+        self
+    }
+
+    /// Lets the copilot point Call workflow nodes at the workflows `names`
+    /// lists.
+    pub fn with_workflows(mut self, names: WorkflowNames) -> Self {
+        self.workflows = names;
+        self
+    }
+
+    /// Lets the copilot point MCP nodes at the servers `names` lists.
+    pub fn with_mcp_servers(mut self, names: McpServerNames) -> Self {
+        self.mcp_servers = names;
+        self
+    }
+
+    /// Tells the copilot about publishing: the node kinds a published
+    /// routine may use, and which workflows are published now.
+    pub fn with_publishing(mut self, kinds: &[&str], published: PublishedNames) -> Self {
+        self.publishable = kinds.iter().map(|k| k.to_string()).collect();
+        self.published = published;
+        self
+    }
+
+    /// Tells the copilot about saved workflow tests, and which workflows
+    /// have them.
+    pub fn with_tests(mut self, tested: TestedWorkflows) -> Self {
+        self.tested = Some(tested);
+        self
+    }
+
+    /// Lets "describe" suggest starting from one of these templates.
+    pub fn with_templates(mut self, list: TemplateList) -> Self {
+        self.templates = list;
+        self
+    }
+
+    /// The names the model may use, read fresh.
+    fn known(&self) -> prompt::Known {
+        prompt::Known {
+            connections: (self.connections)(),
+            workflows: (self.workflows)(),
+            mcp_servers: (self.mcp_servers)(),
+            templates: (self.templates)()
+                .into_iter()
+                .map(|t| (t.id, t.name, t.description))
+                .collect(),
+            publishable: self.publishable.clone(),
+            published: (self.published)(),
+            tested: self.tested.as_ref().map(|t| t()),
         }
     }
 
     /// Everything that would stop `wf` from running: structure, ports and
     /// config. Messages name nodes by label.
     pub fn validate(&self, wf: &Workflow) -> Vec<Issue> {
-        let mut copy = wf.clone();
-        let report = check_workflow(&mut copy, &self.catalog, false, None);
-        report
-            .issues
-            .into_iter()
-            .map(|m| Issue {
-                node: wf
-                    .nodes
-                    .iter()
-                    .find(|n| m.contains(&format!("`{}`", n.id)))
-                    .map(|n| n.id.clone()),
-                message: self.humanize(wf, &m),
-            })
-            .collect()
-    }
-
-    fn name_of(&self, wf: &Workflow, id: &str) -> String {
-        wf.nodes
-            .iter()
-            .find(|n| n.id == id)
-            .map(|n| match &n.label {
-                Some(l) if !l.trim().is_empty() => l.clone(),
-                _ => self
-                    .catalog
-                    .get(&n.kind)
-                    .map(|d| d.label.clone())
-                    .unwrap_or_else(|| n.kind.clone()),
-            })
-            .unwrap_or_else(|| id.to_string())
+        let catalog = self.catalog();
+        flow_core::check::validate(wf, |k| catalog.get(k))
     }
 
     fn humanize(&self, wf: &Workflow, message: &str) -> String {
-        let mut out = message.to_string();
-        for n in &wf.nodes {
-            out = out.replace(
-                &format!("node `{}`", n.id),
-                &format!("“{}”", self.name_of(wf, &n.id)),
-            );
-            out = out.replace(
-                &format!("`{}`", n.id),
-                &format!("“{}”", self.name_of(wf, &n.id)),
-            );
-        }
-        out
+        let catalog = self.catalog();
+        flow_core::check::humanize(wf, |k| catalog.get(k), message)
     }
 
     /// Sends one request, returning the reply text.
@@ -372,30 +444,36 @@ impl Copilot {
         description: &str,
         progress: OnProgress<'_>,
     ) -> Result<Draft, CopilotError> {
+        let catalog = self.catalog();
         let description = description.trim();
         if description.is_empty() {
             return Err(bad("Describe the workflow you want."));
         }
+        let known = self.known();
         let system = prompt::system(
-            &self.catalog,
+            &catalog,
+            &known,
             "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can. If the user wants to keep or track submissions in one place, use output.write_file with append=true and a dedicated path under ~/Minicoder/ unless the user names another destination. Wire the input to the file on a separate branch so a classification or alert failure can't lose the submission. If alerts should be conditional, wire output.notify only to the matching branch and keep the normal path silent.",
         );
-        let ((name, wf, report), attempts) = self
+        let (((name, wf, report), template), attempts) = self
             .ask(
                 ModelUse::Default,
                 system,
                 description.to_string(),
-                prompt::draft_schema(&self.catalog),
+                prompt::draft_schema(&catalog),
                 progress,
-                |text| ops::build_draft(text, &self.catalog),
+                |text| ops::build_draft(text, &catalog).map(|d| (d, ops::draft_template(text))),
             )
             .await?;
+        // Only a template that exists.
+        let template = template.filter(|id| known.templates.iter().any(|t| &t.0 == id));
         Ok(Draft {
             name,
             nodes: wf.nodes,
             edges: wf.edges,
             notes: report.notes,
             attempts,
+            template,
         })
     }
 
@@ -407,7 +485,8 @@ impl Copilot {
         only_new: bool,
         progress: OnProgress<'_>,
     ) -> Result<Proposal, CopilotError> {
-        let system = prompt::system(&self.catalog, task);
+        let catalog = self.catalog();
+        let system = prompt::system(&catalog, &self.known(), task);
         let user = format!(
             "Current workflow:\n```json\n{}\n```\n\n{request}",
             prompt::workflow_text(wf)
@@ -417,15 +496,15 @@ impl Copilot {
                 ModelUse::Default,
                 system,
                 user,
-                prompt::ops_schema(&self.catalog),
+                prompt::ops_schema(&catalog),
                 progress,
-                |text| ops::apply_ops(wf, text, &self.catalog, only_new),
+                |text| ops::apply_ops(wf, text, &catalog, only_new),
             )
             .await?;
         Ok(ops::diff(
             wf,
             &applied.workflow,
-            &self.catalog,
+            &catalog,
             applied.summary,
             applied.report.notes,
             attempts,
@@ -459,8 +538,9 @@ impl Copilot {
         wf: &Workflow,
         progress: OnProgress<'_>,
     ) -> Result<Proposal, CopilotError> {
+        let catalog = self.catalog();
         let mut copy = wf.clone();
-        let issues = check_workflow(&mut copy, &self.catalog, false, None).issues;
+        let issues = check_workflow(&mut copy, &catalog, false, None).issues;
         if issues.is_empty() {
             return Err(bad(
                 "Nothing to fix: this workflow has no validation errors.",
@@ -485,15 +565,16 @@ impl Copilot {
         &self,
         wf: &'a Workflow,
         id: &str,
-    ) -> Result<(&'a Node, &NodeDescriptor), CopilotError> {
+    ) -> Result<(&'a Node, NodeDescriptor), CopilotError> {
         let node = wf
             .nodes
             .iter()
             .find(|n| n.id == id)
             .ok_or_else(|| bad(format!("There is no node `{id}` in this workflow.")))?;
         let d = self
-            .catalog
+            .catalog()
             .get(&node.kind)
+            .cloned()
             .ok_or_else(|| bad(format!("Unknown node type `{}`.", node.kind)))?;
         Ok((node, d))
     }
@@ -504,15 +585,17 @@ impl Copilot {
         wf: &Workflow,
         node_id: &str,
     ) -> Result<Vec<Suggestion>, CopilotError> {
+        let catalog = self.catalog();
         let (node, d) = self.node(wf, node_id)?;
-        if d.outputs.is_empty() {
+        if d.outputs_for(&node.config).is_empty() {
             return Err(bad(format!(
                 "“{}” has no outputs to connect to.",
-                self.name_of(wf, node_id)
+                flow_core::check::name_of(wf, |k| catalog.get(k), node_id)
             )));
         }
         let system = prompt::system(
-            &self.catalog,
+            &catalog,
+            &self.known(),
             "Suggest the three most likely next nodes after the selected node, each with settings that fit this workflow. Prefer different kinds.",
         );
         let user = format!(
@@ -526,14 +609,14 @@ impl Copilot {
                 ModelUse::NextNode,
                 system,
                 user,
-                prompt::suggest_schema(&self.catalog),
+                prompt::suggest_schema(&catalog),
                 &progress,
                 |text| {
                     let value = ops::json_reply(text).map_err(|e| vec![e])?;
                     let items = value["suggestions"].as_array().cloned().unwrap_or_default();
                     let list: Vec<Suggestion> = items
                         .into_iter()
-                        .filter_map(|s| self.suggestion(d, s))
+                        .filter_map(|s| self.suggestion(&d, &node.config, s))
                         .take(3)
                         .collect();
                     if list.is_empty() {
@@ -551,12 +634,18 @@ impl Copilot {
     }
 
     /// A suggestion with ports that fit and a complete config, or `None`.
-    fn suggestion(&self, from: &NodeDescriptor, s: Value) -> Option<Suggestion> {
+    fn suggestion(
+        &self,
+        from: &NodeDescriptor,
+        from_config: &Value,
+        s: Value,
+    ) -> Option<Suggestion> {
+        let catalog = self.catalog();
         let kind = s["kind"].as_str()?.to_string();
-        let d = self.catalog.get(&kind)?;
+        let d = catalog.get(&kind)?;
         let source = from
-            .output(s["sourcePort"].as_str().unwrap_or_default())
-            .or_else(|| from.outputs.first())?;
+            .output_for(from_config, s["sourcePort"].as_str().unwrap_or_default())
+            .or_else(|| from.outputs_for(from_config).into_iter().next())?;
         let target = d
             .input(s["targetPort"].as_str().unwrap_or_default())
             .filter(|p| p.ty.accepts(source.ty))
@@ -586,9 +675,11 @@ impl Copilot {
 
     /// What a node does in this workflow, in a few sentences of Markdown.
     pub async fn explain(&self, wf: &Workflow, node_id: &str) -> Result<String, CopilotError> {
+        let catalog = self.catalog();
         let (node, _) = self.node(wf, node_id)?;
         let system = prompt::system(
-            &self.catalog,
+            &catalog,
+            &self.known(),
             "Explain what one node does in the user's workflow: what it receives, what it does with its settings, and what it passes on. Be concrete and brief: at most 4 short sentences or bullets, Markdown, no heading. Mention a likely problem only if there is one.",
         );
         let user = format!(
@@ -611,10 +702,11 @@ impl Copilot {
 
     /// Three sets of realistic values for the Manual trigger's form.
     pub async fn test_inputs(&self, wf: &Workflow) -> Result<Vec<InputSet>, CopilotError> {
+        let catalog = self.catalog();
         let trigger = wf
             .nodes
             .iter()
-            .find(|n| n.kind == "trigger.manual")
+            .find(|n| n.kind == flow_nodes::kinds::MANUAL)
             .ok_or_else(|| bad("This workflow has no Manual trigger, so it takes no input."))?;
         let fields: Vec<(String, String)> = trigger.config["fields"]
             .as_array()
@@ -642,7 +734,8 @@ impl Copilot {
             .collect::<Vec<_>>()
             .join("\n");
         let system = prompt::system(
-            &self.catalog,
+            &catalog,
+            &self.known(),
             "Write test inputs for the workflow's input form: three sets that exercise it well — a typical case, an edge case, and a tricky or adversarial one. Values are text; numbers as digits, booleans as true or false.",
         );
         let user = format!(

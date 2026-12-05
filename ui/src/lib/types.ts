@@ -4,8 +4,49 @@ import type { NodeCategory } from "./bindings/NodeCategory";
 import type { PortType } from "./bindings/PortType";
 
 export type { AiSettings } from "./bindings/AiSettings";
+export type { Connection } from "./bindings/Connection";
+export type { ConnectionKind } from "./bindings/ConnectionKind";
+export type { ConnectionStatus } from "./bindings/ConnectionStatus";
+export type { OutlookSetup } from "./bindings/OutlookSetup";
+export type { SignIn } from "./bindings/SignIn";
+
+/** A mail folder, as the folder picker lists it. */
+export interface MailFolder {
+  id: string;
+  name: string;
+  /** Parent names and this one, e.g. `Inbox / Customer Support`. */
+  path: string;
+  total: number;
+  unread: number;
+}
+
+/** A Notion data source the integration can reach, for the picker. */
+export interface NotionDataSource {
+  id: string;
+  name: string;
+  /** The database it belongs to, if Notion said. */
+  database: string;
+  url?: string | null;
+}
+
+/** The data sources a Notion connection reaches, and its workspace. */
+export interface NotionDataSources {
+  workspace: string;
+  workspaceName: string;
+  dataSources: NotionDataSource[];
+}
+
+/** A signed-in mailbox's folders. */
+export interface MailFolders {
+  account: string;
+  folders: MailFolder[];
+}
 export type { Edge as WireEdge } from "./bindings/Edge";
 export type { JsonValue } from "./bindings/serde_json/JsonValue";
+export type { McpServer } from "./bindings/McpServer";
+export type { McpServerStatus } from "./bindings/McpServerStatus";
+export type { McpToolInfo } from "./bindings/McpToolInfo";
+export type { McpTransport } from "./bindings/McpTransport";
 export type { Node as WireNode } from "./bindings/Node";
 export type { NodeCategory } from "./bindings/NodeCategory";
 export type { NodeDescriptor } from "./bindings/NodeDescriptor";
@@ -36,11 +77,52 @@ export type { Proposal } from "./bindings/Proposal";
 export type { Suggestion } from "./bindings/Suggestion";
 export type { Frame as WireFrame } from "./bindings/Frame";
 export type { RunTrigger } from "./bindings/RunTrigger";
+export type { RunParent } from "./bindings/RunParent";
 export type { TriggerPreview } from "./bindings/TriggerPreview";
 export type { TriggerSettings } from "./bindings/TriggerSettings";
 export type { TriggerState } from "./bindings/TriggerState";
 export type { TriggerStatus } from "./bindings/TriggerStatus";
 export type { WorkflowTriggers } from "./bindings/WorkflowTriggers";
+export type { Answer } from "./bindings/Answer";
+export type { OpenWait } from "./bindings/OpenWait";
+export type { PluginInfo } from "./bindings/PluginInfo";
+export type { Wait } from "./bindings/Wait";
+export type { WaitKind } from "./bindings/WaitKind";
+export type { Bundle } from "./bindings/Bundle";
+export type { ImportReport } from "./bindings/ImportReport";
+export type { NeededConnection } from "./bindings/NeededConnection";
+export type { NeededMcpServer } from "./bindings/NeededMcpServer";
+export type { Template } from "./bindings/Template";
+export type { AgentState } from "./bindings/AgentState";
+export type { AgentStatus } from "./bindings/AgentStatus";
+export type { QueueItem } from "./bindings/QueueItem";
+export type { RevisionInfo } from "./bindings/RevisionInfo";
+export type { RoutineRun } from "./bindings/RoutineRun";
+export type { LabelProposal } from "./bindings/LabelProposal";
+export type { InboxLabel } from "./bindings/InboxLabel";
+export type { InboxPage } from "./bindings/InboxPage";
+export type { FailureGroup } from "./bindings/FailureGroup";
+export type { ReplyItem } from "./bindings/ReplyItem";
+export type { Reviewed } from "./bindings/Reviewed";
+export type { DraftView } from "./bindings/DraftView";
+export type { ReplyDraft } from "./bindings/ReplyDraft";
+export type { Fault } from "./bindings/Fault";
+export type { RoutineSettings } from "./bindings/RoutineSettings";
+export type { RoutineStatus } from "./bindings/RoutineStatus";
+export type { Binding } from "./bindings/Binding";
+export type { RunnerStatus } from "./bindings/RunnerStatus";
+export type { ShownOutput } from "./bindings/ShownOutput";
+export type { AssertionResult } from "./bindings/AssertionResult";
+export type { CaseDraft } from "./bindings/CaseDraft";
+export type { CaseResult } from "./bindings/CaseResult";
+export type { Expectation } from "./bindings/Expectation";
+export type { InputField } from "./bindings/InputField";
+export type { NewCase } from "./bindings/NewCase";
+export type { TestCase } from "./bindings/TestCase";
+export type { TestReport } from "./bindings/TestReport";
+export type { CheckOutcome } from "./bindings/CheckOutcome";
+export type { PublishCheck } from "./bindings/PublishCheck";
+export type { PublishResult } from "./bindings/PublishResult";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
 export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);

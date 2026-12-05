@@ -1,0 +1,105 @@
+{
+  "id": "cli-github-digest-summary",
+  "name": "GitHub issues digest with a summary",
+  "description": "Every weekday at 08:00, lists one repository's open issues and asks a model which need a decision, spending at most $0.05 a run. Without a model or budget the list still goes out, saying why the summary was skipped (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 2).",
+  "nodes": [
+    {
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Weekday mornings",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "0 8 * * 1-5",
+        "timezone": "local"
+      }
+    },
+    {
+      "id": "issues",
+      "kind": "data.github_issues",
+      "label": "List GitHub issues",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "connection": "github",
+        "repository": "octo-org/octo-app"
+      }
+    },
+    {
+      "id": "summary",
+      "kind": "ai.issue_summary",
+      "label": "Needs a decision",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "instructions": "",
+        "provider": "default",
+        "model": "claude-haiku-5-5",
+        "maxCost": 0.05,
+        "maxItems": 10,
+        "maxTokens": 1024
+      }
+    },
+    {
+      "id": "list",
+      "kind": "data.transform",
+      "label": "Issue list",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.markdown }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Morning digest",
+      "position": {
+        "x": 1200,
+        "y": 0
+      },
+      "config": {
+        "title": "Open issues",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "morning",
+      "sourcePort": "out",
+      "target": "issues",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "issues",
+      "sourcePort": "out",
+      "target": "summary",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "summary",
+      "sourcePort": "out",
+      "target": "list",
+      "targetPort": "in"
+    },
+    {
+      "id": "e4",
+      "source": "list",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

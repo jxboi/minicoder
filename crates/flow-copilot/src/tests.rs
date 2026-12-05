@@ -132,6 +132,7 @@ async fn describe_builds_a_valid_graph_with_defaults() {
     );
     assert!(system.contains("retries (integer 0–10) default 0"));
     assert!(system.contains("{{ nodes.<id>.output.<port> }}"));
+    assert!(system.contains("Connections (saved credentials): none yet."));
     assert_eq!(req.messages[0].text(), "Summarize a web page");
     let Output::Json(schema) = &req.output else {
         panic!("structured output expected")
@@ -185,6 +186,33 @@ async fn small_mistakes_are_repaired_in_place() {
     ] {
         assert!(notes.contains(expected), "{notes}");
     }
+}
+
+#[tokio::test]
+async fn switch_case_ports_come_from_its_config() {
+    let draft = json!({
+        "name": "Triage",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "route", "kind": "logic.switch", "label": null, "config": "{\"value\":\"{{ input.kind }}\",\"cases\":[\"bug\",\"idea\"]}" },
+            { "id": "bugs", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "rest", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "route", "targetPort": "in" },
+            { "source": "route", "sourcePort": "case:bug", "target": "bugs", "targetPort": "in" },
+            { "source": "route", "sourcePort": "default", "target": "rest", "targetPort": "in" }
+        ]
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(draft)));
+    let draft = c.describe("anything", &quiet()).await.unwrap();
+    assert_eq!(draft.edges[1].source_port, "case:bug");
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    let catalog = prompt::catalog_text(&Catalog::new(flow_nodes::catalog()));
+    assert!(
+        catalog.contains("one `case:<entry>` (any) per entry of `cases`"),
+        "{catalog}"
+    );
 }
 
 #[tokio::test]
@@ -604,10 +632,287 @@ fn reply_schemas_suit_strict_mode() {
     walk(&prompt::inputs_schema(), "inputs");
     let kind =
         &prompt::ops_schema(&catalog)["properties"]["operations"]["items"]["properties"]["kind"];
-    let branches = kind["anyOf"].as_array().unwrap();
-    assert_eq!(branches[0]["type"], "string");
-    let kinds = branches[0]["enum"].as_array().unwrap();
-    assert!(kinds.iter().all(Value::is_string));
-    assert!(kinds.contains(&json!("trigger.manual")));
-    assert_eq!(branches[1], json!({ "type": "null" }));
+    assert_eq!(
+        kind,
+        &json!({ "anyOf": [
+            { "type": "string", "enum": catalog.list.iter().map(|node| &node.kind).collect::<Vec<_>>() },
+            { "type": "null" }
+        ] })
+    );
+}
+
+/// The copilot learns connection names (never values) for each request.
+#[tokio::test]
+async fn connections_are_offered_by_name() {
+    let scripted = Arc::new(Scripted::new().text(&reply(summarize_draft())));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let names = Arc::new(Mutex::new(vec!["github".to_string()]));
+    let c = Copilot::new(ai).with_connections({
+        let names = names.clone();
+        Arc::new(move || names.lock().unwrap().clone())
+    });
+    c.describe("Star counts", &quiet()).await.unwrap();
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("by name: `github`."), "{system}");
+    assert!(system.contains("set an HTTP node's `auth` to a connection's name"));
+}
+
+/// The copilot can call saved workflows by name and keeps error outputs.
+#[tokio::test]
+async fn saved_workflows_are_offered_and_error_outputs_survive_repair() {
+    let draft = json!({
+        "name": "Resilient",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "fetch", "kind": "data.http", "label": null, "config": "{\"url\":\"https://example.com\",\"onError\":\"true\"}" },
+            { "id": "summary", "kind": "logic.call_workflow", "label": null, "config": "{\"workflow\":\"Summarize page\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "oops", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "fetch", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "out", "target": "summary", "targetPort": "in" },
+            { "source": "summary", "sourcePort": "out", "target": "show", "targetPort": "in" },
+            { "source": "fetch", "sourcePort": "error", "target": "oops", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_workflows(Arc::new(|| vec!["Summarize page".to_string()]));
+    let draft = c.describe("Fetch and summarize", &quiet()).await.unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.nodes[1].config["onError"], json!(true));
+    assert_eq!(draft.edges[3].source_port, "error");
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("by name: “Summarize page”."), "{system}");
+    assert!(system.contains("`\"onError\": true`"), "{system}");
+}
+
+/// The copilot knows the MCP servers by name and the Phase 4 nodes: an
+/// agent with an MCP server's tools and a web page reader, whose answer
+/// is remembered for the next run.
+#[tokio::test]
+async fn mcp_servers_are_offered_and_agent_reach_nodes_validate() {
+    let draft = json!({
+        "name": "Researcher",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "agent", "kind": "ai.agent", "label": null, "config": "{\"maxToolCalls\":10,\"askBefore\":[\"delete_issue\"],\"attachments\":[\"{{ input.path }}\"]}" },
+            { "id": "github", "kind": "ai.mcp_tools", "label": "GitHub", "config": "{\"server\":\"github\",\"tools\":[\"search_issues\"]}" },
+            { "id": "page", "kind": "data.fetch_page", "label": null, "config": "{}" },
+            { "id": "seen", "kind": "data.kv_get", "label": null, "config": "{\"key\":\"seen\",\"default\":\"[]\"}" },
+            { "id": "save", "kind": "data.kv_set", "label": null, "config": "{\"key\":\"seen\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "seen", "targetPort": "in" },
+            { "source": "seen", "sourcePort": "out", "target": "agent", "targetPort": "in" },
+            { "source": "agent", "sourcePort": "tools", "target": "github", "targetPort": "in" },
+            { "source": "agent", "sourcePort": "tools", "target": "page", "targetPort": "in" },
+            { "source": "agent", "sourcePort": "out", "target": "save", "targetPort": "in" },
+            { "source": "save", "sourcePort": "out", "target": "show", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_mcp_servers(Arc::new(|| vec!["github".to_string()]));
+    let draft = c.describe("Research new issues", &quiet()).await.unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.nodes[1].config["askBefore"], json!(["delete_issue"]));
+    assert_eq!(draft.nodes[2].config["tools"], json!(["search_issues"]));
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("can use, by name: “github”."), "{system}");
+    for kind in [
+        "ai.mcp_tools",
+        "data.mcp_call",
+        "data.fetch_page",
+        "data.list_dir",
+        "data.kv_get",
+        "data.kv_set",
+    ] {
+        assert!(
+            system.contains(&format!("- {kind} — ")),
+            "{kind} missing from the catalog"
+        );
+    }
+    assert!(system.contains("`askBefore`"), "{system}");
+}
+
+/// Phase 5: approvals branch on their options, and webhook waits validate.
+#[tokio::test]
+async fn approval_branches_come_from_its_options() {
+    let draft = json!({
+        "name": "Refund",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{}" },
+            { "id": "ok", "kind": "logic.approve", "label": null, "config": "{\"message\":\"Refund {{ input.amount }}?\",\"options\":[\"Refund\",\"Refuse\"],\"timeoutMinutes\":1440}" },
+            { "id": "paid", "kind": "logic.wait_for_webhook", "label": null, "config": "{\"key\":\"refund-{{ input.choice }}\"}" },
+            { "id": "done", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "no", "kind": "output.display", "label": null, "config": "{}" },
+            { "id": "late", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "ok", "targetPort": "in" },
+            { "source": "ok", "sourcePort": "choice:Refund", "target": "paid", "targetPort": "in" },
+            { "source": "ok", "sourcePort": "choice:Refuse", "target": "no", "targetPort": "in" },
+            { "source": "ok", "sourcePort": "timeout", "target": "late", "targetPort": "in" },
+            { "source": "paid", "sourcePort": "out", "target": "done", "targetPort": "in" }
+        ]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted.clone())));
+    let draft = c
+        .describe("Refunds need a manager", &quiet())
+        .await
+        .unwrap();
+    assert_eq!(draft.attempts, 1, "the first reply was valid");
+    assert_eq!(draft.edges[1].source_port, "choice:Refund");
+    assert_eq!(
+        draft.nodes[2].config["timeoutMinutes"],
+        json!(60.0),
+        "defaults filled in"
+    );
+    let system = scripted.requests()[0].system.clone().unwrap();
+    for kind in ["logic.approve", "logic.wait_for_webhook"] {
+        assert!(
+            system.contains(&format!("- {kind} — ")),
+            "{kind} missing from the catalog"
+        );
+    }
+    assert!(
+        system.contains("one `choice:<entry>` (object) per entry of `options`"),
+        "{system}"
+    );
+}
+
+/// The templates gallery is in the prompt, and "describe" passes on the
+/// template the model points to, but only one that exists.
+#[tokio::test]
+async fn describe_can_point_to_a_template() {
+    let template = flow_core::Template {
+        id: "page-summary".into(),
+        name: "Page summary".into(),
+        description: "Summarizes a web page".into(),
+        requires: Default::default(),
+        node_count: 4,
+        sub_workflows: vec![],
+    };
+    let mut draft = summarize_draft();
+    draft["template"] = json!("page-summary");
+    let mut made_up = summarize_draft();
+    made_up["template"] = json!("not-a-template");
+    let (c, scripted) = copilot(
+        Scripted::new()
+            .text(&reply(draft))
+            .text(&reply(made_up))
+            .text(&reply(summarize_draft())),
+    );
+    let c = c.with_templates(Arc::new(move || vec![template.clone()]));
+
+    let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
+    assert_eq!(d.template.as_deref(), Some("page-summary"));
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(
+        system.contains("- `page-summary` — Page summary: Summarizes a web page"),
+        "{system}"
+    );
+    let Output::Json(schema) = &scripted.requests()[0].output else {
+        panic!("structured output expected")
+    };
+    assert!(schema["properties"]["template"].is_object());
+
+    let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
+    assert_eq!(d.template, None, "an unknown id is dropped");
+    let d = c.describe("Summarize a web page", &quiet()).await.unwrap();
+    assert_eq!(d.template, None);
+}
+
+/// Published routines (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 3): the
+/// copilot knows what Publish does, what a routine may contain, and which
+/// workflows are published, so it can say an edit is only a draft.
+#[tokio::test]
+async fn the_copilot_knows_about_publishing() {
+    let draft = json!({
+        "name": "Pulse",
+        "nodes": [
+            { "id": "clock", "kind": "trigger.schedule", "label": null, "config": "{\"cron\":\"0 9 * * *\",\"timezone\":\"Asia/Singapore\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" }
+        ],
+        "edges": [{ "source": "clock", "sourcePort": "out", "target": "show", "targetPort": "in" }]
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(draft)));
+    let ai = Arc::new(Ai::with_provider(scripted.clone()));
+    let c = Copilot::new(ai).with_publishing(
+        &["trigger.schedule", "trigger.webhook", "output.display"],
+        Arc::new(|| vec!["Singapore Shift Brief".to_string()]),
+    );
+    c.describe("A morning pulse that keeps running", &quiet())
+        .await
+        .unwrap();
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(
+        system.contains("Publishing: the Publish button"),
+        "{system}"
+    );
+    assert!(
+        system.contains("Publish first runs them against the draft"),
+        "{system}"
+    );
+    assert!(
+        system.contains(
+            "may only use these node kinds for now: trigger.schedule, trigger.webhook, output.display."
+        ),
+        "{system}"
+    );
+    // Phases 4 and 5: published webhooks, on by default, and retries
+    // deduplicated by the delivery-id header.
+    assert!(
+        system.contains("Settings → Routines → Published webhooks is on (the default)"),
+        "{system}"
+    );
+    assert!(system.contains("deliveryIdHeader"), "{system}");
+    assert!(!system.contains("development"), "{system}");
+    assert!(system.contains("answers 429"), "{system}");
+    assert!(
+        system.contains("Call workflow, AI and its tools"),
+        "{system}"
+    );
+    assert!(
+        system.contains("Published now: “Singapore Shift Brief”."),
+        "{system}"
+    );
+
+    // Without publishing, nothing is said about it.
+    let scripted = Arc::new(Scripted::new().text(&reply(json!({
+        "name": "x", "nodes": [{ "id": "a", "kind": "trigger.manual", "label": null, "config": "{}" }], "edges": []
+    }))));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted.clone())));
+    let _ = c.describe("x", &quiet()).await;
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(!system.contains("Publishing:"), "{system}");
+    assert!(!system.contains("Saved tests:"), "{system}");
+}
+
+/// Saved workflow tests (Phase 6): the copilot knows what they are and
+/// which workflows have them, so it can say to run them after an edit.
+#[tokio::test]
+async fn the_copilot_knows_about_saved_tests() {
+    let scripted = Arc::new(Scripted::new().text(&reply(json!({
+        "name": "x", "nodes": [{ "id": "a", "kind": "trigger.manual", "label": null, "config": "{}" }], "edges": []
+    }))));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted.clone())))
+        .with_tests(Arc::new(|| vec![("Shipment Intake".to_string(), 2)]));
+    let _ = c.describe("x", &quiet()).await;
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("Saved tests: Save as test"), "{system}");
+    assert!(
+        system.contains("Publish won't publish the edit while a test fails"),
+        "{system}"
+    );
+    assert!(system.contains("minicoder-cli test <workflow>"), "{system}");
+    assert!(system.contains("nothing goes to History"), "{system}");
+    assert!(
+        system.contains("With saved tests: “Shipment Intake” (2)."),
+        "{system}"
+    );
 }

@@ -1,10 +1,10 @@
-// `pnpm dev:ui` has no Rust backend and no keys, so this stands in for
+// `pnpm dev:ui:sim` has no Rust backend and no keys, so this stands in for
 // `flow_copilot` with canned, keyword-driven replies in the same shapes
 // (Draft, Proposal, Suggestion…), streamed progress and realistic delays.
 // It lets the whole copilot UI be exercised and screenshotted in a plain
 // browser. The real validation, repair and prompting live in Rust.
 import { useAi } from "../store/ai";
-import { describe as describeKind, defaultConfig } from "../store/catalog";
+import { describe as describeKind, defaultConfig, outputsOf } from "../store/catalog";
 import {
   accepts,
   type ChangeItem,
@@ -174,7 +174,7 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
       edges: [edge("start", "think"), edge("think", "show")],
     };
   }
-  return { ...draft, notes: [], attempts: 1 };
+  return { ...draft, notes: [], attempts: 1, template: null };
 }
 
 // ── Edit and fix ────────────────────────────────────────────────────
@@ -248,6 +248,18 @@ export async function edit(wf: Workflow, prompt: string, onProgress: (p: Progres
       said.push("summarize before showing the result");
     }
   }
+  if (has(text, "approv", "sign off", "sign-off", "confirm", "review") && !after.nodes.some((n) => n.kind === "logic.approve")) {
+    const e = lastNonOutput(after);
+    if (e) {
+      const n = node(freeId(after, "approve"), "logic.approve", "Approve", {
+        message: "Go ahead with this?\n\n{{ input }}",
+        options: ["Approve", "Reject"],
+        timeoutMinutes: 0,
+      });
+      insertOn(after, e, n, "in", "choice:Approve");
+      said.push("pause for your approval before the result (answer it in Preview)");
+    }
+  }
   if (has(text, "notify", "notification", "alert", "ping")) {
     const e = lastNonOutput(after);
     if (e) {
@@ -309,9 +321,11 @@ export async function fix(wf: Workflow, onProgress: (p: Progress) => void): Prom
   const fed = new Set<string>();
   const next: WireEdge[] = [];
   for (const e of after.edges) {
-    const src = describeKind(after.nodes.find((n) => n.id === e.source)!.kind)!;
+    const srcNode = after.nodes.find((n) => n.id === e.source)!;
+    const src = describeKind(srcNode.kind)!;
+    const srcPorts = outputsOf(src, srcNode.config as Config);
     const dst = describeKind(after.nodes.find((n) => n.id === e.target)!.kind)!;
-    const out = src.outputs.find((p) => p.id === e.sourcePort) ?? src.outputs[0];
+    const out = srcPorts.find((p) => p.id === e.sourcePort) ?? srcPorts[0];
     const inp = dst.inputs.find((p) => p.id === e.targetPort) ?? dst.inputs[0];
     if (!out || !inp) continue;
     const key = `${e.target}.${inp.id}`;
@@ -466,7 +480,8 @@ function validateSync(wf: Workflow): Issue[] {
       issues.push({ node: null, message: `edge \`${e.id}\` references a missing node` });
       continue;
     }
-    const out = describeKind(s.kind)?.outputs.find((p) => p.id === e.sourcePort);
+    const sd = describeKind(s.kind);
+    const out = sd && outputsOf(sd, s.config as Config).find((p) => p.id === e.sourcePort);
     const inp = describeKind(t.kind)?.inputs.find((p) => p.id === e.targetPort);
     if (!out) issues.push({ node: s.id, message: `edge \`${e.id}\` uses missing port \`${e.sourcePort}\` on node ${name(s.id)}` });
     if (!inp) issues.push({ node: t.id, message: `edge \`${e.id}\` uses missing port \`${e.targetPort}\` on node ${name(t.id)}` });

@@ -1,4 +1,4 @@
-// `pnpm dev:ui` has no Rust engine. This stand-in walks the graph in
+// `pnpm dev:ui:sim` has no Rust engine. This stand-in walks the graph in
 // topological order with small delays so the live run UI can be developed
 // and screenshotted in a plain browser. Templates support path lookups and
 // If conditions support basic comparisons. Real runs use the Rust engine.
@@ -6,7 +6,10 @@
 // the nodes on their tools port.
 import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
 import { PROVIDER_LABELS } from "./ipc";
-import type { JsonValue, RunEvent, RunOptions, Workflow } from "./types";
+import { indexDocuments, parseDocument, retrieveChunks } from "./simulate-data";
+import { executeReach, mcpToolSet } from "./simulate-mcp";
+import * as waits from "./simulate-waits";
+import type { Answer, JsonValue, McpToolInfo, RunEvent, RunOptions, RunParent, RunRecord, Wait, Workflow } from "./types";
 
 type Ports = Record<string, JsonValue>;
 const cancelled = new Set<string>();
@@ -67,13 +70,45 @@ function evaluateCondition(condition: string, scope: Ports): boolean {
   return Boolean(value);
 }
 
-/** What an AI node can do while it runs: stream text, log, call tools. */
+/** Saved workflows for Call workflow nodes: the dev build's store. */
+export interface ChildRunner {
+  load: (ref: string) => Workflow | undefined;
+  run: (wf: Workflow, input: JsonValue, parent: RunParent) => Promise<RunRecord>;
+}
+let children: ChildRunner | null = null;
+export const setChildRunner = (runner: ChildRunner) => void (children = runner);
+
+/** A Manual trigger's input fields: [name, type]. */
+function formOf(wf: Workflow): [string, string][] {
+  const fields = (wf.nodes.find((n) => n.kind === "trigger.manual")?.config as { fields?: { name?: string; type?: string }[] })?.fields ?? [];
+  return fields.filter((f) => f.name?.trim()).map((f) => [f.name!.trim(), f.type ?? "text"]);
+}
+
+/** Arguments a model would pass for a workflow's form, guessed from the task. */
+function argsFor(form: [string, string][], task: string): JsonValue {
+  const places = [...task.matchAll(/(?<!^)\b([A-Z][a-z]{2,})\b/g)].map((m) => m[1]);
+  return Object.fromEntries(
+    form.map(([name, type]) => [
+      name,
+      type === "number" ? Number(/-?\d+(\.\d+)?/.exec(task)?.[0] ?? 0) : type === "boolean" ? false : (places.at(-1) ?? sampleFor({ type: "string" }, task, name)),
+    ]),
+  );
+}
+
+/** What an AI node can do while it runs: stream text, log, call tools.
+ * `run`, `node` and `depth` place it for Call workflow nodes. */
 interface AiIo {
   token: (text: string) => void;
   log: (line: string) => void;
-  tools: { name: string; call: (input: JsonValue) => Promise<JsonValue> }[];
+  tools: { name: string; call: (input: JsonValue) => Promise<JsonValue>; args?: (task: string) => JsonValue }[];
   cancelled: () => boolean;
   usage: (model: string, inputTokens: number, outputTokens: number) => void;
+  run: string;
+  node: string;
+  depth: number;
+  workflow: string;
+  /** Pauses the node until `wait` is answered; null at its deadline. */
+  wait: (wait: Omit<Wait, "node" | "since">) => Promise<Answer | null>;
 }
 
 const asText = (v: JsonValue) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2));
@@ -132,6 +167,9 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
     throw new Error(`No API key for ${PROVIDER_LABELS[provider]}. Add one in Settings → AI providers.`);
   }
   await sleep(260 + Math.random() * 240); // time to first token
+  for (const path of Array.isArray(config.attachments) ? config.attachments : []) {
+    if (String(path).trim()) io.log(`attached ${asText(evalTemplate(String(path), s))} (simulated: the browser preview can't read files)`);
+  }
   const source = asText(input);
   const words = source.replace(/[^\p{L}\p{N}\s'-]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
   switch (kind) {
@@ -179,6 +217,16 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       await stream(`{"label": "${label}"}`, io);
       return { out: label };
     }
+    case "ai.embed": {
+      // A stable pseudo-vector from the text, so reruns compare equal.
+      const dims = 8;
+      const vector = Array.from({ length: dims }, (_, i) => {
+        let h = 2166136261 ^ i;
+        for (const ch of source) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return Math.round(((h >>> 0) / 0xffffffff - 0.5) * 2000) / 1000;
+      });
+      return { out: { vector, model: String(config.model || "text-embedding-3-small"), dims } };
+    }
     case "ai.agent": {
       let transcript = "";
       const say = async (t: string) => {
@@ -190,14 +238,33 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
         return { out: transcript.trim() };
       }
       const results: string[] = [];
+      const found: string[] = [];
+      const maxCalls = Number(config.maxToolCalls ?? 20);
+      const askBefore = new Set((Array.isArray(config.askBefore) ? config.askBefore : []).map((t) => toolKey(String(t))));
       let step = 1;
       for (const tool of io.tools.slice(0, 3)) {
         if (io.cancelled()) break;
+        if (maxCalls > 0 && step > maxCalls) throw new Error(`stopped at ${step} tool calls, over this agent's limit of ${maxCalls} (Max tool calls)`);
         await say(`${step === 1 ? "Let me" : "Next, I'll"} use ${tool.name} for this.\n`);
-        io.log(`step ${step} → ${tool.name}(${source.slice(0, 80)})`);
+        // Like a model would, later calls build on what earlier ones found.
+        const arg = tool.args ? tool.args([source, ...found].join(" ")) : input;
+        io.log(`step ${step} → ${tool.name}(${asText(arg).replace(/\s+/g, " ").slice(0, 80)})`);
         try {
-          const result = await tool.call(input);
+          if (askBefore.has(toolKey(tool.name))) {
+            const pretty = JSON.stringify(arg, null, 2);
+            const answer = await io.wait({
+              key: `${io.node}/tool:${tool.name}:${fnv(pretty)}`,
+              kind: "approval",
+              message: `The agent wants to call \`${tool.name}\` with:\n\n${pretty}`,
+              options: ["Allow", "Deny"],
+            });
+            if (answer?.choice !== "Allow") {
+              throw new Error(`the user didn't allow this call${answer?.comment ? `: ${answer.comment}` : ""}`);
+            }
+          }
+          const result = await tool.call(arg);
           const text = asText(result).replace(/\s+/g, " ").slice(0, 160).replace(/\.+$/, "");
+          if (typeof result === "string" && result.length < 40) found.push(result);
           io.log(`step ${step} ← ${tool.name}: ${text}`);
           results.push(`${tool.name} returned ${text}`);
         } catch (e) {
@@ -214,6 +281,15 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       throw new Error("can't run yet: this node arrives in a later version");
   }
 }
+
+/** 32-bit FNV-1a, as hex: like the engine's ask keys. */
+function fnv(text: string) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(text)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
 /** Roughly what a model call would bill: about four characters a token. */
 function usageFor(config: Record<string, JsonValue>, input: JsonValue, outputs: Ports, io: AiIo) {
@@ -262,6 +338,9 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       return { out: { folder, ...event, count: 1, events: [event] } };
     }
     case "data.http": {
+      const templated = [config.url, config.body, JSON.stringify(config.headers ?? [])].map(String).join(" ");
+      if (String(config.auth ?? "").trim() || /\bsecrets\./.test(templated))
+        throw new Error("browser preview has no connection values; run this in the desktop app");
       const res = await fetch(String(evalTemplate(String(config.url), s)), { method: String(config.method ?? "GET") });
       const text = await res.text();
       let body: JsonValue = text;
@@ -279,28 +358,116 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const yes = evaluateCondition(String(config.condition ?? "{{ input }}"), s);
       return yes ? { true: input } : { false: input };
     }
+    case "logic.switch": {
+      const v = evalTemplate(String(config.value ?? ""), s);
+      const value = (v === null ? "" : typeof v === "string" ? v : JSON.stringify(v)).trim();
+      const cases = Array.isArray(config.cases) ? config.cases : [];
+      const hit = cases.find((c) => typeof c === "string" && c.trim() !== "" && c.trim() === value);
+      return hit !== undefined ? { [`case:${hit}`]: input } : { default: input };
+    }
+    case "logic.call_workflow": {
+      const ref = String(config.workflow ?? "").trim();
+      if (!ref) throw new Error("pick a workflow to call");
+      const max = Math.max(1, Number(config.maxDepth ?? 8));
+      if (io.depth + 1 > max) throw new Error(`workflows call each other more than ${max} deep; check for a workflow that calls itself`);
+      const wf = children?.load(ref);
+      if (!wf) throw new Error(`there's no saved workflow “${ref}”`);
+      let arg = evalTemplate(String(config.input ?? "{{ input }}"), s);
+      if (arg === null) arg = {};
+      if (typeof arg !== "object" || Array.isArray(arg)) {
+        const form = formOf(wf);
+        arg = { [form.length === 1 ? form[0][0] : "input"]: arg };
+      }
+      const rec = await children!.run(wf, arg, { runId: io.run, nodeId: io.node, depth: io.depth + 1 });
+      io.log(`child run ${rec.id} of “${wf.name}”`);
+      if (rec.status !== "succeeded") throw new Error(`“${wf.name}” ${rec.status === "failed" ? `failed: ${rec.error ?? "error"}` : "was cancelled"}`);
+      const label = (id: string) => rec.workflow.nodes.find((n) => n.id === id)?.label || id;
+      const shown = (id: string) => rec.nodes[id]?.inputs?.in ?? null;
+      let out: JsonValue;
+      const pick = String(config.output ?? "").trim();
+      if (pick) {
+        const n = rec.workflow.nodes.find((n) => n.id === pick || n.label === pick);
+        if (!n) throw new Error(`“${wf.name}” has no node “${pick}” to return`);
+        const o = rec.nodes[n.id]?.outputs ?? {};
+        const keys = Object.keys(o);
+        out = n.kind === "output.display" ? shown(n.id) : keys.length === 1 ? o[keys[0]] : keys.length ? (o as JsonValue) : shown(n.id);
+      } else {
+        const displays = rec.workflow.nodes.filter((n) => n.kind === "output.display");
+        if (!displays.length) throw new Error(`“${wf.name}” has no Display node; add one, or set Return to the node whose output you want`);
+        const done = displays.filter((n) => rec.nodes[n.id]?.status === "done");
+        out = displays.length === 1 ? (done.length ? shown(done[0].id) : null) : Object.fromEntries(done.map((n) => [label(n.id), shown(n.id)]));
+      }
+      return { out, run: { runId: rec.id, workflowId: rec.workflowId } };
+    }
     case "logic.delay":
       await sleep(Number(config.seconds ?? 1) * 1000);
       return { out: input };
-    case "output.display":
-      return { display: { title: config.title ?? "Result", format: "auto", value: input } };
+    case "logic.approve": {
+      const options = (Array.isArray(config.options) ? config.options : ["Approve", "Reject"]).map(String).filter((o) => o.trim());
+      if (!options.length) throw new Error("add at least one option to choose from");
+      const minutes = Number(config.timeoutMinutes ?? 0);
+      const answer = await io.wait({
+        key: io.node,
+        kind: "approval",
+        message: asText(evalTemplate(String(config.message ?? "Approve this?"), s)),
+        options,
+        ...(minutes > 0 ? { deadline: Date.now() + minutes * 60_000 } : {}),
+      });
+      if (!answer) return { timeout: input };
+      const out = { choice: answer.choice ?? null, comment: answer.comment ?? null, via: answer.via, input };
+      return { [`choice:${answer.choice}`]: out };
+    }
+    case "logic.wait_for_webhook": {
+      const raw = asText(evalTemplate(String(config.key ?? "{{ input.id }}"), s));
+      // Like the engine: each other character becomes "-".
+      const key = Array.from(raw.trim(), (c) => (/[A-Za-z0-9\-_.]/.test(c) ? c : "-")).join("");
+      if (!key) throw new Error("the key came out blank; check its template");
+      const minutes = Number(config.timeoutMinutes ?? 60);
+      const answer = await io.wait({
+        key: io.node,
+        kind: "webhook",
+        message: `Waiting for a request to /wait/${key}`,
+        options: [],
+        correlation: key,
+        ...(minutes > 0 ? { deadline: Date.now() + minutes * 60_000 } : {}),
+      });
+      if (!answer) return { timeout: input };
+      return { out: { ...(answer.data as Record<string, JsonValue>), input } };
+    }
+    case "data.read_file": {
+      const path = asText(evalTemplate(String(config.path ?? ""), s));
+      if (String(config.format) === "json" || (config.format !== "text" && /\.json$/i.test(path))) return { out: { path, simulated: true } };
+      return { out: `(Simulated contents of ${path}: the browser preview can't read files. Run the desktop app for real output.)` };
+    }
+    case "data.parse":
+      return parseDocument(config, input, asText(evalTemplate(String(config.path ?? ""), s)).trim());
+    case "data.index":
+      return indexDocuments(config, input, asText(evalTemplate(String(config.source ?? ""), s)).trim());
+    case "data.retrieve":
+      return retrieveChunks(config, asText(evalTemplate(String(config.query ?? "{{ input }}"), s)));
     case "output.write_file": {
-      const path = String(config.path ?? "").trim();
-      if (!/^(?:~[/\\]|\/|[a-z]:[/\\]).+$/i.test(path)) throw new Error("Enter a complete path to an output file");
-      const key = `minicoder.dev.file:${path}`;
+      const path = asText(evalTemplate(String(config.path ?? ""), s));
+      const full = /^(\/|~)/.test(path) ? path : `~/Minicoder/${path}`;
+      const key = `minicoder.dev.file:${full}`;
       const content = asText(input);
-      const previous = config.append === true ? (localStorage.getItem(key) ?? "") : "";
-      localStorage.setItem(key, previous + content + (config.append === true && !content.endsWith("\n") ? "\n" : ""));
-      io.log(`Saved to simulated file ${path}`);
-      return {};
+      const append = config.append === true;
+      const previous = append ? (localStorage.getItem(key) ?? "") : "";
+      localStorage.setItem(key, previous + content + (append && !content.endsWith("\n") ? "\n" : ""));
+      return { written: { path: full, bytes: new TextEncoder().encode(content).length, appended: append } };
     }
     case "output.notify": {
-      const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s));
-      io.log(`Simulated notification — ${config.title ?? "Minicoder"}: ${body}`);
-      return {};
+      const title = asText(evalTemplate(String(config.title ?? "Minicoder"), s)).trim() || "Minicoder";
+      const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s)).trim();
+      return { notified: { title, body } };
+    }
+    case "output.display": {
+      const format = String(config.format ?? "auto");
+      return {
+        display: { title: config.title ?? "Result", format: format === "auto" ? (typeof input === "string" ? "text" : "json") : format, value: input },
+      };
     }
     default:
-      return { out: input };
+      return (await executeReach(kind, config, input, (t) => evalTemplate(t, s), io.workflow, io.log)) ?? { out: input };
   }
 }
 
@@ -309,6 +476,7 @@ export async function simulateRun(
   runInput: JsonValue,
   emit: (e: RunEvent) => void,
   options?: RunOptions,
+  depth = 0,
 ): Promise<string> {
   // Nodes on an agent's tools port run only when the agent calls them.
   const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
@@ -382,12 +550,42 @@ export async function simulateRun(
       log: (line) => emit({ type: "nodeLog", node: id, line }),
       usage: (model, inputTokens, outputTokens) => emit({ type: "nodeUsage", node: id, model, inputTokens, outputTokens }),
       cancelled: () => cancelled.has(runId),
+      run: runId,
+      node: id,
+      depth,
+      workflow: wf.id,
+      wait: async (w) => {
+        const wait: Wait = { ...w, node: id, since: Date.now() };
+        emit({ type: "nodeWaiting", node: id, wait });
+        const answer = await waits.waitFor(runId, wf.id, wait);
+        if (cancelled.has(runId)) throw new Error("cancelled");
+        emit({ type: "nodeResumed", node: id, key: wait.key, ...(answer ? { answer } : {}) });
+        return answer;
+      },
       tools: toolEdges
         .filter((e) => e.source === id)
         .flatMap((e) => wf.nodes.filter((n) => n.id === e.target))
-        .map((t) => ({
-          name: (t.label || t.kind.split(".").pop() || "tool").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
-          call: async (input: JsonValue) => {
+        // An MCP tools node offers each of its server's tools.
+        .flatMap((t): { t: Workflow["nodes"][number]; tool?: McpToolInfo }[] =>
+          t.kind === "ai.mcp_tools"
+            ? mcpToolSet(t.config as Record<string, JsonValue>).map((tool) => ({ t, tool }))
+            : [{ t }],
+        )
+        .map(({ t, tool }) => ({
+          name: tool?.name ?? (t.label || t.kind.split(".").pop() || "tool").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          // A workflow tool takes its form's fields as arguments; an MCP
+          // tool, its schema's properties.
+          args: (() => {
+            if (tool) {
+              const props = Object.keys((tool.inputSchema.properties ?? {}) as object);
+              return (task: string) => argsFor(props.map((p) => [p, "text"]), task);
+            }
+            if (t.kind !== "logic.call_workflow") return undefined;
+            const child = children?.load(String((t.config as Record<string, JsonValue>).workflow ?? ""));
+            return child ? (task: string) => argsFor(formOf(child), task) : undefined;
+          })(),
+          call: async (arg: JsonValue) => {
+            const input: JsonValue = tool ? { tool: tool.name, arguments: arg } : arg;
             const start = performance.now();
             emit({ type: "nodeStarted", node: t.id, inputs: { in: input } });
             try {
@@ -458,9 +656,24 @@ export async function simulateRun(
               ...(pinned ? { origin: "pinned" as const } : {}),
             });
           } catch (e) {
+            const message = (e as Error).message;
+            emit({ type: "nodeError", node: n.id, message, attempt: 1, willRetry: false });
+            // An error output takes the failure; the run goes on.
+            if ((n.config as Record<string, JsonValue>).onError === true && !n.kind.startsWith("trigger.")) {
+              const outputs = { error: { error: message, input: inputs.in ?? inputs } };
+              done.set(n.id, outputs);
+              emit({ type: "nodeOutput", node: n.id, outputs });
+              emit({
+                type: "nodeFinished",
+                node: n.id,
+                status: "done",
+                durationMs: Math.round(performance.now() - start),
+                reason: "failed; sent to its error output",
+              });
+              return;
+            }
             failed.add(n.id);
-            error ??= `${n.label ?? n.kind}: ${(e as Error).message}`;
-            emit({ type: "nodeError", node: n.id, message: (e as Error).message, attempt: 1, willRetry: false });
+            error ??= `${n.label ?? n.kind}: ${message}`;
             emit({ type: "nodeFinished", node: n.id, status: "failed", durationMs: Math.round(performance.now() - start) });
           }
         }),
@@ -474,5 +687,6 @@ export async function simulateRun(
 
 export async function cancelSimulatedRun(runId: string): Promise<boolean> {
   cancelled.add(runId);
+  waits.dropRun(runId);
   return true;
 }

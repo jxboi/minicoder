@@ -5,19 +5,21 @@
 //! with what started it, and handed to the [`TriggerHost`] (which saves it
 //! to the run history). Everything runs while the app is open.
 
+pub mod admission;
 pub mod schedule;
 pub mod testing;
+mod waits;
 mod watch;
 mod webhook;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::Utc;
 use flow_core::Workflow;
-use flow_engine::{
-    Engine, Recorder, RunEvent, RunOptions, RunRecord, RunStatus, RunSummary, RunTrigger,
-};
+use flow_engine::{RunOptions, RunRecord, RunStatus, RunSummary, RunTrigger};
+use flow_runtime::{RunRequest, Runtime};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Semaphore, oneshot};
@@ -28,12 +30,9 @@ use schedule::Tick;
 pub use schedule::{Clock, CronSpec, SystemClock};
 use watch::WatchSpec;
 pub use watch::expand_home;
-use webhook::Route;
-pub use webhook::{SECRET_HEADER, route_path};
+pub use webhook::{AFTER_RUN_TIMEOUT, Route, SECRET_HEADER, route_path, url as webhook_url};
 
-pub const SCHEDULE: &str = "trigger.schedule";
-pub const WEBHOOK: &str = "trigger.webhook";
-pub const FILE_WATCH: &str = "trigger.file_watch";
+pub use flow_nodes::kinds::{FILE_WATCH, SCHEDULE, WEBHOOK};
 
 /// Node kinds the hub starts. (Manual triggers only run from the editor.)
 pub fn is_background(kind: &str) -> bool {
@@ -157,11 +156,18 @@ pub enum TriggerError {
 
 /// The app side: where finished runs and status changes go.
 pub trait TriggerHost: Send + Sync + 'static {
-    /// A trigger-started run finished; save it to the history.
+    /// A trigger-started run finished. It is already in the runtime's
+    /// history; this is for telling the UI.
     fn run_finished(&self, record: &RunRecord);
     /// A workflow's triggers changed state (enabled, fired, finished…).
     fn status_changed(&self, status: &WorkflowTriggers);
 }
+
+/// Asked before each trigger event becomes a run: `Some(reason)` refuses
+/// it. The app uses it to check, in the database, whether another process
+/// (the background runner) now owns the workflow's triggers, even while
+/// this hub still has them on.
+pub type Admission = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 #[derive(Debug)]
 pub(crate) enum FireError {
@@ -169,6 +175,8 @@ pub(crate) enum FireError {
     Busy,
     /// The workflow was disabled.
     Disabled,
+    /// The [`Admission`] check refused it.
+    Refused(String),
     /// The workflow can't run as it stands.
     Invalid(String),
 }
@@ -199,7 +207,7 @@ fn signature(wf: &Workflow) -> Vec<(String, String, Value)> {
 }
 
 pub(crate) struct Inner {
-    engine: Engine,
+    runtime: Runtime,
     host: Arc<dyn TriggerHost>,
     clock: Arc<dyn Clock>,
     labels: HashMap<String, String>,
@@ -208,6 +216,12 @@ pub(crate) struct Inner {
     /// Serializes enable / update / disable.
     ops: tokio::sync::Mutex<()>,
     pub(crate) web: webhook::Server,
+    /// Signs approval links; see [`TriggerHub::set_link_secret`].
+    link_secret: Mutex<Vec<u8>>,
+    /// How long the server stays up after the last wait closes, so a link
+    /// opened twice, or the next wait of the same run, still finds it.
+    linger: Mutex<Duration>,
+    admission: Mutex<Option<Admission>>,
 }
 
 /// Every enabled workflow's triggers. Cheap to clone.
@@ -219,12 +233,18 @@ fn now_ms() -> i64 {
 }
 
 impl TriggerHub {
-    pub fn new(engine: Engine, host: Arc<dyn TriggerHost>, settings: TriggerSettings) -> Self {
-        Self::with_clock(engine, host, settings, Arc::new(SystemClock))
+    /// Runs start through `runtime`, which records and saves them. (An
+    /// `Engine` converts to a runtime that keeps no history.)
+    pub fn new(
+        runtime: impl Into<Runtime>,
+        host: Arc<dyn TriggerHost>,
+        settings: TriggerSettings,
+    ) -> Self {
+        Self::with_clock(runtime, host, settings, Arc::new(SystemClock))
     }
 
     pub fn with_clock(
-        engine: Engine,
+        runtime: impl Into<Runtime>,
         host: Arc<dyn TriggerHost>,
         settings: TriggerSettings,
         clock: Arc<dyn Clock>,
@@ -233,8 +253,8 @@ impl TriggerHub {
             .into_iter()
             .map(|d| (d.kind, d.label))
             .collect();
-        Self(Arc::new(Inner {
-            engine,
+        let hub = Self(Arc::new(Inner {
+            runtime: runtime.into(),
             host,
             clock,
             labels,
@@ -242,7 +262,55 @@ impl TriggerHub {
             active: Mutex::default(),
             ops: tokio::sync::Mutex::new(()),
             web: webhook::Server::default(),
-        }))
+            link_secret: Mutex::new(Vec::new()),
+            linger: Mutex::new(Duration::from_secs(60)),
+            admission: Mutex::new(None),
+        }));
+        // The server listens while any run waits, for approval links and
+        // Wait for webhook nodes.
+        let weak = Arc::downgrade(&hub.0);
+        hub.0.runtime.waits().subscribe(move |_| {
+            if let (Some(inner), Ok(rt)) = (weak.upgrade(), tokio::runtime::Handle::try_current()) {
+                rt.spawn(async move { inner.serve_waits().await });
+            }
+        });
+        hub
+    }
+
+    /// The key approval links are signed with. Keep it across restarts
+    /// (the app keeps it in the keychain) so links stay valid; until it is
+    /// set, links are signed with a key made up at startup.
+    pub fn set_link_secret(&self, secret: &[u8]) {
+        *self.0.link_secret.lock().expect("link secret") = secret.to_vec();
+    }
+
+    /// Checks every trigger event before it becomes a run; see
+    /// [`Admission`].
+    pub fn set_admission(&self, admission: Admission) {
+        *self.0.admission.lock().expect("admission") = Some(admission);
+    }
+
+    /// How long the server stays up once nothing waits (a minute by
+    /// default).
+    pub fn set_wait_linger(&self, linger: Duration) {
+        *self.0.linger.lock().expect("linger") = linger;
+    }
+
+    /// The approval link for wait `key` of `run_id`, while the server is
+    /// listening.
+    pub async fn approval_url(&self, run_id: &str, key: &str) -> Option<String> {
+        let port = self.0.web.port().await?;
+        Some(format!(
+            "http://127.0.0.1:{port}{}",
+            waits::approval_path(&self.0.link_secret(), run_id, key)
+        ))
+    }
+
+    /// Where a Wait for webhook node waiting for `correlation` takes its
+    /// request, while the server is listening.
+    pub async fn wait_url(&self, correlation: &str) -> Option<String> {
+        let port = self.0.web.port().await?;
+        Some(format!("http://127.0.0.1:{port}/wait/{correlation}"))
     }
 
     pub fn settings(&self) -> TriggerSettings {
@@ -346,6 +414,13 @@ impl TriggerHub {
             return;
         }
         self.0.web.stop().await;
+        if !self.0.runtime.waits().open().is_empty() {
+            let _ = self
+                .0
+                .web
+                .ensure(Arc::downgrade(&self.0), settings_port(&self.0))
+                .await;
+        }
         let with_hooks: Vec<Arc<Active>> = self
             .0
             .active
@@ -422,6 +497,10 @@ impl TriggerHub {
     }
 }
 
+fn settings_port(inner: &Inner) -> u16 {
+    inner.settings.lock().expect("settings").webhook_port
+}
+
 fn cron_of(config: &Value) -> Result<CronSpec, String> {
     CronSpec::parse(
         config["cron"].as_str().unwrap_or(""),
@@ -464,7 +543,38 @@ impl Inner {
             a.cancel.cancel();
         }
         self.web.remove_workflow(workflow_id);
-        if self.web.is_empty() {
+        if self.web.is_empty() && self.runtime.waits().open().is_empty() {
+            self.web.stop().await;
+        }
+    }
+
+    pub(crate) fn link_secret(&self) -> Vec<u8> {
+        let mut secret = self.link_secret.lock().expect("link secret");
+        if secret.is_empty() {
+            *secret = uuid::Uuid::new_v4()
+                .as_bytes()
+                .iter()
+                .chain(uuid::Uuid::new_v4().as_bytes())
+                .copied()
+                .collect();
+        }
+        secret.clone()
+    }
+
+    /// Listens while a wait is open; stops once none is and no workflow
+    /// has a webhook.
+    async fn serve_waits(self: Arc<Self>) {
+        if self.runtime.waits().open().is_empty() {
+            let linger = *self.linger.lock().expect("linger");
+            tokio::time::sleep(linger).await;
+        }
+        let _op = self.ops.lock().await;
+        if !self.runtime.waits().open().is_empty() {
+            let port = self.settings.lock().expect("settings").webhook_port;
+            if let Err(e) = self.web.ensure(Arc::downgrade(&self), port).await {
+                eprintln!("approval links and webhook waits are unavailable: {e}");
+            }
+        } else if self.web.is_empty() {
             self.web.stop().await;
         }
     }
@@ -485,7 +595,8 @@ impl Inner {
             return Err(TriggerError::NoTriggers);
         }
         if check {
-            self.engine
+            self.runtime
+                .engine()
                 .check(&workflow)
                 .map_err(|e| TriggerError::Invalid(e.0.join("\n")))?;
         }
@@ -656,6 +767,12 @@ impl Inner {
         detail: String,
     ) -> Result<Fired, FireError> {
         let active = self.get(workflow_id).ok_or(FireError::Disabled)?;
+        let admission = self.admission.lock().expect("admission").clone();
+        if let Some(reason) = admission.and_then(|check| check(workflow_id)) {
+            active.update(node, |s| s.error = Some(reason.clone()));
+            self.emit(&active);
+            return Err(FireError::Refused(reason));
+        }
         let Ok(permit) = active.permits.clone().try_acquire_owned() else {
             active.update(node, |s| {
                 s.error = Some("Skipped an event: too many runs in progress".into());
@@ -671,38 +788,19 @@ impl Inner {
             .map(|n| n.kind.clone())
             .ok_or(FireError::Disabled)?;
 
-        let recorder =
-            Recorder::new((*workflow).clone(), input.clone(), None).triggered_by(RunTrigger {
+        let request = RunRequest::new((*workflow).clone(), input)
+            .with_options(RunOptions {
+                trigger: Some(node.into()),
+                ..Default::default()
+            })
+            .triggered_by(RunTrigger {
                 kind,
                 node: node.into(),
                 detail,
+                parent: None,
             });
-        let recorder = Mutex::new(Some(recorder));
-        let (done_tx, done_rx) = oneshot::channel();
-        let done_tx = Mutex::new(Some(done_tx));
-        let host = self.host.clone();
-        let sink = Arc::new(move |event: RunEvent| {
-            let Ok(mut slot) = recorder.lock() else {
-                return;
-            };
-            if let Some(r) = slot.as_mut() {
-                r.apply(&event);
-            }
-            if matches!(event, RunEvent::RunFinished { .. })
-                && let Some(record) = slot.take().map(Recorder::finish)
-            {
-                host.run_finished(&record);
-                if let Some(tx) = done_tx.lock().ok().and_then(|mut t| t.take()) {
-                    let _ = tx.send(record);
-                }
-            }
-        });
-        let options = RunOptions {
-            trigger: Some(node.into()),
-            ..Default::default()
-        };
-        let handle = match self.engine.start_with(&workflow, input, options, sink) {
-            Ok(h) => h,
+        let started = match self.runtime.start(request, Arc::new(|_| {})) {
+            Ok(s) => s,
             Err(e) => {
                 let msg = format!("Couldn't start a run: {}", e.0.join("; "));
                 active.update(node, |s| s.error = Some(msg.clone()));
@@ -710,7 +808,8 @@ impl Inner {
                 return Err(FireError::Invalid(msg));
             }
         };
-        let run_id = handle.run_id.clone();
+        let (done_tx, done_rx) = oneshot::channel();
+        let run_id = started.run_id.clone();
         active.update(node, |s| {
             s.fired += 1;
             s.last_fired = Some(now_ms());
@@ -725,9 +824,15 @@ impl Inner {
 
         let hub = Arc::downgrade(self);
         let (node, id) = (node.to_string(), run_id.clone());
+        let host = self.host.clone();
         tokio::spawn(async move {
-            let status = handle.wait().await;
+            let record = started.wait().await;
             drop(permit);
+            let status = record.as_ref().map_or(RunStatus::Failed, |r| r.status);
+            if let Some(record) = record {
+                host.run_finished(&record);
+                let _ = done_tx.send(record);
+            }
             {
                 let mut s = active.status.lock().expect("status");
                 s.running = s.running.saturating_sub(1);
