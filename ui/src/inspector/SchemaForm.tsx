@@ -430,7 +430,7 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
       {(missing || (loaded && list.length === 0)) && (
         <button
           type="button"
-          onClick={() => useAi.getState().setOpen(true)}
+          onClick={() => useAi.getState().openSettings("connections")}
           className="self-start text-[11.5px] text-subtle underline-offset-2 hover:text-text hover:underline"
         >
           {missing ? `No connection named “${value}”. Add it in Settings → Connections` : "Add one in Settings → Connections"}
