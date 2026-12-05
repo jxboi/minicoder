@@ -109,7 +109,12 @@ export function Sidebar() {
             )}
           >
             <Workflow size={14} className="shrink-0 text-subtle" />
-            <InlineName value={w.name} onCommit={(name) => void rename(w.id, name)} className="flex-1" />
+            <InlineName
+              value={w.name}
+              onActivate={() => void open(w.id)}
+              onCommit={(name) => void rename(w.id, name)}
+              className="flex-1"
+            />
             {w.triggersEnabled && <SidebarTriggerDot id={w.id} />}
             {confirming === w.id ? (
               <button
@@ -170,7 +175,10 @@ export function Sidebar() {
           ))}
         </div>
         <button
-          onClick={() => useAi.getState().setOpen(true)}
+          onClick={(e) => {
+            e.currentTarget.focus();
+            useAi.getState().setOpen(true);
+          }}
           className="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-text"
           title="Settings (⌘,)"
         >

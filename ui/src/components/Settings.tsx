@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
@@ -75,85 +75,119 @@ const PROVIDERS: {
  * appearance. Opens from the sidebar, ⌘, or ⌘K. */
 export function Settings() {
   const open = useAi((s) => s.open);
+  return open ? <SettingsDialog /> : null;
+}
+
+function handleDialogKey(e: KeyboardEvent<HTMLDialogElement>) {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    return;
+  }
+  if (e.key !== "Tab") return;
+
+  const controls = [...e.currentTarget.querySelectorAll<HTMLElement>(
+    "button, input, select, textarea, a[href], [tabindex]",
+  )].filter((control) =>
+    control.tabIndex >= 0 && !control.matches(":disabled") && control.getClientRects().length > 0,
+  );
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (!first || !last) return;
+
+  // A native modal makes the app inert, but Tab can still reach browser chrome.
+  const active = document.activeElement;
+  if (e.shiftKey && active === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+function SettingsDialog() {
   const section = useAi((s) => s.section);
   const setSection = (section: Section) => useAi.setState({ section, prefill: null });
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        useAi.getState().setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-  if (!open) return null;
+  const dialog = useRef<HTMLDialogElement>(null);
   const close = () => useAi.getState().setOpen(false);
 
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={close}>
-      <div
-        role="dialog"
-        aria-label="Settings"
-        onMouseDown={(e) => e.stopPropagation()}
-        className="pop-in flex h-[min(620px,calc(100vh-48px))] w-[760px] max-w-full overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
-      >
-        <nav className="flex w-[188px] shrink-0 flex-col gap-px border-r border-line bg-bg p-2">
-          <div className="px-2 pb-2 pt-1.5 text-[11px] font-medium text-subtle">Settings</div>
-          <NavItem active={section === "ai"} onClick={() => setSection("ai")} icon={<Sparkles size={14} />}>
-            AI providers
-          </NavItem>
-          <NavItem active={section === "connections"} onClick={() => setSection("connections")} icon={<Link2 size={14} />}>
-            Connections
-          </NavItem>
-          <NavItem active={section === "mcp"} onClick={() => setSection("mcp")} icon={<Plug size={14} />}>
-            MCP servers
-          </NavItem>
-          <NavItem active={section === "plugins"} onClick={() => setSection("plugins")} icon={<Puzzle size={14} />}>
-            Plugins
-          </NavItem>
-          <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
-            Triggers
-          </NavItem>
-          <NavItem active={section === "routines"} onClick={() => setSection("routines")} icon={<CloudUpload size={14} />}>
-            Routines
-          </NavItem>
-          <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
-            Appearance
-          </NavItem>
-        </nav>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-6 pr-3">
-            <h2 className="text-[14px] font-medium">{TITLES[section]}</h2>
-            <button
-              onClick={close}
-              title="Close (Esc)"
-              className="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-text"
-            >
-              <X size={15} />
-            </button>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            {section === "ai" ? (
-              <AiSection />
-            ) : section === "connections" ? (
-              <ConnectionsSection />
-            ) : section === "mcp" ? (
-              <McpSection />
-            ) : section === "plugins" ? (
-              <PluginsSection />
-            ) : section === "triggers" ? (
-              <TriggersSection />
-            ) : section === "routines" ? (
-              <RoutinesSection />
-            ) : (
-              <AppearanceSection />
-            )}
-          </div>
+    <dialog
+      ref={dialog}
+      aria-label="Settings"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onKeyDown={handleDialogKey}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        close();
+      }}
+      className="pop-in m-auto h-[min(620px,calc(100vh-48px))] w-[760px] max-w-[calc(100vw-48px)] overflow-hidden rounded-xl border border-line bg-surface text-text shadow-pop open:flex backdrop:bg-[var(--overlay)]"
+    >
+      <nav className="flex w-[188px] shrink-0 flex-col gap-px border-r border-line bg-bg p-2">
+        <div className="px-2 pb-2 pt-1.5 text-[11px] font-medium text-subtle">Settings</div>
+        <NavItem active={section === "ai"} onClick={() => setSection("ai")} icon={<Sparkles size={14} />}>
+          AI providers
+        </NavItem>
+        <NavItem active={section === "connections"} onClick={() => setSection("connections")} icon={<Link2 size={14} />}>
+          Connections
+        </NavItem>
+        <NavItem active={section === "mcp"} onClick={() => setSection("mcp")} icon={<Plug size={14} />}>
+          MCP servers
+        </NavItem>
+        <NavItem active={section === "plugins"} onClick={() => setSection("plugins")} icon={<Puzzle size={14} />}>
+          Plugins
+        </NavItem>
+        <NavItem active={section === "triggers"} onClick={() => setSection("triggers")} icon={<Zap size={14} />}>
+          Triggers
+        </NavItem>
+        <NavItem active={section === "routines"} onClick={() => setSection("routines")} icon={<CloudUpload size={14} />}>
+          Routines
+        </NavItem>
+        <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
+          Appearance
+        </NavItem>
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-6 pr-3">
+          <h2 className="text-[14px] font-medium">{TITLES[section]}</h2>
+          <button
+            onClick={close}
+            title="Close (Esc)"
+            className="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-text"
+          >
+            <X size={15} />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {section === "ai" ? (
+            <AiSection />
+          ) : section === "connections" ? (
+            <ConnectionsSection />
+          ) : section === "mcp" ? (
+            <McpSection />
+          ) : section === "plugins" ? (
+            <PluginsSection />
+          ) : section === "triggers" ? (
+            <TriggersSection />
+          ) : section === "routines" ? (
+            <RoutinesSection />
+          ) : (
+            <AppearanceSection />
+          )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 

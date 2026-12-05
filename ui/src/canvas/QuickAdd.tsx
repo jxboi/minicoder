@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Command } from "cmdk";
 import { nodeIcon } from "../lib/icons";
+import { nodeSearchKeywords } from "../lib/node-search";
 import { CATEGORY_LABELS, CATEGORY_ORDER, PORT_TYPE_LABELS } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
@@ -82,7 +83,7 @@ export function QuickAdd() {
                     <Command.Item
                       key={d.kind}
                       value={`${d.label} ${d.kind}`}
-                      keywords={[d.description, CATEGORY_LABELS[d.category]]}
+                      keywords={nodeSearchKeywords(d)}
                       onSelect={() => pick(d.kind)}
                       className="cmd-item"
                     >

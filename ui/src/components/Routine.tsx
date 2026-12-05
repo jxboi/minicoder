@@ -49,6 +49,7 @@ export function RoutineButton() {
   const testing = useRoutines((s) => (id ? s.testing[id] : undefined));
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   usePoll(id, open);
   useEffect(() => {
     if (!open) return;
@@ -61,9 +62,22 @@ export function RoutineButton() {
   const health = routineHealth(status);
   const published = !!status?.revision;
   return (
-    <div ref={root} className="relative">
+    <div
+      ref={root}
+      className="relative"
+      onKeyDown={(e) => {
+        if (!open || e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        trigger.current?.focus();
+      }}
+    >
       <button
+        ref={trigger}
         className="routine-button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
         data-health={health}
         data-open={open || undefined}
         onClick={() => setOpen((v) => !v)}

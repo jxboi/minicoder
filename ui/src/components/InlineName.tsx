@@ -5,12 +5,14 @@ import clsx from "clsx";
 export function InlineName({
   value,
   onCommit,
+  onActivate,
   className,
   editing: editingProp,
   onEditingChange,
 }: {
   value: string;
   onCommit: (v: string) => void;
+  onActivate?: () => void;
   className?: string;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
@@ -29,6 +31,21 @@ export function InlineName({
   }, [editing, value]);
 
   if (!editing) {
+    if (onActivate) {
+      return (
+        <button
+          type="button"
+          className={clsx("truncate rounded text-left focus-visible:ring-2 focus-visible:ring-accent", className)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivate();
+          }}
+          onDoubleClick={() => setEditing(true)}
+        >
+          {value}
+        </button>
+      );
+    }
     return (
       <span className={clsx("truncate", className)} onDoubleClick={() => setEditing(true)}>
         {value}
