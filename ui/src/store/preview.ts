@@ -183,9 +183,9 @@ const truthy = (s: string) => /^(true|yes|on|1)$/i.test(s.trim());
 
 /** The value a field shows: what was typed, else its test value. */
 export function fieldValue(f: FormField, typed: Record<string, string | boolean> | undefined): string | boolean {
-  const v = typed?.[f.name];
-  if (v !== undefined) return v;
-  return f.type === "boolean" ? truthy(f.value) : f.value;
+  const v = typed && Object.hasOwn(typed, f.name) ? typed[f.name] : f.value;
+  if (f.type === "boolean") return typeof v === "boolean" ? v : truthy(v);
+  return String(v);
 }
 
 export function fieldError(f: FormField, v: string | boolean): string | null {
@@ -198,7 +198,7 @@ export function fieldError(f: FormField, v: string | boolean): string | null {
 
 /** The run payload: every field, typed. Null if any field is invalid. */
 export function buildInput(fields: FormField[], typed: Record<string, string | boolean> | undefined): Ports | null {
-  const out: Ports = {};
+  const out: Ports = Object.create(null);
   for (const f of fields) {
     const v = fieldValue(f, typed);
     if (fieldError(f, v)) return null;
@@ -207,7 +207,7 @@ export function buildInput(fields: FormField[], typed: Record<string, string | b
   return out;
 }
 
-/** Runs from the Preview form (⌘↵ and the Run buttons there). */
+/** Run uses the current Preview inputs from either screen. */
 export function runFromForm() {
   const run = useRun.getState();
   if (isActive(run.status)) return void run.cancel();
@@ -219,7 +219,7 @@ export function runFromForm() {
     return;
   }
   usePreview.setState({ opened: null, comparing: null });
-  void run.start({ input });
+  void run.start({ input: fields.length ? input : null });
 }
 
 /** Opens a saved run on the Preview page, switching to its workflow: a
@@ -267,13 +267,6 @@ export function rerunFrom(nodeId: string) {
   const input = opened ? opened.record.input : run.input;
   usePreview.setState({ opened: null, comparing: null });
   void run.start({ input, from: nodeId, reuse });
-}
-
-/** Run (⌘↵) means the form's run on the Preview page. */
-export function runShortcut() {
-  if (useApp.getState().mode === "preview") return runFromForm();
-  const run = useRun.getState();
-  void (isActive(run.status) ? run.cancel() : run.start());
 }
 
 // History follows the open workflow, and gains each run as it ends.

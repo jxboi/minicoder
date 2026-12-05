@@ -1817,6 +1817,85 @@
     }
   },
   {
+    "kind": "data.notion_query",
+    "label": "Read Notion database",
+    "category": "data",
+    "description": "Recently edited pages in one Notion database",
+    "icon": "database",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Start",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Rows",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "connection": {
+          "default": "",
+          "description": "A Notion connection (Settings → Connections → Connect Notion). It reaches only the pages shared with the integration; this step reads only the database below, and never page bodies.",
+          "title": "Connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "dataSource": {
+          "default": "",
+          "description": "Fixed when the routine is published: nothing a run receives can change which database is read.",
+          "title": "Database",
+          "type": "string",
+          "x-placeholder": "Pick a database",
+          "x-widget": "notion_data_source"
+        },
+        "dataSourceName": {
+          "default": "",
+          "title": "Database name",
+          "type": "string",
+          "x-hidden": true
+        },
+        "hours": {
+          "default": 168,
+          "description": "Pages edited in this window, latest first.",
+          "maximum": 2160,
+          "minimum": 1,
+          "title": "Look back (hours)",
+          "type": "integer"
+        },
+        "workspace": {
+          "default": "",
+          "title": "Workspace",
+          "type": "string",
+          "x-hidden": true
+        },
+        "workspaceName": {
+          "default": "",
+          "title": "Workspace name",
+          "type": "string",
+          "x-hidden": true
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "connection",
+        "dataSource",
+        "dataSourceName",
+        "workspace",
+        "workspaceName",
+        "hours"
+      ],
+      "x-summary": "dataSourceName"
+    }
+  },
+  {
     "kind": "ai.issue_summary",
     "label": "Summarize issues",
     "category": "ai",

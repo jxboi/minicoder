@@ -36,7 +36,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::routines::{ALLOWED_KINDS, GITHUB_ISSUES, GMAIL_MAIL, OUTLOOK_MAIL, RECORDED_KINDS};
+use crate::routines::{
+    ALLOWED_KINDS, GITHUB_ISSUES, GMAIL_MAIL, NOTION_QUERY, OUTLOOK_MAIL, RECORDED_KINDS,
+};
 use crate::{AppResult, Db};
 
 const IF: &str = "logic.if";
@@ -719,6 +721,8 @@ fn replayed(
                 "reads Outlook"
             } else if n.kind == GMAIL_MAIL {
                 "reads Gmail"
+            } else if n.kind == NOTION_QUERY {
+                "reads Notion"
             } else {
                 "asks an AI model"
             };

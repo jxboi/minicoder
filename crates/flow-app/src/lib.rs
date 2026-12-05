@@ -11,6 +11,7 @@ mod db;
 pub mod labels;
 pub mod mail;
 pub mod mcp;
+pub mod notion;
 pub mod plugins;
 pub mod routines;
 pub mod seed;
@@ -109,6 +110,9 @@ pub struct AppConfig {
     /// Where Gmail steps and **Connect Gmail** reach Google:
     /// [`flow_nodes::oauth::Google::from_env`], or local stand-ins.
     pub google: flow_nodes::oauth::Google,
+    /// Where Notion steps and **Connect Notion** reach Notion:
+    /// [`flow_nodes::nodes::notion::api_from_env`], or a local stand-in.
+    pub notion_api: String,
 }
 
 /// Every service, ready to use. Fields are public so an adapter can hand
@@ -129,6 +133,8 @@ pub struct AppServices {
     /// **Connect Outlook**, **Connect Gmail**, and the folder and label
     /// pickers.
     pub mail: mail::Mail,
+    /// **Connect Notion** and the database picker.
+    pub notion: notion::Notion,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
 }
@@ -151,6 +157,7 @@ impl AppServices {
             github_api,
             microsoft,
             google,
+            notion_api,
         } = config;
         let db = Db::new(store);
         // Call workflow nodes run saved workflows on the runtime built below.
@@ -177,7 +184,8 @@ impl AppServices {
             .with_mcp(Arc::new(mcp.clone()))
             .with_github_api(github_api.clone())
             .with_microsoft(microsoft.clone())
-            .with_google(google.clone());
+            .with_google(google.clone())
+            .with_notion_api(notion_api.clone());
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
         }
@@ -199,6 +207,7 @@ impl AppServices {
 
         let mail =
             mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
+        let notion = notion::Notion::new(db.clone(), &vault, notion_api);
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(
             runtime.clone(),
@@ -267,6 +276,7 @@ impl AppServices {
             plugins,
             routines,
             mail,
+            notion,
             trigger_settings_path,
         }
     }

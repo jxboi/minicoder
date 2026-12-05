@@ -179,6 +179,30 @@ fn wire(source: &str, target: &str) -> Edge {
     edge(source, "out", target, "in")
 }
 
+#[test]
+fn missing_agent_task_is_reported_before_execution() {
+    let engine = Engine::builtin();
+    let mut wf = workflow(
+        vec![
+            node("start", "trigger.manual", json!({})),
+            node("agent", "ai.agent", json!({})),
+        ],
+        vec![],
+    );
+    assert!(
+        engine
+            .check(&wf)
+            .unwrap_err()
+            .to_string()
+            .contains("Task port on “Agent”")
+    );
+    wf.nodes[1].pinned = Some(Ports::from_iter([("out".into(), json!("Mock result"))]));
+    assert!(engine.check(&wf).is_ok());
+    wf.nodes[1].pinned = None;
+    wf.edges.push(wire("start", "agent"));
+    assert!(engine.check(&wf).is_ok());
+}
+
 fn workflow(nodes: Vec<Node>, edges: Vec<Edge>) -> Workflow {
     Workflow {
         id: "wf".into(),
@@ -965,6 +989,94 @@ fn tool_nodes_cannot_have_other_connections() {
             .any(|e| e.contains("remove its outgoing connections")),
         "{err:?}"
     );
+}
+
+#[tokio::test]
+async fn feedback_is_logged_and_only_the_urgent_report_notifies() {
+    use flow_nodes::flow_ai::{Ai, testing::Scripted};
+    use flow_nodes::{FsPolicy, NodeDeps, Notifier};
+
+    struct Alerts(Arc<Mutex<Vec<(String, String)>>>);
+    impl Notifier for Alerts {
+        fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((title.to_owned(), body.to_owned()));
+            Ok(())
+        }
+    }
+
+    let provider = Arc::new(
+        Scripted::new()
+            .text(r#"{"label":"normal"}"#)
+            .text(r#"{"label":"urgent"}"#)
+            .text(r#"{"label":"unrecognized"}"#),
+    );
+    let alerts = Arc::new(Mutex::new(Vec::new()));
+    let folder = tempfile::tempdir().unwrap();
+    let mut deps = NodeDeps::new(Arc::new(Ai::with_provider(provider.clone())));
+    deps.fs = FsPolicy::sandbox(folder.path());
+    deps.notifier = Arc::new(Alerts(alerts.clone()));
+    let engine = Engine::new(Arc::new(Registry::with_deps(&deps)));
+    let file = folder.path().join("records").join("feedback.txt");
+    let mut wf = workflow(
+        vec![
+            node("message", "data.set", json!({})),
+            node(
+                "save",
+                "output.write_file",
+                json!({"path": file,"append": true}),
+            ),
+            node(
+                "classify",
+                "ai.classify",
+                json!({"labels": ["urgent","normal"]}),
+            ),
+            node(
+                "urgent",
+                "logic.if",
+                json!({"condition": "{{ input == 'urgent' }}"}),
+            ),
+            node(
+                "alert",
+                "output.notify",
+                json!({
+                    "title": "Urgent customer feedback",
+                    "body": "{{ nodes.message.output.out }}",
+                }),
+            ),
+        ],
+        vec![
+            wire("message", "save"),
+            wire("message", "classify"),
+            wire("classify", "urgent"),
+            edge("urgent", "true", "alert", "in"),
+        ],
+    );
+    let normal = "It would be nice if exports included a date.";
+    let urgent = "Urgent! All our saved projects disappeared and nobody can log in.";
+    let no_label = "This still needs to be saved.";
+    for (message, outcome, notification) in [
+        (normal, RunStatus::Succeeded, NodeStatus::Skipped),
+        (urgent, RunStatus::Succeeded, NodeStatus::Done),
+        (no_label, RunStatus::Failed, NodeStatus::Skipped),
+    ] {
+        wf.nodes[0].config["value"] = json!(message);
+        let events = run(&engine, &wf).await;
+        assert_eq!(run_finished(&events).0, outcome);
+        assert_eq!(finished(&events, "save").1, NodeStatus::Done);
+        assert_eq!(finished(&events, "alert").1, notification);
+    }
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        format!("{normal}\n{urgent}\n{no_label}\n")
+    );
+    assert_eq!(
+        *alerts.lock().unwrap(),
+        [("Urgent customer feedback".into(), urgent.into())]
+    );
+    assert_eq!(provider.requests()[1].messages[0].text(), urgent);
 }
 
 /// Runs with options to the end and returns every event.

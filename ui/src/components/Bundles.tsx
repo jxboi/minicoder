@@ -166,7 +166,7 @@ function SetUp({ icon, name, detail, onClick }: { icon: ReactNode; name: string;
   );
 }
 
-const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)" } as const;
+const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)", notion: "Notion integration (Connect Notion)" } as const;
 
 /** What an import brought in, and what to set up before it runs. */
 export function ImportSummary() {

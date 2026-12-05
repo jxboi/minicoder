@@ -108,6 +108,14 @@ struct GmailConnect {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct NotionConnect {
+    token: String,
+    #[serde(default)]
+    reconnect: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Id {
     id: String,
 }
@@ -438,6 +446,15 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "gmail_labels" => {
             let c: OutlookFolders = args(body)?;
             ok(s.mail.labels(&c.connection).await?)
+        }
+        // Connect Notion and its database picker
+        "notion_connect" => {
+            let c: NotionConnect = args(body)?;
+            ok(s.notion.connect(&c.token, c.reconnect).await?)
+        }
+        "notion_data_sources" => {
+            let c: OutlookFolders = args(body)?;
+            ok(s.notion.data_sources(&c.connection).await?)
         }
 
         // MCP servers

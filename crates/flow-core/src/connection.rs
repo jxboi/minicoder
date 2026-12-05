@@ -26,13 +26,30 @@ pub enum ConnectionKind {
     /// A Google account signed in with delegated OAuth (**Connect Gmail**),
     /// like [`Self::Microsoft`]: a renewable grant only the Gmail steps use.
     Google,
+    /// A Notion internal integration token (**Connect Notion**), checked
+    /// with Notion when it's saved. Only Notion steps use it, and only
+    /// with Notion's API; nothing else may send it anywhere
+    /// (docs/NOTION-CONNECTOR-PLAN.md).
+    Notion,
 }
 
 impl ConnectionKind {
-    /// Whether the value is a sign-in grant only mail steps may use, not a
-    /// secret for HTTP requests or templates.
+    /// Whether the value belongs to one service's own steps (a mail
+    /// sign-in, a Notion token), not a secret for HTTP requests, templates,
+    /// MCP servers or plugins.
     pub fn signs_in(self) -> bool {
-        matches!(self, Self::Microsoft | Self::Google)
+        matches!(self, Self::Microsoft | Self::Google | Self::Notion)
+    }
+
+    /// The service a [`signs_in`](Self::signs_in) connection is for, as
+    /// messages name it.
+    pub fn service(self) -> Option<&'static str> {
+        match self {
+            Self::Microsoft => Some("Outlook"),
+            Self::Google => Some("Gmail"),
+            Self::Notion => Some("Notion"),
+            _ => None,
+        }
     }
 
     /// The mail service a sign-in connection reads: `Outlook` or `Gmail`.

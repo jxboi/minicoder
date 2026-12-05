@@ -8,6 +8,7 @@ import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { MailFolderPicker } from "../components/Outlook";
+import { NotionDataSourcePicker } from "../components/Notion";
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 
@@ -32,7 +33,8 @@ export interface FieldSchema {
     | "mcp_tool"
     | "mcp_tools"
     | "mail_folder"
-    | "mail_label";
+    | "mail_label"
+    | "notion_data_source";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   "x-order"?: string[];
@@ -199,6 +201,15 @@ function Control({
             siblings={siblings ?? {}}
             onPatch={onPatch ?? ((p) => onChange(p.label ?? ""))}
             service="gmail"
+          />
+        );
+      if (widget === "notion_data_source")
+        return (
+          <NotionDataSourcePicker
+            id={id}
+            value={text}
+            siblings={siblings ?? {}}
+            onPatch={onPatch ?? ((p) => onChange(p.dataSource ?? ""))}
           />
         );
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
@@ -409,6 +420,8 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
               ? `Outlook · ${c.account ?? "not signed in"}`
               : c.kind === "google"
                 ? `Gmail · ${c.account ?? "not signed in"}`
+              : c.kind === "notion"
+                ? `Notion · ${c.account ?? "no token"}`
                 : c.hostAllowlist.join(", ")}
           </option>
         ))}

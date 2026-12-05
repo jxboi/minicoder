@@ -291,6 +291,8 @@ export function httpApi(base: string): Api {
       return signIn;
     },
     gmailLabels: (connection) => call("gmail_labels", { connection }),
+    notionConnect: (token, reconnect) => call("notion_connect", { token, reconnect }),
+    notionDataSources: (connection) => call("notion_data_sources", { connection }),
     runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
   };
 }

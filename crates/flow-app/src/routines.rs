@@ -82,6 +82,7 @@ pub const ALLOWED_KINDS: &[&str] = &[
     ISSUE_LABELS,
     OUTLOOK_MAIL,
     GMAIL_MAIL,
+    NOTION_QUERY,
 ];
 
 /// **Read Outlook folder** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 1): a
@@ -99,6 +100,13 @@ const GMAIL: &str = "Gmail";
 
 /// The mail-reading kinds, whose runs mark replies and commit sync state.
 pub const MAIL_KINDS: &[&str] = &[OUTLOOK_MAIL, GMAIL_MAIL];
+
+/// **Read Notion database** (docs/NOTION-CONNECTOR-PLAN.md, Phase 1): a
+/// read whose connection, workspace and data source are fixed in the
+/// published revision ([`Binding`]).
+pub const NOTION_QUERY: &str = flow_nodes::nodes::notion::KIND;
+
+const NOTION: &str = "Notion";
 
 /// **List GitHub issues** (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1):
 /// a read whose repository and connection are fixed in the published
@@ -122,6 +130,7 @@ pub const RECORDED_KINDS: &[&str] = &[
     ISSUE_LABELS,
     OUTLOOK_MAIL,
     GMAIL_MAIL,
+    NOTION_QUERY,
 ];
 
 const GITHUB: &str = "GitHub";
@@ -211,6 +220,20 @@ fn model_binding(n: &flow_core::Node) -> Option<Binding> {
                 b.label_name
             } else {
                 format!("{} · {}", b.account, b.label_name)
+            },
+            permission: "read".into(),
+        })
+    } else if n.kind == NOTION_QUERY {
+        let b = flow_nodes::nodes::notion::binding(&n.config).ok()?;
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: NOTION.into(),
+            connection: b.connection,
+            resource: if b.workspace_name.is_empty() {
+                b.data_source_name
+            } else {
+                format!("{} · {}", b.workspace_name, b.data_source_name)
             },
             permission: "read".into(),
         })
@@ -333,6 +356,22 @@ pub fn connection_problems(
                 Some(_) => None,
             }
         });
+    let notion = bindings(workflow)
+        .into_iter()
+        .filter(|b| b.service == NOTION)
+        .filter_map(
+            |b| match connections.iter().find(|c| c.name == b.connection) {
+                None => Some(format!(
+                    "“{}”: there's no connection named `{}` (Settings → Connections → Connect Notion)",
+                    b.label, b.connection
+                )),
+                Some(c) if c.kind != flow_core::ConnectionKind::Notion => Some(format!(
+                    "“{}”: connection `{}` isn't a Notion connection; use Connect Notion",
+                    b.label, b.connection
+                )),
+                Some(_) => None,
+            },
+        );
     bindings(workflow)
         .into_iter()
         .filter(|b| b.service == GITHUB)
@@ -352,6 +391,7 @@ pub fn connection_problems(
             },
         )
         .chain(mail)
+        .chain(notion)
         .collect()
 }
 
@@ -381,6 +421,10 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == GMAIL_MAIL
             && let Err(e) = flow_nodes::nodes::gmail::binding(&node.config)
+        {
+            problems.push(format!("“{name}”: {e}"));
+        } else if node.kind == NOTION_QUERY
+            && let Err(e) = flow_nodes::nodes::notion::binding(&node.config)
         {
             problems.push(format!("“{name}”: {e}"));
         } else if node.kind == ISSUE_LABELS

@@ -621,6 +621,9 @@ fn reply_schemas_suit_strict_mode() {
         if let Some(items) = v.get("items") {
             walk(items, &format!("{path}[]"));
         }
+        for (i, branch) in v["anyOf"].as_array().into_iter().flatten().enumerate() {
+            walk(branch, &format!("{path}.anyOf[{i}]"));
+        }
     }
     let catalog = Catalog::new(flow_nodes::catalog());
     walk(&prompt::draft_schema(&catalog), "draft");

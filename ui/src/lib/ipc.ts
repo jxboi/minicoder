@@ -14,6 +14,7 @@ import type {
   ConnectionKind,
   ConnectionStatus,
   MailFolders,
+  NotionDataSources,
   OutlookSetup,
   GmailSetup,
   SignIn,
@@ -147,6 +148,11 @@ export interface Api {
   gmailConnect(clientId: string | null, clientSecret: string | null, reconnect: string | null, readText: boolean): Promise<SignIn>;
   /** The labels of a Gmail connection, for the label picker. */
   gmailLabels(connection: string): Promise<MailFolders>;
+  /** Connect Notion: checks an integration token with Notion and saves it,
+   * as a new connection or (`reconnect`) as that connection's new token. */
+  notionConnect(token: string, reconnect: string | null): Promise<ConnectionStatus[]>;
+  /** The data sources a Notion connection can reach, for the picker. */
+  notionDataSources(connection: string): Promise<NotionDataSources>;
   // MCP servers. The app starts each on first use and stops it on exit.
   listMcpServers(): Promise<McpServerStatus[]>;
   /** Creates or updates; `previous` is the old name when renamed. */
@@ -308,6 +314,8 @@ const tauriApi: Api = {
   gmailSetup: () => invoke("gmail_setup"),
   gmailConnect: (clientId, clientSecret, reconnect, readText) => invoke("gmail_connect", { clientId, clientSecret, reconnect, readText }),
   gmailLabels: (connection) => invoke("gmail_labels", { connection }),
+  notionConnect: (token, reconnect) => invoke("notion_connect", { token, reconnect }),
+  notionDataSources: (connection) => invoke("notion_data_sources", { connection }),
   listMcpServers: () => invoke("mcp_list"),
   saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
   deleteMcpServer: (name) => invoke("mcp_delete", { name }),
@@ -735,6 +743,12 @@ function browserApi(): Api {
     },
     gmailLabels: async () => {
       throw "Gmail labels need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    notionConnect: async () => {
+      throw "Connecting Notion needs the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    notionDataSources: async () => {
+      throw "Notion databases need the real backend: run `pnpm dev:ui`, or the desktop app.";
     },
     listMcpServers: async () => (await import("./simulate-mcp")).browserMcp.list(),
     saveMcpServer: async (server, previous) => (await import("./simulate-mcp")).browserMcp.save(server, previous),

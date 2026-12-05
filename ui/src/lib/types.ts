@@ -21,6 +21,22 @@ export interface MailFolder {
   unread: number;
 }
 
+/** A Notion data source the integration can reach, for the picker. */
+export interface NotionDataSource {
+  id: string;
+  name: string;
+  /** The database it belongs to, if Notion said. */
+  database: string;
+  url?: string | null;
+}
+
+/** The data sources a Notion connection reaches, and its workspace. */
+export interface NotionDataSources {
+  workspace: string;
+  workspaceName: string;
+  dataSources: NotionDataSource[];
+}
+
 /** A signed-in mailbox's folders. */
 export interface MailFolders {
   account: string;

@@ -15,7 +15,7 @@ import { useCopilot } from "../store/copilot";
 import { useApp } from "../store/app";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
-import { runShortcut } from "../store/preview";
+import { runFromForm } from "../store/preview";
 import { useRun } from "../store/run";
 import { autoLayout } from "../canvas/arrange";
 import { addFrame } from "../canvas/frames";
@@ -74,7 +74,7 @@ export function useShortcuts() {
       // Run works from anywhere, including while editing a field.
       if (mod && key === "enter") {
         e.preventDefault();
-        runShortcut();
+        runFromForm();
         return;
       }
       if (mod && key === ".") {
