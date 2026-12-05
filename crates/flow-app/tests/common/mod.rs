@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod microsoft;
+pub mod notion;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -63,6 +64,7 @@ pub fn services_with_ai(
         ai,
         flow_nodes::oauth::Microsoft::default(),
         Arc::new(flow_ai::MemoryKeys::default()),
+        flow_nodes::nodes::notion::NOTION_API,
     )
 }
 
@@ -83,6 +85,7 @@ pub fn services_with_microsoft(
         ai.ai,
         microsoft,
         keys,
+        flow_nodes::nodes::notion::NOTION_API,
     )
 }
 
@@ -102,6 +105,7 @@ pub fn services_with_microsoft_ai(
         ai,
         microsoft,
         keys,
+        flow_nodes::nodes::notion::NOTION_API,
     )
 }
 
@@ -112,6 +116,7 @@ fn services_with(
     ai: Arc<flow_ai::Ai>,
     microsoft: flow_nodes::oauth::Microsoft,
     keys: Arc<flow_ai::MemoryKeys>,
+    notion_api: &str,
 ) -> AppServices {
     AppServices::build(AppConfig {
         store: Store::open(path).unwrap(),
@@ -129,7 +134,28 @@ fn services_with(
         supervisor: flow_app::supervisor::Supervisor::off("tests"),
         github_api: github_api.into(),
         microsoft,
+        notion_api: notion_api.into(),
     })
+}
+
+/// [`services`] reading Notion from `notion_api` (a local stand-in), with
+/// connection values in `keys`, which outlive the services like a keychain.
+pub fn services_with_notion(
+    path: &Path,
+    host: Arc<dyn TriggerHost>,
+    notion_api: &str,
+    keys: Arc<flow_ai::MemoryKeys>,
+) -> AppServices {
+    let ai = AiState::load(None, Arc::new(flow_ai::MemoryKeys::default()));
+    services_with(
+        path,
+        host,
+        flow_nodes::nodes::github::GITHUB_API,
+        ai.ai,
+        flow_nodes::oauth::Microsoft::default(),
+        keys,
+        notion_api,
+    )
 }
 
 /// Runs `f` on a tokio runtime of its own, then drops the runtime, as

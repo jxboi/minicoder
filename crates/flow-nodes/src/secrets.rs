@@ -159,11 +159,12 @@ impl Secrets {
     /// it is returned, so nothing the caller emits afterwards can leak it.
     pub fn resolve(&self, name: &str, redactor: &Redactor) -> Result<Resolved, NodeError> {
         let connection = self.connection(name)?;
-        if connection.kind.signs_in() {
+        if let Some(service) = connection.kind.service() {
             // A sign-in grant only ever goes out as a short-lived token,
-            // through the mail steps (`crate::oauth`).
+            // through the mail steps (`crate::oauth`); a Notion token only
+            // through Notion steps (`crate::nodes::notion`).
             return Err(NodeError(format!(
-                "connection `{name}` is an Outlook sign-in; only Outlook steps can use it"
+                "connection `{name}` is a {service} connection; only {service} steps can use it"
             )));
         }
         let value = self
@@ -295,7 +296,9 @@ pub fn auth_header(connection: &Connection, value: &str, redactor: &Redactor) ->
         ),
         // Never resolved (see `Secrets::resolve`): a sign-in grant isn't a
         // header value, so nothing is sent.
-        flow_core::ConnectionKind::Microsoft => ("Authorization".into(), String::new()),
+        flow_core::ConnectionKind::Microsoft | flow_core::ConnectionKind::Notion => {
+            ("Authorization".into(), String::new())
+        }
     }
 }
 

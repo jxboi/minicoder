@@ -45,6 +45,9 @@ pub struct NodeDeps {
     /// Where `data.outlook_mail` signs in and reads mail: Microsoft, or
     /// local stand-ins (tests, demos).
     pub microsoft: crate::oauth::Microsoft,
+    /// Where `data.notion_query` reads Notion: its API, or a local
+    /// stand-in (tests, demos).
+    pub notion_api: String,
 }
 
 impl NodeDeps {
@@ -62,6 +65,7 @@ impl NodeDeps {
             github_api: crate::nodes::github::GITHUB_API.into(),
             baselines: Arc::new(crate::checkpoints::NoCheckpoints),
             microsoft: crate::oauth::Microsoft::default(),
+            notion_api: crate::nodes::notion::NOTION_API.into(),
         }
     }
 
@@ -92,6 +96,11 @@ impl NodeDeps {
 
     pub fn with_microsoft(mut self, microsoft: crate::oauth::Microsoft) -> Self {
         self.microsoft = microsoft;
+        self
+    }
+
+    pub fn with_notion_api(mut self, api: impl Into<String>) -> Self {
+        self.notion_api = api.into();
         self
     }
 
