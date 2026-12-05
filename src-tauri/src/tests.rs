@@ -50,6 +50,27 @@ fn app_with_triggers() -> (tauri::App<tauri::test::MockRuntime>, Db) {
 }
 
 #[test]
+fn outlook_connect_starts_and_cancels_over_ipc() {
+    let (app, _) = app_with_triggers();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let sign_in = call(
+        &webview,
+        "outlook_connect",
+        json!({ "clientId": "test-client" }),
+    )
+    .unwrap();
+    assert!(sign_in["url"].as_str().unwrap().contains("code_challenge="));
+
+    let args = json!({ "id": sign_in["id"] });
+    call(&webview, "outlook_connect_cancel", args.clone()).unwrap();
+    let error = call(&webview, "outlook_connect_wait", args).unwrap_err();
+    assert_eq!(error, json!("the sign-in was cancelled"));
+}
+
+#[test]
 fn workflow_commands_round_trip_over_ipc() {
     let (app, _) = app_with_triggers();
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
