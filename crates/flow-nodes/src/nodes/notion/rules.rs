@@ -98,11 +98,16 @@ impl Rule {
                 property,
                 property_name,
                 days,
-            } => format!(
-                "{} is due within {days} day{}",
-                name(property, property_name),
-                if *days == 1 { "" } else { "s" }
-            ),
+            } => {
+                let name = name(property, property_name);
+                let plural = if *days == 1 { "" } else { "s" };
+                // "Due within 3 days", "Deadline is due within 3 days".
+                if name.to_lowercase().contains("due") {
+                    format!("{name} within {days} day{plural}")
+                } else {
+                    format!("{name} is due within {days} day{plural}")
+                }
+            }
         }
     }
 }
@@ -396,7 +401,11 @@ pub fn check(
                         (Page::from(*s), Value::Null, edited(s))
                     } else if let Some((s, Some(old))) = changed.get(id.as_str()) {
                         // Its date moved, into the span.
-                        (Page::from(*s), (*old).clone(), edited(s))
+                        let old = due_day(old).map_or_else(
+                            || (*old).clone(),
+                            |d| json!(d.format("%b %-d").to_string()),
+                        );
+                        (Page::from(*s), old, edited(s))
                     } else {
                         // Unchanged: raised only on the run the days
                         // brought it into the span.
@@ -404,7 +413,8 @@ pub fn check(
                         if was_in {
                             continue;
                         }
-                        (snapshot_page(id, snap), value.clone(), sync::time_text(now))
+                        let old = json!(day.format("%b %-d").to_string());
+                        (snapshot_page(id, snap), old, sync::time_text(now))
                     };
                     raise(
                         page,
@@ -677,7 +687,12 @@ mod tests {
             5,
         );
         assert_eq!(flagged.len(), 1);
-        assert_eq!(flagged[0].raised[0].old, json!(day(10)));
+        let ten = now().with_timezone(&Local).date_naive() + Duration::days(10);
+        assert_eq!(
+            flagged[0].raised[0].old,
+            json!(ten.format("%b %-d").to_string())
+        );
+        assert_eq!(flagged[0].raised[0].text, "Due within 2 days");
         // Unchanged, the days pass: raised on the first run it's in the
         // span, at the run's time, and not on the next.
         let base = apply(

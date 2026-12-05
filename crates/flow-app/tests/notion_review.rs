@@ -393,7 +393,7 @@ fn due_within_n_days_includes_the_last_day_and_not_the_next() {
         let out = notion_out(&app, &first);
         assert_eq!(flagged(&out), [p1.as_str()]);
         let raise = &out["flagged"][0]["raised"][0];
-        assert_eq!(raise["text"], "Due is due within 3 days");
+        assert_eq!(raise["text"], "Due within 3 days");
         assert!(
             raise["new"].as_str().unwrap().ends_with("(in 3 days)"),
             "{raise}"
@@ -412,7 +412,8 @@ fn due_within_n_days_includes_the_last_day_and_not_the_next() {
         let out = notion_out(&app, &second);
         assert_eq!(flagged(&out), [p2.as_str()]);
         let raise = &out["flagged"][0]["raised"][0];
-        assert_eq!(raise["old"], json!(past));
+        let was = chrono::NaiveDate::parse_from_str(&past, "%Y-%m-%d").unwrap();
+        assert_eq!(raise["old"], json!(was.format("%b %-d").to_string()));
         assert!(
             raise["new"].as_str().unwrap().ends_with("(today)"),
             "{raise}"
