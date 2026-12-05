@@ -797,6 +797,33 @@ impl Mail {
                 SignInError::Failed(message) => message,
             })
     }
+
+    /// Supplies an Inbox default only when there's one signed-in mailbox.
+    pub(crate) async fn default_inbox(&self) -> Option<(String, outlook::InboxFolder)> {
+        let mut connected = self
+            .db
+            .with(|s| s.list_connections())
+            .ok()?
+            .into_iter()
+            .filter(|c| c.kind == ConnectionKind::Microsoft)
+            .filter(|c| {
+                self.vault
+                    .get_secret(&c.id)
+                    .ok()
+                    .flatten()
+                    .and_then(|value| oauth::account_of(&value))
+                    .is_some()
+            });
+        let name = connected.next()?.name;
+        if connected.next().is_some() {
+            return None;
+        }
+        let secrets = connections::secrets(&self.db, &Vault(self.vault.clone()));
+        let inbox = outlook::inbox(&self.microsoft, &secrets, &name)
+            .await
+            .ok()?;
+        Some((name, inbox))
+    }
 }
 
 /// The mail service a sign-in is for.

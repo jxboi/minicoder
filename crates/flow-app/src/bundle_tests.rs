@@ -329,7 +329,7 @@ async fn exporting_a_call_to_a_missing_workflow_fails() {
 async fn every_template_imports_without_issues() {
     let app = services();
     for t in crate::templates::list() {
-        let report = crate::templates::use_template(&app.db, &t.id)
+        let report = crate::templates::use_template(&app.db, &app.mail, &t.id)
             .await
             .unwrap();
         assert!(report.issues.is_empty(), "{}: {:?}", t.id, report.issues);

@@ -522,6 +522,39 @@ const FOLDER_DEPTH: usize = 4;
 /// Folders listed at most.
 const MAX_FOLDERS: usize = 500;
 
+pub struct InboxFolder {
+    pub account: String,
+    pub id: String,
+    pub name: String,
+}
+
+/// Resolves the mailbox's built-in Inbox to its actual folder ID and name.
+pub async fn inbox(
+    ms: &Microsoft,
+    secrets: &Secrets,
+    connection: &str,
+) -> Result<InboxFolder, SignInError> {
+    let (graph, session) = Graph::sign_in(ms, secrets, connection, &Redactor::default()).await?;
+    let url = format!("{}/me/mailFolders/inbox?$select=id,displayName", graph.base);
+    let (status, text) = graph.get(&url).await.map_err(SignInError::Failed)?;
+    if !status.is_success() {
+        return Err(SignInError::Failed(graph_error(status, &text)));
+    }
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| SignInError::Failed("Outlook's answer wasn't JSON".into()))?;
+    let folder = value["id"].as_str().filter(|id| valid_folder(id));
+    let (Some(id), Some(name)) = (folder, value["displayName"].as_str()) else {
+        return Err(SignInError::Failed(
+            "Outlook didn't identify the Inbox".into(),
+        ));
+    };
+    Ok(InboxFolder {
+        account: session.grant.account,
+        id: id.into(),
+        name: name.into(),
+    })
+}
+
 /// Lists the mailbox's folders (and subfolders, a few levels down) for the
 /// folder picker.
 pub async fn folders(

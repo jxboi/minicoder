@@ -74,7 +74,7 @@ pub async fn export(services: &AppServices, args: ExportArgs) -> Result<Exit, Fa
 
 pub async fn import(services: &AppServices, args: ImportArgs) -> Result<Exit, Fail> {
     let report = match (&args.template, &args.file) {
-        (Some(id), _) => flow_app::templates::use_template(&services.db, id).await,
+        (Some(id), _) => flow_app::templates::use_template(&services.db, &services.mail, id).await,
         (None, Some(path)) => {
             let bytes = if path.as_os_str() == "-" {
                 let mut buf = Vec::new();
