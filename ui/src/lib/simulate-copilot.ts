@@ -100,6 +100,32 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
         edge("brief", "show"),
       ],
     };
+  } else if (has(text, "feedback") && has(text, "keep", "track", "save", "log", "record", "collect")) {
+    draft = {
+      name: "Customer Feedback Inbox",
+      nodes: [
+        node("start", "trigger.manual", "Enter feedback", { fields: [{ name: "message", type: "text", value: "" }] }),
+        node("message", "data.transform", "Read feedback", { template: "{{ input.message }}" }),
+        node("triage", "ai.classify", "Urgency", {
+          labels: ["urgent", "normal"],
+          instructions: "Urgent means an outage, data loss, or people blocked from using the product. Suggestions and ordinary questions are normal.",
+        }),
+        node("entry", "data.transform", "Format log entry", { template: "{{ input }}: {{ nodes.message.output.out }}" }),
+        node("save", "output.write_file", "Append to feedback log", { path: "~/Minicoder/customer-feedback.txt", append: true }),
+        node("is_urgent", "logic.if", "Urgent?", { condition: '{{ input == "urgent" }}' }),
+        node("alert", "output.notify", "Alert on urgent feedback", { title: "Urgent customer feedback", body: "{{ nodes.message.output.out }}" }),
+        node("show", "output.display", "Feedback received", { title: "Feedback received", format: "text" }),
+      ],
+      edges: [
+        edge("start", "message"),
+        edge("message", "triage"),
+        edge("message", "save"),
+        edge("triage", "entry"),
+        edge("entry", "show"),
+        edge("triage", "is_urgent"),
+        edge("is_urgent", "alert", "true"),
+      ],
+    };
   } else if (has(text, "email", "support", "ticket", "triage", "classif", "sentiment", "feedback")) {
     draft = {
       name: "Triage support email",
