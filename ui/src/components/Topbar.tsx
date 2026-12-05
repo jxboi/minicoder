@@ -1,7 +1,7 @@
 import { ChevronRight, Command as CommandIcon, Play, Redo2, Square, Undo2 } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { isActive, useRun } from "../store/run";
-import { runShortcut, usePreview } from "../store/preview";
+import { runFromForm, usePreview } from "../store/preview";
 import clsx from "clsx";
 import { useApp, type Mode } from "../store/app";
 import { useEditor } from "../store/editor";
@@ -52,10 +52,12 @@ export function Topbar() {
             "ml-2 flex shrink-0 items-center gap-1.5 text-[11.5px] transition-opacity",
             saveState === "error" ? "text-[var(--danger)]" : "text-subtle",
           )}
-          title={saveState === "error" ? "The last save failed; it will retry on your next edit." : undefined}
         >
           <span className="save-dot" data-state={saveState} />
           {SAVE_LABEL[saveState]}
+          {saveState === "error" && (
+            <button className="underline" onClick={() => void useWorkflows.getState().flush()}>Retry save</button>
+          )}
         </span>
       </div>
 
@@ -110,7 +112,10 @@ function RunControl() {
 
   const showFailure = () => {
     const failed = Object.entries(useRun.getState().nodes).find(([, n]) => n.status === "failed");
-    if (!failed) return;
+    if (!failed) {
+      if (error) useApp.getState().setMode("preview");
+      return;
+    }
     if (useApp.getState().mode === "preview") usePreview.setState({ selected: failed[0], opened: null });
     else useGraph.getState().setSelection([failed[0]]);
   };
@@ -141,7 +146,7 @@ function RunControl() {
         </button>
       ) : (
         <button
-          onClick={runShortcut}
+          onClick={runFromForm}
           disabled={nodeCount === 0}
           title="Run the workflow (⌘↵)"
           className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"

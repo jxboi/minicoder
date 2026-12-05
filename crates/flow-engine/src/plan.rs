@@ -181,6 +181,13 @@ impl Plan {
         }
 
         for (i, n) in nodes.iter().enumerate() {
+            if n.kind == "ai.agent"
+                && n.pinned.is_none()
+                && !is_tool[i]
+                && !incoming[i].iter().any(|edge| edge.target_port == "in")
+            {
+                errors.push(format!("Connect an input to the Task port on `{}`", n.id));
+            }
             if is_tool[i] && tools.iter().filter(|t| t.contains(&i)).count() > 1 {
                 errors.push(format!("`{}` is a tool of more than one agent", n.id));
             }

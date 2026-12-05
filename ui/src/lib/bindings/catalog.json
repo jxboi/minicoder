@@ -1270,7 +1270,7 @@
           "type": "boolean"
         },
         "path": {
-          "default": "~/Desktop/output.txt",
+          "default": "",
           "title": "Path",
           "type": "string"
         }

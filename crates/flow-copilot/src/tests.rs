@@ -593,6 +593,9 @@ fn reply_schemas_suit_strict_mode() {
         if let Some(items) = v.get("items") {
             walk(items, &format!("{path}[]"));
         }
+        for (i, branch) in v["anyOf"].as_array().into_iter().flatten().enumerate() {
+            walk(branch, &format!("{path}.anyOf[{i}]"));
+        }
     }
     let catalog = Catalog::new(flow_nodes::catalog());
     walk(&prompt::draft_schema(&catalog), "draft");
@@ -601,6 +604,10 @@ fn reply_schemas_suit_strict_mode() {
     walk(&prompt::inputs_schema(), "inputs");
     let kind =
         &prompt::ops_schema(&catalog)["properties"]["operations"]["items"]["properties"]["kind"];
-    assert_eq!(kind["type"], json!(["string", "null"]));
-    assert!(kind["enum"].as_array().unwrap().contains(&Value::Null));
+    let branches = kind["anyOf"].as_array().unwrap();
+    assert_eq!(branches[0]["type"], "string");
+    let kinds = branches[0]["enum"].as_array().unwrap();
+    assert!(kinds.iter().all(Value::is_string));
+    assert!(kinds.contains(&json!("trigger.manual")));
+    assert_eq!(branches[1], json!({ "type": "null" }));
 }

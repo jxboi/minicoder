@@ -1,0 +1,35 @@
+# Publish a daily GitHub issues digest
+
+A maintainer selects one repository and schedules a morning digest. The first release delivers a list of open issues with links. Later releases summarize the list, highlight changes since the last successful digest, and let the maintainer approve a suggested label directly from the result.
+
+Build on the [GitHub Issues Digest template](examples/templates/github-issues-digest.json) and the [published routines plan](PUBLISHED-ROUTINES-PLAN.md). Use the existing local runner. The scheduled workflow runs while the host is awake and the runner is available.
+
+## Phase 1. Read issues from one repository
+
+Add a **List GitHub issues** operation for published routines. At publish time, show the connection, repository, and read permission. Bind those choices to the published revision. The runner should derive the GitHub API request from that binding and keep credentials in the existing connection store.
+
+Start the scheduled digest with the issue list as its Display output. Follow pagination, filter out pull requests, and include each issue's number, title, labels, and link. If a page fails, mark the fetch incomplete and show the reason. Let users save a successful run as a test using recorded issue data, so replay works offline.
+
+**Done when** a user can close the editor, receive a scheduled list from the selected repository, reopen it in History, and replay a saved case offline. Verify that a workflow input cannot redirect the read to another repository.
+
+## Phase 2. Summarize the list within a budget
+
+Give the author an optional AI summary step and a per-run spending limit. Ask the model to identify issues needing a decision and explain each in one sentence. Give it the fetched issue data as input. Resolve links from the fetched records and discard references to unknown issue numbers. Check the remaining budget before each model request and bound the output size.
+
+**Done when** each summary item links to an issue in the fetched list. With the model unavailable or the budget exhausted, the user still receives the issue list and can see why the summary was skipped.
+
+## Phase 3. Show changes since the last successful digest
+
+Store a checkpoint for each published routine and repository. On the first complete run, show the current list and establish the baseline. On later runs, compare issue IDs and states. Confirm the state of previously open issues missing from the new list before reporting them as closed. Identify reopened issues from a known prior closed state. If the repository changes, establish a fresh baseline.
+
+Save the completed digest and advance its checkpoint together. Serialize overlapping runs for the same baseline so an older result cannot replace a newer one. An incomplete fetch leaves the previous baseline intact. A complete issue list delivered through the Phase 2 fallback counts as a successful digest.
+
+**Done when** Monday records #10 and #11 as open, Tuesday's fetch fails, and Wednesday reports #12 as new, #10 as confirmed closed, and #11 as still open. A subsequent run with identical data reports no changes.
+
+## Phase 4. Approve a suggested label from the digest
+
+Let the author choose allowed labels and write a suggestion rule. For example, “Suggest the bug label when the reporter describes a feature that stopped working.” Use the issue title, description, and current labels to propose a label with a short reason. Skip labels already present and leave ambiguous cases for review. Treat issue text as evidence. Only the author's configured rule and allowed labels determine what the workflow can propose.
+
+Show the issue link, exact label, reason, and **Approve** and **Skip** controls. For example, “Add `bug` to #12? The reporter says clicking Export closes the app before the file is saved.” Reuse the existing approval mechanism and bind the decision to the repository, issue ID, label, and expiry. Enable label-write access explicitly for this phase. After approval, recheck the issue and current labels, apply the change if needed, and record the outcome in History.
+
+**Done when** skipping a proposal makes no GitHub change, approving it affects only the displayed issue and label, and a repeated click or runner restart produces one effective label change. Test the crash case where GitHub accepted the label and the runner stopped before recording success. On recovery, check GitHub and show the observed outcome.

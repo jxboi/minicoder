@@ -10,7 +10,7 @@ use flow_ai::{
 };
 use serde_json::{Value, json};
 
-use super::{input, out, scope_with_input, text};
+use super::{as_text, input, out, scope_with_input, text};
 use crate::template;
 use crate::{NodeContext, NodeError, NodeExecutor, Ports, RunPolicy};
 
@@ -28,15 +28,6 @@ fn max_tokens(config: &Value, default: u32) -> u32 {
         .as_u64()
         .map(|n| n.clamp(1, 128_000) as u32)
         .unwrap_or(default)
-}
-
-/// A value as prompt text: strings as they are, anything else as JSON.
-fn as_text(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => serde_json::to_string_pretty(other).unwrap_or_default(),
-    }
 }
 
 fn ai_error(e: AiError) -> NodeError {

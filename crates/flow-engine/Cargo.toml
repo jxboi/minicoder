@@ -23,6 +23,7 @@ divan.workspace = true
 flow-ai.workspace = true
 flow-store.workspace = true
 async-trait.workspace = true
+tempfile = "3"
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 
 [[bench]]

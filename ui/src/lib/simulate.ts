@@ -1,7 +1,7 @@
 // `pnpm dev:ui` has no Rust engine. This stand-in walks the graph in
 // topological order with small delays so the live run UI can be developed
-// and screenshotted in a plain browser. Templates support plain
-// `{{ path.to.value }}` lookups only; real runs use the Rust engine.
+// and screenshotted in a plain browser. Templates support path lookups and
+// If conditions support basic comparisons. Real runs use the Rust engine.
 // AI nodes stream made-up replies (no keys, no network), and agents call
 // the nodes on their tools port.
 import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
@@ -33,6 +33,38 @@ function evalTemplate(t: string, scope: JsonValue): JsonValue {
   } catch {
     return text;
   }
+}
+
+function evaluateCondition(condition: string, scope: Ports): boolean {
+  const comparison = /^\s*\{\{\s*([\w.]+)\s*(==|!=|<=|>=|<|>)\s*("(?:[^"\\]|\\.)*"|'[^']*'|-?\d+(?:\.\d+)?|true|false|null|none)\s*\}\}\s*$/i.exec(condition);
+  if (comparison) {
+    const [, path, operator, literal] = comparison;
+    const left = lookup(scope, path);
+    const lower = literal.toLowerCase();
+    const right: JsonValue = literal.startsWith("'")
+      ? literal.slice(1, -1)
+      : JSON.parse(literal.startsWith('"') ? literal : lower === "none" ? "null" : lower);
+    switch (operator) {
+      case "==": return left === right;
+      case "!=": return left !== right;
+    }
+    if (typeof left !== "number" || typeof right !== "number") {
+      throw new Error("The browser preview only supports ordering comparisons between numbers");
+    }
+    switch (operator) {
+      case "<": return left < right;
+      case "<=": return left <= right;
+      case ">": return left > right;
+      case ">=": return left >= right;
+    }
+  }
+  if (/\{[{%]/.test(condition.replace(/\{\{\s*[\w.]+\s*\}\}/g, ""))) {
+    throw new Error("This condition needs the desktop workflow engine");
+  }
+  const value = evalTemplate(condition, scope);
+  if (typeof value === "string") return !/^(false|no|off|0|none|null)?$/i.test(value.trim());
+  if (value && typeof value === "object") return Object.keys(value).length > 0;
+  return Boolean(value);
 }
 
 /** What an AI node can do while it runs: stream text, log, call tools. */
@@ -137,7 +169,10 @@ async function simulateAi(kind: string, config: Record<string, JsonValue>, input
       if (labels.length < 2) throw new Error("add at least two labels");
       const neg = /(bad|terrible|awful|broken|hate|slow|refund|angry|worst|never)/i.test(source);
       const pos = /(great|love|thanks|excellent|fast|happy|amazing|best|perfect)/i.test(source);
-      const label =
+      const urgent = labels.find((l) => /^urgent$/i.test(l));
+      const normal = labels.find((l) => /^normal$/i.test(l));
+      const urgentReport = /^\s*urgent[!:\s]|\b(outage|data loss|lost (?:all |our |my )?(?:data|files|projects)|disappeared|(?:can(?:not|'t)|unable to) (?:log|sign) in|service (?:is )?down)\b/i.test(source);
+      const label = urgent && normal ? (urgentReport ? urgent : normal) :
         labels.find((l) => (neg && /neg/i.test(l)) || (pos && /pos/i.test(l))) ??
         labels.find((l) => /neutral/i.test(l)) ??
         labels[source.length % labels.length];
@@ -241,8 +276,7 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
     case "data.transform":
       return { out: evalTemplate(String(config.template), s) };
     case "logic.if": {
-      const verdict = evalTemplate(String(config.condition ?? "{{ input }}"), s);
-      const yes = !(verdict === false || verdict === null || verdict === 0 || verdict === "" || /^(false|no|0)$/i.test(String(verdict)));
+      const yes = evaluateCondition(String(config.condition ?? "{{ input }}"), s);
       return yes ? { true: input } : { false: input };
     }
     case "logic.delay":
@@ -250,6 +284,21 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       return { out: input };
     case "output.display":
       return { display: { title: config.title ?? "Result", format: "auto", value: input } };
+    case "output.write_file": {
+      const path = String(config.path ?? "").trim();
+      if (!/^(?:~[/\\]|\/|[a-z]:[/\\]).+$/i.test(path)) throw new Error("Enter a complete path to an output file");
+      const key = `minicoder.dev.file:${path}`;
+      const content = asText(input);
+      const previous = config.append === true ? (localStorage.getItem(key) ?? "") : "";
+      localStorage.setItem(key, previous + content + (config.append === true && !content.endsWith("\n") ? "\n" : ""));
+      io.log(`Saved to simulated file ${path}`);
+      return {};
+    }
+    case "output.notify": {
+      const body = asText(evalTemplate(String(config.body ?? "{{ input }}"), s));
+      io.log(`Simulated notification — ${config.title ?? "Minicoder"}: ${body}`);
+      return {};
+    }
     default:
       return { out: input };
   }
@@ -265,6 +314,12 @@ export async function simulateRun(
   const toolEdges = wf.edges.filter((e) => e.sourcePort === "tools");
   const toolIds = new Set(toolEdges.map((e) => e.target));
   const edges = wf.edges.filter((e) => !toolIds.has(e.target));
+  for (const node of wf.nodes) {
+    if (node.kind === "ai.agent" && !node.pinned && !toolIds.has(node.id) &&
+        !edges.some((e) => e.target === node.id && e.targetPort === "in")) {
+      throw new Error(`Connect an input to the Task port on “${node.label || "Agent"}”`);
+    }
+  }
   // A re-run executes its start node and everything downstream.
   let rerun: Set<string> | null = null;
   if (options?.from) {

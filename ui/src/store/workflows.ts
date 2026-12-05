@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { WorkflowSummary } from "../lib/types";
+import type { Workflow, WorkflowSummary } from "../lib/types";
 import { toast } from "./toast";
 import { useGraph } from "./graph";
 
@@ -23,11 +23,13 @@ interface WorkflowsState {
   rename: (id: string, name: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
   /** Write any pending change now (before switching or quitting). */
-  flush: () => Promise<void>;
+  flush: () => Promise<boolean>;
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null;
-let saving: Promise<void> = Promise.resolve();
+let saving: Promise<boolean> | null = null;
+let navigation = 0;
+const deleting = new Set<string>();
 
 function uniqueName(base: string, list: WorkflowSummary[]) {
   const taken = new Set(list.map((w) => w.name));
@@ -35,35 +37,64 @@ function uniqueName(base: string, list: WorkflowSummary[]) {
   for (let i = 2; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
 }
 
-async function save() {
-  const { currentId: id, list } = useWorkflows.getState();
-  const current = list.find((w) => w.id === id);
-  if (!id || !current) return;
+function cancelTimer() {
+  if (timer !== null) clearTimeout(timer);
+  timer = null;
+}
+
+async function save(id: string) {
+  const current = useWorkflows.getState().list.find((w) => w.id === id);
+  if (!current) return false;
+  const { revision, toWire } = useGraph.getState();
+  const graph = toWire();
   useWorkflows.setState({ saveState: "saving" });
-  const graph = useGraph.getState().toWire();
   try {
     await api.saveWorkflow({ id, name: current.name, ...graph });
     useWorkflows.setState((s) => ({
-      saveState: s.saveState === "saving" ? "saved" : s.saveState,
-      list: [
-        { ...current, nodeCount: graph.nodes.length, updatedAt: Date.now() },
-        ...s.list.filter((w) => w.id !== id),
-      ],
+      saveState: revision === useGraph.getState().revision ? "saved" : "pending",
+      list: s.list.map((w) => w.id === id ? { ...w, nodeCount: graph.nodes.length, updatedAt: Date.now() } : w)
+        .sort((a, b) => b.updatedAt - a.updatedAt),
     }));
+    return true;
   } catch (e) {
     useWorkflows.setState({ saveState: "error" });
     toast(`Couldn't save: ${e}`);
+    return false;
   }
 }
 
-/** Runs a pending save now; resolves once every save has finished. */
+/** Share an in-flight write and drain any edits made while it was pending. */
 async function flushSaves() {
-  if (timer) {
-    clearTimeout(timer);
-    timer = null;
-    saving = saving.then(save);
+  const { currentId } = useWorkflows.getState();
+  while (currentId && useWorkflows.getState().currentId === currentId) {
+    cancelTimer();
+    if (deleting.has(currentId)) return false;
+    if (useWorkflows.getState().saveState === "saved") break;
+    saving ??= save(currentId).finally(() => { saving = null; });
+    if (!(await saving)) return false;
   }
-  await saving;
+  return true;
+}
+
+async function activate(workflow: Workflow, request: number, created?: WorkflowSummary) {
+  // Loading the destination leaves the old canvas editable. Recheck at the
+  // point of replacement so even edits made during the load are included.
+  while (request === navigation && !deleting.has(workflow.id)) {
+    const { list, saveState } = useWorkflows.getState();
+    if (!created && !list.some((w) => w.id === workflow.id)) return false;
+    if (saveState === "saved") {
+      useGraph.getState().load(workflow);
+      useWorkflows.setState({ currentId: workflow.id, list: created ? [created, ...list] : list });
+      try {
+        localStorage.setItem(LAST_KEY, workflow.id);
+      } catch {
+        // Remembering the last selection is optional when storage is full.
+      }
+      return true;
+    }
+    if (!(await flushSaves())) return false;
+  }
+  return false;
 }
 
 export const useWorkflows = create<WorkflowsState>()((set, get) => {
@@ -90,23 +121,27 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
     refresh: async () => set({ list: await api.listWorkflows() }),
 
     open: async (id) => {
-      if (id === get().currentId) return;
-      await get().flush();
+      const request = ++navigation;
+      if (id === get().currentId || deleting.has(id)) return;
       try {
+        if (!(await flushSaves()) || request !== navigation) return;
         const wf = await api.loadWorkflow(id);
-        useGraph.getState().load(wf);
-        set({ currentId: id, saveState: "saved" });
-        localStorage.setItem(LAST_KEY, id);
+        await activate(wf, request);
       } catch (e) {
         toast(`Couldn't open workflow: ${e}`);
       }
     },
 
     create: async (name) => {
+      const request = ++navigation;
       try {
+        if (!(await flushSaves()) || request !== navigation) return null;
         const wf = await api.createWorkflow(name ?? uniqueName(DEFAULT_NAME, get().list));
-        set((s) => ({ list: [{ id: wf.id, name: wf.name, updatedAt: Date.now(), nodeCount: 0, triggersEnabled: false }, ...s.list] }));
-        await get().open(wf.id);
+        const summary = { id: wf.id, name: wf.name, updatedAt: Date.now(), nodeCount: 0, triggersEnabled: false };
+        if (!(await activate(wf, request, summary))) {
+          await api.deleteWorkflow(wf.id);
+          return null;
+        }
         return wf.id;
       } catch (e) {
         toast(`Couldn't create workflow: ${e}`);
@@ -127,21 +162,28 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
     },
 
     remove: async (id) => {
-      if (id === get().currentId && timer) {
-        clearTimeout(timer);
-        timer = null;
+      if (deleting.has(id)) return;
+      deleting.add(id);
+      if (id === get().currentId) {
+        ++navigation;
+        cancelTimer();
       }
       try {
-        await saving;
+        if (id === get().currentId) await saving;
         await api.deleteWorkflow(id);
       } catch (e) {
         toast(`Couldn't delete: ${e}`);
+        if (id === get().currentId && get().saveState !== "saved") set({ saveState: "error" });
         return;
+      } finally {
+        deleting.delete(id);
       }
       const list = get().list.filter((w) => w.id !== id);
       set({ list });
       if (id === get().currentId) {
-        set({ currentId: null });
+        cancelTimer();
+        useGraph.getState().load({ id: "", name: "", nodes: [], edges: [] });
+        set({ currentId: null, saveState: "saved" });
         if (list[0]) await get().open(list[0].id);
         else await get().create();
       }
@@ -153,9 +195,11 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
 
 // Debounced autosave: every undoable change bumps `revision`.
 useGraph.subscribe((s, prev) => {
-  if (s.revision === prev.revision) return;
+  const { currentId } = useWorkflows.getState();
+  if (s.revision === prev.revision || !currentId) return;
   useWorkflows.setState({ saveState: "pending" });
-  if (timer) clearTimeout(timer);
+  cancelTimer();
+  if (deleting.has(currentId)) return;
   timer = setTimeout(() => void flushSaves(), SAVE_DELAY_MS);
 });
 

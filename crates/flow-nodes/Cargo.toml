@@ -17,6 +17,7 @@ async-trait.workspace = true
 chrono.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+tempfile = "3"
 minijinja = { version = "3", features = ["json", "serde", "loop_controls", "preserve_order"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset", "http2", "system-proxy"] }
 rhai = { version = "1", features = ["serde"] }

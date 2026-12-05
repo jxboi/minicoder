@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }
+tauri-plugin-notification = "2.8"
 flow-core.workspace = true
 flow-nodes.workspace = true
 flow-store.workspace = true

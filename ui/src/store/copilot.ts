@@ -203,7 +203,8 @@ function clearAppearSoon() {
 async function placeDraft(name: string, nodes: Workflow["nodes"], edges: Workflow["edges"]) {
   const wfs = useWorkflows.getState();
   if (useGraph.getState().nodes.length > 0 || !wfs.currentId) {
-    await wfs.create(name);
+    const id = await wfs.create(name);
+    if (!id || useWorkflows.getState().currentId !== id) throw new Error("Couldn’t open a workflow for the draft.");
   } else {
     const current = wfs.list.find((w) => w.id === wfs.currentId);
     if (current && current.name.startsWith(DEFAULT_NAME)) await wfs.rename(current.id, name);

@@ -378,7 +378,7 @@ impl Copilot {
         }
         let system = prompt::system(
             &self.catalog,
-            "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can.",
+            "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can. If the user wants to keep or track submissions in one place, use output.write_file with append=true and a dedicated path under ~/Minicoder/ unless the user names another destination. Wire the input to the file on a separate branch so a classification or alert failure can't lose the submission. If alerts should be conditional, wire output.notify only to the matching branch and keep the normal path silent.",
         );
         let ((name, wf, report), attempts) = self
             .ask(

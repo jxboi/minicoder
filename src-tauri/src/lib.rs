@@ -110,9 +110,9 @@ struct Runs {
 }
 
 impl Runs {
-    fn new(ai: Arc<Ai>) -> Self {
+    fn new(registry: Registry) -> Self {
         Self {
-            engine: Engine::new(Arc::new(Registry::builtin_with(ai))),
+            engine: Engine::new(Arc::new(registry)),
             active: Arc::default(),
         }
     }
@@ -489,7 +489,10 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
 }
 
 pub fn run() {
+    use tauri_plugin_notification::NotificationExt;
+
     with_commands(tauri::Builder::default())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -498,7 +501,25 @@ pub fn run() {
             app.manage(db.clone());
             let keys = Arc::new(Keychain::new(app.config().identifier.clone()));
             let ai = AiState::load(Some(dir.clone()), keys);
-            let runs = Runs::new(ai.ai.clone());
+            let mut registry = Registry::builtin_with(ai.ai.clone());
+            let app_handle = app.handle().clone();
+            let notify = flow_nodes::nodes::Notify::new(move |title, body| {
+                app_handle
+                    .notification()
+                    .builder()
+                    .title(title)
+                    .body(body)
+                    .show()
+                    .map_err(|e| {
+                        flow_nodes::NodeError::new(format!("Couldn't show notification: {e}"))
+                    })
+            });
+            let descriptor = registry
+                .describe("output.notify")
+                .expect("built-in Notify descriptor")
+                .clone();
+            registry.register(descriptor, Arc::new(notify));
+            let runs = Runs::new(registry);
             let triggers = Triggers::new(
                 app.handle().clone(),
                 runs.engine.clone(),
@@ -562,7 +583,7 @@ mod tests {
     /// An app with the store, engine and trigger hub, in memory.
     fn app_with_triggers() -> (tauri::App<tauri::test::MockRuntime>, Db) {
         let db = Db::new(Store::open_in_memory().unwrap());
-        let runs = Runs::new(Arc::new(Ai::offline()));
+        let runs = Runs::new(Registry::builtin());
         let engine = runs.engine.clone();
         let app = with_commands(mock_builder())
             .manage(db.clone())
@@ -746,7 +767,7 @@ mod tests {
     fn ai_commands_never_return_keys() {
         let ai = AiState::load(None, Arc::new(flow_ai::MemoryKeys::default()));
         let app = with_commands(mock_builder())
-            .manage(Runs::new(ai.ai.clone()))
+            .manage(Runs::new(Registry::builtin_with(ai.ai.clone())))
             .manage(ai)
             .build(mock_context(noop_assets()))
             .unwrap();

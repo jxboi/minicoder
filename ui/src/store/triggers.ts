@@ -50,7 +50,8 @@ export const useTriggers = create<TriggersState>()((set, get) => ({
     set((s) => ({ busy: { ...s.busy, [id]: true } }));
     try {
       // Triggers run the saved graph: write pending edits first.
-      await useWorkflows.getState().flush();
+      const workflows = useWorkflows.getState();
+      if (!on && workflows.currentId === id && !(await workflows.flush())) return;
       applyStatus(on ? await api.disableTriggers(id) : await api.enableTriggers(id));
     } catch (e) {
       toast(String(e));

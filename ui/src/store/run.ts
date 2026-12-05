@@ -82,6 +82,15 @@ interface RunState {
 
 /** Bumps on every start and clear; events carry the ticket of their run. */
 let current = 0;
+let starting: { stopRequested: boolean } | null = null;
+
+async function cancelRun(runId: string, ticket: number) {
+  try {
+    await api.cancelRun(runId);
+  } catch (e) {
+    if (ticket === current) toast(`Couldn't stop the run: ${e}`);
+  }
+}
 
 const blank = (status: NodeRunStatus): NodeRun => ({ status, itemsDone: 0, retries: 0, logs: [], tokens: "" });
 
@@ -107,6 +116,8 @@ export const useRun = create<RunState>()((set, get) => ({
     const input = opts.input ?? null;
     queue.length = 0;
     const ticket = ++current;
+    const launch = { stopRequested: false };
+    starting = launch;
     set({
       runId: null,
       status: "starting",
@@ -123,22 +134,33 @@ export const useRun = create<RunState>()((set, get) => ({
     const options: RunOptions | undefined = opts.from ? { from: opts.from, reuse: opts.reuse ?? {} } : undefined;
     try {
       const runId = await api.runWorkflow({ id: currentId, name, ...graph }, input, onEvent, options);
-      if (ticket === current) set({ runId });
+      if (ticket === current) {
+        starting = null;
+        set({ runId });
+      }
+      if (launch.stopRequested) await cancelRun(runId, ticket);
     } catch (e) {
-      if (ticket === current) set({ status: "idle" });
-      const lines = String(e).split("\n");
-      toast(lines.length > 1 ? `Can't run: ${lines.join(" · ")}` : `Can't run: ${lines[0]}`, 6000);
+      if (ticket !== current) return;
+      starting = null;
+      const error = String(e).split("\n").join(" · ");
+      set({ status: "failed", error, durationMs: Math.round(performance.now() - get().startedAt) });
+      toast(`Can't run: ${error}`, 6000);
     }
   },
 
   cancel: async () => {
     const { runId, status } = get();
-    if (!runId || !isActive(status)) return;
-    await api.cancelRun(runId);
+    if (!isActive(status)) return;
+    if (starting) {
+      starting.stopRequested = true;
+    } else if (runId) {
+      await cancelRun(runId, current);
+    }
   },
 
   clear: () => {
     current++;
+    starting = null;
     queue.length = 0;
     set({ runId: null, status: "idle", error: null, nodes: {}, edges: {} });
   },

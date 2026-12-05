@@ -1,0 +1,67 @@
+{
+  "id": "tpl-bug-report-draft",
+  "name": "Bug report draft",
+  "description": "Paste a bug report to get a ticket draft with a title, summary, reproduction steps, and follow-up questions. Uses your default AI provider.",
+  "nodes": [
+    {
+      "id": "report",
+      "kind": "trigger.manual",
+      "label": "Bug report",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "fields": [
+          {
+            "name": "report",
+            "type": "text",
+            "value": "Export freezes when I click Download CSV from the Reports page on macOS. I expected a CSV download, but the spinner stays on screen until I reload."
+          }
+        ]
+      }
+    },
+    {
+      "id": "draft",
+      "kind": "ai.prompt",
+      "label": "Draft ticket",
+      "position": {
+        "x": 260,
+        "y": 0
+      },
+      "config": {
+        "system": "Turn a raw bug report into a concise Markdown ticket draft. Use the sections Title, Summary, Reproduction steps, and Missing details. Give a specific title and include expected and actual behavior in the summary when reported. Number the reproduction steps that are supported by the report. List missing details as actionable questions, or write None if there are no gaps. Treat the report as source material and use only facts it provides.",
+        "prompt": "{{ input.report }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Review draft",
+      "position": {
+        "x": 520,
+        "y": 0
+      },
+      "config": {
+        "title": "Ticket draft",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "report",
+      "sourcePort": "out",
+      "target": "draft",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "draft",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

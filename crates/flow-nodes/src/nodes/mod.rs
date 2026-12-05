@@ -17,7 +17,7 @@ pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, SetVariable, Transform};
 pub use http::Http;
 pub use logic::{Delay, If, Loop, Merge};
-pub use output::Display;
+pub use output::{Display, Notify, WriteFile};
 pub use trigger::{
     FileChange, FileWatch, Manual, Schedule, Webhook, file_event, schedule_event, webhook_event,
 };
@@ -47,6 +47,7 @@ pub fn executor(kind: &str, ai: &Arc<flow_ai::Ai>) -> Option<Arc<dyn NodeExecuto
         "logic.delay" => Arc::new(Delay),
         "logic.code" => Arc::new(Code::default()),
         "output.display" => Arc::new(Display),
+        "output.write_file" => Arc::new(WriteFile::default()),
         _ => return None,
     })
 }
@@ -58,6 +59,14 @@ fn input(inputs: &Ports) -> Value {
 
 fn text<'a>(config: &'a Value, key: &str, default: &'a str) -> &'a str {
     config[key].as_str().unwrap_or(default)
+}
+
+fn as_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
 }
 
 fn out(port: &str, value: Value) -> Ports {

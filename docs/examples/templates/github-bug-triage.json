@@ -1,0 +1,184 @@
+{
+  "id": "tpl-github-bug-triage",
+  "name": "GitHub bug triage",
+  "description": "Triage a bug report received by webhook. Set your repository and team labels in Prepare report and connect GitHub with issue read/write access. The flow checks recent open issues for matching titles and asks for approval before creating a ticket or commenting on the intake issue.",
+  "nodes": [
+    {
+      "id": "hook",
+      "kind": "trigger.webhook",
+      "label": "Bug report webhook",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "method": "POST",
+        "respond": "immediately",
+        "testBody": "{\n  \"issueNumber\": 42,\n  \"component\": \"workflows\",\n  \"title\": \"CSV export keeps loading\",\n  \"summary\": \"The CSV export never completes from the Reports page.\",\n  \"steps\": \"Open Reports and select Download CSV.\",\n  \"expected\": \"A CSV file downloads.\",\n  \"actual\": \"The loading spinner stays on screen until reload.\"\n}"
+      }
+    },
+    {
+      "id": "prepare",
+      "kind": "logic.code",
+      "label": "Prepare report",
+      "position": {
+        "x": 260,
+        "y": 0
+      },
+      "config": {
+        "script": "let repository = \"owner/repo\";\nlet team_labels = #{\n    desktop: \"team:desktop\",\n    workflows: \"team:workflows\",\n    integrations: \"team:integrations\"\n};\n\nfn field(report, name) {\n    let value = report[name];\n    if type_of(value) != \"string\" { return \"\"; }\n    value.trim();\n    value\n}\n\nif repository == \"owner/repo\" {\n    throw \"Set the GitHub repository and team labels in Prepare report.\";\n}\nlet report = input.body;\nif type_of(report) != \"map\" {\n    throw \"Send a JSON object matching the webhook's Test body.\";\n}\nlet title = field(report, \"title\");\nlet issue_number = report.issueNumber;\nif title == \"\" || type_of(issue_number) != \"i64\" || issue_number < 1 {\n    throw \"Provide a title and the positive GitHub issueNumber for the intake report.\";\n}\n\nlet details = #{\n    \"Summary\": field(report, \"summary\"),\n    \"Steps to reproduce\": field(report, \"steps\"),\n    \"Expected behavior\": field(report, \"expected\"),\n    \"Actual behavior\": field(report, \"actual\")\n};\nlet missing = [];\nlet body = \"Intake issue: #\" + issue_number + \"\\n\";\nfor name in [\"Summary\", \"Steps to reproduce\", \"Expected behavior\", \"Actual behavior\"] {\n    if details[name] == \"\" {\n        missing.push(name);\n    }\n    body += \"\\n## \" + name + \"\\n\" + details[name] + \"\\n\";\n}\n\nlet component = field(report, \"component\").to_lower();\nlet team = team_labels.get(component) ?? \"team:triage\";\n#{ repository: repository, issueNumber: issue_number, title: title,\n   team: team, missing: missing, body: body }"
+      }
+    },
+    {
+      "id": "lookup",
+      "kind": "data.http",
+      "label": "Check recent open issues",
+      "position": {
+        "x": 520,
+        "y": 0
+      },
+      "config": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/{{ input.repository }}/issues?state=open&per_page=100",
+        "auth": "github"
+      }
+    },
+    {
+      "id": "propose",
+      "kind": "logic.code",
+      "label": "Propose triage action",
+      "position": {
+        "x": 780,
+        "y": 0
+      },
+      "config": {
+        "script": "let report = nodes.prepare.output.out;\nlet issue_path = \"/repos/\" + report.repository + \"/issues\";\nlet comment_path = issue_path + \"/\" + report.issueNumber + \"/comments\";\nlet title = report.title.to_lower();\nif type_of(input.body) != \"array\" {\n    throw \"GitHub did not return an issue list.\";\n}\n\nfor issue in input.body {\n    if issue.number == report.issueNumber || issue.contains(\"pull_request\") {\n        continue;\n    }\n    let candidate_title = issue.title;\n    candidate_title.trim();\n    if candidate_title.to_lower() == title {\n        return #{\n            action: \"Link to an existing issue\", path: comment_path,\n            payload: #{ body: \"This report appears to duplicate #\" + issue.number + \".\" }\n        };\n    }\n}\n\nif report.missing.len() > 0 {\n    let message = \"Could you add the following details?\";\n    for name in report.missing { message += \"\\n- \" + name; }\n    return #{\n        action: \"Ask for more details\", path: comment_path,\n        payload: #{ body: message }\n    };\n}\n\n#{\n    action: \"Create a ticket for \" + report.team, path: issue_path,\n    payload: #{ title: report.title, body: report.body, labels: [report.team] }\n}"
+      }
+    },
+    {
+      "id": "approve",
+      "kind": "logic.approve",
+      "label": "Review proposed update",
+      "position": {
+        "x": 1040,
+        "y": 0
+      },
+      "config": {
+        "message": "{{ input.action }}\n\nPOST https://api.github.com{{ input.path }}\n\n{{ input.payload | tojson(indent=2) }}",
+        "options": [
+          "Approve",
+          "Reject"
+        ]
+      }
+    },
+    {
+      "id": "update",
+      "kind": "data.http",
+      "label": "Update GitHub",
+      "position": {
+        "x": 1300,
+        "y": 0
+      },
+      "config": {
+        "method": "POST",
+        "url": "https://api.github.com{{ input.input.path }}",
+        "auth": "github",
+        "body": "{{ input.input.payload | tojson }}"
+      }
+    },
+    {
+      "id": "result",
+      "kind": "data.transform",
+      "label": "Find result link",
+      "position": {
+        "x": 1560,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.body.html_url }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "GitHub result",
+      "position": {
+        "x": 1820,
+        "y": 0
+      },
+      "config": {
+        "title": "GitHub update URL"
+      }
+    },
+    {
+      "id": "rejected",
+      "kind": "output.display",
+      "label": "Rejected",
+      "position": {
+        "x": 1300,
+        "y": 160
+      },
+      "config": {
+        "title": "Triage update rejected"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "hook",
+      "sourcePort": "out",
+      "target": "prepare",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "prepare",
+      "sourcePort": "out",
+      "target": "lookup",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "lookup",
+      "sourcePort": "out",
+      "target": "propose",
+      "targetPort": "in"
+    },
+    {
+      "id": "e4",
+      "source": "propose",
+      "sourcePort": "out",
+      "target": "approve",
+      "targetPort": "in"
+    },
+    {
+      "id": "e5",
+      "source": "approve",
+      "sourcePort": "choice:Approve",
+      "target": "update",
+      "targetPort": "in"
+    },
+    {
+      "id": "e6",
+      "source": "update",
+      "sourcePort": "out",
+      "target": "result",
+      "targetPort": "in"
+    },
+    {
+      "id": "e7",
+      "source": "result",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    },
+    {
+      "id": "e8",
+      "source": "approve",
+      "sourcePort": "choice:Reject",
+      "target": "rejected",
+      "targetPort": "in"
+    }
+  ]
+}

@@ -712,7 +712,7 @@ fn defs() -> Vec<Def> {
                 vec![],
             ),
             vec![
-                ("path", text("Path", "~/Desktop/output.txt", None)),
+                ("path", text("Path", "", None)),
                 ("append", boolean("Append", false)),
             ],
         ),
