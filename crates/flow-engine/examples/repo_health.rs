@@ -291,6 +291,7 @@ impl Provider for Fake {
         Ok(ChatResponse {
             message,
             stop,
+            cost: None,
             usage: Usage::default(),
         })
     }

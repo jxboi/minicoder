@@ -322,6 +322,8 @@ pub struct ChatResponse {
     pub message: Message,
     pub stop: StopReason,
     pub usage: Usage,
+    /// Billed USD from the provider, when it includes a charge in the reply.
+    pub cost: Option<f64>,
 }
 
 impl ChatResponse {
