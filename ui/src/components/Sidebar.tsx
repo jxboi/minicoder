@@ -7,6 +7,7 @@ import { useApp, type ThemePref } from "../store/app";
 import { useWorkflows } from "../store/workflows";
 import { healthOf, useTriggers } from "../store/triggers";
 import { useInbox } from "../store/inbox";
+import { useApprovals } from "./Inbox";
 import { InlineName } from "./InlineName";
 
 const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
@@ -27,7 +28,7 @@ function SidebarTriggerDot({ id }: { id: string }) {
  * fix and suggestions to decide. A failure turns the badge red. */
 function SidebarInbox() {
   const active = useApp((s) => s.inbox);
-  const total = useInbox((s) => s.total);
+  const total = useInbox((s) => s.total) + useApprovals().length;
   const failing = useInbox((s) => s.failures.length > 0);
   return (
     <button
