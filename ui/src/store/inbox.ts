@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { FailureGroup, InboxLabel, LabelProposal } from "../lib/types";
+import type { FailureGroup, InboxLabel, LabelProposal, ReplyItem } from "../lib/types";
 import { useRoutines } from "./routines";
 import { toast } from "./toast";
 
@@ -11,6 +11,9 @@ import { toast } from "./toast";
 interface InboxState {
   /** Failures that need a person (Phase 2): one per routine and connection. */
   failures: FailureGroup[];
+  /** Conversations that may need a reply (Phase 3b of
+   * docs/EMAIL-CONNECTOR-PLAN.md): one per routine and conversation. */
+  replies: ReplyItem[];
   items: InboxLabel[];
   /** Waiting across every page, failures included: the sidebar's count. */
   total: number;
@@ -20,12 +23,19 @@ interface InboxState {
   loadingMore: boolean;
   /** The suggestion being decided, by id. */
   deciding: Record<string, boolean | undefined>;
+  /** The reply item whose draft is open (Phase 4), if any. */
+  drafting: string | null;
 
   /** Reloads from the first page, keeping as many rows as are shown. */
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   /** Approves or skips one suggestion; see {@link decideLabel}. */
   decide: (item: InboxLabel, approve: boolean) => Promise<void>;
+  /** Marks a possible reply reviewed, for the question shown. */
+  review: (item: ReplyItem) => Promise<void>;
+  /** Opens (or closes) **Draft reply** on an item. Closing keeps it. */
+  openDraft: (id: string) => void;
+  closeDraft: () => void;
 }
 
 export const INBOX_PAGE = 25;
@@ -68,16 +78,18 @@ export async function decideLabel(p: Pick<LabelProposal, "id">, approve: boolean
 
 export const useInbox = create<InboxState>()((set, get) => ({
   failures: [],
+  replies: [],
   items: [],
   total: 0,
   loaded: false,
   loadingMore: false,
   deciding: {},
+  drafting: null,
 
   refresh: async () => {
     try {
       const page = await api.inbox(undefined, Math.max(INBOX_PAGE, get().items.length));
-      set({ failures: page.failures, items: page.items, total: page.total, next: page.next, loaded: true });
+      set({ failures: page.failures, replies: page.replies, items: page.items, total: page.total, next: page.next, loaded: true });
     } catch {
       // The server going away: the next poll tries again.
     }
@@ -117,4 +129,26 @@ export const useInbox = create<InboxState>()((set, get) => ({
     // Live shows the same suggestion: bring it up to date.
     if (useRoutines.getState().labels[item.workflowId]) void useRoutines.getState().load(item.workflowId, true);
   },
+
+  review: async (item) => {
+    if (get().deciding[item.id]) return;
+    set((s) => ({ deciding: { ...s.deciding, [item.id]: true } }));
+    try {
+      const done = await api.reviewReply(item.id, item.messageId);
+      if (done.outcome === "newer") {
+        toast("A newer question arrived in this conversation. Read it, then mark it reviewed.", 7000);
+        set((s) => ({ replies: s.replies.map((r) => (r.id === item.id ? done.item : r)) }));
+      } else {
+        if (done.outcome === "already") toast("Already reviewed. Nothing changed.");
+        set((s) => ({ replies: s.replies.filter((r) => r.id !== item.id), total: Math.max(0, s.total - 1) }));
+      }
+    } catch (e) {
+      toast(String(e), 7000);
+    }
+    set((s) => ({ deciding: { ...s.deciding, [item.id]: undefined } }));
+    await get().refresh();
+  },
+
+  openDraft: (id) => set((s) => ({ drafting: s.drafting === id ? null : id })),
+  closeDraft: () => set({ drafting: null }),
 }));

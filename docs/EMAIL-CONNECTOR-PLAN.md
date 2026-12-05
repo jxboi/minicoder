@@ -4,7 +4,7 @@ A user picks their Outlook **Customer Support** folder and schedules a morning r
 
 Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review; Phase 3 ships in two parts, 3a and 3b. Drafting, sending, and Gmail can ship independently after their listed dependencies.
 
-**Where it stands.** Phase 1 ([#43](https://github.com/jxboi/minicoder/pull/43)) and Phase 2 ([#44](https://github.com/jxboi/minicoder/pull/44)) are merged. Phase 3a is in review ([#45](https://github.com/jxboi/minicoder/pull/45)). Next is Phase 3b, then drafting (Phase 4) or Gmail (Phase 6).
+**Where it stands.** Phases 1 ([#43](https://github.com/jxboi/minicoder/pull/43)), 2 ([#44](https://github.com/jxboi/minicoder/pull/44)), 3a ([#45](https://github.com/jxboi/minicoder/pull/45)) and 3b ([#46](https://github.com/jxboi/minicoder/pull/46)) are merged. Phase 4 (drafting) is in review. Next is approved sending (Phase 5) or Gmail (Phase 6).
 
 ## Phase 1. Read one Outlook folder
 
@@ -59,11 +59,29 @@ After 3a, keep one open review item per routine and conversation. **Reviewed** r
 
 **Release check.** Given the 3a fixture, show one item linked to the question. Review it, rerun, and verify it stays closed until a new question arrives.
 
+**Status: done.**
+- **Items:** a routine run that succeeds saves its marks as Inbox items in the same transaction as the run, one per routine and conversation. Only steps that really ran count; pinned or reused outputs don't mark old mail again. An open item shows the newest question: the routine, the sender, the question in one sentence, the quoted passage, and the subject linked to the message in Outlook, with **Open run** for the run that marked it.
+- **Reviewed:** records the message the person saw. If a newer question has arrived since, nothing changes and Inbox shows the newer one instead, so a stale row can't close a question nobody read.
+- **Reopening:** a reviewed item stays closed while runs mark the same question, or an older one. A question received after the reviewed one reopens the same item, marked **New question**.
+- **Ends:** unpublishing the routine retires its open items; deleting it deletes them. Items keep marks and quotes, never message text.
+
+[Items](../crates/flow-store/src/replies.rs) · [Inbox](../ui/src/components/Inbox.tsx) · [End-to-end test](../crates/flow-app/tests/outlook_review.rs)
+
 ## Phase 4. Draft a reply in MiniCoder
 
 After Phase 3b, add **Draft reply** to a review item. Show the source question, proposed recipient, and editable text together. Save the draft locally so it survives closing the app. Flag newer messages before the user copies the reply or continues to send. This release needs only the existing read access.
 
 **Release check.** Edit a draft, restart MiniCoder, and recover the exact text. Receive a follow-up before reopening it and verify the user can read the new message beside their draft. Drafting leaves the Outlook conversation untouched.
+
+**Status: done.**
+- **Draft reply:** an open item in Inbox has **Draft reply** (**Edit draft** once one is saved, with a **Draft saved** badge). It opens below the item and shows together the question the draft answers with its quoted passage, the proposed recipient (the sender of that message), the subject, and the reply text.
+- **Saved locally:** one draft per item, in the app's database. Typing saves after a short pause, on leaving the text box, on closing the draft and when the window hides. Saves go one at a time with the latest text. The draft records the message it answers, the recipient and the text, ready for Phase 5's approval to bind to.
+- **Newer messages:** when a run marks a newer question in the conversation after the draft was started, it shows beside the draft with its sender, question, quote and a link to read it in Outlook, and **Copy reply** becomes **Copy anyway**. **Answer the newer message** keeps the text and moves the draft to that message and its sender. A save that names any other message is refused, so a stale window can't move a draft.
+- **Copy reply** puts the text on the clipboard to paste into Outlook. Drafting makes no Graph request and asks for no new permission; nothing sends or changes mail.
+- **What's kept:** items still keep marks and quotes, never message text. The draft keeps the person's own text and the mark (question and quote) of the message it answers.
+- **Ends:** a draft outlives **Reviewed** and retirement (unpublishing), so its text is never lost: if the item reopens on a new question, the draft comes back flagged as answering the older one. **Discard** deletes it, and deleting the routine deletes its drafts with its items.
+
+[Drafts](../crates/flow-store/src/replies.rs) · [Draft reply](../ui/src/components/ReplyDraft.tsx) · [End-to-end test](../crates/flow-app/tests/outlook_drafts.rs)
 
 ## Phase 5. Send an explicitly approved reply
 

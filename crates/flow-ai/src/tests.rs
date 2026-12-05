@@ -521,12 +521,41 @@ async fn openrouter_over_http_is_the_default_and_uses_bearer_auth() {
         .await
         .unwrap();
     assert_eq!(r.text(), r#"{"label":"positive"}"#);
+    assert_eq!(r.cost, None);
     let request = server.await.unwrap();
     let lower = request.to_ascii_lowercase();
     assert!(lower.starts_with("post /v1/chat/completions"), "{request}");
     assert!(lower.contains("authorization: bearer sk-or-test"));
     assert!(lower.contains("x-title: minicoder"));
     assert!(request.contains(r#""model":"anthropic/claude-sonnet-5.5""#));
+}
+
+#[tokio::test]
+async fn openrouter_reports_billed_usage_and_accepts_a_price_ceiling() {
+    let sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":17,\"completion_tokens\":4,\"cost\":0.000061}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (base, server) = serve("200 OK", "text/event-stream", sse).await;
+    let provider = OpenAi::openrouter(reqwest::Client::new(), base, "sk-or-test")
+        .with_price_ceiling(3.0, 15.0);
+    let req = ChatRequest::new("anthropic/claude-sonnet-5.5", vec![Message::user("hi")]);
+    let response = provider.chat(&req, &|_| {}).await.unwrap();
+    assert_eq!(response.text(), "ok");
+    assert_eq!(response.usage.input_tokens, 17);
+    assert_eq!(response.usage.output_tokens, 4);
+    assert_eq!(response.cost, Some(0.000061));
+    let request = server.await.unwrap();
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        body["provider"],
+        json!({
+            "require_parameters": true,
+            "max_price": { "prompt": 3.0, "completion": 15.0, "request": 0 }
+        })
+    );
 }
 
 #[tokio::test]

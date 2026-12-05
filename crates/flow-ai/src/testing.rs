@@ -91,6 +91,7 @@ impl Provider for Scripted {
         Ok(ChatResponse {
             message,
             stop,
+            cost: None,
             usage: Usage {
                 input_tokens: 10,
                 output_tokens,

@@ -1445,6 +1445,49 @@ impl Routines {
             .await
     }
 
+    /// Marks a reply item reviewed, for the question in `message_id`: the
+    /// one the person saw. If a newer question has arrived since, nothing
+    /// changes and the item comes back with it.
+    pub async fn review_reply(
+        &self,
+        id: &str,
+        message_id: &str,
+    ) -> AppResult<flow_store::replies::Reviewed> {
+        let (id, message_id) = (id.to_string(), message_id.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.review_reply(&id, &message_id, now))
+            .await
+    }
+
+    /// A reply item and its local draft, for **Draft reply**. Drafting
+    /// never calls Outlook.
+    pub async fn reply_draft(&self, id: &str) -> AppResult<flow_store::replies::DraftView> {
+        let id = id.to_string();
+        self.db.call(move |s| s.draft_view(&id)).await
+    }
+
+    /// Saves the draft reply to `message_id` on item `id`; see
+    /// [`flow_store::Store::save_draft`].
+    pub async fn save_reply_draft(
+        &self,
+        id: &str,
+        message_id: &str,
+        body: &str,
+    ) -> AppResult<flow_store::replies::DraftView> {
+        let (id, message_id, body) = (id.to_string(), message_id.to_string(), body.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.save_draft(&id, &message_id, &body, now))
+            .await
+    }
+
+    /// Discards item `id`'s draft reply.
+    pub async fn discard_reply_draft(&self, id: &str) -> AppResult<flow_store::replies::DraftView> {
+        let id = id.to_string();
+        self.db.call(move |s| s.discard_draft(&id)).await
+    }
+
     /// The label service, for tests and recovery at startup.
     pub fn labels(&self) -> &crate::labels::Labels {
         &self.labels

@@ -40,6 +40,8 @@ pub struct State {
     issued: usize,
     pub refreshes: usize,
     pub graph_paths: Vec<String>,
+    /// Each Graph request as `METHOD target`, to check nothing writes.
+    pub graph_requests: Vec<String>,
     /// Folder → its messages.
     pub mailbox: BTreeMap<String, Vec<Value>>,
     /// Each change: (sequence, folder, message id).
@@ -281,6 +283,8 @@ impl FakeMicrosoft {
             );
         };
         st.graph_paths.push(target.clone());
+        let method = head.split(' ').next().unwrap_or_default();
+        st.graph_requests.push(format!("{method} {target}"));
         let count = |st: &State, id: &str| st.mailbox.get(id).map_or(0, Vec::len);
         let folder = |st: &State, id: &str, name: &str, children: i64| json!({ "id": id, "displayName": name, "totalItemCount": count(st, id), "unreadItemCount": 1, "childFolderCount": children });
         let body = match path {

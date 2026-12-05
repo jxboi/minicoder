@@ -701,6 +701,12 @@ impl Store {
              WHERE workflow_id = ?1 AND closed_at IS NULL",
             params![workflow_id, now_ms()],
         )?;
+        // So do its possible replies: nothing will mark them again.
+        tx.execute(
+            "UPDATE reply_items SET state = 'retired', updated_at = ?2
+             WHERE workflow_id = ?1 AND state = 'open'",
+            params![workflow_id, now_ms()],
+        )?;
         tx.commit()?;
         Ok(dropped)
     }

@@ -60,12 +60,16 @@ impl RunHistory for Db {
             let advances = advances(record);
             let proposals = proposals(record);
             let faults = faults(s, record)?;
-            if (advances.is_empty() && proposals.is_empty() && faults.is_empty())
+            let marks = marks(record);
+            if (advances.is_empty()
+                && proposals.is_empty()
+                && faults.is_empty()
+                && marks.is_empty())
                 || !s.is_routine_run(&record.id)?
             {
                 return s.save_run(record);
             }
-            let moved = s.save_run_digest(record, &advances, &proposals, &faults)?;
+            let moved = s.save_run_digest(record, &advances, &proposals, &faults, &marks)?;
             for (a, moved) in advances.iter().zip(moved) {
                 if !moved {
                     eprintln!(
@@ -204,6 +208,58 @@ fn faults(s: &Store, record: &RunRecord) -> flow_store::Result<flow_store::failu
         }
     }
     Ok(out)
+}
+
+/// The conversations a succeeded run's **What needs a reply?** steps
+/// marked (Phase 3a of docs/EMAIL-CONNECTOR-PLAN.md), for the Inbox's
+/// review items. Only steps that really ran: pinned or reused outputs
+/// would mark old mail again.
+fn marks(record: &RunRecord) -> Vec<flow_store::replies::NewMark> {
+    use flow_core::run::{NodeStatus, RunStatus};
+    if record.status != RunStatus::Succeeded {
+        return Vec::new();
+    }
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let mut out = Vec::new();
+    for n in &record.workflow.nodes {
+        if n.kind != flow_nodes::nodes::outlook::KIND || n.config["replies"] != true {
+            continue;
+        }
+        let Some(trace) = record.nodes.get(&n.id) else {
+            continue;
+        };
+        if trace.status != NodeStatus::Done || trace.origin.is_some() {
+            continue;
+        }
+        let Some(items) = trace
+            .outputs
+            .as_ref()
+            .and_then(|o| o.get("out"))
+            .and_then(|o| o["replies"]["items"].as_array())
+        else {
+            continue;
+        };
+        for i in items {
+            let (Some(conversation), Some(message)) =
+                (i["conversationId"].as_str(), i["messageId"].as_str())
+            else {
+                continue;
+            };
+            out.push(flow_store::replies::NewMark {
+                node_id: n.id.clone(),
+                conversation_id: conversation.to_string(),
+                message_id: message.to_string(),
+                received: text(&i["received"]),
+                subject: text(&i["subject"]),
+                from_name: text(&i["from"]["name"]),
+                from_address: text(&i["from"]["address"]),
+                link: i["link"].as_str().map(str::to_string),
+                question: text(&i["question"]),
+                quote: text(&i["quote"]),
+            });
+        }
+    }
+    out
 }
 
 fn advances(record: &RunRecord) -> Vec<flow_store::digest::Advance> {

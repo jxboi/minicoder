@@ -33,6 +33,9 @@ url = "2"
 tokio = { workspace = true, features = ["rt", "macros", "test-util", "net", "io-util"] }
 chrono.workspace = true
 rusqlite.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+sha2 = "0.10"
+tempfile = "3"
 
 [lints]
 workspace = true

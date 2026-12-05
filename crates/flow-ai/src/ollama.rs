@@ -129,6 +129,7 @@ impl Decoder {
             } else {
                 StopReason::parse(&stop)
             },
+            cost: None,
             usage: self.usage,
         })
     }

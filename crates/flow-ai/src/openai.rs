@@ -18,6 +18,7 @@ pub struct OpenAi {
     http: reqwest::Client,
     base_url: String,
     key: String,
+    price_ceiling: Option<(f64, f64)>,
 }
 
 impl OpenAi {
@@ -27,6 +28,7 @@ impl OpenAi {
             http,
             base_url: base_url.into(),
             key: key.into(),
+            price_ceiling: None,
         }
     }
 
@@ -40,6 +42,13 @@ impl OpenAi {
             kind: ProviderKind::Openrouter,
             ..Self::new(http, base_url, key)
         }
+    }
+
+    /// Limit OpenRouter routing to these USD-per-million-token rates and
+    /// providers without flat request fees.
+    pub fn with_price_ceiling(mut self, prompt: f64, completion: f64) -> Self {
+        self.price_ceiling = Some((prompt, completion));
+        self
     }
 }
 
@@ -193,6 +202,7 @@ pub(crate) struct Decoder {
     calls: Vec<(u64, Call)>,
     stop: Option<String>,
     usage: Usage,
+    cost: Option<f64>,
 }
 
 impl Decoder {
@@ -203,6 +213,7 @@ impl Decoder {
             calls: Vec::new(),
             stop: None,
             usage: Usage::default(),
+            cost: None,
         }
     }
 
@@ -222,6 +233,9 @@ impl Decoder {
         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
             self.usage.input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
             self.usage.output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
+            if let Some(cost) = u["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0) {
+                self.cost = Some(cost);
+            }
         }
         for choice in v["choices"].as_array().into_iter().flatten() {
             let d = &choice["delta"];
@@ -296,6 +310,7 @@ impl Decoder {
             },
             stop: StopReason::parse(&stop),
             usage: self.usage,
+            cost: self.cost,
         })
     }
 }
@@ -347,11 +362,18 @@ impl Provider for OpenAi {
                 self.base_url.trim_end_matches('/')
             ))
             .bearer_auth(&self.key);
+        let mut body = body(req, self.kind);
         if self.kind == ProviderKind::Openrouter {
+            if let Some((prompt, completion)) = self.price_ceiling {
+                body["provider"] = json!({
+                    "require_parameters": true,
+                    "max_price": { "prompt": prompt, "completion": completion, "request": 0 },
+                });
+            }
             // App attribution on OpenRouter's dashboard.
             request = request.header("X-Title", "Minicoder");
         }
-        let response = post(name, request, &body(req, self.kind)).await?;
+        let response = post(name, request, &body).await?;
         let mut sse = SseDecoder::default();
         let mut decoder = Decoder::new(self.kind);
         read_body(name, response, |chunk| {

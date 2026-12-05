@@ -19,6 +19,7 @@ pub mod digest;
 pub mod failures;
 pub mod labels;
 mod memory;
+pub mod replies;
 pub mod routines;
 mod vectors;
 
@@ -154,6 +155,8 @@ const MIGRATIONS: &[&str] = &[
     digest::MIGRATION,
     labels::MIGRATION,
     failures::MIGRATION,
+    replies::MIGRATION,
+    replies::MIGRATION_DRAFTS,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -333,6 +336,12 @@ impl Store {
             [id],
         )?;
         tx.execute("DELETE FROM failure_groups WHERE workflow_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM reply_drafts WHERE item_id IN
+               (SELECT id FROM reply_items WHERE workflow_id = ?1)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM reply_items WHERE workflow_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
             [id],

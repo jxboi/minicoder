@@ -91,7 +91,13 @@ impl Store {
     /// moves only if it is still at the version the run compared with;
     /// returns, for each advance, whether it moved.
     pub fn save_run_advancing(&self, run: &RunRecord, advances: &[Advance]) -> Result<Vec<bool>> {
-        self.save_run_digest(run, advances, &[], &crate::failures::RunFaults::default())
+        self.save_run_digest(
+            run,
+            advances,
+            &[],
+            &crate::failures::RunFaults::default(),
+            &[],
+        )
     }
 
     /// [`Store::save_run_advancing`], and saves the label proposals the
@@ -102,11 +108,13 @@ impl Store {
         advances: &[Advance],
         proposals: &[crate::labels::NewProposal],
         faults: &crate::failures::RunFaults,
+        marks: &[crate::replies::NewMark],
     ) -> Result<Vec<bool>> {
         let tx = self.conn.unchecked_transaction()?;
         self.save_run(run)?;
         crate::labels::insert(&tx, &run.id, proposals, now_ms())?;
         crate::failures::record(&tx, &run.workflow_id, &run.id, run.started_at, faults)?;
+        crate::replies::record(&tx, &run.workflow_id, &run.id, now_ms(), marks)?;
         let mut moved = Vec::with_capacity(advances.len());
         for a in advances {
             let baseline = serde_json::to_string(&a.baseline)?;

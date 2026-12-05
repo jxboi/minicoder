@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, PartyPopper, Tag } from "lucide-react";
+import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
@@ -7,7 +7,8 @@ import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
-import type { ConnectionKind, FailureGroup, InboxLabel } from "../lib/types";
+import { ReplyDraft } from "./ReplyDraft";
+import type { ConnectionKind, FailureGroup, InboxLabel, ReplyItem } from "../lib/types";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
  * sidebar's count. The runner is another process and pushes nothing. */
@@ -35,10 +36,11 @@ export function useInboxPoll() {
 
 /** Inbox: what every routine is waiting on a person for. First, failures
  * only they can fix (one item per routine and connection, however many
- * runs hit it); then label suggestions to approve or skip. Each still
+ * runs hit it); then mail that may need a reply, to review; then label
+ * suggestions to approve or skip. Each still
  * belongs to its run, which is a click away. */
 export function Inbox() {
-  const { failures, items, total, next, loaded, loadingMore } = useInbox();
+  const { failures, replies, items, total, next, loaded, loadingMore } = useInbox();
   return (
     <div className="inbox flex min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
@@ -53,12 +55,12 @@ export function Inbox() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!loaded ? (
           <p className="inbox-empty text-muted">Loading…</p>
-        ) : items.length === 0 && failures.length === 0 ? (
+        ) : items.length === 0 && failures.length === 0 && replies.length === 0 ? (
           <div className="inbox-empty">
             <PartyPopper size={22} className="text-subtle" />
             <p className="font-medium">You're all caught up.</p>
             <p className="text-muted">
-              Labels your routines suggest, and failures only you can fix, show up here.
+              Mail that may need a reply, labels your routines suggest, and failures only you can fix show up here.
             </p>
           </div>
         ) : (
@@ -66,13 +68,16 @@ export function Inbox() {
             {failures.map((group) => (
               <FailureRow key={group.id} group={group} />
             ))}
+            {replies.map((item) => (
+              <ReplyRow key={item.id} item={item} />
+            ))}
             {items.map((item) => (
               <InboxRow key={item.id} item={item} />
             ))}
             {next && (
               <li className="inbox-more">
                 <button className="routine-secondary" disabled={loadingMore} onClick={() => void useInbox.getState().loadMore()}>
-                  {loadingMore ? "Loading…" : `Show more (${total - failures.length - items.length} more)`}
+                  {loadingMore ? "Loading…" : `Show more (${total - failures.length - replies.length - items.length} more)`}
                 </button>
               </li>
             )}
@@ -120,6 +125,70 @@ function InboxRow({ item }: { item: InboxLabel }) {
           <Check size={12} /> {deciding ? "Working…" : "Approve"}
         </button>
       </div>
+    </li>
+  );
+}
+
+/** A conversation a routine marked as possibly needing a reply: who asks,
+ * what, and the passage that shows it, linked to the message in Outlook.
+ * **Reviewed** records the question shown; a later one reopens it.
+ * **Draft reply** opens the item's local draft below it. */
+function ReplyRow({ item }: { item: ReplyItem }) {
+  const deciding = useInbox((s) => !!s.deciding[item.id]);
+  const drafting = useInbox((s) => s.drafting === item.id);
+  const { review, openDraft } = useInbox.getState();
+  const received = Date.parse(item.received);
+  const from = item.fromName || item.fromAddress;
+  return (
+    <li className="inbox-row label-proposal inbox-reply">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{item.routine}</span>
+        <span>·</span>
+        <span title={item.fromAddress}>{from}</span>
+        {item.reopened > 0 && <span className="inbox-reply-new">New question</span>}
+        {item.draftSavedAt != null && !drafting && <span className="inbox-reply-drafted">Draft saved</span>}
+        <span className="flex-1" />
+        {!Number.isNaN(received) && (
+          <span title={new Date(received).toLocaleString()}>received {relativeTime(received)}</span>
+        )}
+      </div>
+      <div className="label-proposal-ask">
+        <Mail size={13} className="mt-0.5 shrink-0 text-subtle" />
+        <span className="min-w-0">
+          <span className="text-muted">Possible reply needed:</span> {item.question}{" "}
+          {item.link ? (
+            <a href={item.link} target="_blank" rel="noreferrer" title="Open in Outlook">
+              {item.subject || "(no subject)"}
+            </a>
+          ) : (
+            <span>{item.subject || "(no subject)"}</span>
+          )}
+          <q className="inbox-reply-quote">{item.quote}</q>
+        </span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(item.runId)} title="Open the run that marked it">
+          <ExternalLink size={11} /> Open run
+        </button>
+        <span className="flex-1" />
+        <button
+          className="routine-secondary"
+          aria-expanded={drafting}
+          onClick={() => openDraft(item.id)}
+          title="Write a reply here, saved on this computer. Nothing is sent."
+        >
+          <PenLine size={12} /> {item.draftSavedAt != null ? "Edit draft" : "Draft reply"}
+        </button>
+        <button
+          className="label-approve"
+          disabled={deciding}
+          onClick={() => void review(item)}
+          title="You've handled this question. A later one in the conversation brings it back."
+        >
+          <Check size={12} /> {deciding ? "Working…" : "Reviewed"}
+        </button>
+      </div>
+      {drafting && <ReplyDraft item={item} />}
     </li>
   );
 }

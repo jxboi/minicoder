@@ -61,6 +61,10 @@ pub struct InboxPage {
     /// Failures that need a person (open groups, latest first), on the
     /// first page only: there are few, one per routine and connection.
     pub failures: Vec<flow_store::failures::FailureGroup>,
+    /// Conversations that may need a reply (open review items, newest
+    /// question first), on the first page only: one per routine and
+    /// conversation.
+    pub replies: Vec<flow_store::replies::ReplyItem>,
     pub items: Vec<InboxLabel>,
     /// How many are waiting across every page, failures included: the
     /// sidebar's count.
@@ -139,12 +143,13 @@ impl Labels {
         self.db.call(move |s| s.expire_all_labels(now)).await?;
         self.recover().await?;
         let first = cursor.is_none();
-        let (page, failures) = self
+        let (page, failures, replies) = self
             .db
             .call(move |s| {
                 Ok((
                     s.pending_labels(cursor.as_ref(), limit, now)?,
                     s.open_failures()?,
+                    s.open_replies()?,
                 ))
             })
             .await?;
@@ -153,8 +158,9 @@ impl Labels {
             .flatten()
             .map(|last| format!("{}:{}", last.proposal.expires_at, last.proposal.id));
         Ok(InboxPage {
-            total: page.total + failures.len(),
+            total: page.total + failures.len() + replies.len(),
             failures: if first { failures } else { Vec::new() },
+            replies: if first { replies } else { Vec::new() },
             items: page.items,
             next,
         })

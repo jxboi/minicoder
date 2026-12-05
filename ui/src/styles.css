@@ -2304,6 +2304,46 @@ select.field {
 .inbox-badge[data-failing] { background: var(--danger); color: #fff; }
 .inbox-failure { border-left: 3px solid var(--danger); }
 .inbox-failure-count { color: var(--danger); font-weight: 500; }
+.inbox-reply { border-left: 3px solid var(--accent); }
+.inbox-reply-new { color: var(--accent); font-weight: 500; }
+.inbox-reply-quote { display: block; margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); font-style: italic; }
+.inbox-reply-drafted { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 10.5px; }
+.inbox-reply .routine-secondary { display: inline-flex; align-items: center; gap: 4px; height: 22px; }
+.reply-draft { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.reply-draft-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.reply-draft-state { color: var(--subtle); font-size: 11px; }
+.reply-draft-state[data-state="failed"] { color: var(--danger); }
+.reply-draft-fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 0; font-size: 12px; }
+.reply-draft-fields dt { color: var(--subtle); }
+.reply-draft-fields dd { margin: 0; min-width: 0; }
+.reply-draft-text {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.reply-draft-text:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent); }
+.reply-draft-newer {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 45%, transparent);
+  background: color-mix(in srgb, var(--warning, #d97706) 9%, transparent);
+  color: var(--text);
+  font-size: 12px;
+}
+.reply-draft-newer > svg { color: var(--warning, #d97706); }
+.reply-draft-newer-actions { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 11px; }
+.reply-draft-newer-actions a { color: var(--accent); }
+.reply-draft-newer-actions .routine-secondary { display: inline-flex; align-items: center; gap: 4px; height: 22px; }
 .text-danger { color: var(--danger); }
 .inbox-more { display: flex; justify-content: center; padding-top: 4px; }
 .inbox-empty {
