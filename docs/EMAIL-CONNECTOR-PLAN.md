@@ -4,7 +4,7 @@ A user picks their Outlook **Customer Support** folder and schedules a morning r
 
 Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review; Phase 3 ships in two parts, 3a and 3b. Drafting, sending, and Gmail can ship independently after their listed dependencies.
 
-**Where it stands.** Phases 1 ([#43](https://github.com/jxboi/minicoder/pull/43)), 2 ([#44](https://github.com/jxboi/minicoder/pull/44)), 3a ([#45](https://github.com/jxboi/minicoder/pull/45)), 3b ([#46](https://github.com/jxboi/minicoder/pull/46)) and 4 ([#50](https://github.com/jxboi/minicoder/pull/50)) are merged. Phase 6 (Gmail read-only) is in review; Google's restricted-scope verification is listed in [GMAIL-VERIFICATION.md](GMAIL-VERIFICATION.md) and hasn't been started with Google. Next is approved sending (Phase 5).
+**Where it stands.** Phases 1 ([#43](https://github.com/jxboi/minicoder/pull/43)), 2 ([#44](https://github.com/jxboi/minicoder/pull/44)), 3a ([#45](https://github.com/jxboi/minicoder/pull/45)), 3b ([#46](https://github.com/jxboi/minicoder/pull/46)) and 4 ([#50](https://github.com/jxboi/minicoder/pull/50)) are merged. Phase 6 (Gmail read-only, [#54](https://github.com/jxboi/minicoder/pull/54)) is in review; Google's restricted-scope verification is listed in [GMAIL-VERIFICATION.md](GMAIL-VERIFICATION.md) and hasn't been started with Google. Next is approved sending (Phase 5).
 
 ## Phase 1. Read one Outlook folder
 
