@@ -45,17 +45,21 @@ Notion has no delta cursor for data sources, and its webhooks need a public URL 
 
 **Release check.** Stop the runner between result pages. Edit one page's status, add one page, archive one, and edit only a page's body while the runner is down, then restart. Verify that the new page shows once, the status change shows once with its old and new value, the archived page is listed as gone, the body-only edit stays quiet, and the next run starts from the committed mark. Repeat with an empty change set and with a renamed property.
 
-## Phase 3. Surface what needs attention in the Inbox
+## Phase 3. Flag what needs attention and review it in the Inbox
 
-### Phase 3a. Rules and an optional check on the page text
+Phase 2 says what changed. Phase 3 picks out the few changes worth a look and keeps track of which ones the user has seen. It uses page properties only: no page text and no model. Notion databases already carry urgency in fields such as Status, Priority and Due, so rules on those fields cover most needs cheaply and predictably.
 
-Add **Flag when…** rules to the node, built from properties only: a status becomes one of these values, a date is due within N days, a person is assigned, or the page is new. Rules need no extra access and no model. Add an opt-in **Read page text** option. It reads the blocks of flagged pages, up to the 30 latest and only their text, and can ask a model **Does this need me?** The model gets its own cost cap, and its picks must quote the page text, using the same checked-pick rules as the Outlook reply check: a quote of at most 200 characters that is really in the page, one pick per page, and page text treated as data. History keeps marks and quotes but never page text. If the check can't run, the digest still goes out and starts with the reason the check was skipped.
+**Flag when… rules.** Add rules to the node, built from tracked properties (by property ID):
 
-### Phase 3b. Review items
+- a status or select **becomes** one of these values (for example *Urgent* or *Blocked*)
+- the page is **new**
+- a date is **due within N days**, for databases that have a due date
 
-Keep one open review item per routine and page, with the page link, the rule or quote that raised it and **Reviewed**. Reviewed records the page's `last_edited_time`. A later change that matches a rule again reopens the item.
+Start with these three. Rules such as "a person is assigned" or "a number crosses a threshold" can follow if people ask for them. A page matches if any rule matches, and the output records which rule raised it. With no rules set, the node behaves as in Phase 2.
 
-**Release check.** With the Phase 2 fixture, a rule on *Status = Urgent* raises one item. Review it, rerun, and verify that it stays closed until the page changes again. Confirm that instructions written in a page can't change the bound database or approve an action.
+**Review items.** Keep one open review item per routine and page in the [shared Inbox](ROUTINE-INBOX-PLAN.md), using the same item model as email Phase 3b. The item has the page title and link, the rule that raised it with the old and new values, and **Reviewed**. Reviewed records the page's `last_edited_time`. A later change that matches a rule again reopens the item. A change that matches no rule leaves it closed. A page listed as gone closes its open item. The items are created only when the run's checkpoint is saved, so a stopped or failed run raises nothing.
+
+**Release check.** With the Phase 2 fixture, a rule on *Status = Urgent* raises one item for the page that moved to *Urgent*, and none for the body-only edit. Review it, rerun, and verify that it stays closed until the page changes again and still matches. Add a page, verify that a *page is new* rule raises it once, and archive a flagged page to verify that its item closes. Confirm that text written in a page can't change the bound database, a rule or an item.
 
 ## Phase 4. Write back after approval
 
@@ -77,22 +81,30 @@ This is also the route to the REST OAuth flow, if Open decision #4 produces a ho
 
 **Release check.** Sign in, let an agent search and fetch a page, wait for the access token to expire, and run again without signing in. Revoke access in Notion and verify that the run asks the user to connect Notion again.
 
+## Phase 6 (optional). Ask a model about page text
+
+Build this only if Phase 3's numbers show that rules miss changes people care about, for example when urgency is written in the page body while the fields stay unchanged.
+
+Add an opt-in **Read page text** option. It reads the blocks of pages the rules flagged, up to the 30 latest and only their text, and asks a model **Does this need me?** The model gets its own cost cap, and its picks must quote the page text, using the same checked-pick rules as the Outlook reply check: a quote of at most 200 characters that is really in the page, one pick per page, and page text treated as data. History keeps marks and quotes but never page text. If the check can't run, the digest still goes out and starts with the reason the check was skipped. A pick adds its quote to the page's review item.
+
+**Release check.** With a fixture page whose body says it's urgent while its status is unchanged, the check picks it with a real quote. A pick with a quote that isn't in the page is dropped. A page that tells the model to approve or change anything has no effect. With no key, or over the cap, the digest still goes out with the reason.
+
 ## Order and size
 
 | Phase | Size | Needs | Notes |
 | --- | --- | --- | --- |
 | 1 Read a database | M | — | New connection kind, node, Settings card, test stand-in |
 | 2 Catch up | M | 1 | Reuses checkpoints. The daily full pass is the new part. |
-| 3a Rules and page-text check | M | 2 | Reuses the Outlook checked-pick code |
-| 3b Review items | S | 3a | Same item model as email Phase 3b |
-| 4 Approved writes | M–L | 3b | First write-back connector. Sets the pattern for Outlook sending. |
+| 3 Rules and review items | S–M | 2 | Properties only, no model. Same item model as email Phase 3b. |
+| 4 Approved writes | M–L | 3 | First write-back connector. Sets the pattern for Outlook sending. |
 | 5 Hosted MCP sign-in | M | — | Generic MCP OAuth, usable beyond Notion |
+| 6 Page-text check (optional) | M | 3 | Only if rules miss too much. Reuses the Outlook checked-pick code. |
 
 Phase 5 touches `flow-mcp` and Settings → MCP servers, and Phases 1–3 touch `flow-nodes` and Settings → Connections, so the two can run in parallel.
 
 ## How to judge the first releases
 
-For Phase 1, measure the time from creating the integration to opening the first page from a scheduled result. Pasting a token is the riskiest step for adoption, so count how many people drop off at the Connect card. From Phase 3a, count useful flags, false alarms and missed changes before deciding whether writes or the agent route deserves priority.
+For Phase 1, measure the time from creating the integration to opening the first page from a scheduled result. Pasting a token is the riskiest step for adoption, so count how many people drop off at the Connect card. From Phase 3, count useful flags, false alarms and missed changes: they decide whether writes or the agent route comes next, and whether the Phase 6 page-text check is worth building.
 
 ## Open questions
 
