@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Database, KeyRound } from "lucide-react";
+import { Database, Flag, KeyRound, Plus, RefreshCw, X } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend } from "../lib/ipc";
 import { toast } from "../store/toast";
 import { useConnections } from "../store/connections";
-import type { ConnectionStatus, NotionDataSources } from "../lib/types";
+import type { ConnectionStatus, JsonValue, NotionDataSources, NotionProperty } from "../lib/types";
 
 /** Notion's mark, drawn plainly: an N in a rounded square. */
 export function NotionMark({ size = 13 }: { size?: number }) {
@@ -306,6 +306,174 @@ export function NotionDataSourcePicker({
           ? "No databases are shared with this integration yet: in Notion, open one and add it under ••• → Connections."
           : `In ${sources.workspaceName || "this workspace"}; only databases shared with the integration are listed.`}
       </span>
+    </div>
+  );
+}
+
+/** One **Flag when…** rule, as the node's config holds it
+ * (docs/NOTION-CONNECTOR-PLAN.md, Phase 3). */
+type Rule =
+  | { when: "becomes"; property: string; propertyName: string; values: string[] }
+  | { when: "new" }
+  | { when: "due"; property: string; propertyName: string; days: number };
+
+const WHEN: { value: Rule["when"]; label: string }[] = [
+  { value: "becomes", label: "Status or select becomes" },
+  { value: "new", label: "Page is new" },
+  { value: "due", label: "Date is due within" },
+];
+
+function asRules(value: JsonValue): Rule[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((r): r is Rule => !!r && typeof r === "object" && !Array.isArray(r) && "when" in r) as Rule[];
+}
+
+/** The **Flag when…** rules editor: rules built from the bound database's
+ * status, select and date properties (by property id), with values picked
+ * from the property's options. A page matches if any rule does. */
+export function NotionRulesEditor({
+  value,
+  siblings,
+  onChange,
+}: {
+  value: JsonValue;
+  siblings: Record<string, unknown>;
+  onChange: (v: JsonValue) => void;
+}) {
+  const connection = typeof siblings.connection === "string" ? siblings.connection : "";
+  const dataSource = typeof siblings.dataSource === "string" ? siblings.dataSource : "";
+  const catchUp = siblings.catchUp === true;
+  const rules = asRules(value);
+  const [props, setProps] = useState<NotionProperty[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = async () => {
+    if (!connection || !dataSource) return;
+    setLoading(true);
+    setError(null);
+    try {
+      setProps(await api.notionProperties(connection, dataSource));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    setProps(null);
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection, dataSource]);
+  const set = (next: Rule[]) => onChange(next as unknown as JsonValue);
+  const update = (i: number, rule: Rule) => set(rules.map((r, j) => (j === i ? rule : r)));
+  const choices = (when: Rule["when"]) =>
+    (props ?? []).filter((p) => (when === "due" ? p.type === "date" : p.type === "status" || p.type === "select"));
+  const blank = (when: Rule["when"]): Rule => {
+    if (when === "new") return { when };
+    const p = choices(when)[0];
+    return when === "due"
+      ? { when, property: p?.id ?? "", propertyName: p?.name ?? "", days: 3 }
+      : { when, property: p?.id ?? "", propertyName: p?.name ?? "", values: [] };
+  };
+  if (!dataSource) return <p className="text-[12px] text-subtle">Pick a database first.</p>;
+  return (
+    <div className="notion-rules flex flex-col gap-2" data-notion-rules>
+      {!catchUp && (
+        <p className="text-[11.5px] text-[var(--danger)]">Rules compare with the last run: turn on Catch up since the last run.</p>
+      )}
+      {rules.length === 0 && <p className="text-[12px] text-subtle">No rules: nothing is flagged, and the step shows what changed.</p>}
+      {rules.map((rule, i) => {
+        const prop = rule.when === "new" ? undefined : props?.find((p) => p.id === rule.property);
+        return (
+          <div key={i} className="notion-rule" data-rule={rule.when}>
+            <div className="flex items-center gap-1.5">
+              <Flag size={12} className="shrink-0 text-subtle" />
+              <select
+                aria-label="Flag when"
+                className="field h-[28px] min-w-0 flex-1 py-0 text-[12px]"
+                value={rule.when}
+                onChange={(e) => update(i, blank(e.target.value as Rule["when"]))}
+              >
+                {WHEN.map((w) => (
+                  <option key={w.value} value={w.value}>
+                    {w.label}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="notion-rule-remove" onClick={() => set(rules.filter((_, j) => j !== i))} title="Remove this rule">
+                <X size={12} />
+              </button>
+            </div>
+            {rule.when !== "new" && (
+              <div className="flex items-center gap-1.5 pl-[18px]">
+                <select
+                  aria-label="Property"
+                  className="field h-[28px] min-w-0 flex-1 py-0 text-[12px]"
+                  value={rule.property}
+                  onChange={(e) => {
+                    const p = props?.find((x) => x.id === e.target.value);
+                    if (!p) return;
+                    update(i, rule.when === "due" ? { ...rule, property: p.id, propertyName: p.name } : { ...rule, property: p.id, propertyName: p.name, values: [] });
+                  }}
+                >
+                  {!prop && <option value={rule.property}>{rule.propertyName || "Choose a property"}{props ? " (not in the database)" : ""}</option>}
+                  {choices(rule.when).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                {rule.when === "due" && (
+                  <>
+                    <input
+                      aria-label="Days"
+                      type="number"
+                      min={0}
+                      max={365}
+                      className="field h-[28px] w-[56px] py-0 text-[12px]"
+                      value={rule.days}
+                      onChange={(e) => update(i, { ...rule, days: Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })}
+                    />
+                    <span className="text-[12px] text-subtle">days</span>
+                  </>
+                )}
+              </div>
+            )}
+            {rule.when === "becomes" && (
+              <div className="notion-rule-values pl-[18px]">
+                {(prop?.options ?? []).concat(rule.values.filter((v) => !prop?.options.includes(v))).map((o) => {
+                  const on = rule.values.includes(o);
+                  return (
+                    <button
+                      key={o}
+                      type="button"
+                      aria-pressed={on}
+                      className={clsx("notion-rule-chip", on && "on")}
+                      onClick={() => update(i, { ...rule, values: on ? rule.values.filter((v) => v !== o) : [...rule.values, o] })}
+                    >
+                      {o}
+                    </button>
+                  );
+                })}
+                {prop && prop.options.length === 0 && <span className="text-[11.5px] text-subtle">This property has no options yet.</span>}
+                {rule.values.length === 0 && prop && prop.options.length > 0 && (
+                  <span className="text-[11.5px] text-[var(--danger)]">Choose at least one value.</span>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-2">
+        <button type="button" className="btn h-[28px]" disabled={rules.length >= 10} onClick={() => set([...rules, blank(rules.some((r) => r.when === "becomes") ? "new" : "becomes")])}>
+          <Plus size={12} /> Add rule
+        </button>
+        <span className="flex-1" />
+        <button type="button" className="routine-quiet inline-flex items-center gap-1 text-[11.5px]" disabled={loading} onClick={() => void load()} title="Read the database's properties again">
+          <RefreshCw size={11} /> {loading ? "Loading…" : "Reload properties"}
+        </button>
+      </div>
+      {error && <p className="text-[11.5px] text-[var(--danger)]">{error}</p>}
     </div>
   );
 }

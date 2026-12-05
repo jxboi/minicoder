@@ -707,6 +707,12 @@ impl Store {
              WHERE workflow_id = ?1 AND state = 'open'",
             params![workflow_id, now_ms()],
         )?;
+        // And its flagged Notion pages: nothing will flag them again.
+        tx.execute(
+            "UPDATE page_items SET state = 'retired', updated_at = ?2
+             WHERE workflow_id = ?1 AND state = 'open'",
+            params![workflow_id, now_ms()],
+        )?;
         tx.commit()?;
         Ok(dropped)
     }

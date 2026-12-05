@@ -1,0 +1,106 @@
+{
+  "id": "cli-notion-review",
+  "name": "What needs attention in Notion?",
+  "description": "Every weekday at 08:00, catches up on one Notion database and flags the entries that need a look, by their properties only: an entry whose Status becomes Urgent or Blocked, a new entry, or one due within 3 days. Each flagged entry gets one review item in Inbox with the rule that raised it; Reviewed keeps it closed until a later change matches again. No page text is read and no model is called (docs/NOTION-CONNECTOR-PLAN.md, Phase 3).",
+  "nodes": [
+    {
+      "id": "morning",
+      "kind": "trigger.schedule",
+      "label": "Weekday mornings",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "0 8 * * 1-5",
+        "timezone": "local"
+      }
+    },
+    {
+      "id": "notion",
+      "kind": "data.notion_query",
+      "label": "Flag what needs attention",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "connection": "notion",
+        "workspace": "6b1c5e7a-2d4f-4b8e-9c1a-7e3f5d2b9a10",
+        "workspaceName": "Acme",
+        "dataSource": "2f1e9c4a-0b7d-4c1e-9a55-3d2b8e6f7a10",
+        "dataSourceName": "Customer Feedback",
+        "hours": 168,
+        "catchUp": true,
+        "rules": [
+          {
+            "when": "becomes",
+            "property": "st",
+            "propertyName": "Status",
+            "values": [
+              "Urgent",
+              "Blocked"
+            ]
+          },
+          {
+            "when": "new"
+          },
+          {
+            "when": "due",
+            "property": "du",
+            "propertyName": "Due",
+            "days": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "digest",
+      "kind": "data.transform",
+      "label": "Flags and changes",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.markdown }}"
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Needs attention",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "title": "What needs attention in Notion",
+        "format": "markdown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "morning",
+      "sourcePort": "out",
+      "target": "notion",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "notion",
+      "sourcePort": "out",
+      "target": "digest",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "digest",
+      "sourcePort": "out",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}

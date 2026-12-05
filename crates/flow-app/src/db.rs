@@ -61,15 +61,18 @@ impl RunHistory for Db {
             let proposals = proposals(record);
             let faults = faults(s, record)?;
             let marks = marks(record);
+            let pages = pages(record);
             if (advances.is_empty()
                 && proposals.is_empty()
                 && faults.is_empty()
-                && marks.is_empty())
+                && marks.is_empty()
+                && pages.is_empty())
                 || !s.is_routine_run(&record.id)?
             {
                 return s.save_run(record);
             }
-            let moved = s.save_run_digest(record, &advances, &proposals, &faults, &marks)?;
+            let moved =
+                s.save_run_digest(record, &advances, &proposals, &faults, &marks, &pages)?;
             for (a, moved) in advances.iter().zip(moved) {
                 if !moved {
                     eprintln!(
@@ -257,6 +260,70 @@ fn marks(record: &RunRecord) -> Vec<flow_store::replies::NewMark> {
                 question: text(&i["question"]),
                 quote: text(&i["quote"]),
             });
+        }
+    }
+    out
+}
+
+/// The pages a succeeded run's **Read Notion database** steps flagged
+/// with **Flag when…** rules (Phase 3 of docs/NOTION-CONNECTOR-PLAN.md),
+/// and the pages they listed as gone, for the Inbox's review items. Only
+/// steps that really ran, with rules in the run's own config: a page's
+/// text can't add a rule or name another page. The store records them only
+/// if the step's checkpoint moves.
+fn pages(record: &RunRecord) -> flow_store::page_items::RunPages {
+    use flow_core::run::{NodeStatus, RunStatus};
+    use flow_nodes::nodes::notion;
+    let mut out = flow_store::page_items::RunPages::default();
+    if record.status != RunStatus::Succeeded {
+        return out;
+    }
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    for n in &record.workflow.nodes {
+        if n.kind != notion::KIND {
+            continue;
+        }
+        let Ok(b) = notion::binding(&n.config) else {
+            continue;
+        };
+        if !b.catch_up || b.rules.is_empty() {
+            continue;
+        }
+        let Some(trace) = record.nodes.get(&n.id) else {
+            continue;
+        };
+        if trace.status != NodeStatus::Done || trace.origin.is_some() {
+            continue;
+        }
+        let Some(o) = trace.outputs.as_ref().and_then(|o| o.get("out")) else {
+            continue;
+        };
+        for f in o["flagged"].as_array().into_iter().flatten() {
+            let Some(id) = f["id"].as_str().filter(|id| notion::valid_id(id)) else {
+                continue;
+            };
+            let raised: Vec<flow_store::page_items::PageRaise> =
+                serde_json::from_value(f["raised"].clone()).unwrap_or_default();
+            if raised.is_empty() {
+                continue;
+            }
+            out.flags.push(flow_store::page_items::NewFlag {
+                node_id: n.id.clone(),
+                page_id: id.to_string(),
+                database: b.data_source_name.clone(),
+                title: text(&f["title"]),
+                url: f["url"]
+                    .as_str()
+                    .filter(|u| u.starts_with("https://"))
+                    .map(str::to_string),
+                last_edited: text(&f["lastEdited"]),
+                raised,
+            });
+        }
+        for g in o["gone"].as_array().into_iter().flatten() {
+            if let Some(id) = g["id"].as_str().filter(|id| notion::valid_id(id)) {
+                out.gone.push((n.id.clone(), id.to_string()));
+            }
         }
     }
     out

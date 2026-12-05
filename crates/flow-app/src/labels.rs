@@ -65,6 +65,9 @@ pub struct InboxPage {
     /// question first), on the first page only: one per routine and
     /// conversation.
     pub replies: Vec<flow_store::replies::ReplyItem>,
+    /// Notion pages a rule flagged (open review items, latest raise
+    /// first), on the first page only: one per routine and page.
+    pub pages: Vec<flow_store::page_items::PageItem>,
     pub items: Vec<InboxLabel>,
     /// How many are waiting across every page, failures included: the
     /// sidebar's count.
@@ -143,13 +146,14 @@ impl Labels {
         self.db.call(move |s| s.expire_all_labels(now)).await?;
         self.recover().await?;
         let first = cursor.is_none();
-        let (page, failures, replies) = self
+        let (page, failures, replies, pages) = self
             .db
             .call(move |s| {
                 Ok((
                     s.pending_labels(cursor.as_ref(), limit, now)?,
                     s.open_failures()?,
                     s.open_replies()?,
+                    s.open_page_items()?,
                 ))
             })
             .await?;
@@ -158,9 +162,10 @@ impl Labels {
             .flatten()
             .map(|last| format!("{}:{}", last.proposal.expires_at, last.proposal.id));
         Ok(InboxPage {
-            total: page.total + failures.len() + replies.len(),
+            total: page.total + failures.len() + replies.len() + pages.len(),
             failures: if first { failures } else { Vec::new() },
             replies: if first { replies } else { Vec::new() },
+            pages: if first { pages } else { Vec::new() },
             items: page.items,
             next,
         })

@@ -25,6 +25,12 @@
 //! pages, the properties that changed on edited ones, and pages that left.
 //! Its state is committed with the run, like Outlook's catch-up.
 //!
+//! **Flag when…** rules (Phase 3, [`rules`]) pick out the pages that need
+//! attention from a catch-up, by their properties only: a status or select
+//! that becomes a chosen value, a new page, a date due within N days. The
+//! output lists each flagged page with the rules that raised it, and the
+//! app keeps one Inbox review item per routine and page.
+//!
 //! Requests keep to Notion's limit of about three a second per
 //! integration ([`PER_SECOND`]).
 //!
@@ -32,6 +38,7 @@
 //! [`crate::Secrets::resolve`] refuses it, so an HTTP node, a template, an
 //! MCP server or a plugin can't send it anywhere.
 
+pub mod rules;
 pub mod sync;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -545,6 +552,8 @@ pub struct NotionQueryConfig {
     /// Show only what changed since the published routine's last
     /// successful run ([`sync`]).
     pub catch_up: bool,
+    /// **Flag when…** rules ([`rules`]), checked by [`binding`].
+    pub rules: Value,
 }
 
 impl Default for NotionQueryConfig {
@@ -557,6 +566,7 @@ impl Default for NotionQueryConfig {
             data_source_name: String::new(),
             hours: DEFAULT_HOURS,
             catch_up: false,
+            rules: Value::Null,
         }
     }
 }
@@ -571,6 +581,8 @@ pub struct Binding {
     pub data_source_name: String,
     pub hours: i64,
     pub catch_up: bool,
+    /// **Flag when…** rules; none means the step behaves as in Phase 2.
+    pub rules: Vec<rules::Rule>,
 }
 
 /// The config's binding, checked. Shared with publishing, which shows it.
@@ -601,6 +613,13 @@ pub fn binding(config: &Value) -> Result<Binding, String> {
     if !(1..=MAX_HOURS).contains(&c.hours) {
         return Err(format!("look back between 1 and {MAX_HOURS} hours"));
     }
+    let rules = rules::parse(config)?;
+    if !rules.is_empty() && !c.catch_up {
+        return Err(
+            "Flag when… rules compare with the last run: turn on Catch up since the last run, or remove the rules"
+                .into(),
+        );
+    }
     Ok(Binding {
         connection: connection.to_string(),
         workspace: c.workspace.trim().to_string(),
@@ -612,6 +631,7 @@ pub fn binding(config: &Value) -> Result<Binding, String> {
             .to_string(),
         hours: c.hours,
         catch_up: c.catch_up,
+        rules,
     })
 }
 
@@ -799,6 +819,80 @@ pub fn seen(page: &Value, schema: &BTreeMap<String, sync::Prop>) -> Option<sync:
         removed: page["archived"] == true || page["in_trash"] == true,
         row,
     })
+}
+
+/// A property of a data source, for the **Flag when…** editor: its id,
+/// name and type, and a status's or select's options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropertyInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub options: Vec<String>,
+}
+
+/// The properties of `data_source` that rules can read (status, select and
+/// date), for the editor: `GET /data_sources/{id}`.
+pub async fn properties(
+    api: &str,
+    secrets: &Secrets,
+    connection: &str,
+    data_source: &str,
+) -> Result<Vec<PropertyInfo>, NotionError> {
+    if !valid_id(data_source) {
+        return Err(NotionError::Failed(format!(
+            "`{data_source}` isn't a Notion data source id; pick the database again"
+        )));
+    }
+    let redactor = Redactor::default();
+    let (c, token) = sign_in(secrets, connection, api, &redactor)?;
+    let client = Client::new(&c, &token.token, api, CancellationToken::new())?;
+    let a = client
+        .send(
+            reqwest::Method::GET,
+            &format!("/data_sources/{data_source}"),
+            None,
+        )
+        .await
+        .map_err(NotionError::Failed)?;
+    if a.status.as_u16() == 401 {
+        return Err(NotionError::Reauthorize {
+            connection: c.id.clone(),
+            message: notion_error(a.status, &a.text),
+        });
+    }
+    if !a.status.is_success() {
+        return Err(NotionError::Failed(notion_error(a.status, &a.text)));
+    }
+    let v: Value = serde_json::from_str(&a.text)
+        .map_err(|_| NotionError::Failed("Notion's answer wasn't JSON".into()))?;
+    let mut out: Vec<PropertyInfo> = v["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, p)| {
+            let id = p["id"].as_str().filter(|id| !id.is_empty())?;
+            let ty = p["type"].as_str()?;
+            if !matches!(ty, "status" | "select" | "date") {
+                return None;
+            }
+            Some(PropertyInfo {
+                id: id.to_string(),
+                name: p["name"].as_str().unwrap_or(name).to_string(),
+                ty: ty.to_string(),
+                options: p[ty]["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| o["name"].as_str().map(str::to_string))
+                    .collect(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|p| p.name.to_lowercase());
+    Ok(out)
 }
 
 /// A data source the token can reach, as the picker shows it.
@@ -1141,6 +1235,10 @@ impl NotionQuery {
             o["changed"] = json!([]);
             o["gone"] = json!([]);
             o["rows"] = json!([]);
+            if !b.rules.is_empty() {
+                o["flagged"] = json!([]);
+                o["sync"]["flagged"] = json!(0);
+            }
             o["checkpoint"] = Value::Null;
             o["markdown"] = json!(format!(
                 "> **Couldn't catch up** on **{}**: {}. Nothing was marked as seen; the next run starts again from {}.\n",
@@ -1176,14 +1274,25 @@ impl NotionQuery {
             })
             .collect();
         let rows: Vec<Value> = new.iter().chain(&changed).cloned().collect();
-        let text = sync_markdown(
+        let (flagged, skipped) = rules::check(&b.rules, kind, previous.as_ref(), &applied, now);
+        for s in &skipped {
+            ctx.log(format!(
+                "Flag when “{}” wasn't checked: {}",
+                s.rule, s.reason
+            ));
+        }
+        let mut text = String::new();
+        if !b.rules.is_empty() {
+            text.push_str(&flags_markdown(&flagged, &skipped));
+        }
+        text.push_str(&sync_markdown(
             &b.data_source_name,
             b.hours,
             kind,
             why.as_deref().or(fresh_because.as_deref()),
             &last,
             &applied,
-        );
+        ));
         let mut o = common;
         o["complete"] = json!(true);
         o["error"] = Value::Null;
@@ -1205,6 +1314,19 @@ impl NotionQuery {
         o["changed"] = json!(changed);
         o["gone"] = json!(applied.gone);
         o["rows"] = json!(rows);
+        if !b.rules.is_empty() {
+            o["sync"]["flagged"] = json!(flagged.len());
+            o["flagged"] = json!(flagged);
+            o["rules"] = json!(
+                b.rules
+                    .iter()
+                    .map(|r| r.text(&applied.next.schema))
+                    .collect::<Vec<_>>()
+            );
+            if !skipped.is_empty() {
+                o["rulesSkipped"] = json!(skipped);
+            }
+        }
         o["markdown"] = json!(text);
         o["checkpoint"] = json!({ "basedOn": based_on, "baseline": applied.next });
         Ok(out("out", o))
@@ -1281,6 +1403,44 @@ fn labels(r: &Value) -> String {
 
 fn count_text(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The pages **Flag when…** rules raised, as Markdown, ahead of the
+/// catch-up: each page with the rules that raised it, old → new.
+pub fn flags_markdown(flagged: &[rules::Flagged], skipped: &[rules::Skipped]) -> String {
+    let mut text = String::new();
+    if flagged.is_empty() {
+        text.push_str("**Nothing flagged.** No entry matched a Flag when… rule.\n\n");
+    } else {
+        text.push_str(&format!("### Flagged · {}\n", flagged.len()));
+        for f in flagged {
+            text.push_str(&format!("- {}\n", linked_title(&f.title, f.url.as_deref())));
+            for r in &f.raised {
+                let change = match (&r.old, r.rule.as_str()) {
+                    (_, "new") => String::new(),
+                    (Value::Null, _) => format!(": **{}**", value_text(&r.new)),
+                    (old, _) => format!(": ~~{}~~ → **{}**", value_text(old), value_text(&r.new)),
+                };
+                text.push_str(&format!("  - {}{change}\n", plain(&upper_first(&r.text))));
+            }
+        }
+        text.push('\n');
+    }
+    for s in skipped {
+        text.push_str(&format!(
+            "> **Not checked:** {} ({}).\n\n",
+            plain(&upper_first(&s.rule)),
+            plain(&s.reason)
+        ));
+    }
+    text
+}
+
+fn upper_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 /// A catch-up as Markdown, for a Display node: new pages, changed
@@ -1559,6 +1719,19 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     about(
                         boolean("Catch up since the last run", false),
                         "Show only what changed since the published routine's last successful run, however long the runner was asleep: new entries, the properties that changed (old and new values), and entries that were archived, trashed or left the database. Preview shows the changes without marking them seen.",
+                    ),
+                ),
+                (
+                    "rules",
+                    about(
+                        json!({
+                            "type": "array",
+                            "title": "Flag when…",
+                            "items": { "type": "object" },
+                            "default": [],
+                            "x-widget": "notion_rules",
+                        }),
+                        "With Catch up: flag the entries that need a look, by their properties only (never page text). An entry matches if any rule does; each flagged entry gets one review item in Inbox. With no rules, nothing is flagged.",
                     ),
                 ),
             ],
