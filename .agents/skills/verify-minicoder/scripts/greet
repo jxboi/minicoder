@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 || "$1" != /* || ! -x "$1" ]]; then
+  printf 'Usage: %s /absolute/path/to/minicoder-cli\n' "$0" >&2
+  exit 2
+fi
+
+cli=$1
+cd "$(dirname "$0")/../../../.."
+command -v python3 >/dev/null
+evidence=$(mktemp -d "${TMPDIR:-/tmp}/minicoder-greet-proof.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/minicoder-greet-data.XXXXXX")
+printf 'Evidence: %s\n' "$evidence"
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  rm -rf -- "$work"
+  if [[ -e "$work" || ! -s "$evidence/commands.log" ]]; then
+    exit 1
+  fi
+  printf 'Removed isolated data directory %s. Preserved evidence.\n' "$work" >> "$evidence/commands.log"
+  exit "$status"
+}
+trap cleanup EXIT
+
+capture() {
+  local label=$1 status=0
+  shift
+  {
+    printf '%s:' "$label"
+    printf ' %q' "$@"
+    printf '\n'
+  } >> "$evidence/commands.log"
+  "$@" > "$evidence/$label.stdout" 2> "$evidence/$label.stderr" || status=$?
+  printf '%s exit: %s\n' "$label" "$status" >> "$evidence/commands.log"
+  return "$status"
+}
+
+export MINICODER_LAUNCH_AGENTS=off
+isolated=("$cli" --no-keychain --data-dir "$work/data" --plugins-dir "$work/plugins")
+
+# Doctor
+git rev-parse HEAD > "$evidence/checkout.txt"
+shasum -a 256 "$cli" > "$evidence/binary.sha256"
+capture version "$cli" --version
+grep -Eq '^minicoder-cli [0-9]+\.[0-9]+\.[0-9]+' "$evidence/version.stdout"
+capture empty "${isolated[@]}" list
+test ! -s "$evidence/empty.stdout"
+grep -Fxq 'No saved workflows.' "$evidence/empty.stderr"
+
+# Drive
+capture text "${isolated[@]}" run docs/examples/cli/greet.json \
+  --with docs/examples/cli/shout.json --set name=CI
+capture json "${isolated[@]}" run docs/examples/cli/greet.json --input '{"name":"CI"}' --json
+capture saved "${isolated[@]}" list
+
+# The expected greeting comes from docs/PHASE-7-CLI.md.
+python3 - "$evidence" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+proof = Path(sys.argv[1])
+expected = "HELLO, CI!"
+assert (proof / "text.stdout").read_text() == expected + "\n", "plain-text greeting"
+result = json.loads((proof / "json.stdout").read_text())
+assert result["ok"] is True and result["status"] == "succeeded", result
+assert result["workflowId"] == "cli-greet" and result["runId"], result
+assert result["outputs"] == [{"node": "show", "title": "Greeting", "value": expected}], result
+saved = [row.split()[:2] for row in (proof / "saved.stdout").read_text().splitlines() if row.strip()]
+assert saved == [["cli-shout", "Shout"]], saved
+PY
+printf 'PASS: both inputs displayed HELLO, CI! and Shout persisted in the isolated store.\n' |
+  tee -a "$evidence/commands.log"
