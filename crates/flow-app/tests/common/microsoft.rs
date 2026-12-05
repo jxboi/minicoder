@@ -289,6 +289,7 @@ impl FakeMicrosoft {
         let folder = |st: &State, id: &str, name: &str, children: i64| json!({ "id": id, "displayName": name, "totalItemCount": count(st, id), "unreadItemCount": 1, "childFolderCount": children });
         let body = match path {
             "/v1.0/me" => json!({ "mail": ACCOUNT, "userPrincipalName": ACCOUNT }),
+            "/v1.0/me/mailFolders/inbox" => folder(&st, INBOX, "Posteingang", 2),
             "/v1.0/me/mailFolders" => {
                 json!({ "value": [folder(&st, INBOX, "Inbox", 2), folder(&st, "AAMkSent", "Sent Items", 0)] })
             }

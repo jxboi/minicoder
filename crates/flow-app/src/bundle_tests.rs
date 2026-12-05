@@ -329,7 +329,7 @@ async fn exporting_a_call_to_a_missing_workflow_fails() {
 async fn every_template_imports_without_issues() {
     let app = services();
     for t in crate::templates::list() {
-        let report = crate::templates::use_template(&app.db, &t.id)
+        let report = crate::templates::use_template(&app.db, &app.mail, &t.id)
             .await
             .unwrap();
         assert!(report.issues.is_empty(), "{}: {:?}", t.id, report.issues);
@@ -352,7 +352,7 @@ async fn every_template_imports_without_issues() {
 #[tokio::test]
 async fn morning_mail_template_requires_outlook_sign_in() {
     let app = services();
-    let report = crate::templates::use_template(&app.db, "morning-mail")
+    let report = crate::templates::use_template(&app.db, &app.mail, "morning-mail")
         .await
         .unwrap();
     assert_eq!(

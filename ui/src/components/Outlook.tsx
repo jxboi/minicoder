@@ -328,7 +328,7 @@ export function MailFolderPicker({
     <div className="flex flex-col gap-1" data-folder-picker>
       <select
         id={id}
-        value={value}
+        value={account.toLowerCase() === folders.account.toLowerCase() ? value : ""}
         onChange={(e) => {
           const f = folders.folders.find((x) => x.id === e.target.value);
           if (f) onPatch(gmail ? { label: f.id, labelName: f.name, account: folders.account } : { folder: f.id, folderName: f.name, account: folders.account });

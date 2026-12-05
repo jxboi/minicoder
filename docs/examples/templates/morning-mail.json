@@ -1,7 +1,7 @@
 {
   "id": "tpl-outlook-morning-mail",
   "name": "Morning mail",
-  "description": "Every weekday morning, lists the last day's conversations in one Outlook folder, latest first, with the sender and a link to each message in Outlook. Connect Outlook in Settings \u2192 Connections, pick the folder in Read Outlook folder, then publish it as a routine to get the list while the editor is closed (docs/EMAIL-CONNECTOR-PLAN.md).",
+  "description": "Every weekday morning, lists the last day's conversations in one Outlook folder with senders and links. Starts with Inbox when one Outlook account is connected. To use another folder, change it in Read Outlook folder. Publish to get the list while the editor is closed.",
   "nodes": [
     {
       "id": "morning",

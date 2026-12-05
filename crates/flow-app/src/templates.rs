@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::bundle;
 use crate::db::{AppResult, Db};
+use crate::mail::Mail;
 
 include!(concat!(env!("OUT_DIR"), "/examples.rs"));
 
@@ -90,8 +91,22 @@ pub fn list() -> Vec<Template> {
 }
 
 /// Saves the template `id` as new workflows, like importing its bundle.
-pub async fn use_template(db: &Db, id: &str) -> AppResult<ImportReport> {
-    bundle::import(db, bundle(id)?).await
+pub async fn use_template(db: &Db, mail: &Mail, id: &str) -> AppResult<ImportReport> {
+    let mut template = bundle(id)?;
+    if id == "morning-mail"
+        && let Some(node) = template
+            .workflow
+            .nodes
+            .iter_mut()
+            .find(|node| node.kind == flow_nodes::nodes::outlook::KIND)
+        && let Some((connection, inbox)) = mail.default_inbox().await
+    {
+        node.config["connection"] = connection.into();
+        node.config["account"] = inbox.account.into();
+        node.config["folder"] = inbox.id.into();
+        node.config["folderName"] = inbox.name.into();
+    }
+    bundle::import(db, template).await
 }
 
 #[cfg(test)]

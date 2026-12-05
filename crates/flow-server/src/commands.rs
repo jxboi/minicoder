@@ -339,7 +339,7 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "template_list" => ok(flow_app::templates::list()),
         "template_use" => {
             let Id { id } = args(body)?;
-            ok(flow_app::templates::use_template(&s.db, &id).await?)
+            ok(flow_app::templates::use_template(&s.db, &s.mail, &id).await?)
         }
 
         // Runs
