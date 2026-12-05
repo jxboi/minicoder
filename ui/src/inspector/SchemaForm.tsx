@@ -8,7 +8,7 @@ import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { MailFolderPicker } from "../components/Outlook";
-import { NotionDataSourcePicker } from "../components/Notion";
+import { NotionDataSourcePicker, NotionRulesEditor } from "../components/Notion";
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 
@@ -34,7 +34,8 @@ export interface FieldSchema {
     | "mcp_tools"
     | "mail_folder"
     | "mail_label"
-    | "notion_data_source";
+    | "notion_data_source"
+    | "notion_rules";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   "x-order"?: string[];
@@ -151,6 +152,9 @@ function Control({
   onPatch?: (patch: Record<string, string>) => void;
 }) {
   const server = typeof siblings?.server === "string" ? siblings.server : "";
+  if (schema["x-widget"] === "notion_rules") {
+    return <NotionRulesEditor value={value} siblings={siblings ?? {}} onChange={onChange} />;
+  }
   if (schema["x-widget"] === "mcp_tools") {
     return <McpToolsPicker server={server} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />;
   }

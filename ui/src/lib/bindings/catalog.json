@@ -1876,6 +1876,16 @@
           "title": "Look back (hours)",
           "type": "integer"
         },
+        "rules": {
+          "default": [],
+          "description": "With Catch up: flag the entries that need a look, by their properties only (never page text). An entry matches if any rule does; each flagged entry gets one review item in Inbox. With no rules, nothing is flagged.",
+          "items": {
+            "type": "object"
+          },
+          "title": "Flag when…",
+          "type": "array",
+          "x-widget": "notion_rules"
+        },
         "workspace": {
           "default": "",
           "title": "Workspace",
@@ -1897,7 +1907,8 @@
         "workspace",
         "workspaceName",
         "hours",
-        "catchUp"
+        "catchUp",
+        "rules"
       ],
       "x-summary": "dataSourceName"
     }

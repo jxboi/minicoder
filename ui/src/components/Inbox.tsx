@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
+import { Check, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
@@ -10,7 +10,7 @@ import { useConnections } from "../store/connections";
 import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
-import type { ConnectionKind, FailureGroup, InboxLabel, OpenWait, ReplyItem } from "../lib/types";
+import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
@@ -42,11 +42,11 @@ export function useInboxPoll() {
 
 /** Inbox: what every routine is waiting on a person for. First, failures
  * only they can fix (one item per routine and connection, however many
- * runs hit it); then mail that may need a reply, to review; then label
- * suggestions to approve or skip. Each still
+ * runs hit it); then mail that may need a reply, and Notion pages a rule
+ * flagged, to review; then label suggestions to approve or skip. Each still
  * belongs to its run, which is a click away. */
 export function Inbox() {
-  const { failures, replies, items, total: inboxTotal, next, loaded, loadingMore } = useInbox();
+  const { failures, replies, pages, items, total: inboxTotal, next, loaded, loadingMore } = useInbox();
   const approvals = useApprovals();
   const total = inboxTotal + approvals.length;
   return (
@@ -63,12 +63,13 @@ export function Inbox() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!loaded && approvals.length === 0 ? (
           <p className="inbox-empty text-muted">Loading…</p>
-        ) : approvals.length === 0 && items.length === 0 && failures.length === 0 && replies.length === 0 ? (
+        ) : approvals.length === 0 && items.length === 0 && failures.length === 0 && replies.length === 0 && pages.length === 0 ? (
           <div className="inbox-empty">
             <PartyPopper size={22} className="text-subtle" />
             <p className="font-medium">You're all caught up.</p>
             <p className="text-muted">
-              Approvals your workflows wait for, mail that may need a reply, labels your routines suggest, and failures only you
+              Approvals your workflows wait for, mail that may need a reply, Notion pages your rules flag, labels your routines
+              suggest, and failures only you
               can fix show up here.
             </p>
           </div>
@@ -83,13 +84,18 @@ export function Inbox() {
             {replies.map((item) => (
               <ReplyRow key={item.id} item={item} />
             ))}
+            {pages.map((item) => (
+              <PageRow key={item.id} item={item} />
+            ))}
             {items.map((item) => (
               <InboxRow key={item.id} item={item} />
             ))}
             {next && (
               <li className="inbox-more">
                 <button className="routine-secondary" disabled={loadingMore} onClick={() => void useInbox.getState().loadMore()}>
-                  {loadingMore ? "Loading…" : `Show more (${total - failures.length - replies.length - items.length} more)`}
+                  {loadingMore
+                    ? "Loading…"
+                    : `Show more (${inboxTotal - failures.length - replies.length - pages.length - items.length} more)`}
                 </button>
               </li>
             )}
@@ -253,6 +259,83 @@ function ReplyRow({ item }: { item: ReplyItem }) {
         </button>
       </div>
       {drafting && <ReplyDraft item={item} />}
+    </li>
+  );
+}
+
+/** A property value, as a flag shows it. */
+function valueText(v: JsonValue): string {
+  if (v == null || v === "") return "(empty)";
+  if (Array.isArray(v)) return v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ") || "(empty)";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  return typeof v === "string" ? v : JSON.stringify(v);
+}
+
+/** A Notion page a routine's **Flag when…** rules raised: the page, linked
+ * to Notion, and each rule that raised it with the old and new values.
+ * **Reviewed** records the page's last edit; a later change that matches a
+ * rule again brings it back. */
+function PageRow({ item }: { item: PageItem }) {
+  const deciding = useInbox((s) => !!s.deciding[item.id]);
+  const { reviewPage } = useInbox.getState();
+  const raised = Date.parse(item.raisedAt);
+  const title = item.title.trim() || "(untitled)";
+  return (
+    <li className="inbox-row label-proposal inbox-page" data-page={item.pageId}>
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{item.routine}</span>
+        <span>·</span>
+        <span>{item.database}</span>
+        {item.reopened > 0 && <span className="inbox-reply-new">Changed again</span>}
+        <span className="flex-1" />
+        {!Number.isNaN(raised) && <span title={new Date(raised).toLocaleString()}>flagged {relativeTime(raised)}</span>}
+      </div>
+      <div className="label-proposal-ask">
+        <Flag size={13} className="mt-0.5 shrink-0 text-subtle" />
+        <span className="min-w-0">
+          <span className="text-muted">Needs a look:</span>{" "}
+          {item.url ? (
+            <a href={item.url} target="_blank" rel="noreferrer" title="Open in Notion">
+              {title}
+            </a>
+          ) : (
+            <span>{title}</span>
+          )}
+          <ul className="inbox-page-raises">
+            {item.raised.map((r, i) => (
+              <li key={i}>
+                <span className="inbox-page-rule">{r.text.charAt(0).toUpperCase() + r.text.slice(1)}</span>
+                {r.rule !== "new" &&
+                  (r.old == null ? (
+                    <>
+                      {": "}
+                      <b>{valueText(r.new)}</b>
+                    </>
+                  ) : (
+                    <>
+                      {": "}
+                      <s className="text-muted">{valueText(r.old)}</s> → <b>{valueText(r.new)}</b>
+                    </>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        </span>
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(item.runId)} title="Open the run that flagged it">
+          <ExternalLink size={11} /> Open run
+        </button>
+        <span className="flex-1" />
+        <button
+          className="label-approve"
+          disabled={deciding}
+          onClick={() => void reviewPage(item)}
+          title="You've looked at this page. A later change that matches a rule again brings it back."
+        >
+          <Check size={12} /> {deciding ? "Working…" : "Reviewed"}
+        </button>
+      </div>
     </li>
   );
 }

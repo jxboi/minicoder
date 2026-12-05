@@ -262,6 +262,7 @@ export function httpApi(base: string): Api {
     decideLabel: (id, approve) => call("label_decide", { id, approve }),
     inbox: (after, limit) => call("inbox", { after: after ?? null, limit: limit ?? null }),
     reviewReply: (id, messageId) => call("reply_review", { id, messageId }),
+    reviewPage: (id, raisedAt) => call("page_review", { id, raisedAt }),
     replyDraft: (id) => call("reply_draft", { id }),
     saveReplyDraft: (id, messageId, body) => call("reply_draft_save", { id, messageId, body }),
     discardReplyDraft: (id) => call("reply_draft_discard", { id }),
@@ -293,6 +294,7 @@ export function httpApi(base: string): Api {
     gmailLabels: (connection) => call("gmail_labels", { connection }),
     notionConnect: (token, reconnect) => call("notion_connect", { token, reconnect }),
     notionDataSources: (connection) => call("notion_data_sources", { connection }),
+    notionProperties: (connection, dataSource) => call("notion_properties", { connection, dataSource }),
     runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
   };
 }

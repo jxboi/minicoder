@@ -168,6 +168,22 @@ impl Notion {
                 NotionError::Failed(message) => message,
             })
     }
+
+    /// The status, select and date properties of `data_source`, with
+    /// their options, for the **Flag when…** rules editor.
+    pub async fn properties(
+        &self,
+        connection: &str,
+        data_source: &str,
+    ) -> AppResult<Vec<notion::PropertyInfo>> {
+        let secrets = connections::secrets(&self.db, &Vault(self.vault.clone()));
+        notion::properties(&self.api, &secrets, connection, data_source)
+            .await
+            .map_err(|e| match e {
+                NotionError::Reauthorize { message, .. } => message,
+                NotionError::Failed(message) => message,
+            })
+    }
 }
 
 #[cfg(test)]
