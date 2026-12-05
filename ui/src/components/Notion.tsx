@@ -430,7 +430,8 @@ export function NotionRulesEditor({
                       type="number"
                       min={0}
                       max={365}
-                      className="field h-[28px] w-[56px] py-0 text-[12px]"
+                      className="field h-[28px] py-0 text-[12px]"
+                      style={{ width: 64, flex: "none" }}
                       value={rule.days}
                       onChange={(e) => update(i, { ...rule, days: Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })}
                     />
