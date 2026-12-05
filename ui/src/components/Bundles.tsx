@@ -175,9 +175,9 @@ export function ImportSummary() {
   const close = useBundles.getState().closeReport;
   useEscape(!!report, close);
   if (!report) return null;
-  const settings = (section: "connections" | "mcp", name: string) => {
+  const settings = (section: "connections" | "mcp", name: string, kind?: NeededConnection["kind"]) => {
     close();
-    useAi.getState().openSettings(section, name);
+    useAi.getState().openSettings(section, { name, kind });
   };
   const missing = report.missingConnections.length + report.missingMcpServers.length + report.unknownKinds.length;
   const subs = report.imported.slice(1);
@@ -210,7 +210,7 @@ export function ImportSummary() {
                   icon={<Link2 size={14} />}
                   name={c.name}
                   detail={c.kind ? KIND_LABEL[c.kind] : "Used by an HTTP node or a {{ secrets }} template"}
-                  onClick={() => settings("connections", c.name)}
+                  onClick={() => settings("connections", c.name, c.kind)}
                 />
               ))}
             </ul>

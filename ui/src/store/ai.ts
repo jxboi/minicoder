@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { DEFAULT_AI_SETTINGS, api } from "../lib/ipc";
-import type { AiSettings, JsonValue, ProviderKind, ProviderStatus } from "../lib/types";
+import type { AiSettings, ConnectionKind, JsonValue, ProviderKind, ProviderStatus } from "../lib/types";
 import { toast } from "./toast";
 
 /** Node kinds that call a model through a provider. */
@@ -19,8 +19,8 @@ interface AiState {
   section: SettingsSection;
   /** A name to start a new connection or MCP server with (from an
    * import's "not set up here" list). */
-  prefill: string | null;
-  openSettings: (section: SettingsSection, prefill?: string) => void;
+  prefill: { name: string; kind?: ConnectionKind | null } | null;
+  openSettings: (section: SettingsSection, prefill?: NonNullable<AiState["prefill"]>) => void;
   load: () => Promise<void>;
   update: (patch: Partial<AiSettings>) => void;
   setKey: (provider: ProviderKind, key: string) => Promise<boolean>;
