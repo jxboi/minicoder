@@ -168,7 +168,6 @@ function MapCanvas() {
       maxZoom={1.5}
       onNodeClick={(_, n) => usePreview.getState().select(n.id)}
       onPaneClick={() => usePreview.getState().select(null)}
-      proOptions={{ hideAttribution: true }}
       className="execution-map"
     >
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--canvas-dot)" />

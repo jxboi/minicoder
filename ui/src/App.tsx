@@ -29,7 +29,7 @@ function Shell() {
   const ready = useWorkflows((s) => s.ready);
 
   return (
-    <div className="flex h-full">
+    <div className="workspace flex h-full">
       <Sidebar />
       <main className="flex min-w-0 flex-1 flex-col">
         {inbox ? (
