@@ -1396,6 +1396,21 @@ impl Routines {
             .await
     }
 
+    /// Marks a reply item reviewed, for the question in `message_id`: the
+    /// one the person saw. If a newer question has arrived since, nothing
+    /// changes and the item comes back with it.
+    pub async fn review_reply(
+        &self,
+        id: &str,
+        message_id: &str,
+    ) -> AppResult<flow_store::replies::Reviewed> {
+        let (id, message_id) = (id.to_string(), message_id.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| s.review_reply(&id, &message_id, now))
+            .await
+    }
+
     /// The label service, for tests and recovery at startup.
     pub fn labels(&self) -> &crate::labels::Labels {
         &self.labels

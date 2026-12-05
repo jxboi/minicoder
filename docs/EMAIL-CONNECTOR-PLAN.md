@@ -4,7 +4,7 @@ A user picks their Outlook **Customer Support** folder and schedules a morning r
 
 Build on the published-routine runner, connection store, run History, and [shared Inbox](ROUTINE-INBOX-PLAN.md). The local runner can work with the editor closed while the host is awake. Phase 1 is a usable read-only release. Phases 2 and 3 deliver the full morning review; Phase 3 ships in two parts, 3a and 3b. Drafting, sending, and Gmail can ship independently after their listed dependencies.
 
-**Where it stands.** Phase 1 ([#43](https://github.com/jxboi/minicoder/pull/43)) and Phase 2 ([#44](https://github.com/jxboi/minicoder/pull/44)) are merged. Phase 3a is in review ([#45](https://github.com/jxboi/minicoder/pull/45)). Next is Phase 3b, then drafting (Phase 4) or Gmail (Phase 6).
+**Where it stands.** Phases 1 ([#43](https://github.com/jxboi/minicoder/pull/43)), 2 ([#44](https://github.com/jxboi/minicoder/pull/44)) and 3a ([#45](https://github.com/jxboi/minicoder/pull/45)) are merged. Phase 3b is in review. Next is drafting (Phase 4) or Gmail (Phase 6).
 
 ## Phase 1. Read one Outlook folder
 
@@ -58,6 +58,14 @@ Add **What needs a reply?** as an opt-in mode. Explain the additional delegated 
 After 3a, keep one open review item per routine and conversation. **Reviewed** records which inbound message the user handled. A subsequent inbound question can reopen the item.
 
 **Release check.** Given the 3a fixture, show one item linked to the question. Review it, rerun, and verify it stays closed until a new question arrives.
+
+**Status: done.**
+- **Items:** a routine run that succeeds saves its marks as Inbox items in the same transaction as the run, one per routine and conversation. Only steps that really ran count; pinned or reused outputs don't mark old mail again. An open item shows the newest question: the routine, the sender, the question in one sentence, the quoted passage, and the subject linked to the message in Outlook, with **Open run** for the run that marked it.
+- **Reviewed:** records the message the person saw. If a newer question has arrived since, nothing changes and Inbox shows the newer one instead, so a stale row can't close a question nobody read.
+- **Reopening:** a reviewed item stays closed while runs mark the same question, or an older one. A question received after the reviewed one reopens the same item, marked **New question**.
+- **Ends:** unpublishing the routine retires its open items; deleting it deletes them. Items keep marks and quotes, never message text.
+
+[Items](../crates/flow-store/src/replies.rs) · [Inbox](../ui/src/components/Inbox.tsx) · [End-to-end test](../crates/flow-app/tests/outlook_review.rs)
 
 ## Phase 4. Draft a reply in MiniCoder
 

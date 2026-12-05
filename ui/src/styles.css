@@ -2304,6 +2304,9 @@ select.field {
 .inbox-badge[data-failing] { background: var(--danger); color: #fff; }
 .inbox-failure { border-left: 3px solid var(--danger); }
 .inbox-failure-count { color: var(--danger); font-weight: 500; }
+.inbox-reply { border-left: 3px solid var(--accent); }
+.inbox-reply-new { color: var(--accent); font-weight: 500; }
+.inbox-reply-quote { display: block; margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); font-style: italic; }
 .text-danger { color: var(--danger); }
 .inbox-more { display: flex; justify-content: center; padding-top: 4px; }
 .inbox-empty {
