@@ -359,9 +359,10 @@ pub(super) async fn ask_json(
             .await
             .map_err(|e| format!("the model couldn't be reached: {e}"))?;
         report_usage(ctx, &req, &r);
-        spend.spent +=
+        spend.spent += r.cost.unwrap_or_else(|| {
             flow_ai::pricing::estimate_cost(&model, r.usage.input_tokens, r.usage.output_tokens)
-                .unwrap_or_default();
+                .unwrap_or_default()
+        });
         check_stop(&r).map_err(|e| e.0)?;
         match parse_json_reply(&r.text()) {
             Ok(reply) => return Ok(reply),

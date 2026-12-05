@@ -1,0 +1,79 @@
+name: Live models
+
+on:
+  schedule:
+    - cron: "17 1 * * 1"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: OpenRouter model ID (blank for the default)
+        required: false
+        type: string
+      budget:
+        description: Maximum total spend in USD
+        default: "0.25"
+        type: string
+  pull_request:
+    paths:
+      - crates/flow-ai/**
+      - crates/flow-nodes/src/nodes/ai.rs
+      - crates/flow-nodes/src/nodes/github.rs
+      - crates/flow-nodes/src/nodes/issue_*.rs
+      - crates/flow-app/tests/live_models.rs
+      - crates/flow-app/tests/common/github.rs
+      - crates/flow-app/tests/common/mod.rs
+      - crates/flow-app/tests/common/live_models/**
+      - docs/examples/cli/github-digest-labels.json
+      - .github/workflows/live-models.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-models-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check issue nodes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Skip without a key
+        id: key
+        env:
+          OPENROUTER_API_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.OPENROUTER_API_KEY || '' }}
+        run: |
+          if [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "No OPENROUTER_API_KEY secret here. Live model checks skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+      - name: Rust toolchain
+        if: steps.key.outputs.present == 'true'
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        if: steps.key.outputs.present == 'true'
+        with:
+          save-if: false
+      - name: Build live checks
+        if: steps.key.outputs.present == 'true'
+        run: cargo test --locked -p flow-app --test live_models --no-run
+      - name: Live checks
+        if: steps.key.outputs.present == 'true'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          LIVE_MODEL: ${{ inputs.model || vars.LIVE_MODEL }}
+          LIVE_BUDGET: ${{ inputs.budget || '0.25' }}
+        run: cargo test --locked -p flow-app --test live_models -- --ignored --test-threads=1 --nocapture
+      - name: Report
+        if: always() && steps.key.outputs.present == 'true'
+        run: |
+          if [ -f target/live-report.md ]; then
+            cat target/live-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The live model checks produced no report. See the job log." >> "$GITHUB_STEP_SUMMARY"
+          fi

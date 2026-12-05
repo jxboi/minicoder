@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "bench:ui": "node scripts/bench-ui.mjs",
     "check:layers": "node scripts/check-layers.mjs",
+    "live:check": "node scripts/live-check.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

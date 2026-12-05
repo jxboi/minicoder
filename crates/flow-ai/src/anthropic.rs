@@ -234,6 +234,7 @@ impl Decoder {
                 parts,
             },
             stop: StopReason::parse(&stop),
+            cost: None,
             usage: self.usage,
         })
     }
