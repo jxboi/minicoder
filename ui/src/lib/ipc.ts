@@ -4,6 +4,7 @@ import type {
   AiSettings,
   InboxPage,
   Reviewed,
+  DraftView,
   LabelProposal,
   CaseDraft,
   NewCase,
@@ -205,6 +206,12 @@ export interface Api {
   /** Marks a possible reply reviewed, for the question the person saw
    * (`messageId`). A newer question leaves it open: outcome `newer`. */
   reviewReply(id: string, messageId: string): Promise<Reviewed>;
+  /** A possible reply and its local draft. Drafting never calls Outlook. */
+  replyDraft(id: string): Promise<DraftView>;
+  /** Saves the draft reply's text. `messageId` is the message the draft
+   * answers; naming the item's newer question answers that one instead. */
+  saveReplyDraft(id: string, messageId: string, body: string): Promise<DraftView>;
+  discardReplyDraft(id: string): Promise<DraftView>;
   /** Queues an interrupted run again on its revision. */
   rerunRoutine(runId: string): Promise<QueueItem>;
   runnerStatus(): Promise<RunnerStatus>;
@@ -333,6 +340,9 @@ const tauriApi: Api = {
   decideLabel: (id, approve) => invoke("label_decide", { id, approve }),
   inbox: (after, limit) => invoke("inbox", { after: after ?? null, limit: limit ?? null }),
   reviewReply: (id, messageId) => invoke("reply_review", { id, messageId }),
+  replyDraft: (id) => invoke("reply_draft", { id }),
+  saveReplyDraft: (id, messageId, body) => invoke("reply_draft_save", { id, messageId, body }),
+  discardReplyDraft: (id) => invoke("reply_draft_discard", { id }),
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
@@ -359,6 +369,9 @@ function browserRoutines(): Pick<
   | "decideLabel"
   | "inbox"
   | "reviewReply"
+  | "replyDraft"
+  | "saveReplyDraft"
+  | "discardReplyDraft"
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
@@ -397,6 +410,9 @@ function browserRoutines(): Pick<
     decideLabel: refuse,
     inbox: async () => ({ failures: [], replies: [], items: [], total: 0 }),
     reviewReply: refuse,
+    replyDraft: refuse,
+    saveReplyDraft: refuse,
+    discardReplyDraft: refuse,
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {

@@ -31,4 +31,8 @@ reviewedMessage?: string, reviewedAt?: number,
 /**
  * How many times a new question reopened it.
  */
-reopened: number, };
+reopened: number, 
+/**
+ * When its draft reply was last saved, if it has one.
+ */
+draftSavedAt?: number, };

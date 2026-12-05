@@ -23,6 +23,8 @@ interface InboxState {
   loadingMore: boolean;
   /** The suggestion being decided, by id. */
   deciding: Record<string, boolean | undefined>;
+  /** The reply item whose draft is open (Phase 4), if any. */
+  drafting: string | null;
 
   /** Reloads from the first page, keeping as many rows as are shown. */
   refresh: () => Promise<void>;
@@ -31,6 +33,9 @@ interface InboxState {
   decide: (item: InboxLabel, approve: boolean) => Promise<void>;
   /** Marks a possible reply reviewed, for the question shown. */
   review: (item: ReplyItem) => Promise<void>;
+  /** Opens (or closes) **Draft reply** on an item. Closing keeps it. */
+  openDraft: (id: string) => void;
+  closeDraft: () => void;
 }
 
 export const INBOX_PAGE = 25;
@@ -79,6 +84,7 @@ export const useInbox = create<InboxState>()((set, get) => ({
   loaded: false,
   loadingMore: false,
   deciding: {},
+  drafting: null,
 
   refresh: async () => {
     try {
@@ -142,4 +148,7 @@ export const useInbox = create<InboxState>()((set, get) => ({
     set((s) => ({ deciding: { ...s.deciding, [item.id]: undefined } }));
     await get().refresh();
   },
+
+  openDraft: (id) => set((s) => ({ drafting: s.drafting === id ? null : id })),
+  closeDraft: () => set({ drafting: null }),
 }));

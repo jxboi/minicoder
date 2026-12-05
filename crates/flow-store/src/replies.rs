@@ -13,6 +13,16 @@
 //!
 //! Only what the mark carries is kept: sender, subject, link, a one-line
 //! question and a short quote. Never message text.
+//!
+//! **Draft reply** (Phase 4) keeps one local draft per item: the message it
+//! answers, the recipient (that message's sender) and the person's own
+//! text. Nothing here writes to Outlook. When a newer question has marked
+//! the item since the draft was started, [`DraftView::newer`] says so and
+//! the item shows that question beside the draft, until the person answers
+//! it instead ([`Store::save_draft`] with the newer message) or discards
+//! the draft. A draft outlives **Reviewed** and retirement, so the text is
+//! never lost and comes back, flagged, if the item reopens on a new
+//! question; deleting the routine deletes it with its items.
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -47,6 +57,22 @@ pub(crate) const MIGRATION: &str = "
     CREATE UNIQUE INDEX reply_items_conversation
         ON reply_items (workflow_id, conversation_id);
     CREATE INDEX reply_items_open ON reply_items (state, received);";
+
+/// Schema 16: reply drafts, one per item.
+pub(crate) const MIGRATION_DRAFTS: &str = "
+    CREATE TABLE reply_drafts (
+        item_id      TEXT PRIMARY KEY,
+        message_id   TEXT NOT NULL,
+        received     TEXT NOT NULL,
+        subject      TEXT NOT NULL,
+        question     TEXT NOT NULL,
+        quote        TEXT NOT NULL,
+        to_name      TEXT NOT NULL,
+        to_address   TEXT NOT NULL,
+        body         TEXT NOT NULL,
+        created_at   INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+    );";
 
 /// A conversation a run marked as possibly needing a reply, before it's
 /// saved.
@@ -105,13 +131,19 @@ pub struct ReplyItem {
     /// How many times a new question reopened it.
     #[ts(type = "number")]
     pub reopened: i64,
+    /// When its draft reply was last saved, if it has one.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_saved_at: Option<i64>,
 }
 
 const SELECT: &str = "SELECT r.id, r.workflow_id, w.name, r.node_id, r.conversation_id, r.state,
         r.message_id, r.received, r.subject, r.from_name, r.from_address, r.link, r.question,
-        r.quote, r.run_id, r.opened_at, r.reviewed_message, r.reviewed_at, r.reopened
+        r.quote, r.run_id, r.opened_at, r.reviewed_message, r.reviewed_at, r.reopened,
+        d.updated_at
     FROM reply_items r
-    JOIN workflows w ON w.id = r.workflow_id";
+    JOIN workflows w ON w.id = r.workflow_id
+    LEFT JOIN reply_drafts d ON d.item_id = r.id";
 
 fn item(r: &rusqlite::Row) -> rusqlite::Result<ReplyItem> {
     Ok(ReplyItem {
@@ -134,6 +166,7 @@ fn item(r: &rusqlite::Row) -> rusqlite::Result<ReplyItem> {
         reviewed_message: r.get(16)?,
         reviewed_at: r.get(17)?,
         reopened: r.get(18)?,
+        draft_saved_at: r.get(19)?,
     })
 }
 
@@ -265,6 +298,66 @@ pub enum Reviewed {
     Newer(ReplyItem),
 }
 
+/// A draft reply, saved locally. Only the person's own text: the message
+/// it answers is named, never copied.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ReplyDraft {
+    pub item_id: String,
+    /// The inbound message this answers, and when it arrived.
+    pub message_id: String,
+    pub received: String,
+    /// That message's subject, and its mark: the question in a sentence
+    /// and the quoted passage.
+    pub subject: String,
+    pub question: String,
+    pub quote: String,
+    /// The proposed recipient: that message's sender.
+    pub to_name: String,
+    pub to_address: String,
+    pub body: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+/// A review item with its draft, as **Draft reply** shows them.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DraftView {
+    /// The item, showing its newest question.
+    pub item: ReplyItem,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<ReplyDraft>,
+    /// A newer question marked the item since the draft was started: the
+    /// item's question isn't the one the draft answers.
+    pub newer: bool,
+}
+
+const DRAFT: &str = "SELECT item_id, message_id, received, subject, question, quote, to_name,
+        to_address, body, created_at, updated_at
+    FROM reply_drafts";
+
+fn draft(r: &rusqlite::Row) -> rusqlite::Result<ReplyDraft> {
+    Ok(ReplyDraft {
+        item_id: r.get(0)?,
+        message_id: r.get(1)?,
+        received: r.get(2)?,
+        subject: r.get(3)?,
+        question: r.get(4)?,
+        quote: r.get(5)?,
+        to_name: r.get(6)?,
+        to_address: r.get(7)?,
+        body: r.get(8)?,
+        created_at: r.get(9)?,
+        updated_at: r.get(10)?,
+    })
+}
+
 impl Store {
     /// Every routine's open reply items, latest question first.
     pub fn open_replies(&self) -> Result<Vec<ReplyItem>> {
@@ -313,6 +406,96 @@ impl Store {
         } else {
             Reviewed::Already(after)
         })
+    }
+
+    /// Item `id` and its draft, if it has one.
+    pub fn draft_view(&self, id: &str) -> Result<DraftView> {
+        let Some(item) = self.reply_item(id)? else {
+            return Err(crate::StoreError::Invalid(format!(
+                "there's no Inbox item `{id}`"
+            )));
+        };
+        let draft = self
+            .conn
+            .query_row(&format!("{DRAFT} WHERE item_id = ?1"), [id], draft)
+            .optional()?;
+        let newer = draft.as_ref().is_some_and(|d| {
+            d.message_id != item.message_id && time(&item.received) >= time(&d.received)
+        });
+        Ok(DraftView { item, draft, newer })
+    }
+
+    /// Saves `body` as item `id`'s draft reply to `message_id`.
+    ///
+    /// The first save starts the draft, answering the item's current
+    /// question and addressed to its sender. Later saves change the text
+    /// only, while `message_id` is the one the draft answers. Naming the
+    /// item's newer question instead answers that one: the draft keeps its
+    /// text and takes the newer message and its sender. Any other message
+    /// is refused, so a stale editor can't move a draft.
+    pub fn save_draft(
+        &self,
+        id: &str,
+        message_id: &str,
+        body: &str,
+        now: i64,
+    ) -> Result<DraftView> {
+        let view = self.draft_view(id)?;
+        let item = &view.item;
+        let retarget = || {
+            self.conn.execute(
+                "INSERT INTO reply_drafts
+                   (item_id, message_id, received, subject, question, quote, to_name,
+                    to_address, body, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+                 ON CONFLICT (item_id) DO UPDATE SET
+                   message_id = ?2, received = ?3, subject = ?4, question = ?5, quote = ?6,
+                   to_name = ?7, to_address = ?8, body = ?9, updated_at = ?10",
+                params![
+                    id,
+                    item.message_id,
+                    item.received,
+                    item.subject,
+                    item.question,
+                    item.quote,
+                    item.from_name,
+                    item.from_address,
+                    body,
+                    now
+                ],
+            )
+        };
+        match &view.draft {
+            Some(d) if d.message_id == message_id => {
+                self.conn.execute(
+                    "UPDATE reply_drafts SET body = ?2, updated_at = ?3 WHERE item_id = ?1",
+                    params![id, body, now],
+                )?;
+            }
+            // A new draft, or answering the newer question instead.
+            _ if item.message_id == message_id => {
+                retarget()?;
+            }
+            // Started now on a question the editor didn't show yet: answer
+            // the current one and let the view show it.
+            None => {
+                retarget()?;
+            }
+            Some(d) => {
+                return Err(crate::StoreError::Invalid(format!(
+                    "this draft answers `{}`, not `{message_id}`",
+                    d.message_id
+                )));
+            }
+        }
+        self.draft_view(id)
+    }
+
+    /// Discards item `id`'s draft, if it has one.
+    pub fn discard_draft(&self, id: &str) -> Result<DraftView> {
+        self.conn
+            .execute("DELETE FROM reply_drafts WHERE item_id = ?1", [id])?;
+        self.draft_view(id)
     }
 }
 
@@ -477,5 +660,126 @@ mod tests {
         );
         assert_eq!(store.open_replies().unwrap().len(), 2);
         assert_eq!(store.reply_items("a").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_draft_keeps_its_exact_text_across_reopening_the_store() {
+        let dir = std::env::temp_dir().join(format!("replies-draft-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minicoder.db");
+        let text = "Hi Acme,\n\nYes — the export fix ships Thursday. 🚀\n\n  Sam ";
+        let id = {
+            let store = Store::open(&path).unwrap();
+            routine(&store, "wf");
+            save(
+                &store,
+                "wf",
+                "r1",
+                &[mark("c1", "m1", "2026-12-04T06:00:00Z")],
+            );
+            let id = store.open_replies().unwrap()[0].id.clone();
+            assert!(store.draft_view(&id).unwrap().draft.is_none());
+            store.save_draft(&id, "m1", "Hi", 2_000).unwrap();
+            let view = store.save_draft(&id, "m1", text, 3_000).unwrap();
+            let d = view.draft.unwrap();
+            assert_eq!((d.created_at, d.updated_at), (2_000, 3_000));
+            id
+        };
+        let store = Store::open(&path).unwrap();
+        let view = store.draft_view(&id).unwrap();
+        let d = view.draft.unwrap();
+        assert_eq!(d.body, text);
+        assert_eq!(d.message_id, "m1");
+        assert_eq!(d.to_name, "Acme");
+        assert_eq!(d.to_address, "acme@acme.test");
+        assert!(!view.newer);
+        assert_eq!(store.open_replies().unwrap()[0].draft_saved_at, Some(3_000));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_newer_question_is_flagged_beside_the_draft() {
+        let store = Store::open_in_memory().unwrap();
+        routine(&store, "wf");
+        save(
+            &store,
+            "wf",
+            "r1",
+            &[mark("c1", "m1", "2026-12-04T06:00:00Z")],
+        );
+        let id = store.open_replies().unwrap()[0].id.clone();
+        store.save_draft(&id, "m1", "Thursday.", 2_000).unwrap();
+        let mut follow = mark("c1", "m2", "2026-12-04T07:00:00Z");
+        follow.from_name = "Dana at Acme".into();
+        follow.from_address = "dana@acme.test".into();
+        follow.question = "Acme asks for the CSV in UTF-8.".into();
+        save(&store, "wf", "r2", &[follow]);
+
+        let view = store.draft_view(&id).unwrap();
+        assert!(view.newer);
+        assert_eq!(view.item.message_id, "m2");
+        assert_eq!(view.item.question, "Acme asks for the CSV in UTF-8.");
+        let d = view.draft.as_ref().unwrap();
+        assert_eq!(
+            (d.message_id.as_str(), d.to_address.as_str()),
+            ("m1", "acme@acme.test")
+        );
+        assert_eq!(d.question, "Acme asks when the export fix ships.");
+
+        // Editing keeps answering m1, still flagged.
+        let view = store
+            .save_draft(&id, "m1", "Thursday, in UTF-8.", 3_000)
+            .unwrap();
+        assert!(view.newer);
+        assert_eq!(view.draft.as_ref().unwrap().body, "Thursday, in UTF-8.");
+        // An unknown message is refused and changes nothing.
+        assert!(store.save_draft(&id, "m9", "x", 4_000).is_err());
+        // Answering the newer question keeps the text, takes its sender.
+        let view = store
+            .save_draft(&id, "m2", "Thursday, in UTF-8.", 5_000)
+            .unwrap();
+        assert!(!view.newer);
+        let d = view.draft.unwrap();
+        assert_eq!(d.message_id, "m2");
+        assert_eq!(d.to_name, "Dana at Acme");
+        assert_eq!(d.question, "Acme asks for the CSV in UTF-8.");
+        assert_eq!(d.to_address, "dana@acme.test");
+        assert_eq!(d.body, "Thursday, in UTF-8.");
+        assert_eq!(d.created_at, 2_000);
+    }
+
+    #[test]
+    fn drafts_outlive_review_and_go_with_the_routine() {
+        let store = Store::open_in_memory().unwrap();
+        routine(&store, "wf");
+        save(
+            &store,
+            "wf",
+            "r1",
+            &[mark("c1", "m1", "2026-12-04T06:00:00Z")],
+        );
+        let id = store.open_replies().unwrap()[0].id.clone();
+        store.save_draft(&id, "m1", "Kept.", 2_000).unwrap();
+        store.review_reply(&id, "m1", 3_000).unwrap();
+        assert_eq!(store.draft_view(&id).unwrap().draft.unwrap().body, "Kept.");
+        // Reopened by a later question: the draft is back, flagged.
+        save(
+            &store,
+            "wf",
+            "r2",
+            &[mark("c1", "m2", "2026-12-04T08:00:00Z")],
+        );
+        let view = store.draft_view(&id).unwrap();
+        assert_eq!(view.item.state, "open");
+        assert!(view.newer);
+        // Discarding it is the person's call.
+        assert!(store.discard_draft(&id).unwrap().draft.is_none());
+        store.save_draft(&id, "m2", "Again.", 4_000).unwrap();
+        store.delete("wf").unwrap();
+        let left: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM reply_drafts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 }

@@ -1,11 +1,12 @@
 import { useEffect } from "react";
-import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, Tag } from "lucide-react";
+import { Check, ExternalLink, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
 import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
+import { ReplyDraft } from "./ReplyDraft";
 import type { FailureGroup, InboxLabel, ReplyItem } from "../lib/types";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
@@ -129,10 +130,12 @@ function InboxRow({ item }: { item: InboxLabel }) {
 
 /** A conversation a routine marked as possibly needing a reply: who asks,
  * what, and the passage that shows it, linked to the message in Outlook.
- * **Reviewed** records the question shown; a later one reopens it. */
+ * **Reviewed** records the question shown; a later one reopens it.
+ * **Draft reply** opens the item's local draft below it. */
 function ReplyRow({ item }: { item: ReplyItem }) {
   const deciding = useInbox((s) => !!s.deciding[item.id]);
-  const { review } = useInbox.getState();
+  const drafting = useInbox((s) => s.drafting === item.id);
+  const { review, openDraft } = useInbox.getState();
   const received = Date.parse(item.received);
   const from = item.fromName || item.fromAddress;
   return (
@@ -142,6 +145,7 @@ function ReplyRow({ item }: { item: ReplyItem }) {
         <span>·</span>
         <span title={item.fromAddress}>{from}</span>
         {item.reopened > 0 && <span className="inbox-reply-new">New question</span>}
+        {item.draftSavedAt != null && !drafting && <span className="inbox-reply-drafted">Draft saved</span>}
         <span className="flex-1" />
         {!Number.isNaN(received) && (
           <span title={new Date(received).toLocaleString()}>received {relativeTime(received)}</span>
@@ -167,6 +171,14 @@ function ReplyRow({ item }: { item: ReplyItem }) {
         </button>
         <span className="flex-1" />
         <button
+          className="routine-secondary"
+          aria-expanded={drafting}
+          onClick={() => openDraft(item.id)}
+          title="Write a reply here, saved on this computer. Nothing is sent."
+        >
+          <PenLine size={12} /> {item.draftSavedAt != null ? "Edit draft" : "Draft reply"}
+        </button>
+        <button
           className="label-approve"
           disabled={deciding}
           onClick={() => void review(item)}
@@ -175,6 +187,7 @@ function ReplyRow({ item }: { item: ReplyItem }) {
           <Check size={12} /> {deciding ? "Working…" : "Reviewed"}
         </button>
       </div>
+      {drafting && <ReplyDraft item={item} />}
     </li>
   );
 }
