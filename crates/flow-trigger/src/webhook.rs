@@ -118,6 +118,8 @@ impl Listening {
 pub struct Server {
     routes: RwLock<HashMap<String, Route>>,
     forms: RwLock<HashMap<String, crate::FormRoute>>,
+    /// Forms' per-minute submission counts.
+    pub(crate) limits: crate::form::Limits,
     listening: tokio::sync::Mutex<Option<Listening>>,
 }
 
@@ -202,6 +204,10 @@ impl Server {
             .route(
                 "/approve/{run}/{key}",
                 axum::routing::get(crate::waits::approve).post(crate::waits::approve),
+            )
+            .route(
+                "/answer/{run}/{key}",
+                axum::routing::get(crate::waits::answer).post(crate::waits::answer),
             )
             .route("/wait/{*key}", any(crate::waits::webhook))
             .route("/forms/{*path}", any(crate::form::handle))

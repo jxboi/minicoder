@@ -3,7 +3,7 @@
 // submission, so Preview and the shared page agree on what's valid.
 import type { JsonValue } from "./types";
 
-export const FIELD_TYPES = ["text", "long_text", "number", "email", "select", "checkbox", "date"] as const;
+export const FIELD_TYPES = ["text", "long_text", "number", "email", "select", "checkbox", "date", "multiple", "rating", "url", "hidden"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number] | "file";
 
 export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
@@ -14,8 +14,21 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   select: "Choice",
   checkbox: "Checkbox",
   date: "Date",
+  multiple: "Multiple choice",
+  rating: "Rating",
+  url: "Web address",
+  hidden: "Hidden",
   file: "File path",
 };
+
+/** Keys the served page uses for itself; a field can't start with this. */
+export const RESERVED_PREFIX = "_mc_";
+/** The highest rating (the lowest is 1). */
+export const RATING_MAX = 5;
+
+/** A field's value as the form holds it: text, a switch, or (multiple
+ * choice) the options picked. */
+export type FieldValue = string | boolean | string[];
 
 /** One field, as the Preview form and the editor see it. */
 export interface FormField {
@@ -63,7 +76,7 @@ export function formFields(raw: JsonValue | undefined): FormField[] {
     const o = asObj(item);
     const label = str(o.label);
     const name = str(o.name) || nameFromLabel(label);
-    if (!name || seen.has(name)) continue;
+    if (!name || name.startsWith(RESERVED_PREFIX) || seen.has(name)) continue;
     seen.add(name);
     const t = str(o.type);
     const type: FieldType = (FIELD_TYPES as readonly string[]).includes(t) ? (t as FieldType) : t === "boolean" ? "checkbox" : "text";
@@ -71,7 +84,8 @@ export function formFields(raw: JsonValue | undefined): FormField[] {
       name,
       label: label || humanize(name),
       type,
-      required: o.required === true || (typeof o.required === "string" && truthyText(o.required)),
+      // No one can fill in a hidden field, so it can't be required.
+      required: type !== "hidden" && (o.required === true || (typeof o.required === "string" && truthyText(o.required))),
       options: optionList(o.options),
       placeholder: str(o.placeholder),
       help: str(o.help),
@@ -104,10 +118,12 @@ export function manualFields(raw: JsonValue | undefined): FormField[] {
     .filter((f) => f.name);
 }
 
-/** The value a field starts with: checkboxes as booleans. */
-export function initialValue(f: FormField, v: string | boolean): string | boolean {
-  if (f.type === "checkbox") return typeof v === "boolean" ? v : truthyText(v);
-  return String(v);
+/** The value a field starts with: checkboxes as booleans, multiple
+ * choices as a list (a test value names one choice per line). */
+export function initialValue(f: FormField, v: FieldValue): FieldValue {
+  if (f.type === "checkbox") return typeof v === "boolean" ? v : truthyText(String(v));
+  if (f.type === "multiple") return Array.isArray(v) ? v : String(v).split("\n");
+  return Array.isArray(v) ? v.join("\n") : String(v);
 }
 
 function isEmail(s: string): boolean {
@@ -116,14 +132,36 @@ function isEmail(s: string): boolean {
   const domain = s.slice(at + 1);
   return domain.includes(".") && !domain.startsWith(".") && !domain.endsWith(".");
 }
+const isNumber = (s: string) => /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) && Number.isFinite(Number(s));
+function isUrl(s: string): boolean {
+  const rest = s.startsWith("https://") ? s.slice(8) : s.startsWith("http://") ? s.slice(7) : null;
+  if (rest == null || /\s/.test(s)) return false;
+  return rest.split(/[/?#]/)[0] !== "";
+}
+const URL_ERROR = "Enter a web address starting with http:// or https://";
+const RATING_ERROR = `Choose a rating from 1 to ${RATING_MAX}`;
+
+/** A multiple choice's picks, trimmed, blanks and repeats dropped. */
+function picks(v: FieldValue): string[] {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split("\n") : [];
+  return [...new Set(list.map((p) => p.trim()).filter(Boolean))];
+}
+
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 
 /** What's wrong with an answer, in the words the shared page uses; null if fine. */
-export function fieldError(f: FormField, v: string | boolean): string | null {
+export function fieldError(f: FormField, v: FieldValue): string | null {
   if (f.type === "checkbox") return f.required && v !== true ? "Tick this to continue" : null;
-  const s = String(v).trim();
+  if (f.type === "multiple") {
+    const chosen = picks(v);
+    if (chosen.some((p) => !f.options.includes(p))) return "Choose from the options";
+    return f.required && !chosen.length ? "Choose at least one" : null;
+  }
+  const s = (Array.isArray(v) ? v.join("\n") : String(v)).trim();
   if (!s) return f.required ? "Required" : null;
-  if (f.type === "number" && !Number.isFinite(Number(s))) return "Enter a number";
+  if (f.type === "number" && !isNumber(s)) return "Enter a number";
+  if (f.type === "rating" && !(/^[+-]?\d+$/.test(s) && Number(s) >= 1 && Number(s) <= RATING_MAX)) return RATING_ERROR;
+  if (f.type === "url" && !isUrl(s)) return URL_ERROR;
   if (f.type === "email" && !isEmail(s)) return "Enter an email address";
   if (f.type === "date" && !isDate(s)) return "Enter a date as YYYY-MM-DD";
   if (f.type === "select" && !f.options.includes(s)) return "Choose one of the options";
@@ -131,10 +169,18 @@ export function fieldError(f: FormField, v: string | boolean): string | null {
 }
 
 /** An answer, typed as a run's input carries it. */
-export function typedValue(f: FormField, v: string | boolean): JsonValue {
+export function typedValue(f: FormField, v: FieldValue): JsonValue {
   if (f.type === "checkbox") return v === true;
-  const s = String(v);
-  if (f.type === "number") return s.trim() ? Number(s) : null;
-  if ((f.type === "date" || f.type === "select") && !s.trim()) return null;
+  if (f.type === "multiple") return picks(v);
+  const s = (Array.isArray(v) ? v.join("\n") : String(v)).trim();
+  if (f.type === "number" || f.type === "rating") return s ? Number(s) : null;
+  if ((f.type === "date" || f.type === "select") && !s) return null;
   return s;
+}
+
+/** An answer checked and typed, as a submission is: `{ ok }` with the
+ * typed value or `{ error }` with what's wrong. */
+export function checkAnswer(f: FormField, v: FieldValue): { ok: JsonValue } | { error: string } {
+  const error = fieldError(f, v);
+  return error ? { error } : { ok: typedValue(f, v) };
 }

@@ -222,6 +222,14 @@
     ],
     "configSchema": {
       "properties": {
+        "accessCode": {
+          "default": "",
+          "description": "When set, the page asks for this code and a submission without it starts no run. Share it with the link.",
+          "title": "Access code",
+          "type": "string",
+          "x-placeholder": "None",
+          "x-widget": "secret"
+        },
         "description": {
           "default": "",
           "description": "Shown under the title.",
@@ -290,7 +298,11 @@
                   "email",
                   "select",
                   "checkbox",
-                  "date"
+                  "date",
+                  "multiple",
+                  "rating",
+                  "url",
+                  "hidden"
                 ],
                 "title": "Type",
                 "type": "string"
@@ -306,12 +318,30 @@
           "type": "array",
           "x-widget": "form_fields"
         },
+        "maxPerMinute": {
+          "default": 0,
+          "description": "More than this in a minute are refused with “Too many answers”. 0 for no limit.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Submissions a minute",
+          "type": "integer"
+        },
         "path": {
           "default": "",
-          "description": "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. Anyone who can reach that address can submit, so share it through a tunnel only with people you trust.",
+          "description": "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. `?<key>=<value>` in the link fills a field in. Anyone who can reach that address can submit, so before sharing it through a tunnel set an access code and a limit.",
           "title": "Path",
           "type": "string",
           "x-placeholder": "Workflow id"
+        },
+        "respond": {
+          "default": "right away",
+          "description": "“with the result” waits up to 30 s for the run and shows what its Display nodes produced, as text and tables. A run that takes longer carries on, and the page says you'll follow up.",
+          "enum": [
+            "right away",
+            "with the result"
+          ],
+          "title": "Respond",
+          "type": "string"
         },
         "submitLabel": {
           "default": "Submit",
@@ -320,7 +350,7 @@
         },
         "thanks": {
           "default": "Thanks — your answers were sent.",
-          "description": "Shown once the run has started.",
+          "description": "Shown once the run has started (with the result: when it shows nothing, or takes too long).",
           "title": "After submitting",
           "type": "string"
         },
@@ -336,7 +366,10 @@
         "description",
         "fields",
         "submitLabel",
+        "respond",
         "thanks",
+        "accessCode",
+        "maxPerMinute",
         "path"
       ],
       "x-summary": "title"
@@ -1435,6 +1468,136 @@
       "x-order": [
         "message",
         "options",
+        "timeoutMinutes"
+      ],
+      "x-summary": "message"
+    }
+  },
+  {
+    "kind": "logic.ask",
+    "label": "Wait for answers",
+    "category": "logic",
+    "description": "Pause until someone fills in a few fields",
+    "icon": "clipboard-pen",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "answers",
+        "label": "Answers",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "timeout",
+        "label": "No answer",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "fields": {
+          "default": [
+            {
+              "label": "Room",
+              "name": "room",
+              "options": "Studio A\nStudio B",
+              "required": true,
+              "type": "select",
+              "value": "Studio A"
+            },
+            {
+              "label": "Note",
+              "name": "note",
+              "required": false,
+              "type": "long_text",
+              "value": ""
+            }
+          ],
+          "description": "Checked like a form's. Answers sends { answers, via, input }; answers are keyed by each field's key.",
+          "items": {
+            "properties": {
+              "help": {
+                "title": "Help text",
+                "type": "string"
+              },
+              "label": {
+                "title": "Label",
+                "type": "string"
+              },
+              "name": {
+                "title": "Key",
+                "type": "string"
+              },
+              "options": {
+                "title": "Options",
+                "type": "string"
+              },
+              "placeholder": {
+                "title": "Placeholder",
+                "type": "string"
+              },
+              "required": {
+                "default": false,
+                "title": "Required",
+                "type": "boolean"
+              },
+              "type": {
+                "default": "text",
+                "enum": [
+                  "text",
+                  "long_text",
+                  "number",
+                  "email",
+                  "select",
+                  "checkbox",
+                  "date",
+                  "multiple",
+                  "rating",
+                  "url",
+                  "hidden"
+                ],
+                "title": "Type",
+                "type": "string"
+              },
+              "value": {
+                "title": "Test value",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "title": "Fields",
+          "type": "array",
+          "x-widget": "form_fields"
+        },
+        "message": {
+          "default": "A few details, please",
+          "description": "What the person is asked, above the fields. Shown in Preview, the Inbox and the answer link.",
+          "title": "Question",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "timeoutMinutes": {
+          "default": 0.0,
+          "description": "Give up after this long and send the input to No answer; 0 waits until answered.",
+          "maximum": 525600.0,
+          "minimum": 0.0,
+          "title": "Timeout (minutes)",
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "message",
+        "fields",
         "timeoutMinutes"
       ],
       "x-summary": "message"

@@ -225,6 +225,8 @@ pub(crate) struct Inner {
     /// opened twice, or the next wait of the same run, still finds it.
     linger: Mutex<Duration>,
     admission: Mutex<Option<Admission>>,
+    /// How long a form set to respond with the result waits for its run.
+    after_run: Mutex<Duration>,
 }
 
 /// Every enabled workflow's triggers. Cheap to clone.
@@ -268,6 +270,7 @@ impl TriggerHub {
             link_secret: Mutex::new(Vec::new()),
             linger: Mutex::new(Duration::from_secs(60)),
             admission: Mutex::new(None),
+            after_run: Mutex::new(AFTER_RUN_TIMEOUT),
         }));
         // The server listens while any run waits, for approval links and
         // Wait for webhook nodes.
@@ -293,6 +296,13 @@ impl TriggerHub {
         *self.0.admission.lock().expect("admission") = Some(admission);
     }
 
+    /// How long a form that responds with the result waits for its run
+    /// before showing the follow-up message ([`AFTER_RUN_TIMEOUT`] by
+    /// default).
+    pub fn set_after_run_timeout(&self, limit: Duration) {
+        *self.0.after_run.lock().expect("after run") = limit;
+    }
+
     /// How long the server stays up once nothing waits (a minute by
     /// default).
     pub fn set_wait_linger(&self, linger: Duration) {
@@ -306,6 +316,16 @@ impl TriggerHub {
         Some(format!(
             "http://127.0.0.1:{port}{}",
             waits::approval_path(&self.0.link_secret(), run_id, key)
+        ))
+    }
+
+    /// The answer link (a form) for Wait for answers wait `key` of
+    /// `run_id`, while the server is listening.
+    pub async fn answer_url(&self, run_id: &str, key: &str) -> Option<String> {
+        let port = self.0.web.port().await?;
+        Some(format!(
+            "http://127.0.0.1:{port}{}",
+            waits::answer_path(&self.0.link_secret(), run_id, key)
         ))
     }
 
@@ -572,6 +592,10 @@ impl Inner {
         if self.web.is_empty() && self.runtime.waits().open().is_empty() {
             self.web.stop().await;
         }
+    }
+
+    pub(crate) fn after_run_timeout(&self) -> Duration {
+        *self.after_run.lock().expect("after run")
     }
 
     pub(crate) fn link_secret(&self) -> Vec<u8> {

@@ -516,6 +516,7 @@ async fn ask(ctx: &NodeContext, name: &str, arg: &Value) -> Option<String> {
         message: format!("The agent wants to call `{name}` with:\n\n{args}"),
         options: vec![ALLOW.into(), DENY.into()],
         correlation: None,
+        fields: serde_json::Value::Null,
         since: crate::now_ms(),
         deadline: None,
     };

@@ -5,7 +5,7 @@ import { useGraph } from "../store/graph";
 import { CopilotErrorView, SparkButton } from "../components/Copilot";
 import { loadTestInputs, useAssist } from "../store/copilot";
 import type { InputSet } from "../lib/types";
-import { FIELD_TYPE_LABELS } from "../lib/form-fields";
+import { FIELD_TYPE_LABELS, RATING_MAX, type FieldValue } from "../lib/form-fields";
 import {
   fieldError,
   fieldsOf,
@@ -151,9 +151,9 @@ export function FieldInput({
   idPrefix = "in",
 }: {
   field: FormField;
-  value: string | boolean;
+  value: FieldValue;
   error: string | null;
-  onChange: (v: string | boolean) => void;
+  onChange: (v: FieldValue) => void;
   idPrefix?: string;
 }) {
   const id = `${idPrefix}-${field.name}`;
@@ -180,7 +180,50 @@ export function FieldInput({
       </div>
     );
   }
-  const text = String(value);
+  if (field.type === "multiple" || field.type === "rating") {
+    const picked = Array.isArray(value) ? value : [String(value)];
+    const choices = field.type === "rating" ? Array.from({ length: RATING_MAX }, (_, i) => String(i + 1)) : field.options;
+    return (
+      <fieldset className="flex flex-col gap-1.5" aria-invalid={!!error}>
+        <legend className="mb-1.5 flex items-baseline gap-2 text-[12px] font-medium">
+          <span>
+            {field.label} {star}
+          </span>
+          <span className="font-normal text-subtle">{FIELD_TYPE_LABELS[field.type].toLowerCase()}</span>
+        </legend>
+        <div className={clsx("flex gap-1.5", field.type === "multiple" && "flex-col")} role={field.type === "rating" ? "radiogroup" : "group"}>
+          {choices.map((o) =>
+            field.type === "rating" ? (
+              <button
+                key={o}
+                type="button"
+                role="radio"
+                aria-checked={picked[0] === o}
+                className={clsx("chip min-w-[28px] justify-center", picked[0] === o && "is-on")}
+                style={picked[0] === o ? { borderColor: "var(--accent)", color: "var(--text)", background: "color-mix(in srgb, var(--accent) 10%, transparent)" } : undefined}
+                onClick={() => onChange(picked[0] === o ? "" : o)}
+              >
+                {o}
+              </button>
+            ) : (
+              <label key={o} className="flex items-center gap-2 text-[12px]">
+                <input
+                  id={`${id}-${o}`}
+                  type="checkbox"
+                  checked={picked.includes(o)}
+                  onChange={(e) => onChange(e.target.checked ? [...picked.filter(Boolean), o] : picked.filter((p) => p !== o))}
+                />
+                {o}
+              </label>
+            ),
+          )}
+        </div>
+        {help}
+        {shownError}
+      </fieldset>
+    );
+  }
+  const text = Array.isArray(value) ? value.join("\n") : String(value);
   const kind = ["text", "long_text", "select"].includes(field.type) ? "" : FIELD_TYPE_LABELS[field.type].toLowerCase();
   return (
     <div className="flex flex-col gap-1.5">
@@ -205,10 +248,10 @@ export function FieldInput({
       ) : (
         <input
           id={id}
-          type={field.type === "date" ? "date" : field.type === "email" ? "email" : "text"}
+          type={field.type === "date" ? "date" : field.type === "email" ? "email" : field.type === "url" ? "url" : "text"}
           className={clsx("field", error && "is-invalid")}
           inputMode={field.type === "number" ? "decimal" : undefined}
-          placeholder={field.placeholder}
+          placeholder={field.type === "hidden" ? "Set by the link, e.g. ?" + field.name + "=…" : field.placeholder}
           value={text}
           spellCheck={false}
           onChange={(e) => onChange(e.target.value)}

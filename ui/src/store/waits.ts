@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { OpenWait } from "../lib/types";
+import type { JsonValue, OpenWait } from "../lib/types";
 import { toast } from "./toast";
 
 interface WaitsState {
@@ -10,6 +10,9 @@ interface WaitsState {
   busy: Record<string, boolean>;
   refresh: () => Promise<void>;
   answer: (w: OpenWait, choice: string, comment?: string) => Promise<void>;
+  /** Sends a Wait for answers node its answers; false (with a toast) if
+   * they weren't taken. */
+  submit: (w: OpenWait, data: Record<string, JsonValue>) => Promise<boolean>;
 }
 
 export const waitId = (w: OpenWait) => `${w.runId}\n${w.wait.key}`;
@@ -30,9 +33,27 @@ export const useWaits = create<WaitsState>()((set) => ({
     const id = waitId(w);
     set((s) => ({ busy: { ...s.busy, [id]: true } }));
     try {
-      await api.answerWait(w.runId, w.wait.key, choice, comment);
+      await api.answerWait(w.runId, w.wait.key, { choice, comment });
     } catch (e) {
       toast(`Couldn't answer: ${e}`, 6000);
+    } finally {
+      set((s) => {
+        const { [id]: _, ...busy } = s.busy;
+        return { busy };
+      });
+      void useWaits.getState().refresh();
+    }
+  },
+
+  submit: async (w, data) => {
+    const id = waitId(w);
+    set((s) => ({ busy: { ...s.busy, [id]: true } }));
+    try {
+      await api.answerWait(w.runId, w.wait.key, { data });
+      return true;
+    } catch (e) {
+      toast(`Couldn't send the answers: ${e}`, 6000);
+      return false;
     } finally {
       set((s) => {
         const { [id]: _, ...busy } = s.busy;

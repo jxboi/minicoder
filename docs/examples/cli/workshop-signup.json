@@ -1,7 +1,7 @@
 {
   "id": "cli-workshop-signup",
   "name": "Workshop sign-up",
-  "description": "A Form trigger: turn triggers on and share the form's link; each sign-up starts a run with the answers. Preview runs it with the test values.",
+  "description": "A Form trigger: turn triggers on (or publish it) and share the form's link; each sign-up starts a run with the answers, and the page shows the booking it worked out. Preview runs it with the test values.",
   "nodes": [
     {
       "id": "signup",
@@ -14,6 +14,7 @@
         "path": "workshop",
         "submitLabel": "Save my seat",
         "thanks": "You're in! We'll email the details.",
+        "respond": "with the result",
         "fields": [
           { "label": "Your name", "name": "name", "type": "text", "required": true, "placeholder": "Ada Lovelace", "value": "Ada Lovelace" },
           { "label": "Email", "name": "email", "type": "email", "required": true, "value": "ada@example.com" },

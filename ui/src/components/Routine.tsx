@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CloudUpload, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
+import { Check, ChevronDown, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
@@ -11,6 +11,7 @@ import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
 import { useWorkflows } from "../store/workflows";
 import { modalOpen } from "../lib/modal";
+import { toast } from "../store/toast";
 
 /** Re-renders every `ms` (for "in 40 s" countdowns). */
 function useNow(ms = 10_000) {
@@ -347,6 +348,23 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             <span className="text-subtle">None scheduled</span>
           )}
         </div>
+        {(status.forms ?? []).map((url) => (
+          <div key={url} className="routine-line" data-form-link>
+            <span className="text-muted">Form</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <a className="truncate font-mono text-[11.5px] underline decoration-dotted" href={url} target="_blank" rel="noreferrer" title={paused ? "Paused: the page says it isn't taking answers" : "Served by the runner, with the editor closed too"}>
+                {url}
+              </a>
+              <button
+                className="routine-quiet"
+                title="Copy the form link"
+                onClick={() => void navigator.clipboard?.writeText(url).then(() => toast("Copied the form link"), () => toast("Couldn't copy the form link"))}
+              >
+                <Copy size={11} />
+              </button>
+            </span>
+          </div>
+        ))}
         {status.overdueSince != null && !paused && (
           <div className="routine-note" data-tone="warn">
             Due since {whenText(status.overdueSince)}: the runner wasn't there to run it.

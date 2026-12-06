@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
 import type { RunRecord, RunSummary } from "../lib/types";
-import { fieldError, formFields, initialValue, manualFields, typedValue, type FormField } from "../lib/form-fields";
+import { fieldError, formFields, initialValue, manualFields, typedValue, type FieldValue, type FormField } from "../lib/form-fields";
 import { useApp } from "./app";
 import { useGraph, type FlowNode, type Ports } from "./graph";
 import { fromTrace, isActive, useRun, type EdgeRun, type NodeRun } from "./run";
@@ -31,7 +31,7 @@ interface PreviewState {
   /** Two runs side by side. */
   comparing: [RunRecord, RunRecord] | null;
   /** Form values by workflow, then by field name (as typed). */
-  values: Record<string, Record<string, string | boolean>>;
+  values: Record<string, Record<string, FieldValue>>;
 
   refresh: () => Promise<void>;
   open: (id: string) => Promise<void>;
@@ -41,7 +41,7 @@ interface PreviewState {
   togglePick: (id: string) => void;
   compare: () => Promise<void>;
   closeCompare: () => void;
-  setValue: (name: string, value: string | boolean) => void;
+  setValue: (name: string, value: FieldValue) => void;
   resetValues: () => void;
 }
 
@@ -170,12 +170,12 @@ export function fieldsOf(trigger: FlowNode | undefined): FormField[] {
 }
 
 /** The value a field shows: what was typed, else its test value. */
-export function fieldValue(f: FormField, typed: Record<string, string | boolean> | undefined): string | boolean {
+export function fieldValue(f: FormField, typed: Record<string, FieldValue> | undefined): FieldValue {
   return initialValue(f, typed && Object.hasOwn(typed, f.name) ? typed[f.name] : f.value);
 }
 
 /** The run payload: every field, typed. Null if any field is invalid. */
-export function buildInput(fields: FormField[], typed: Record<string, string | boolean> | undefined): Ports | null {
+export function buildInput(fields: FormField[], typed: Record<string, FieldValue> | undefined): Ports | null {
   const out: Ports = Object.create(null);
   for (const f of fields) {
     const v = fieldValue(f, typed);

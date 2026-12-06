@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { Check, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { Check, ClipboardPen, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
@@ -10,6 +10,7 @@ import { useConnections } from "../store/connections";
 import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
+import { AnswerFields } from "../preview/AnswerFields";
 import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
@@ -75,9 +76,7 @@ export function Inbox() {
           </div>
         ) : (
           <ul className="inbox-list" aria-label="Waiting on you">
-            {approvals.map((w) => (
-              <ApprovalRow key={waitId(w)} w={w} />
-            ))}
+            {approvals.map((w) => (w.wait.kind === "form" ? <AnswersRow key={waitId(w)} w={w} /> : <ApprovalRow key={waitId(w)} w={w} />))}
             {failures.map((group) => (
               <FailureRow key={group.id} group={group} />
             ))}
@@ -106,10 +105,11 @@ export function Inbox() {
   );
 }
 
-/** Approval steps paused on a decision, in any workflow, oldest first. */
+/** Steps paused on a person (an approval, or answers to fill in), in any
+ * workflow, oldest first. */
 export function useApprovals(): OpenWait[] {
   const list = useWaits((s) => s.list);
-  return list.filter((w) => w.wait.kind === "approval");
+  return useMemo(() => list.filter((w) => w.wait.kind === "approval" || w.wait.kind === "form"), [list]);
 }
 
 /** A paused **Approve** step: answer it here, or open its run to see what
@@ -152,6 +152,39 @@ function ApprovalRow({ w }: { w: OpenWait }) {
             </button>
           ))
           .reverse()}
+      </div>
+    </li>
+  );
+}
+
+/** A paused **Wait for answers** step: fill in its fields here. */
+function AnswersRow({ w }: { w: OpenWait }) {
+  const workflow = useWorkflows((s) => s.list.find((x) => x.id === w.workflowId)?.name);
+  return (
+    <li className="inbox-row label-proposal" data-kind="form">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">{workflow ?? "Workflow"}</span>
+        <span>·</span>
+        <span>Waiting for your answers</span>
+        <span className="flex-1" />
+        <span title={new Date(w.wait.since).toLocaleString()}>paused {relativeTime(w.wait.since)}</span>
+      </div>
+      <div className="label-proposal-ask">
+        <ClipboardPen size={13} className="mt-0.5 shrink-0 text-subtle" />
+        <span className="min-w-0 whitespace-pre-wrap">{w.wait.message}</span>
+      </div>
+      <div className="max-w-[420px] pl-[21px]">
+        <AnswerFields w={w} idPrefix="inbox" />
+      </div>
+      <div className="label-proposal-actions">
+        <button className="inbox-run" onClick={() => void openRun(w.runId)} title="Open the run in Preview">
+          <ExternalLink size={11} /> Open run
+        </button>
+        {w.wait.deadline && (
+          <span className="text-subtle" title={new Date(w.wait.deadline).toLocaleString()}>
+            until {whenText(w.wait.deadline)}
+          </span>
+        )}
       </div>
     </li>
   );

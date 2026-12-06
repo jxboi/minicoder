@@ -244,7 +244,8 @@ export function httpApi(base: string): Api {
     triggerSettings: () => call("trigger_settings"),
     saveTriggerSettings: (settings) => call("trigger_save_settings", { settings }),
     listWaits: () => call<OpenWait[]>("waits_list"),
-    answerWait: (runId, key, choice, comment) => call("run_answer", { runId, key, choice, comment: comment ?? null }),
+    answerWait: (runId, key, reply) =>
+      call("run_answer", { runId, key, choice: reply.choice ?? null, comment: reply.comment ?? null, data: reply.data ?? null }),
     onRunsChanged: async (on) =>
       listen((name) => {
         if (name === "run-saved" || name === "waits-changed" || name === "reconnected") on();

@@ -1,5 +1,5 @@
-//! The small pages the webhook server shows people: approval links and
-//! forms. Plain HTML with inline styles, no scripts.
+//! The small pages the webhook server shows people: approval links,
+//! forms and their results. Plain HTML with inline styles, no scripts.
 
 use axum::response::{Html, IntoResponse, Response};
 
@@ -25,7 +25,12 @@ button:first-of-type{background:var(--accent);color:var(--on-accent);border-colo
 .field .help{font-size:13px;margin:.1rem 0 0}.field .error{color:var(--danger);font-size:13px;margin:.1rem 0 0}\
 .field.invalid input,.field.invalid textarea,.field.invalid select{border-color:var(--danger)}\
 .check{display:flex;gap:.5rem;align-items:center;font-weight:600;font-size:14px}\
-.req{color:var(--danger);margin-left:.15rem}";
+.req{color:var(--danger);margin-left:.15rem}\
+fieldset.field{border:0;padding:0}fieldset.field legend{font-weight:600;font-size:14px;padding:0;margin-bottom:.25rem}\
+.choices{display:flex;flex-direction:column;gap:.3rem}.choices.row{flex-direction:row;gap:1rem}.choices .check{font-weight:400}\
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}\
+h2{font-size:15px;margin:1.25rem 0 .35rem}.out{white-space:pre-wrap}\
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid var(--line);padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:var(--soft)}";
 
 /// A whole page titled `title` around `body` (already HTML).
 pub(crate) fn page(title: &str, body: &str) -> Response {

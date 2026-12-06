@@ -10,10 +10,11 @@ export type Answer = {
  */
 choice?: string, comment?: string, 
 /**
- * Where the answer came from: `preview`, `link` or `webhook`.
+ * Where the answer came from: `preview`, `inbox`, `link` or `webhook`.
  */
 via: string, 
 /**
- * What came with it: a webhook request's `{ method, body, headers, query }`.
+ * What came with it: a webhook request's `{ method, body, headers,
+ * query }`, or a form wait's answers keyed by field.
  */
 data: JsonValue, };

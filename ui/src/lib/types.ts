@@ -95,6 +95,15 @@ export type { TriggerStatus } from "./bindings/TriggerStatus";
 export type { WorkflowTriggers } from "./bindings/WorkflowTriggers";
 export type { Answer } from "./bindings/Answer";
 export type { OpenWait } from "./bindings/OpenWait";
+
+/** How a wait is answered from the app: an approval's `choice` (and
+ * `comment`), or a Wait for answers node's answers in `data`, keyed by
+ * field. */
+export interface WaitReply {
+  choice?: string;
+  comment?: string;
+  data?: import("./bindings/serde_json/JsonValue").JsonValue;
+}
 export type { PluginInfo } from "./bindings/PluginInfo";
 export type { Wait } from "./bindings/Wait";
 export type { WaitKind } from "./bindings/WaitKind";

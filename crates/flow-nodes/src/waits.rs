@@ -217,6 +217,14 @@ fn not_waiting(key: &str) -> String {
 }
 
 fn check(wait: &Wait, answer: &Answer) -> Result<(), String> {
+    if wait.kind == WaitKind::Form {
+        let fields = crate::nodes::form::fields(&serde_json::json!({ "fields": wait.fields }));
+        let empty = serde_json::Map::new();
+        let given = answer.data.as_object().unwrap_or(&empty);
+        return crate::nodes::form::validate(&fields, given)
+            .map(|_| ())
+            .map_err(|wrong| crate::nodes::form::describe(&fields, &wrong));
+    }
     if wait.kind != WaitKind::Approval {
         return Ok(());
     }
@@ -314,6 +322,7 @@ mod tests {
             message: "ok?".into(),
             options: vec!["Approve".into(), "Reject".into()],
             correlation: None,
+            fields: serde_json::Value::Null,
             since: now_ms(),
             deadline,
         }

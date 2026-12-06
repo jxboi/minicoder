@@ -3,4 +3,4 @@
 /**
  * What a paused node waits for.
  */
-export type WaitKind = "approval" | "webhook";
+export type WaitKind = "approval" | "webhook" | "form";

@@ -246,8 +246,13 @@ struct BundleImport {
 struct Answer {
     run_id: String,
     key: String,
-    choice: String,
+    #[serde(default)]
+    choice: Option<String>,
+    #[serde(default)]
     comment: Option<String>,
+    /// A Wait for answers node's answers, keyed by field.
+    #[serde(default)]
+    data: Value,
 }
 
 #[derive(Deserialize)]
@@ -398,9 +403,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
                 key,
                 choice,
                 comment,
+                data,
             } = args(body)?;
             ok(flow_app::waits::answer(
-                &s.runtime, &run_id, &key, choice, comment, "preview",
+                &s.runtime, &run_id, &key, choice, comment, data, "preview",
             )?)
         }
 

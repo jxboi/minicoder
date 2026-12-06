@@ -33,6 +33,7 @@ import type {
   McpServerStatus,
   McpToolInfo,
   OpenWait,
+  WaitReply,
   PluginInfo,
   QueueItem,
   RoutineRun,
@@ -197,8 +198,9 @@ export interface Api {
   /** Live updates: status changes and finished trigger runs. */
   /** Every open wait (paused runs), oldest first. */
   listWaits(): Promise<OpenWait[]>;
-  /** Answers an approval; resumes the paused node. */
-  answerWait(runId: string, key: string, choice: string, comment?: string): Promise<void>;
+  /** Answers a wait (an approval's choice, or a Wait for answers node's
+   * answers keyed by field); resumes the paused node. */
+  answerWait(runId: string, key: string, reply: WaitReply): Promise<void>;
   /** Calls `on` when a run is saved (a checkpoint or its end) or a wait
    * opens or closes. Resolves with an unsubscribe. */
   onRunsChanged(on: () => void): Promise<() => void>;
@@ -353,7 +355,8 @@ const tauriApi: Api = {
   triggerSettings: () => invoke("trigger_settings"),
   saveTriggerSettings: (settings) => invoke("trigger_save_settings", { settings }),
   listWaits: () => invoke("waits_list"),
-  answerWait: (runId, key, choice, comment) => invoke("run_answer", { runId, key, choice, comment }),
+  answerWait: (runId, key, reply) =>
+    invoke("run_answer", { runId, key, choice: reply.choice ?? null, comment: reply.comment ?? null, data: reply.data ?? null }),
   onRunsChanged: async (on) => {
     const stops = await Promise.all([listen("run-saved", () => on()), listen("waits-changed", () => on())]);
     return () => stops.forEach((stop) => stop());
@@ -441,6 +444,7 @@ function browserRoutines(): Pick<
       draftBindings: [],
       queue: [],
       runner,
+      forms: [],
     }),
     routineHistory: async () => [],
     labelProposals: async () => [],
@@ -790,7 +794,7 @@ function browserApi(): Api {
     saveTriggerSettings: (s) => triggers.saveSettings(s),
     onTriggers: async (on) => triggers.listen(on),
     listWaits: async () => (await import("./simulate-waits")).list(),
-    answerWait: async (runId, key, choice, comment) => (await import("./simulate-waits")).answer(runId, key, choice, comment),
+    answerWait: async (runId, key, reply) => (await import("./simulate-waits")).answer(runId, key, reply),
     onRunsChanged: async (on) => (await import("./simulate-waits")).onChange(on),
     ...browserRoutines(),
   };
