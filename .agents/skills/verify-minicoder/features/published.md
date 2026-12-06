@@ -1,0 +1,42 @@
+# Publish and stop a routine
+
+Publish a local webhook workflow, read the resulting revision and run in Live and History, then pause or unpublish it.
+
+## Sub-features
+
+- `publish-revision` creates a revision and shows the trigger in Live.
+- `publish-history` ties a real webhook delivery to that revision.
+- `publish-stop` stops new deliveries and retains History.
+
+## How to get to it (user POV)
+
+Open **Echo hook** in the sidebar, then **Publish** in the top bar. After publishing, use the same top bar control to open the **Live** and **History** tabs. **Pause**, **Resume**, and **Unpublish** are in **Live**.
+
+## Driving it with the browser and CLI runner
+
+Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust-backend) with its disposable SQLite variant, seed the examples, and reserve a separate free loopback port `15319`.
+
+1. With `map_dir` and `map_cli` from Launch, write runner settings and start the runner in a second terminal (copy the absolute variable values there).
+
+   ```bash
+   printf '%s\n' '{"publishedWebhooks":true,"webhookPort":15319}' > "$map_dir/routine-settings.json"
+   env -i PATH="$PATH" HOME="$map_dir" TMPDIR="${TMPDIR:-/tmp}" MINICODER_LAUNCH_AGENTS=off \
+     "$map_cli" --data-dir "$map_dir" --no-keychain serve --published
+   ```
+
+2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1 and an active runner. Open **History** and check **No runs yet** before sending.
+3. Deliver to the runner, using its loopback port rather than the editor or Vite port.
+
+   ```bash
+   curl -fsS --max-time 10 -H 'Content-Type: application/json' \
+     -d '{"msg":"map verification"}' http://127.0.0.1:15319/hooks/echo
+   ```
+
+   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result.
+4. In **Live**, choose **Pause**. Verify **Paused** and **Resume**. Repeat the delivery with `curl -i` in place of `curl -fsS`; confirm HTTP 503 with `Retry-After` and no new History row. Choose **Unpublish**, confirm, and check the top bar returns to **Publish**. Confirm the historical run remains available in Preview and the route no longer accepts the delivery.
+5. Save the Live and History evidence and the HTTP statuses. Stop both foreground processes before removing the disposable directory.
+
+## Gotchas
+
+- Use **Echo hook** only. The seed directory also contains schedules and connector examples. Leave their triggers off.
+- This recipe uses a foreground runner with OS agents disabled. OS startup and editor-closed native coverage require their own verification.

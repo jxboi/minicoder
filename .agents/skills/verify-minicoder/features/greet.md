@@ -27,3 +27,22 @@ Preconditions: a debug MiniCoder CLI and the repository's Greet and Shout exampl
 - Keep both invocations on the same disposable data directory so the second run can resolve the child workflow saved by the first.
 - Keep stderr separate from stdout. The progress and run summary are on stderr.
 - The standalone Greet JSON runs from its file. The documented saved workflow in this recipe is Shout.
+
+## Driving it with the browser and script
+
+Preconditions: start the [Rust-backed browser](../SKILL.md#browser-with-rust-backend) with the in-memory store and seeded examples. Greet and Shout must both be present.
+
+1. In the workflow sidebar open **Shout**, choose **Fit view (F)** by tooltip, then **Preview**. Fill the textbox labelled **Text** with `Maya`. Use the button with tooltip **Run with these inputs (⌘↵)**. Check **Shouted** reads `MAYA!` and **History** contains one run.
+2. On the run row, use the button titled **Review run for a saved test** to open it, then click **Save as test** in the run header. In the **Save as test** dialog fill **Name** with `Shout Maya`, keep the Shouted expectation, and click **Save test**. Check that the **Tests** region shows the test. Clearing **Name** before saving must disable **Save test**.
+3. Click **Run tests**. Check **1 passed**, and that test execution did not create a second History row. Confirm from the same backend:
+
+   ```bash
+   curl -fsS http://127.0.0.1:15317/api/run_list -H 'Content-Type: application/json' \
+     -d '{"workflowId":"cli-shout"}'
+   ```
+
+   Expect a one-element array with status `succeeded`. Save a screenshot of Shouted, History and Tests together, then continue to the Greet check below or stop the server.
+
+For CLI coverage, follow [the existing Greet helper](#driving-it-with-scriptsgreet). The simulator has no saved-test persistence. Make a new disposable run before repeating either recipe.
+
+Open Greet and repeat the run with **Name** set to `Maya`. Verify **Greeting** shows `HELLO, MAYA!`. Opening its successful History run for review should explain that runs which call another workflow can’t be saved as tests yet. Use Shout for the saved-test path. Close the context and stop the server when finished.
