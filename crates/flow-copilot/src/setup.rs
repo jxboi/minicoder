@@ -35,14 +35,14 @@ fn is_set(v: &Value) -> bool {
 /// Clears picked values (and their hidden companions, like a database's
 /// name) and unknown connections on nodes that need the user's account,
 /// unless `base` already had the same value. Returns what each such node
-/// still needs the user to choose, as a line per node.
+/// still needs the user to choose, as its id and a line for people.
 pub(crate) fn clear_invented(
     wf: &mut Workflow,
     base: Option<&Workflow>,
     catalog: &Catalog,
     connections: &[String],
     notes: &mut Vec<String>,
-) -> Vec<String> {
+) -> Vec<(String, String)> {
     let before: HashMap<&str, &Node> = base
         .map(|b| b.nodes.iter().map(|n| (n.id.as_str(), n)).collect())
         .unwrap_or_default();
@@ -100,9 +100,12 @@ pub(crate) fn clear_invented(
             .map(|(k, f)| title(k, f))
             .collect();
         if !missing.is_empty() {
-            setup.push(format!(
-                "“{name}”: choose its {} in the inspector",
-                join_and(&missing).to_lowercase()
+            setup.push((
+                node.id.clone(),
+                format!(
+                    "“{name}”: choose its {} in the inspector",
+                    join_and(&missing).to_lowercase()
+                ),
             ));
         }
     }

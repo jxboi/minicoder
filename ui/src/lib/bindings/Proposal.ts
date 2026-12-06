@@ -15,4 +15,9 @@ removedNodes: Array<string>, updatedNodes: Array<NodeChange>, addedEdges: Array<
 /**
  * Edge ids, including the edges of removed nodes.
  */
-removedEdges: Array<string>, items: Array<ChangeItem>, notes: Array<string>, attempts: number, };
+removedEdges: Array<string>, items: Array<ChangeItem>, notes: Array<string>, 
+/**
+ * What the user still has to choose before an added or changed node
+ * runs (a connection, a database…), a line per node.
+ */
+setup: Array<string>, attempts: number, };

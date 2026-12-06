@@ -7,7 +7,7 @@ import { create } from "zustand";
 import { estimatedHeight, layoutGraph, placeNew } from "../canvas/autolayout";
 import { NODE_WIDTH } from "../canvas/layout";
 import { api } from "../lib/ipc";
-import type { CopilotError, InputSet, Issue, Progress, Proposal, ProviderKind, Suggestion, Workflow } from "../lib/types";
+import type { CopilotError, InputSet, Issue, NodeChange, Progress, Proposal, ProviderKind, Suggestion, Workflow } from "../lib/types";
 import { useAi } from "./ai";
 import { describe as describeKind, useCatalog } from "./catalog";
 import { emptyDiff, fromWireEdge, fromWireNode, newId, useGraph, type Diff, type FlowEdge, type FlowNode } from "./graph";
@@ -47,6 +47,9 @@ export interface Review {
   positions: Record<string, XYPosition>;
   /** Existing nodes shifted to make room. */
   moved: Record<string, XYPosition>;
+  /** The workflow as it was sent, to tell which later edits the proposal
+   * would collide with. */
+  base: Workflow;
 }
 
 interface CopilotState {
@@ -65,9 +68,14 @@ interface CopilotState {
   fitRequest: number;
   /** A template the copilot said already does what was described. */
   templateHint: string | null;
-  /** What the last draft still needs the user to choose (a connection, a
-   * database…), a line per node. */
+  /** What the last draft or accepted change still needs the user to
+   * choose (a connection, a database…), a line per node. */
   setupHint: string[];
+  /** What the last draft lost of what was asked (settings that fell back
+   * to defaults, a schedule's time, "no AI"…). */
+  draftWarnings: string[];
+  /** The description that made that draft, to ask again. */
+  draftPrompt: string | null;
 
   openComposer: (mode?: ComposerMode, text?: string) => void;
   close: () => void;
@@ -76,8 +84,12 @@ interface CopilotState {
   /** Runs the composer's prompt. Resolves with what to fit the view to. */
   submit: () => Promise<"draft" | "review" | null>;
   fix: () => Promise<boolean>;
+  /** Applies the proposal, unless edits since asking collide with it. */
   accept: () => void;
   reject: () => void;
+  /** Asks again for the proposal under review, against the workflow as it
+   * is now. */
+  regenerate: () => Promise<boolean>;
   cancel: () => void;
   setHover: (id: string | null) => void;
 }
@@ -114,14 +126,14 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     return { id, request, onProgress, live, done };
   };
 
-  const toReview = (job: "edit" | "fix", prompt: string, proposal: Proposal) => {
+  const toReview = (job: "edit" | "fix", prompt: string, proposal: Proposal, base: Workflow) => {
     const existing = useGraph.getState().nodes.filter((n) => !proposal.removedNodes.includes(n.id));
     const { positions, moved } = placeNew(
       existing,
       proposal.addedNodes.map((n) => ({ id: n.id, kind: n.kind })),
       allEdgesAfter(proposal).map((e) => ({ source: e.source, target: e.target, sourcePort: e.sourceHandle ?? "out" })),
     );
-    set({ review: { job, prompt, proposal, positions, moved }, busy: null, open: false, text: "" });
+    set({ review: { job, prompt, proposal, positions, moved, base }, busy: null, open: false, text: "" });
   };
 
   return {
@@ -136,6 +148,8 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     fitRequest: 0,
     templateHint: null,
     setupHint: [],
+    draftWarnings: [],
+    draftPrompt: null,
 
     openComposer: (mode, text) => {
       if (get().review) return;
@@ -174,16 +188,25 @@ export const useCopilot = create<CopilotState>()((set, get) => {
           } finally {
             applying = false;
           }
-          set({ busy: null, open: false, text: "", templateHint: draft.template, setupHint: draft.setup ?? [] });
+          set({
+            busy: null,
+            open: false,
+            text: "",
+            templateHint: draft.template,
+            setupHint: draft.setup ?? [],
+            draftWarnings: draft.warnings ?? [],
+            draftPrompt: prompt,
+          });
           return "draft";
         }
-        const proposal = await api.copilotEdit(currentWorkflow(), prompt, job.onProgress, job.request);
+        const base = currentWorkflow();
+        const proposal = await api.copilotEdit(base, prompt, job.onProgress, job.request);
         if (!job.live()) return null;
         if (proposal.items.length === 0) {
           set({ busy: null, error: { kind: "badRequest", message: "The copilot didn't find anything to change." } });
           return null;
         }
-        toReview("edit", prompt, proposal);
+        toReview("edit", prompt, proposal, base);
         return "review";
       } catch (e) {
         if (job.live()) set({ busy: null, error: copilotError(e) });
@@ -198,9 +221,10 @@ export const useCopilot = create<CopilotState>()((set, get) => {
       const job = begin("fix");
       set({ open: true, mode: "edit", text: "" });
       try {
-        const proposal = await api.copilotFix(currentWorkflow(), job.onProgress, job.request);
+        const base = currentWorkflow();
+        const proposal = await api.copilotFix(base, job.onProgress, job.request);
         if (!job.live()) return false;
-        toReview("fix", "Fix validation errors", proposal);
+        toReview("fix", "Fix validation errors", proposal, base);
         return true;
       } catch (e) {
         if (job.live()) set({ busy: null, error: copilotError(e) });
@@ -213,14 +237,32 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     accept: () => {
       const review = get().review;
       if (!review) return;
+      if (staleReview(review, useGraph.getState().nodes).length > 0) return;
       const diff = proposalDiff(review);
       const added = review.proposal.addedNodes.map((n) => n.id);
-      set((s) => ({ review: null, hover: null, appear: stagger(added, []), fitRequest: s.fitRequest + 1 }));
+      set((s) => ({
+        review: null,
+        hover: null,
+        appear: stagger(added, []),
+        fitRequest: s.fitRequest + 1,
+        setupHint: review.proposal.setup ?? [],
+        draftWarnings: [],
+        templateHint: null,
+      }));
       useGraph.getState().exec(review.proposal.summary, diff, { select: added });
       clearAppearSoon();
     },
 
     reject: () => set({ review: null, hover: null }),
+
+    regenerate: async () => {
+      const review = get().review;
+      if (!review || get().busy) return false;
+      set({ review: null, hover: null });
+      if (review.job === "fix") return get().fix();
+      set({ open: true, mode: "edit", text: review.prompt });
+      return (await get().submit()) === "review";
+    },
   };
 });
 
@@ -283,11 +325,10 @@ export function proposalDiff({ proposal: p, positions, moved }: Review): Diff {
     const node = fromWireNode({ ...n, position: positions[n.id] ?? n.position });
     diff.nodes[n.id] = [null, node];
   }
-  for (const { node } of p.updatedNodes) {
-    const old = byId.get(node.id);
+  for (const change of p.updatedNodes) {
+    const old = byId.get(change.node.id);
     if (!old) continue;
-    const next = fromWireNode({ ...node, position: moved[node.id] ?? old.position, pinned: old.data.pinned ?? node.pinned });
-    diff.nodes[node.id] = [old, next];
+    diff.nodes[old.id] = [old, { ...mergeChange(old, change), position: moved[old.id] ?? old.position }];
   }
   for (const [id, position] of Object.entries(moved)) {
     const old = byId.get(id);
@@ -305,19 +346,108 @@ export function proposalDiff({ proposal: p, positions, moved }: Review): Diff {
   return diff;
 }
 
+/** `current` with only the fields the proposal changes taken from it, so
+ * edits made since asking (another setting, a pin) are kept. A change of
+ * type replaces the whole config. */
+export function mergeChange(current: FlowNode, { node, fields }: NodeChange): FlowNode {
+  const proposed = fromWireNode({ ...node, position: current.position });
+  if (fields.includes("kind")) {
+    return { ...current, data: { ...proposed.data, ...(current.data.pinned ? { pinned: current.data.pinned } : {}) } };
+  }
+  const config = { ...current.data.config } as Record<string, unknown>;
+  const from = proposed.data.config as Record<string, unknown>;
+  for (const f of fields) {
+    if (f === "label") continue;
+    if (f in from) config[f] = from[f];
+    else delete config[f];
+  }
+  const data = { ...current.data, config: config as FlowNode["data"]["config"] };
+  if (fields.includes("label")) data.label = proposed.data.label;
+  return { ...current, data };
+}
+
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    // A missing label and an empty one are the same thing.
+    return (a ?? "") === (b ?? "");
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/** A node's name for people: its label, else its type's. */
+function nodeName(id: string, kind: string, label?: string | null): string {
+  return label?.trim() || describeKind(kind)?.label || id;
+}
+
+/** A setting's title from the node type's schema, else its key. */
+function fieldName(kind: string, key: string): string {
+  if (key === "label") return "name";
+  if (key === "kind") return "type";
+  const props = (describeKind(kind)?.configSchema as { properties?: Record<string, { title?: string }> } | undefined)?.properties;
+  return props?.[key]?.title ?? key;
+}
+
+/** Why the proposal no longer fits the graph: edits made since asking to
+ * the very settings it changes, or nodes it needs that are gone. Edits to
+ * anything else are kept on accept, so they don't count. */
+export function staleReview(review: Review, nodes: FlowNode[]): string[] {
+  const p = review.proposal;
+  const now = new Map(nodes.map((n) => [n.id, n]));
+  const was = new Map(review.base.nodes.map((n) => [n.id, n]));
+  const out: string[] = [];
+  for (const { node, fields } of p.updatedNodes) {
+    const before = was.get(node.id);
+    const cur = now.get(node.id);
+    const name = nodeName(node.id, node.kind, before?.label ?? node.label);
+    if (!cur) {
+      out.push(`“${name}” was deleted.`);
+      continue;
+    }
+    if (!before) continue;
+    const curConfig = cur.data.config as Record<string, unknown>;
+    const oldConfig = (before.config ?? {}) as Record<string, unknown>;
+    const keys = fields.includes("kind")
+      ? ["kind", "label", ...new Set([...Object.keys(oldConfig), ...Object.keys(curConfig)])]
+      : fields;
+    const changed = keys.filter((f) =>
+      f === "kind" ? before.kind !== cur.data.kind : f === "label" ? !same(before.label, cur.data.label) : !same(oldConfig[f], curConfig[f]),
+    );
+    if (changed.length) {
+      out.push(`You changed ${changed.map((f) => fieldName(before.kind, f)).join(", ")} of “${name}”.`);
+    }
+  }
+  const adding = new Set(p.addedNodes.map((n) => n.id));
+  const gone = new Set(p.removedNodes);
+  const missing = new Set<string>();
+  for (const e of p.addedEdges) {
+    for (const id of [e.source, e.target]) {
+      if (!adding.has(id) && !gone.has(id) && !now.has(id)) missing.add(id);
+    }
+  }
+  for (const id of missing) {
+    const before = was.get(id);
+    out.push(`“${before ? nodeName(id, before.kind, before.label) : id}” was deleted.`);
+  }
+  return out;
+}
+
 /** The canvas while a proposal is under review: current nodes marked as
  * changed or removed, new ones as added. */
 export function reviewGraph(review: Review, nodes: FlowNode[], edges: FlowEdge[]): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const p = review.proposal;
   const removed = new Set(p.removedNodes);
-  const updated = new Map(p.updatedNodes.map((u) => [u.node.id, u.node]));
+  const updated = new Map(p.updatedNodes.map((u) => [u.node.id, u]));
   const goneEdges = new Set(p.removedEdges);
   const outNodes: FlowNode[] = nodes.map((n0) => {
     const at = review.moved[n0.id];
     const n = at ? { ...n0, position: at } : n0;
     if (removed.has(n.id)) return { ...n, className: "diff-removed", selected: false };
     const u = updated.get(n.id);
-    if (u) return { ...n, data: fromWireNode({ ...u, position: n.position }).data, className: "diff-changed", selected: false };
+    if (u) return { ...mergeChange(n, u), className: "diff-changed", selected: false };
     return n.selected ? { ...n, selected: false } : n;
   });
   for (const n of p.addedNodes) {
@@ -380,6 +510,7 @@ useWorkflows.subscribe((s, prev) => {
       review: null,
       hover: null,
       setupHint: [],
+      draftWarnings: [],
       error: stopped ? { kind: "badRequest", message: SWITCHED_AWAY } : null,
     });
     useAssist.setState({ inputs: null, applied: null });
