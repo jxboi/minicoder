@@ -3368,6 +3368,7 @@ name = "minicoder"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "dirs",
  "flow-ai",
  "flow-app",
  "flow-copilot",
@@ -3378,6 +3379,8 @@ dependencies = [
  "flow-runtime",
  "flow-store",
  "flow-trigger",
+ "minicoder-cli",
+ "security-framework 3.7.0",
  "serde",
  "serde_json",
  "tauri",

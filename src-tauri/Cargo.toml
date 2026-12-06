@@ -33,6 +33,11 @@ serde.workspace = true
 ts-rs.workspace = true
 tauri-plugin-dialog = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+minicoder-cli = { path = "../crates/minicoder-cli" }
+security-framework = "3"
+dirs = "7"
+
 [lints]
 workspace = true
 
