@@ -5,6 +5,7 @@ pub const MANUAL: &str = "trigger.manual";
 pub const SCHEDULE: &str = "trigger.schedule";
 pub const WEBHOOK: &str = "trigger.webhook";
 pub const FILE_WATCH: &str = "trigger.file_watch";
+pub const FORM: &str = "trigger.form";
 pub const AGENT: &str = "ai.agent";
 pub const LOOP: &str = "logic.loop";
 pub const CALL_WORKFLOW: &str = "logic.call_workflow";
@@ -18,6 +19,7 @@ pub const ALL: &[&str] = &[
     SCHEDULE,
     WEBHOOK,
     FILE_WATCH,
+    FORM,
     AGENT,
     LOOP,
     CALL_WORKFLOW,

@@ -1,5 +1,5 @@
-//! Trigger nodes. A Manual trigger emits its form. Schedule, Webhook and
-//! File watcher nodes are fired by `flow-trigger`, and then the engine
+//! Trigger nodes. A Manual trigger emits its form. Schedule, Webhook,
+//! Form and File watcher nodes are fired by `flow-trigger`, and then the engine
 //! hands the event straight to their output; they only execute on a run
 //! started by hand, where they emit a sample event of the same shape so
 //! the rest of the workflow can be tried out.
@@ -365,6 +365,77 @@ cfg(
         )
 .summary("path"),
 |_| Arc::new(Webhook),
+),
+Builtin::runs(
+cfg(
+            io(
+                def(
+                    crate::kinds::FORM,
+                    "Form",
+                    Trigger,
+                    "Run when someone submits a form you design",
+                    "clipboard-list",
+                ),
+                vec![],
+                vec![port("out", "Answers", Object)],
+            ),
+            vec![
+                ("title", text("Title", "Tell us what you think", None)),
+                (
+                    "description",
+                    about(
+                        text("Description", "", Some("textarea")),
+                        "Shown under the title.",
+                    ),
+                ),
+                (
+                    "fields",
+                    about(
+                        json!({
+                            "type": "array",
+                            "title": "Fields",
+                            "x-widget": "form_fields",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": { "type": "string", "title": "Label" },
+                                    "name": { "type": "string", "title": "Key" },
+                                    "type": { "type": "string", "title": "Type", "enum": crate::nodes::form::FIELD_TYPES, "default": "text" },
+                                    "required": { "type": "boolean", "title": "Required", "default": false },
+                                    "options": { "type": "string", "title": "Options" },
+                                    "placeholder": { "type": "string", "title": "Placeholder" },
+                                    "help": { "type": "string", "title": "Help text" },
+                                    "value": { "type": "string", "title": "Test value" }
+                                }
+                            },
+                            "default": [
+                                { "label": "Name", "name": "name", "type": "text", "required": true, "value": "Ada" },
+                                { "label": "Email", "name": "email", "type": "email", "required": false, "value": "ada@example.com" },
+                                { "label": "Message", "name": "message", "type": "long_text", "required": true, "value": "Loving it so far." }
+                            ]
+                        }),
+                        "Each submission starts a run; the answers, keyed by each field's key, are its input. Test values are used when you press Run.",
+                    ),
+                ),
+                ("submitLabel", text("Button", "Submit", None)),
+                (
+                    "thanks",
+                    about(
+                        text("After submitting", "Thanks — your answers were sent.", None),
+                        "Shown once the run has started.",
+                    ),
+                ),
+                (
+                    "path",
+                    about(
+                        placeholder(text("Path", "", None), "Workflow id"),
+                        "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. Anyone who can reach that address can submit, so share it through a tunnel only with people you trust.",
+                    ),
+                ),
+            ],
+        )
+.summary("title"),
+|_| Arc::new(super::form::Form),
 ),
 Builtin::runs(
 cfg(

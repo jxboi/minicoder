@@ -1,11 +1,13 @@
 //! Triggers: start workflow runs on a cron schedule, from a local webhook,
 //! or when files change. A [`TriggerHub`] owns every enabled workflow's
-//! triggers. Enabling a workflow starts its Schedule, Webhook and File
-//! watcher nodes; each event becomes a run through `flow-engine`, recorded
+//! triggers. Enabling a workflow starts its Schedule, Webhook, Form and
+//! File watcher nodes; each event becomes a run through `flow-engine`, recorded
 //! with what started it, and handed to the [`TriggerHost`] (which saves it
 //! to the run history). Everything runs while the app is open.
 
 pub mod admission;
+mod form;
+mod html;
 pub mod schedule;
 pub mod testing;
 mod waits;
@@ -32,11 +34,12 @@ use watch::WatchSpec;
 pub use watch::expand_home;
 pub use webhook::{AFTER_RUN_TIMEOUT, Route, SECRET_HEADER, route_path, url as webhook_url};
 
-pub use flow_nodes::kinds::{FILE_WATCH, SCHEDULE, WEBHOOK};
+pub use flow_nodes::kinds::{FILE_WATCH, FORM, SCHEDULE, WEBHOOK};
+pub use form::{FormRoute, url as form_url};
 
 /// Node kinds the hub starts. (Manual triggers only run from the editor.)
 pub fn is_background(kind: &str) -> bool {
-    matches!(kind, SCHEDULE | WEBHOOK | FILE_WATCH)
+    matches!(kind, SCHEDULE | WEBHOOK | FORM | FILE_WATCH)
 }
 
 /// Runs one workflow's triggers may have going at once; more are refused
@@ -150,7 +153,7 @@ impl Default for TriggerSettings {
 pub enum TriggerError {
     #[error("{0}")]
     Invalid(String),
-    #[error("This workflow has no Schedule, Webhook or File watcher trigger to turn on")]
+    #[error("This workflow has no Schedule, Webhook, Form or File watcher trigger to turn on")]
     NoTriggers,
 }
 
@@ -427,7 +430,11 @@ impl TriggerHub {
             .lock()
             .expect("active")
             .values()
-            .filter(|a| a.signature.iter().any(|(_, k, _)| k == WEBHOOK))
+            .filter(|a| {
+                a.signature
+                    .iter()
+                    .any(|(_, k, _)| k == WEBHOOK || k == FORM)
+            })
             .cloned()
             .collect();
         for active in with_hooks {
@@ -470,6 +477,14 @@ impl TriggerHub {
                 };
                 p.url = Some(webhook::url(port, &path));
             }
+            FORM => {
+                let path = webhook::route_path(config["path"].as_str().unwrap_or(""), workflow_id);
+                let port = match self.0.web.port().await {
+                    Some(p) => p,
+                    None => self.settings().webhook_port,
+                };
+                p.url = Some(form::url(port, &path));
+            }
             FILE_WATCH => match WatchSpec::parse(config) {
                 Ok(spec) => p.folder = Some(spec.shown),
                 Err(e) => p.error = Some(e),
@@ -509,6 +524,17 @@ fn cron_of(config: &Value) -> Result<CronSpec, String> {
 }
 
 impl Inner {
+    /// A node's config in an enabled workflow, as it is now.
+    pub(crate) fn node_config(&self, workflow_id: &str, node: &str) -> Option<Value> {
+        let active = self.get(workflow_id)?;
+        let workflow = active.workflow.lock().expect("workflow").clone();
+        workflow
+            .nodes
+            .iter()
+            .find(|n| n.id == node)
+            .map(|n| n.config.clone())
+    }
+
     fn get(&self, workflow_id: &str) -> Option<Arc<Active>> {
         self.active
             .lock()
@@ -685,6 +711,27 @@ impl Inner {
                             }
                             Err(e) => {
                                 s.url = Some(webhook::url(port, &path));
+                                Err(e)
+                            }
+                        },
+                        Err(e) => Err(e),
+                    }
+                }
+                FORM => {
+                    let path =
+                        webhook::route_path(n.config["path"].as_str().unwrap_or(""), &workflow.id);
+                    let route = FormRoute {
+                        workflow: workflow.id.clone(),
+                        node: n.id.clone(),
+                    };
+                    match self.web.add_form(&path, route) {
+                        Ok(()) => match self.web.ensure(Arc::downgrade(self), port).await {
+                            Ok(bound) => {
+                                s.url = Some(form::url(bound, &path));
+                                Ok(())
+                            }
+                            Err(e) => {
+                                s.url = Some(form::url(port, &path));
                                 Err(e)
                             }
                         },

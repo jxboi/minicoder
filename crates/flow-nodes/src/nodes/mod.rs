@@ -5,6 +5,7 @@ mod call;
 mod code;
 mod data;
 mod dir;
+pub mod form;
 pub mod github;
 pub mod gmail;
 pub(crate) mod http;
@@ -30,6 +31,7 @@ pub use call::{CallWorkflow, CallWorkflowConfig, input_schema as workflow_input_
 pub use code::{Code, CodeLimits};
 pub use data::{JsonParse, ReadFile, ReadFileConfig, SetVariable, Transform};
 pub use dir::{ListDir, ListDirConfig};
+pub use form::Form;
 pub use github::{GithubIssues, GithubIssuesConfig};
 pub use http::{Http, HttpConfig, guarded_client};
 pub use logic::{
