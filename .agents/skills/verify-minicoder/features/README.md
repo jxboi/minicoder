@@ -1,17 +1,30 @@
 # MiniCoder verification map
 
-## Baseline preconditions
+Start with the control or result the user named.
 
-- Use the MiniCoder checkout under test and a CLI built from it. Record any use of a cached binary.
-- Give each run its own data and plugins directories. Leave the keychain and launch agents disabled for the CLI smoke.
-- Use the fixtures shipped in `docs/examples/cli` and choose the feature matching the requested entry point.
+| What the user sees | Recipe | Entry point |
+| --- | --- | --- |
+| **Describe a workflow**, **Preview**, **Edit this one**, **Undo** | [Draft and revise a workflow](describe.md) | Browser simulator |
+| **Inputs**, **Run**, **History**, **Save as test**, **Run tests** | [Preview and save a test](greet.md#driving-it-with-the-browser-and-script) | Browser with Rust backend |
+| **Publish**, **Live**, **History**, **Pause**, **Unpublish** | [Publish and stop a routine](published.md) | Browser with Rust backend and foreground CLI runner |
+| **Settings → Connections**, **Connect Notion**, **Refresh databases**, **Inbox** | [Connect and recover a read-only Notion workflow](notion.md) | Browser with Rust backend and loopback Notion stand-in |
+| `run --with`, `--set`, `--input`, `list` | [Run Greet and Shout](greet.md) | CLI |
 
-## Features
+Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quoted text names a visible control, field label, or exact tooltip as indicated. For duplicate controls use the named section or tooltip. Record the Git revision, entry point, browser or OS, fixture, and actual outcome. Mark blocked and unrun paths explicitly. A browser run leaves native window, keyboard, Keychain and launchd behavior pending.
 
-- [Run a workflow that calls another workflow](greet.md) covers the real CLI, both input formats, visible output, and the persisted child workflow.
+## Recorded coverage
 
-## Coverage gaps
+| Run | Build and entry point | Result |
+| --- | --- | --- |
+| Describe → Preview → edit → Undo, plus conflicting instructions | `173dd4d`, Chrome on macOS, browser simulator | Draft rendered, Preview completed, the accepted Summarize step disappeared on Undo, and the conflicting prompt asked for clarification. [Preview evidence](../../../../docs/media/verification-map-describe.jpg) |
+| Shout Preview, saved test, and History | `7e81fc9`, Chrome on macOS, Rust backend with an in-memory store | `MAYA!`, blank test name disabled saving, one test passed, and the read-only History check still showed one run. Greet displayed `HELLO, MAYA!` and explained its saved-test restriction. [Saved-test evidence](../../../../docs/media/verification-map-shout.jpg) |
+| Greet and Shout CLI | `7e81fc9`, debug CLI on macOS | Both input forms returned `HELLO, CI!`. A separate command found the saved child workflow. |
+| Publish and stop, Notion recovery | Source-checked recipes | Runtime steps pending. Native window, Keychain, and launchd coverage pending. |
 
-- The native Tauri canvas, desktop sign-in and OS Keychain need an isolated desktop session. See `CLAUDE.md` and `docs/PHASE-7-SERVER.md` for launch options. The browser preview uses the Rust HTTP server, and its results apply to the browser entry point.
-- Gmail, Outlook and live AI runs need the documented test accounts or provider fixtures. Read `docs/EMAIL-CONNECTOR-PLAN.md`, `docs/GMAIL-VERIFICATION.md`, or `docs/LIVE-MODEL-CHECKS-PLAN.md` for their preconditions.
-- Published routines, webhooks, and the browser and desktop editor have no executable recipe in this initial map.
+Building the Rust backend on `173dd4d` hit a non-exhaustive `WaitKind::Form` match in `crates/flow-app/src/waits.rs`. The Rust evidence above used an isolated checkout at `7e81fc9`.
+
+## Maintenance
+
+When a label, behavior, or fixture changes, update the index and its linked recipe in the same PR. Run the affected steps from disposable state, check both the outcome and cleanup, and replace the evidence with the new revision and entry point. Keep review artifacts outside disposable state. Add user journeys to the map when they need their own preconditions or proof.
+
+The structure follows the runtime-verification segment of [Lauren Tan’s talk](https://ai.engineer/code/2026/talks/lauren-tan) (1:11:00) and pstack’s [verification skill](https://github.com/cursor/plugins/blob/main/pstack/skills/create-verification-skill/SKILL.md) and [feature-map example](https://github.com/cursor/plugins/tree/main/pstack/skills/create-verification-skill/references/feature-map-example).
