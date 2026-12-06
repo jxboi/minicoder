@@ -147,7 +147,7 @@ fn shift_brief_runs_published_and_headless() {
     let out = cli(&data, &["publish", &example("shift-brief.json")]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
-        stderr(&out).contains("Published “M6 · Singapore Shift Brief” as revision 1"),
+        stderr(&out).contains("Published “Singapore Shift Brief” as revision 1"),
         "{}",
         stderr(&out)
     );
@@ -372,10 +372,10 @@ fn pause_resume_and_unpublish_from_the_command_line() {
 
     let paused = cli(&data, &["pause", "m6-shift-brief"]);
     assert_eq!(paused.status.code(), Some(0), "{}", stderr(&paused));
-    assert!(stderr(&paused).contains("Paused “M6 · Singapore Shift Brief”"));
+    assert!(stderr(&paused).contains("Paused “Singapore Shift Brief”"));
     let list = cli(&data, &["list"]);
     assert!(String::from_utf8_lossy(&list.stdout).contains("published r1 (paused)"));
-    let live = cli(&data, &["routines", "M6 · Singapore Shift Brief"]);
+    let live = cli(&data, &["routines", "Singapore Shift Brief"]);
     let text = String::from_utf8_lossy(&live.stdout);
     assert!(text.contains("Revision 1, paused since"), "{text}");
     assert!(!text.contains("Next run"), "{text}");

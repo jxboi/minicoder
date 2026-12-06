@@ -1,13 +1,13 @@
 {
   "id": "cli-echo-hook",
   "name": "Echo hook",
-  "description": "A webhook that replies with what it was sent, after the run finishes.",
+  "description": "A webhook that replies with the msg it was sent, after the run finishes. Send JSON like {\"msg\": \"hello\"}; Preview runs it with that sample.",
   "nodes": [
     {
       "id": "hook",
       "kind": "trigger.webhook",
       "position": { "x": 0, "y": 0 },
-      "config": { "method": "POST", "path": "echo", "respond": "after run" }
+      "config": { "method": "POST", "path": "echo", "respond": "after run", "testBody": "{\n  \"msg\": \"hello\"\n}" }
     },
     {
       "id": "reply",

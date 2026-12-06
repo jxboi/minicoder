@@ -1,7 +1,7 @@
 {
   "id": "cli-outlook-replies",
   "name": "What needs a reply?",
-  "description": "Every weekday at 08:00, lists the last day's conversations in one Outlook folder and marks the ones that may need a reply, each linked to the message that asks, with a short quote. The messages' text goes to the model (Mail.Read, allowed when connecting); only the marks and quotes are kept in History (docs/EMAIL-CONNECTOR-PLAN.md, Phase 3a).",
+  "description": "Every weekday at 08:00, lists the last day's conversations in one Outlook folder and marks the ones that may need a reply, each linked to the message that asks, with a short quote. Needs an Outlook connection with permission to read message text, and a model. Message text goes to the model; only the marks and quotes are kept in History.",
   "nodes": [
     {
       "id": "morning",

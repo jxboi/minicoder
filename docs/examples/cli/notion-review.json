@@ -1,7 +1,7 @@
 {
   "id": "cli-notion-review",
   "name": "What needs attention in Notion?",
-  "description": "Every weekday at 08:00, catches up on one Notion database and flags the entries that need a look, by their properties only: an entry whose Status becomes Urgent or Blocked, a new entry, or one due within 3 days. Each flagged entry gets one review item in Inbox with the rule that raised it; Reviewed keeps it closed until a later change matches again. No page text is read and no model is called (docs/NOTION-CONNECTOR-PLAN.md, Phase 3).",
+  "description": "Every weekday at 08:00, catches up on one Notion database and flags the entries that need a look, by their properties only: an entry whose Status becomes Urgent or Blocked, a new entry, or one due within 3 days. Each flagged entry gets one review item in Inbox with the rule that raised it; Reviewed keeps it closed until a later change matches again. Needs a Notion connection. No page text is read and no model is called.",
   "nodes": [
     {
       "id": "morning",

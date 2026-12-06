@@ -1,7 +1,7 @@
 {
   "id": "m6-shift-brief",
-  "name": "M6 · Singapore Shift Brief",
-  "description": "Every minute, shows the scheduled time in Asia/Singapore. Its Manual trigger formats a desk handover instead. The first published routine (docs/PUBLISHED-ROUTINES-PLAN.md).",
+  "name": "Singapore Shift Brief",
+  "description": "Every minute, shows the scheduled time in Singapore. Run it by hand to format a desk handover note instead. Needs nothing to set up; automatic runs start only once it's published.",
   "nodes": [
     {
       "id": "clock",

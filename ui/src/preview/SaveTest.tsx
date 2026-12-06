@@ -80,6 +80,7 @@ function Review() {
     <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={close}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Save as test"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ width: 600 }}

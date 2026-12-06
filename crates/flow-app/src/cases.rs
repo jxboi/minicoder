@@ -29,7 +29,7 @@ use chrono::Utc;
 use flow_core::Workflow;
 use flow_core::run::{NodeStatus, RunRecord, RunStatus};
 use flow_engine::{Engine, RunOptions};
-use flow_nodes::kinds::DISPLAY;
+use flow_nodes::kinds::{DISPLAY, MANUAL};
 use flow_runtime::{NoHistory, RunRequest, Runtime};
 use flow_store::cases::StoredCase;
 use serde::{Deserialize, Serialize};
@@ -244,19 +244,24 @@ fn started_at(record: &RunRecord) -> Option<(String, Value)> {
         return Some((trigger.node.clone(), record.input.clone()));
     }
     // A run from the editor: the trigger node that ran emitted its input.
-    record
+    // Run fires every trigger; the Manual trigger is the one Preview's form
+    // filled in, so it's the one to replay when several ran.
+    let ran: Vec<(String, Value, bool)> = record
         .workflow
         .nodes
         .iter()
         .filter(|n| n.kind.starts_with("trigger."))
-        .find_map(|n| {
+        .filter_map(|n| {
             let trace = record.nodes.get(&n.id)?;
             if trace.status != NodeStatus::Done {
                 return None;
             }
             let out = trace.outputs.as_ref()?.get("out")?.clone();
-            Some((n.id.clone(), out))
+            Some((n.id.clone(), out, n.kind == MANUAL))
         })
+        .collect();
+    let pick = ran.iter().position(|(_, _, manual)| *manual).unwrap_or(0);
+    ran.into_iter().nth(pick).map(|(node, out, _)| (node, out))
 }
 
 /// The port a branching node took, if it ran.
@@ -269,13 +274,33 @@ fn taken(record: &RunRecord, node: &str) -> Option<String> {
     (outputs.len() == 1).then(|| outputs.keys().next().cloned())?
 }
 
-/// What a run did, as assertions: each If's branch, each Display's output.
-fn observed(record: &RunRecord) -> Vec<Expectation> {
+/// The nodes a run from `trigger` can reach: the trigger and everything
+/// downstream of it.
+fn reachable(workflow: &Workflow, trigger: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::from([trigger.to_string()]);
+    let mut next = vec![trigger.to_string()];
+    while let Some(node) = next.pop() {
+        for edge in workflow.edges.iter().filter(|e| e.source == node) {
+            if seen.insert(edge.target.clone()) {
+                next.push(edge.target.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// What a run did from `trigger`, as assertions: each If's branch, each
+/// Display's output. A test replays one trigger, so a run that started at
+/// several (Run in the editor fires every trigger) only offers checks on
+/// the branch that trigger reaches.
+fn observed(record: &RunRecord, trigger: &str) -> Vec<Expectation> {
     let shown = flow_runtime::shown(record);
+    let reach = reachable(&record.workflow, trigger);
     record
         .workflow
         .nodes
         .iter()
+        .filter(|n| reach.contains(&n.id))
         .filter_map(|n| match n.kind.as_str() {
             IF => taken(record, &n.id).map(|port| Expectation::Branch {
                 node: n.id.clone(),
@@ -421,7 +446,7 @@ pub async fn capture(db: &Db, run_id: &str) -> AppResult<CaseDraft> {
         .ok_or("This run didn't start at a trigger node, so it can't be replayed as a test")?;
     let mut fields = Vec::new();
     leaves(&input, "", &mut fields);
-    let expectations = observed(&record);
+    let expectations = observed(&record, &trigger_node);
     if expectations.is_empty() {
         return Err(
             "This run took no branch and showed nothing, so there's nothing to check".into(),

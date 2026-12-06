@@ -10,6 +10,7 @@ import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
 import { useWorkflows } from "../store/workflows";
+import { modalOpen } from "../lib/modal";
 
 /** Re-renders every `ms` (for "in 40 s" countdowns). */
 function useNow(ms = 10_000) {
@@ -55,24 +56,28 @@ export function RoutineButton() {
     if (!open) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    // Escape closes the panel wherever focus is. In the native macOS
+    // webview a mouse click doesn't focus the toolbar button, so a key
+    // handler on the panel's wrapper never heard it (#88).
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", escape, true);
+    };
   }, [open]);
 
   if (!id) return null;
   const health = routineHealth(status);
   const published = !!status?.revision;
   return (
-    <div
-      ref={root}
-      className="relative"
-      onKeyDown={(e) => {
-        if (!open || e.key !== "Escape") return;
-        e.preventDefault();
-        e.stopPropagation();
-        setOpen(false);
-        trigger.current?.focus();
-      }}
-    >
+    <div ref={root} className="relative">
       <button
         ref={trigger}
         className="routine-button"

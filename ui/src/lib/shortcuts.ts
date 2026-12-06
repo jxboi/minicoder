@@ -21,6 +21,7 @@ import { autoLayout } from "../canvas/arrange";
 import { addFrame } from "../canvas/frames";
 import { viewportCenter } from "../canvas/actions";
 import { useWorkflows } from "../store/workflows";
+import { modalOpen } from "./modal";
 
 function isTyping(target: EventTarget | null) {
   const el = target as HTMLElement | null;
@@ -47,6 +48,9 @@ export function useShortcuts() {
         return;
       }
       if (useAi.getState().open) return;
+      // A modal has the keyboard: Run, Stop and editing shortcuts would act
+      // on the workflow hidden behind it. The modal handles its own keys.
+      if (modalOpen()) return;
 
       if (mod && key === "j") {
         e.preventDefault();
