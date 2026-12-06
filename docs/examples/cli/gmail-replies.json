@@ -1,7 +1,7 @@
 {
   "id": "cli-gmail-replies",
   "name": "Gmail: what needs a reply?",
-  "description": "Every weekday at 08:00, catches up on one Gmail label since the last successful run and marks the threads that may need a reply, each linked to the thread in Gmail, with a short quote. Message text goes to the model (gmail.readonly, allowed when connecting); only the marks and quotes are kept in History. Review items appear in Inbox (docs/EMAIL-CONNECTOR-PLAN.md, Phase 6).",
+  "description": "Every weekday at 08:00, catches up on one Gmail label since the last successful run and marks the threads that may need a reply, each linked to the thread in Gmail, with a short quote. Needs a Gmail connection with permission to read message text, and a model. Message text goes to the model; only the marks and quotes are kept in History. Review items appear in Inbox.",
   "nodes": [
     {
       "id": "morning",

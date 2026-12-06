@@ -145,4 +145,20 @@ mod tests {
         assert_eq!(templates.len(), wanted, "a template didn't bundle");
         assert!(templates.len() >= 4);
     }
+
+    /// The gallery speaks to people: no repository paths, plan phases or
+    /// milestone prefixes in a card's name or description.
+    #[test]
+    fn gallery_cards_have_no_internal_references() {
+        for template in list() {
+            let text = format!("{} {}", template.name, template.description);
+            for internal in ["docs/", "PLAN", "Phase ", "M6 ·", ".md"] {
+                assert!(
+                    !text.contains(internal),
+                    "template “{}” mentions {internal:?}: {text}",
+                    template.name
+                );
+            }
+        }
+    }
 }

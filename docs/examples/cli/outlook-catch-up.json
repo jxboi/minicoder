@@ -1,7 +1,7 @@
 {
   "id": "cli-outlook-catch-up",
   "name": "Mail since last run",
-  "description": "Every two hours on weekdays, shows the messages that arrived in one Outlook folder since the last successful run, and those that left it, however long the runner was asleep. The folder is followed with a delta query; each message shows once (docs/EMAIL-CONNECTOR-PLAN.md, Phase 2).",
+  "description": "Every two hours on weekdays, shows the messages that arrived in one Outlook folder since the last successful run, and those that left it, however long the computer was asleep. Each message shows once. Needs an Outlook connection.",
   "nodes": [
     {
       "id": "morning",

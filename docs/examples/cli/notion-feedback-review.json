@@ -1,7 +1,7 @@
 {
   "id": "cli-notion-feedback-review",
   "name": "Feedback review",
-  "description": "Every weekday at 08:00, lists the entries edited in the last day in one Notion database, latest first, with their status and a link to each page. The connection, workspace and database are fixed when it's published (docs/NOTION-CONNECTOR-PLAN.md, Phase 1).",
+  "description": "Every weekday at 08:00, lists the entries edited in the last day in one Notion database, latest first, with their status and a link to each page. Needs a Notion connection; the connection, workspace and database are fixed when it's published.",
   "nodes": [
     {
       "id": "morning",

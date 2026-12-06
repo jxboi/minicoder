@@ -125,20 +125,20 @@ minicoder-cli --data-dir demo serve --published
 Real output, with no desktop app running (`--no-keychain` omitted). The runner admits each due minute into the run queue with a new run id and the active revision, then dispatches it; stdout has what the Display node showed:
 
 ```
-Published “M6 · Singapore Shift Brief” as revision 1 (8ba405d7).
+Published “Singapore Shift Brief” as revision 1 (8ba405d7).
   Singapore minute tick: * * * * * (Asia/Singapore), next at 2026-12-03 16:44
 `minicoder-cli serve --published` runs it in the background.
 
-m6-shift-brief  M6 · Singapore Shift Brief    6 nodes  published r1
+m6-shift-brief  Singapore Shift Brief    6 nodes  published r1
 
-M6 · Singapore Shift Brief (revision 1)
+Singapore Shift Brief (revision 1)
   Singapore minute tick: * * * * * (Asia/Singapore), next at 2026-12-03 16:44
 Serving 1 published routine(s) from demo. Ctrl-C to stop.
-16:44:00  M6 · Singapore Shift Brief: queued run 8f7a2279 for 16:44 (revision 1)
-16:44:00  M6 · Singapore Shift Brief (revision 1, * * * * *): succeeded in 2 ms (run 8f7a2279)
+16:44:00  Singapore Shift Brief: queued run 8f7a2279 for 16:44 (revision 1)
+16:44:00  Singapore Shift Brief (revision 1, * * * * *): succeeded in 2 ms (run 8f7a2279)
 Shift pulse at 2026-12-03T16:44:00+08:00 (Asia/Singapore)
-16:45:00  M6 · Singapore Shift Brief: queued run b754f073 for 16:45 (revision 1)
-16:45:00  M6 · Singapore Shift Brief (revision 1, * * * * *): succeeded in 4 ms (run b754f073)
+16:45:00  Singapore Shift Brief: queued run b754f073 for 16:45 (revision 1)
+16:45:00  Singapore Shift Brief (revision 1, * * * * *): succeeded in 4 ms (run b754f073)
 Shift pulse at 2026-12-03T16:45:00+08:00 (Asia/Singapore)
 Stopping…
 ```

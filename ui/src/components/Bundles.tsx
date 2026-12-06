@@ -29,6 +29,7 @@ function Dialog({ label, width, onClose, children }: { label: string; width: num
     <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={onClose}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={label}
         onMouseDown={(e) => e.stopPropagation()}
         style={{ width }}

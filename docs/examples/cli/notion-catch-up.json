@@ -1,7 +1,7 @@
 {
   "id": "cli-notion-catch-up",
   "name": "What changed in Notion?",
-  "description": "Every weekday at 08:00, shows what changed in one Notion database since the last successful run, however long the computer slept: new entries, the properties that changed with their old and new values, and entries that were archived or left. The first run is the baseline. The connection, workspace and database are fixed when it's published (docs/NOTION-CONNECTOR-PLAN.md, Phase 2).",
+  "description": "Every weekday at 08:00, shows what changed in one Notion database since the last successful run, however long the computer slept: new entries, the properties that changed with their old and new values, and entries that were archived or left. The first run is the baseline. Needs a Notion connection; the connection, workspace and database are fixed when it's published.",
   "nodes": [
     {
       "id": "morning",

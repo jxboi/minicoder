@@ -356,3 +356,74 @@ fn editor_runs_save_and_unsupported_kinds_refuse() {
     });
     let _ = std::fs::remove_dir_all(Path::new(&dir));
 }
+
+/// Run in the editor fires every trigger, so Singapore Shift Brief's run
+/// shows both its scheduled pulse and its manual handover. A test replays
+/// one trigger: the capture picks the Manual trigger Preview filled in and
+/// offers only the checks on its branch, so the unchanged draft passes.
+#[test]
+fn a_run_of_several_triggers_saves_a_passing_single_trigger_test() {
+    let dir = scratch("saved-tests-two-triggers");
+    let path = dir.join("minicoder.db");
+    session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        let wf = example("shift-brief.json");
+        app.db.with(|s| s.import(&wf)).unwrap();
+        let started = app
+            .runtime
+            .start(
+                RunRequest::new(wf.clone(), json!({ "note": "Night shift handed over" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let record = started.wait().await.unwrap();
+        assert_eq!(record.status, RunStatus::Succeeded);
+        let shown: Vec<_> = flow_runtime::shown(&record).into_iter().map(|s| s.node).collect();
+        assert!(shown.contains(&"scheduled".to_string()), "{shown:?}");
+        assert!(shown.contains(&"manual".to_string()), "{shown:?}");
+
+        let draft = app.routines.capture_test(&record.id).await.unwrap();
+        assert_eq!(draft.trigger_node, "desk");
+        assert_eq!(draft.trigger_label, "Handover form");
+        let checked: Vec<&str> = draft.expectations.iter().map(|e| e.node()).collect();
+        assert_eq!(checked, ["manual"], "only the replayed branch is checked");
+
+        app.routines
+            .save_test(NewCase {
+                recorded: None,
+                workflow_id: wf.id.clone(),
+                name: draft.name.clone(),
+                trigger_node: draft.trigger_node,
+                input: draft.input,
+                redact: vec![],
+                expectations: draft.expectations,
+                source_run_id: Some(record.id.clone()),
+            })
+            .await
+            .unwrap();
+        let report = app.routines.run_tests(&wf.id, None).await.unwrap();
+        assert!(report.ok(), "{report:?}");
+    });
+    let _ = std::fs::remove_dir_all(Path::new(&dir));
+}
+
+/// Echo hook needs nothing set up, so its first Preview run with no edits
+/// must succeed: the Webhook's test body carries the `msg` it replies with.
+#[test]
+fn echo_hook_template_runs_without_edits() {
+    let dir = scratch("echo-hook-first-run");
+    let path = dir.join("minicoder.db");
+    session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        let wf = example("echo-hook.json");
+        let started = app
+            .runtime
+            .start(RunRequest::new(wf, Value::Null), Arc::new(|_| {}))
+            .unwrap();
+        let record = started.wait().await.unwrap();
+        assert_eq!(record.status, RunStatus::Succeeded, "{record:?}");
+        let shown = flow_runtime::shown(&record);
+        assert_eq!(shown[0].value, json!("got hello"));
+    });
+    let _ = std::fs::remove_dir_all(Path::new(&dir));
+}
