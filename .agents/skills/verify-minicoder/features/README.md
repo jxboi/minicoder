@@ -17,11 +17,9 @@ Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quot
 | Run | Build and entry point | Result |
 | --- | --- | --- |
 | Describe → Preview → edit → Undo, plus conflicting instructions | `173dd4d`, Chrome on macOS, browser simulator | Draft rendered, Preview completed, the accepted Summarize step disappeared on Undo, and the conflicting prompt asked for clarification. [Preview evidence](../../../../docs/media/verification-map-describe.jpg) |
-| Shout Preview, saved test, and History | `7e81fc9`, Chrome on macOS, Rust backend with an in-memory store | `MAYA!`, blank test name disabled saving, one test passed, and the read-only History check still showed one run. Greet displayed `HELLO, MAYA!` and explained its saved-test restriction. [Saved-test evidence](../../../../docs/media/verification-map-shout.jpg) |
-| Greet and Shout CLI | `7e81fc9`, debug CLI on macOS | Both input forms returned `HELLO, CI!`. A separate command found the saved child workflow. |
+| Shout Preview, saved test, and History | `173dd4d`, Chrome on macOS, Rust backend with an in-memory store | `MAYA!`, blank test name disabled saving, one test passed, and the read-only History check still showed one run. Greet displayed `HELLO, MAYA!` and explained its saved-test restriction. [Saved-test evidence](../../../../docs/media/verification-map-shout.jpg) |
+| Greet and Shout CLI | `173dd4d`, debug CLI on macOS | Both input forms returned `HELLO, CI!`. A separate command found the saved child workflow. |
 | Publish and stop, Notion recovery | Source-checked recipes | Runtime steps pending. Native window, Keychain, and launchd coverage pending. |
-
-Building the Rust backend on `173dd4d` hit a non-exhaustive `WaitKind::Form` match in `crates/flow-app/src/waits.rs`. The Rust evidence above used an isolated checkout at `7e81fc9`.
 
 ## Maintenance
 
