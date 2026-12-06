@@ -378,7 +378,10 @@ fn a_run_of_several_triggers_saves_a_passing_single_trigger_test() {
             .unwrap();
         let record = started.wait().await.unwrap();
         assert_eq!(record.status, RunStatus::Succeeded);
-        let shown: Vec<_> = flow_runtime::shown(&record).into_iter().map(|s| s.node).collect();
+        let shown: Vec<_> = flow_runtime::shown(&record)
+            .into_iter()
+            .map(|s| s.node)
+            .collect();
         assert!(shown.contains(&"scheduled".to_string()), "{shown:?}");
         assert!(shown.contains(&"manual".to_string()), "{shown:?}");
 
