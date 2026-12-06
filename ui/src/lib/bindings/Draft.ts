@@ -19,4 +19,9 @@ attempts: number,
  * The id of a template that already does what was asked, which the
  * user may start from instead.
  */
-template: string | null, };
+template: string | null, 
+/**
+ * What the user still has to choose before it runs (a connection, a
+ * database…), a line per node.
+ */
+setup: Array<string>, };

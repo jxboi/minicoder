@@ -80,12 +80,18 @@ pub(super) fn report_usage(ctx: &NodeContext, req: &ChatRequest, r: &ChatRespons
     }
 }
 
+/// A reply cut off at the token limit fails the node rather than passing
+/// on half an answer as if it were whole.
 pub(super) fn check_stop(r: &ChatResponse) -> Result<(), NodeError> {
     match r.stop {
         StopReason::Refusal => Err(NodeError::new("the model declined this request")),
-        StopReason::MaxTokens if r.message.tool_calls().is_empty() && r.text().is_empty() => Err(
-            NodeError::new("the reply hit the token limit before any text; raise Max tokens"),
-        ),
+        StopReason::MaxTokens if r.text().trim().is_empty() => Err(NodeError::new(
+            "the reply hit the token limit before any text; raise Max tokens",
+        )),
+        StopReason::MaxTokens => Err(NodeError(format!(
+            "the reply was cut off at the token limit after {} characters; raise Max tokens",
+            r.text().chars().count()
+        ))),
         _ => Ok(()),
     }
 }

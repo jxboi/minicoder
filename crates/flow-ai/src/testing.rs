@@ -12,9 +12,12 @@ use crate::{
     Role, StopReason, Usage,
 };
 
+/// A queued reply, and the stop reason to give it when not the usual one.
+type Queued = Result<(Message, Option<StopReason>), AiError>;
+
 #[derive(Default)]
 pub struct Scripted {
-    replies: Mutex<VecDeque<Result<Message, AiError>>>,
+    replies: Mutex<VecDeque<Queued>>,
     requests: Mutex<Vec<ChatRequest>>,
 }
 
@@ -38,10 +41,25 @@ impl Scripted {
     }
 
     pub fn reply(self, parts: Vec<Part>) -> Self {
-        self.replies.lock().unwrap().push_back(Ok(Message {
-            role: Role::Assistant,
-            parts,
-        }));
+        self.replies.lock().unwrap().push_back(Ok((
+            Message {
+                role: Role::Assistant,
+                parts,
+            },
+            None,
+        )));
+        self
+    }
+
+    /// Queues a text reply that stops at the token limit.
+    pub fn truncated(self, text: &str) -> Self {
+        self.replies.lock().unwrap().push_back(Ok((
+            Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text(text.into())],
+            },
+            Some(StopReason::MaxTokens),
+        )));
         self
     }
 
@@ -69,7 +87,7 @@ impl Provider for Scripted {
     ) -> Result<ChatResponse, AiError> {
         self.requests.lock().unwrap().push(req.clone());
         let next = self.replies.lock().unwrap().pop_front();
-        let message =
+        let (message, stop) =
             next.unwrap_or_else(|| Err(AiError::Protocol("no scripted reply left".into())))?;
         for part in &message.parts {
             match part {
@@ -82,11 +100,11 @@ impl Provider for Scripted {
                 _ => {}
             }
         }
-        let stop = if message.tool_calls().is_empty() {
+        let stop = stop.unwrap_or(if message.tool_calls().is_empty() {
             StopReason::EndTurn
         } else {
             StopReason::ToolUse
-        };
+        });
         let output_tokens = message.text().split_whitespace().count() as u64;
         Ok(ChatResponse {
             message,

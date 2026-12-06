@@ -155,6 +155,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         copilot::copilot_describe,
         copilot::copilot_edit,
         copilot::copilot_fix,
+        copilot::copilot_cancel,
         copilot::copilot_suggest,
         copilot::copilot_explain,
         copilot::copilot_test_inputs,

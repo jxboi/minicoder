@@ -1,7 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import clsx from "clsx";
-import { ArrowUp, Check, CircleAlert, KeyRound, LayoutTemplate, Loader2, Minus, Plus, Sparkles, Wand2, X } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  CircleAlert,
+  KeyRound,
+  LayoutTemplate,
+  Loader2,
+  MessageCircleQuestionMark,
+  Minus,
+  Plus,
+  Settings2,
+  Sparkles,
+  Wand2,
+  X,
+} from "lucide-react";
 import { PROVIDER_LABELS } from "../lib/ipc";
 import type { ChangeItem, CopilotError, Progress } from "../lib/types";
 import { useAi } from "../store/ai";
@@ -77,6 +91,16 @@ function MissingKeyCallout({ provider, compact }: { provider: string; compact?: 
 /** A copilot failure, with the way out when there is one. */
 export function CopilotErrorView({ error, compact }: { error: CopilotError; compact?: boolean }) {
   if (error.kind === "missingKey") return <MissingKeyCallout provider={PROVIDER_LABELS[error.provider]} compact={compact} />;
+  if (error.kind === "question")
+    return (
+      <div className="copilot-question" data-copilot-question>
+        <MessageCircleQuestionMark size={14} className="mt-px shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div>{error.message}</div>
+          <div className="mt-1 text-[11.5px] text-muted">Add your answer to the prompt and send it again.</div>
+        </div>
+      </div>
+    );
   return (
     <div className="copilot-error">
       <CircleAlert size={14} className="mt-px shrink-0" />
@@ -376,6 +400,34 @@ export function SparkButton({ onClick, children, busy, title }: { onClick: () =>
       {busy ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
       {children}
     </button>
+  );
+}
+
+/** After "describe": what the draft still needs the user to choose, such
+ * as a connection or a database the copilot can't see. */
+export function SetupHint() {
+  const lines = useCopilot((s) => s.setupHint);
+  const open = useCopilot((s) => s.open);
+  const template = useCopilot((s) => s.templateHint);
+  if (!lines.length || open || template) return null;
+  const dismiss = () => useCopilot.setState({ setupHint: [] });
+  return (
+    <div className="copilot-dock">
+      <div className="pop-up flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2 shadow-pop" data-setup-hint>
+        <Settings2 size={14} className="mt-0.5 shrink-0 text-[var(--cat-ai)]" />
+        <div className="min-w-0 flex-1 text-[12.5px]">
+          <div className="font-medium">Before it runs</div>
+          <ul className="mt-0.5 flex flex-col gap-0.5 text-muted">
+            {lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </div>
+        <button className="icon-btn" onClick={dismiss} title="Dismiss">
+          <X size={14} />
+        </button>
+      </div>
+    </div>
   );
 }
 

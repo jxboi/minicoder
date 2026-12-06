@@ -916,3 +916,273 @@ async fn the_copilot_knows_about_saved_tests() {
         "{system}"
     );
 }
+
+/// Small local models write configs as JavaScript objects (#105).
+#[test]
+fn loose_configs_are_read() {
+    let read = |s: &str| ops::parse_config(Value::String(s.into()), "node `x`").unwrap();
+    assert_eq!(
+        read("{prompt: '你好，{{ input.name }}！', maxTokens: 200,}"),
+        json!({ "prompt": "你好，{{ input.name }}！", "maxTokens": 200 })
+    );
+    assert_eq!(
+        read("{'fields': [{'name': 'name', 'type': 'text', 'value': \"小安\"},], 'x': True}"),
+        json!({ "fields": [{ "name": "name", "type": "text", "value": "小安" }], "x": true })
+    );
+    assert_eq!(read("title: 'Greeting'"), json!({ "title": "Greeting" }));
+    assert_eq!(
+        read("\"{\\\"title\\\": \\\"Hi\\\"}\""),
+        json!({ "title": "Hi" })
+    );
+    assert_eq!(
+        read("```json\n{\"title\": \"Hi\"}\n```"),
+        json!({ "title": "Hi" })
+    );
+    assert_eq!(
+        read("{note: 'it\\'s \"quoted\"'}"),
+        json!({ "note": "it's \"quoted\"" })
+    );
+    assert!(ops::parse_config(Value::String("greeting".into()), "node `x`").is_err());
+}
+
+/// The second reply settles: a node whose settings still can't be read
+/// keeps its defaults instead of failing the whole draft (#105).
+#[tokio::test]
+async fn unreadable_configs_fall_back_to_defaults_on_the_last_try() {
+    let bad = json!({
+        "name": "问候",
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "label": null, "config": "{fields: [{name: 'name', type: 'text', value: '小安'}]}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "显示问候" },
+        ],
+        "edges": [{ "source": "start", "sourcePort": "out", "target": "show", "targetPort": "in" }],
+        "template": null,
+        "question": null,
+    });
+    let (c, scripted) = copilot(Scripted::new().text(&reply(bad.clone())).text(&reply(bad)));
+    let draft = c
+        .describe("手动输入名字并显示问候", &quiet())
+        .await
+        .unwrap();
+    assert_eq!(scripted.requests().len(), 2);
+    assert_eq!(draft.attempts, 2);
+    assert_eq!(draft.nodes[0].config["fields"][0]["value"], "小安");
+    assert_eq!(draft.nodes[1].config["title"], "Result");
+    assert!(
+        draft
+            .notes
+            .iter()
+            .any(|n| n.contains("node `show`") && n.contains("default settings")),
+        "{:?}",
+        draft.notes
+    );
+}
+
+/// Ids the copilot can't know are cleared, the missing trigger is added,
+/// and the draft says what to set up (#106).
+#[tokio::test]
+async fn invented_notion_bindings_are_cleared_and_need_setup() {
+    let config = json!({
+        "connection": "notion_test",
+        "workspace": "notion_test",
+        "dataSource": "notion_test",
+        "dataSourceName": "Tasks",
+        "hours": 168,
+    })
+    .to_string();
+    let draft = json!({
+        "name": "Recent Notion pages",
+        "nodes": [
+            { "id": "read", "kind": "data.notion_query", "label": "Read Notion database", "config": config },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" },
+        ],
+        "edges": [{ "source": "read", "sourcePort": "out", "target": "show", "targetPort": "in" }],
+        "template": null,
+        "question": null,
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(draft)));
+    let d = c
+        .describe(
+            "Read pages edited in the last 7 days when I press Run",
+            &quiet(),
+        )
+        .await
+        .unwrap();
+    let read = d.nodes.iter().find(|n| n.id == "read").unwrap();
+    for key in ["connection", "workspace", "dataSource", "dataSourceName"] {
+        assert_eq!(read.config[key], "", "{key}");
+    }
+    assert_eq!(read.config["hours"], 168);
+    assert_eq!(d.nodes[0].kind, "trigger.manual");
+    assert!(
+        d.edges
+            .iter()
+            .any(|e| e.source == d.nodes[0].id && e.target == "read")
+    );
+    assert_eq!(
+        d.setup,
+        vec!["“Read Notion database”: choose its connection and database in the inspector"]
+    );
+    assert!(
+        d.notes.iter().any(|n| n.contains("`notion_test`")),
+        "{:?}",
+        d.notes
+    );
+    assert!(
+        c.validate(&Workflow {
+            id: "wf".into(),
+            name: d.name,
+            frames: vec![],
+            nodes: d.nodes,
+            edges: d.edges
+        })
+        .is_empty()
+    );
+}
+
+/// A connection the user has, and ids an edit leaves alone, are kept.
+#[tokio::test]
+async fn real_bindings_survive_an_edit() {
+    let mut wf = fetch_flow();
+    wf.nodes.push(node(
+        "read",
+        "data.notion_query",
+        json!({ "connection": "notion", "dataSource": "0123456789abcdef0123456789abcdef", "dataSourceName": "Tasks" }),
+    ));
+    let ops = json!({
+        "summary": "Look back two days",
+        "operations": [{ "op": "updateNode", "id": "read", "kind": null, "label": null, "config": "{\"hours\": 48}", "source": null, "sourcePort": null, "target": null, "targetPort": null }],
+    });
+    let scripted = Arc::new(Scripted::new().text(&reply(ops)));
+    let c = Copilot::new(Arc::new(Ai::with_provider(scripted)))
+        .with_connections(Arc::new(|| vec!["notion".to_string()]));
+    let p = c.edit(&wf, "look back two days", &quiet()).await.unwrap();
+    let read = &p.updated_nodes[0].node;
+    assert_eq!(read.config["connection"], "notion");
+    assert_eq!(
+        read.config["dataSource"],
+        "0123456789abcdef0123456789abcdef"
+    );
+    assert_eq!(read.config["hours"], 48);
+}
+
+/// The path the user asked for survives under another name (#108), and
+/// the copilot is told how to show one field of the request.
+#[tokio::test]
+async fn a_webhook_keeps_the_requested_path() {
+    let draft = json!({
+        "name": "Order ids",
+        "nodes": [
+            { "id": "hook", "kind": "trigger.webhook", "label": null, "config": "{\"endpoint\": \"http://127.0.0.1:8787/hooks/orders/\"}" },
+            { "id": "pick", "kind": "data.transform", "label": null, "config": "{\"template\": \"{{ input.body.orderId }}\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{}" },
+        ],
+        "edges": [
+            { "source": "hook", "sourcePort": "out", "target": "pick", "targetPort": "in" },
+            { "source": "pick", "sourcePort": "out", "target": "show", "targetPort": "in" },
+        ],
+        "template": null,
+        "question": null,
+    });
+    let (c, scripted) = copilot(Scripted::new().text(&reply(draft)));
+    let d = c
+        .describe(
+            "A webhook at /hooks/orders that shows the order id",
+            &quiet(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(d.nodes[0].config["path"], "orders");
+    assert!(d.nodes[0].config.get("endpoint").is_none());
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains("`{{ input.body.<field> }}`"), "{system}");
+    assert!(system.contains("output.display shows its whole input"));
+}
+
+/// A contradictory request gets a question back, not a guess (#109).
+#[tokio::test]
+async fn describe_can_ask_instead_of_guessing() {
+    let q = json!({
+        "name": "",
+        "nodes": [],
+        "edges": [],
+        "template": null,
+        "question": "Should it run on a schedule or only when you press Run? You asked for both “never automatically” and “every hour”.",
+    });
+    let (c, scripted) = copilot(Scripted::new().text(&reply(q)));
+    let err = c
+        .describe("Run every hour but never run automatically", &quiet())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        CopilotError::Question {
+            message: "Should it run on a schedule or only when you press Run? You asked for both “never automatically” and “every hour”.".into()
+        }
+    );
+    assert_eq!(scripted.requests().len(), 1);
+    let schema = &prompt::draft_schema(&Catalog::new(flow_nodes::catalog()));
+    assert_eq!(
+        schema["properties"]["question"]["type"],
+        json!(["string", "null"])
+    );
+}
+
+/// A model that never answers, and notes when its request is dropped.
+struct Hanging(Arc<std::sync::atomic::AtomicBool>);
+
+struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[async_trait::async_trait]
+impl flow_ai::Provider for Hanging {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Anthropic
+    }
+
+    async fn chat(
+        &self,
+        _req: &ChatRequest,
+        _on_delta: flow_ai::OnDelta<'_>,
+    ) -> Result<flow_ai::ChatResponse, AiError> {
+        let _guard = DropFlag(self.0.clone());
+        futures::future::pending().await
+    }
+}
+
+/// Cancel stops the model request itself, not only the UI's wait (#102).
+#[tokio::test]
+async fn cancel_drops_the_model_request() {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ai = Arc::new(Ai::with_provider(Arc::new(Hanging(dropped.clone()))));
+    let c = Arc::new(Copilot::new(ai));
+    let task = tokio::spawn({
+        let c = c.clone();
+        async move {
+            let progress = |_: Progress| {};
+            c.tracked(Some("r1"), c.describe("Greet Maya", &progress))
+                .await
+        }
+    });
+    while !c.cancel("r1") {
+        tokio::task::yield_now().await;
+    }
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("cancel returns promptly")
+        .unwrap();
+    assert!(
+        matches!(result, Err(CopilotError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        !c.cancel("r1"),
+        "a finished request can't be cancelled again"
+    );
+}

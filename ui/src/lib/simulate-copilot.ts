@@ -38,15 +38,37 @@ function requireKey() {
   }
 }
 
+/** Requests `cancel` stopped, which `think` stops at its next step, as
+ * the desktop app drops the model request. */
+const cancelled = new Set<string>();
+const running = new Set<string>();
+
+export function cancel(request: string): boolean {
+  if (!running.has(request)) return false;
+  cancelled.add(request);
+  return true;
+}
+
+function stopIfCancelled(request?: string) {
+  if (request && cancelled.delete(request)) {
+    running.delete(request);
+    const err: CopilotError = { kind: "cancelled", message: "Cancelled." };
+    throw err;
+  }
+}
+
 /** Fakes a streamed reply: chars climb for `ms`, then validation. */
-async function think(onProgress: (p: Progress) => void, ms: number, total: number) {
+async function think(onProgress: (p: Progress) => void, ms: number, total: number, request?: string) {
   requireKey();
+  if (request) running.add(request);
   onProgress({ stage: "drafting", attempt: 1, chars: 0 });
   const steps = Math.max(4, Math.round(ms / 90));
   for (let i = 1; i <= steps; i++) {
     await sleep(ms / steps);
+    stopIfCancelled(request);
     onProgress({ stage: "drafting", attempt: 1, chars: Math.round((total * i) / steps) });
   }
+  if (request) running.delete(request);
   onProgress({ stage: "validating" });
   await sleep(180);
 }
@@ -70,9 +92,21 @@ const has = (text: string, ...words: string[]) => words.some((w) => text.include
 
 // ── Describe ────────────────────────────────────────────────────────
 
-export async function describe(prompt: string, onProgress: (p: Progress) => void): Promise<Draft> {
+/** Two instructions that can't both hold, as the model would spot them. */
+const CONFLICTS: [string[], string[], string][] = [
+  [["never run automatically", "only when i press run", "manually only"], ["every hour", "every day", "every morning", "schedule"], "Should it run on a schedule or only when you press Run? You asked for both."],
+  [["don't use ai", "no ai", "without ai"], ["summar", "classify", "use ai", "ai to"], "Should it use AI? You asked it not to, but also to do something only AI does here."],
+];
+
+export async function describe(prompt: string, onProgress: (p: Progress) => void, request?: string): Promise<Draft> {
   const text = prompt.toLowerCase();
-  await think(onProgress, 1500, 2400);
+  await think(onProgress, 1500, 2400, request);
+  const conflict = CONFLICTS.find(([a, b]) => has(text, ...a) && has(text, ...b));
+  if (conflict) {
+    const err: CopilotError = { kind: "question", message: conflict[2] };
+    throw err;
+  }
+  let setup: string[] = [];
   let draft: Pick<Draft, "name" | "nodes" | "edges">;
   if (has(text, "hacker news", "hn ", "hn,", "top stories", "news")) {
     draft = {
@@ -151,6 +185,17 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
         edge("draft", "show"),
       ],
     };
+  } else if (has(text, "notion")) {
+    draft = {
+      name: "Recently edited Notion pages",
+      nodes: [
+        node("start", "trigger.manual", "Start"),
+        node("read", "data.notion_query", "Read Notion database", { hours: 168 }),
+        node("show", "output.display", "Pages", { title: "Edited this week", format: "table" }),
+      ],
+      edges: [edge("start", "read"), edge("read", "show")],
+    };
+    setup = ["“Read Notion database”: choose its connection and database in the inspector"];
   } else if (has(text, "url", "page", "website", "article", "summar", "scrape")) {
     draft = {
       name: "Summarize a web page",
@@ -174,7 +219,7 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
       edges: [edge("start", "think"), edge("think", "show")],
     };
   }
-  return { ...draft, notes: [], attempts: 1, template: null };
+  return { ...draft, notes: [], attempts: 1, template: null, setup };
 }
 
 // ── Edit and fix ────────────────────────────────────────────────────
@@ -212,9 +257,14 @@ function insertOn(wf: Workflow, e: WireEdge, n: WireNode, inPort = "in", outPort
   wf.edges.push(freeEdge(wf, edge(n.id, e.target, outPort, e.targetPort)));
 }
 
-export async function edit(wf: Workflow, prompt: string, onProgress: (p: Progress) => void): Promise<Proposal> {
+export async function edit(
+  wf: Workflow,
+  prompt: string,
+  onProgress: (p: Progress) => void,
+  request?: string,
+): Promise<Proposal> {
   const text = prompt.toLowerCase();
-  await think(onProgress, 1200, 900);
+  await think(onProgress, 1200, 900, request);
   const after = clone(wf);
   const said: string[] = [];
   const https = after.nodes.filter((n) => n.kind === "data.http");
@@ -296,13 +346,13 @@ export async function edit(wf: Workflow, prompt: string, onProgress: (p: Progres
   return diff(wf, after, summary.charAt(0).toUpperCase() + summary.slice(1) + ".");
 }
 
-export async function fix(wf: Workflow, onProgress: (p: Progress) => void): Promise<Proposal> {
+export async function fix(wf: Workflow, onProgress: (p: Progress) => void, request?: string): Promise<Proposal> {
   const issues = validateSync(wf);
   if (!issues.length) {
     const err: CopilotError = { kind: "badRequest", message: "Nothing to fix: this workflow has no validation errors." };
     throw err;
   }
-  await think(onProgress, 1000, 700);
+  await think(onProgress, 1000, 700, request);
   const after = clone(wf);
   // Unknown kinds: drop the node.
   after.nodes = after.nodes.filter((n) => describeKind(n.kind));

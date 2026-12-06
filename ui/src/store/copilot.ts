@@ -65,6 +65,9 @@ interface CopilotState {
   fitRequest: number;
   /** A template the copilot said already does what was described. */
   templateHint: string | null;
+  /** What the last draft still needs the user to choose (a connection, a
+   * database…), a line per node. */
+  setupHint: string[];
 
   openComposer: (mode?: ComposerMode, text?: string) => void;
   close: () => void;
@@ -81,6 +84,10 @@ interface CopilotState {
 
 /** Each request gets a number; replies to a superseded one are ignored. */
 let ticket = 0;
+/** The id of the request in flight, which `cancel` stops in the backend
+ * (model call included), not just ignores. */
+let inFlight: string | null = null;
+const session = Math.random().toString(36).slice(2, 8);
 /** True while a reply is being put on the canvas: a draft may open a new
  * workflow for itself, which is not the user switching away. */
 let applying = false;
@@ -91,6 +98,8 @@ export const SWITCHED_AWAY = "Stopped because you switched workflows. Send it ag
 export const useCopilot = create<CopilotState>()((set, get) => {
   const begin = (job: Job) => {
     const id = ++ticket;
+    const request = `copilot-${session}-${id}`;
+    inFlight = request;
     const workflowId = useWorkflows.getState().currentId;
     set({ busy: { job, progress: null, startedAt: performance.now(), workflowId }, error: null });
     const onProgress = (progress: Progress) => {
@@ -98,7 +107,11 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     };
     // A reply counts only while it is still the latest request and its
     // workflow is still the one open.
-    return { id, onProgress, live: () => id === ticket && useWorkflows.getState().currentId === workflowId };
+    const live = () => id === ticket && useWorkflows.getState().currentId === workflowId;
+    const done = () => {
+      if (inFlight === request) inFlight = null;
+    };
+    return { id, request, onProgress, live, done };
   };
 
   const toReview = (job: "edit" | "fix", prompt: string, proposal: Proposal) => {
@@ -122,6 +135,7 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     appear: {},
     fitRequest: 0,
     templateHint: null,
+    setupHint: [],
 
     openComposer: (mode, text) => {
       if (get().review) return;
@@ -139,6 +153,10 @@ export const useCopilot = create<CopilotState>()((set, get) => {
     cancel: () => {
       ticket++;
       set({ busy: null });
+      const request = inFlight;
+      inFlight = null;
+      // Stop the model request too; the reply would be ignored anyway.
+      if (request) void api.copilotCancel(request).catch(() => false);
     },
 
     submit: async () => {
@@ -148,7 +166,7 @@ export const useCopilot = create<CopilotState>()((set, get) => {
       const job = begin(mode);
       try {
         if (mode === "describe") {
-          const draft = await api.copilotDescribe(prompt, job.onProgress);
+          const draft = await api.copilotDescribe(prompt, job.onProgress, job.request);
           if (!job.live()) return null;
           applying = true;
           try {
@@ -156,10 +174,10 @@ export const useCopilot = create<CopilotState>()((set, get) => {
           } finally {
             applying = false;
           }
-          set({ busy: null, open: false, text: "", templateHint: draft.template });
+          set({ busy: null, open: false, text: "", templateHint: draft.template, setupHint: draft.setup ?? [] });
           return "draft";
         }
-        const proposal = await api.copilotEdit(currentWorkflow(), prompt, job.onProgress);
+        const proposal = await api.copilotEdit(currentWorkflow(), prompt, job.onProgress, job.request);
         if (!job.live()) return null;
         if (proposal.items.length === 0) {
           set({ busy: null, error: { kind: "badRequest", message: "The copilot didn't find anything to change." } });
@@ -170,6 +188,8 @@ export const useCopilot = create<CopilotState>()((set, get) => {
       } catch (e) {
         if (job.live()) set({ busy: null, error: copilotError(e) });
         return null;
+      } finally {
+        job.done();
       }
     },
 
@@ -178,13 +198,15 @@ export const useCopilot = create<CopilotState>()((set, get) => {
       const job = begin("fix");
       set({ open: true, mode: "edit", text: "" });
       try {
-        const proposal = await api.copilotFix(currentWorkflow(), job.onProgress);
+        const proposal = await api.copilotFix(currentWorkflow(), job.onProgress, job.request);
         if (!job.live()) return false;
         toReview("fix", "Fix validation errors", proposal);
         return true;
       } catch (e) {
         if (job.live()) set({ busy: null, error: copilotError(e) });
         return false;
+      } finally {
+        job.done();
       }
     },
 
@@ -217,15 +239,17 @@ function clearAppearSoon() {
 }
 
 /** Puts a generated workflow on the canvas as one undo step: in the current
- * workflow when it's empty, else in a new one. */
+ * workflow when it's empty, else in a new one. Renaming a blank draft is
+ * part of that step, so Undo restores its name with the canvas. */
 async function placeDraft(name: string, nodes: Workflow["nodes"], edges: Workflow["edges"]) {
   const wfs = useWorkflows.getState();
+  let rename: [string, string] | undefined;
   if (useGraph.getState().nodes.length > 0 || !wfs.currentId) {
     const id = await wfs.create(name);
     if (!id || useWorkflows.getState().currentId !== id) throw new Error("Couldn’t open a workflow for the draft.");
   } else {
     const current = wfs.list.find((w) => w.id === wfs.currentId);
-    if (current && current.name.startsWith(DEFAULT_NAME)) await wfs.rename(current.id, name);
+    if (current && current.name.startsWith(DEFAULT_NAME)) rename = [current.name, name];
   }
   const pos = layoutGraph(
     nodes.map((n) => ({ id: n.id, kind: n.kind })),
@@ -239,6 +263,7 @@ async function placeDraft(name: string, nodes: Workflow["nodes"], edges: Workflo
   for (const e of edges) diff.edges[e.id] = [null, fromWireEdge(e)];
   const order = Object.keys(pos).sort((a, b) => pos[a].x - pos[b].x || pos[a].y - pos[b].y);
   useCopilot.setState({ appear: stagger(order, edges.map((e) => e.id)) });
+  if (rename) diff.name = rename;
   useGraph.getState().exec(`Generate “${name}”`, diff, { select: [] });
   clearAppearSoon();
 }
@@ -354,6 +379,7 @@ useWorkflows.subscribe((s, prev) => {
     useCopilot.setState({
       review: null,
       hover: null,
+      setupHint: [],
       error: stopped ? { kind: "badRequest", message: SWITCHED_AWAY } : null,
     });
     useAssist.setState({ inputs: null, applied: null });

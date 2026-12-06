@@ -279,6 +279,23 @@ struct SaveMcp {
 struct Prompt {
     prompt: String,
     workflow: Option<Workflow>,
+    /// An id `copilot_cancel` can stop the request by.
+    #[serde(default)]
+    request: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopilotFix {
+    workflow: Workflow,
+    #[serde(default)]
+    request: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestId {
+    request: String,
 }
 
 #[derive(Deserialize)]
@@ -515,6 +532,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let WithWorkflow { workflow } = args(body)?;
             ok(s.copilot.validate(&workflow))
         }
+        "copilot_cancel" => {
+            let RequestId { request } = args(body)?;
+            ok(s.copilot.cancel(&request))
+        }
         "copilot_suggest" => {
             let WorkflowNode { workflow, node_id } = args(body)?;
             ok(s.copilot.suggest(&workflow, &node_id).await?)
@@ -701,11 +722,16 @@ async fn run_workflow(app: &Shared, args: RunArgs) -> Reply {
 
 /// The copilot commands that report progress, as SSE.
 async fn copilot_stream(app: Shared, command: String, body: Value) -> Response {
-    let Prompt { prompt, workflow } = match command.as_str() {
-        "copilot_fix" => match args::<WithWorkflow>(body) {
-            Ok(WithWorkflow { workflow }) => Prompt {
+    let Prompt {
+        prompt,
+        workflow,
+        request,
+    } = match command.as_str() {
+        "copilot_fix" => match args::<CopilotFix>(body) {
+            Ok(CopilotFix { workflow, request }) => Prompt {
                 prompt: String::new(),
                 workflow: Some(workflow),
+                request,
             },
             Err(f) => return f.into_response(),
         },
@@ -728,11 +754,19 @@ async fn copilot_stream(app: Shared, command: String, body: Value) -> Response {
             }
         };
         let copilot = &app.services.copilot;
-        let result: Result<Value, CopilotError> = match (command.as_str(), &workflow) {
-            ("copilot_describe", _) => copilot.describe(&prompt, &progress).await.map(json),
-            ("copilot_edit", Some(wf)) => copilot.edit(wf, &prompt, &progress).await.map(json),
-            (_, Some(wf)) => copilot.fix(wf, &progress).await.map(json),
-            _ => return,
+        let work = async {
+            match (command.as_str(), &workflow) {
+                ("copilot_describe", _) => copilot.describe(&prompt, &progress).await.map(json),
+                ("copilot_edit", Some(wf)) => copilot.edit(wf, &prompt, &progress).await.map(json),
+                (_, Some(wf)) => copilot.fix(wf, &progress).await.map(json),
+                _ => Ok(Value::Null),
+            }
+        };
+        // A client that goes away (a closed tab, an aborted fetch) stops
+        // the model request too.
+        let result: Result<Value, CopilotError> = tokio::select! {
+            r = copilot.tracked(request.as_deref(), work) => r,
+            _ = tx.closed() => return,
         };
         let event = match result {
             Ok(value) => Event::default().event("result").json_data(value),

@@ -1742,9 +1742,11 @@ dependencies = [
 name = "flow-copilot"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "flow-ai",
  "flow-core",
  "flow-nodes",
+ "futures",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

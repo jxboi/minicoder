@@ -11,6 +11,10 @@
 mod check;
 mod ops;
 mod prompt;
+mod setup;
+
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -40,6 +44,9 @@ pub struct Draft {
     /// The id of a template that already does what was asked, which the
     /// user may start from instead.
     pub template: Option<String>,
+    /// What the user still has to choose before it runs (a connection, a
+    /// database…), a line per node.
+    pub setup: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -156,6 +163,13 @@ pub enum CopilotError {
     /// The request can't be done (e.g. no node with that id).
     #[error("{message}")]
     BadRequest { message: String },
+    /// The model needs an answer before it can build anything: the request
+    /// contradicts itself or leaves out something it can't assume.
+    #[error("{message}")]
+    Question { message: String },
+    /// The user cancelled the request; the model call was stopped.
+    #[error("{message}")]
+    Cancelled { message: String },
 }
 
 impl From<AiError> for CopilotError {
@@ -229,9 +243,51 @@ pub struct Copilot {
     published: PublishedNames,
     /// `None` if saved tests aren't offered.
     tested: Option<TestedWorkflows>,
+    /// Requests the user can still cancel, by the id the UI gave them.
+    in_flight: Mutex<HashMap<String, futures::channel::oneshot::Sender<()>>>,
 }
 
 impl Copilot {
+    /// Runs a request under `id` (when the UI gave one) so that
+    /// [`Copilot::cancel`] can stop it. Stopping drops the request, and
+    /// with it the open connection to the model.
+    pub async fn tracked<T>(
+        &self,
+        id: Option<&str>,
+        request: impl std::future::Future<Output = Result<T, CopilotError>>,
+    ) -> Result<T, CopilotError> {
+        let Some(id) = id.filter(|id| !id.is_empty()) else {
+            return request.await;
+        };
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), tx);
+        let request = std::pin::pin!(request);
+        let outcome = futures::future::select(request, rx).await;
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        match outcome {
+            futures::future::Either::Left((result, _)) => result,
+            futures::future::Either::Right(_) => Err(CopilotError::Cancelled {
+                message: "Cancelled.".into(),
+            }),
+        }
+    }
+
+    /// Stops the request running under `id`. False if it already finished.
+    pub fn cancel(&self, id: &str) -> bool {
+        let tx = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        tx.is_some_and(|tx| tx.send(()).is_ok())
+    }
+
     /// A copilot over the built-in node catalog.
     pub fn new(ai: Arc<Ai>) -> Self {
         Self::with_catalog(ai, flow_nodes::catalog())
@@ -248,6 +304,7 @@ impl Copilot {
             publishable: Vec::new(),
             published: Arc::new(Vec::new),
             tested: None,
+            in_flight: Mutex::default(),
         }
     }
 
@@ -392,7 +449,7 @@ impl Copilot {
         user: String,
         schema: Value,
         progress: OnProgress<'_>,
-        check: impl Fn(&str) -> Result<T, Vec<String>>,
+        check: impl Fn(&str, bool) -> Result<T, Vec<String>>,
     ) -> Result<(T, u32), CopilotError> {
         let mut messages = vec![Message::user(user)];
         for attempt in 1..=2u32 {
@@ -408,7 +465,8 @@ impl Copilot {
                 )
                 .await?;
             progress(Progress::Validating);
-            match check(&reply.text()) {
+            // The second reply is the last: the check may settle for less.
+            match check(&reply.text(), attempt == 2) {
                 Ok(value) => return Ok((value, attempt)),
                 Err(issues) if attempt == 1 => {
                     progress(Progress::Repairing {
@@ -453,18 +511,33 @@ impl Copilot {
         let system = prompt::system(
             &catalog,
             &known,
-            "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can. If the user wants to keep or track submissions in one place, use output.write_file with append=true and a dedicated path under ~/Minicoder/ unless the user names another destination. Wire the input to the file on a separate branch so a classification or alert failure can't lose the submission. If alerts should be conditional, wire output.notify only to the matching branch and keep the normal path silent.",
+            "Design a complete workflow for the user's description. Use only the node types listed, wire every port you use, and fill in real settings (URLs, prompts, conditions) rather than placeholders where you can. If the user wants to keep or track submissions in one place, use output.write_file with append=true and a dedicated path under ~/Minicoder/ unless the user names another destination. Wire the input to the file on a separate branch so a classification or alert failure can't lose the submission. If alerts should be conditional, wire output.notify only to the matching branch and keep the normal path silent. When the description contradicts itself (asks for two things that can't both hold) or can't be built without an answer only the user has, don't guess: set `question` to one short question that names the conflict, and return no nodes.",
         );
-        let (((name, wf, report), template), attempts) = self
+        let (reply, attempts) = self
             .ask(
                 ModelUse::Default,
                 system,
                 description.to_string(),
                 prompt::draft_schema(&catalog),
                 progress,
-                |text| ops::build_draft(text, &catalog).map(|d| (d, ops::draft_template(text))),
+                |text, last| {
+                    if let Some(question) = ops::draft_question(text) {
+                        return Ok(Err(question));
+                    }
+                    ops::build_draft(text, &catalog, last)
+                        .map(|d| Ok((d, ops::draft_template(text))))
+                },
             )
             .await?;
+        let ((name, mut wf, mut report), template) =
+            reply.map_err(|message| CopilotError::Question { message })?;
+        let setup = setup::clear_invented(
+            &mut wf,
+            None,
+            &catalog,
+            &known.connections,
+            &mut report.notes,
+        );
         // Only a template that exists.
         let template = template.filter(|id| known.templates.iter().any(|t| &t.0 == id));
         Ok(Draft {
@@ -474,6 +547,7 @@ impl Copilot {
             notes: report.notes,
             attempts,
             template,
+            setup,
         })
     }
 
@@ -486,27 +560,37 @@ impl Copilot {
         progress: OnProgress<'_>,
     ) -> Result<Proposal, CopilotError> {
         let catalog = self.catalog();
-        let system = prompt::system(&catalog, &self.known(), task);
+        let known = self.known();
+        let system = prompt::system(&catalog, &known, task);
         let user = format!(
             "Current workflow:\n```json\n{}\n```\n\n{request}",
             prompt::workflow_text(wf)
         );
-        let (applied, attempts) = self
+        let (mut applied, attempts) = self
             .ask(
                 ModelUse::Default,
                 system,
                 user,
                 prompt::ops_schema(&catalog),
                 progress,
-                |text| ops::apply_ops(wf, text, &catalog, only_new),
+                |text, _| ops::apply_ops(wf, text, &catalog, only_new),
             )
             .await?;
+        let mut notes = applied.report.notes;
+        let setup = setup::clear_invented(
+            &mut applied.workflow,
+            Some(wf),
+            &catalog,
+            &known.connections,
+            &mut notes,
+        );
+        notes.extend(setup);
         Ok(ops::diff(
             wf,
             &applied.workflow,
             &catalog,
             applied.summary,
-            applied.report.notes,
+            notes,
             attempts,
         ))
     }
@@ -611,7 +695,7 @@ impl Copilot {
                 user,
                 prompt::suggest_schema(&catalog),
                 &progress,
-                |text| {
+                |text, _| {
                     let value = ops::json_reply(text).map_err(|e| vec![e])?;
                     let items = value["suggestions"].as_array().cloned().unwrap_or_default();
                     let list: Vec<Suggestion> = items
@@ -750,7 +834,7 @@ impl Copilot {
                 user,
                 prompt::inputs_schema(),
                 &progress,
-                |text| {
+                |text, _| {
                     let value = ops::json_reply(text).map_err(|e| vec![e])?;
                     let mut out = Vec::new();
                     let mut issues = Vec::new();

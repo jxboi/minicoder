@@ -174,9 +174,13 @@ export interface Api {
   // Copilot. Failures reject with a `CopilotError` (see `copilotError`).
   /** What would stop the workflow from running, nodes named by label. */
   copilotValidate(workflow: Workflow): Promise<Issue[]>;
-  copilotDescribe(prompt: string, onProgress: (p: Progress) => void): Promise<Draft>;
-  copilotEdit(workflow: Workflow, prompt: string, onProgress: (p: Progress) => void): Promise<Proposal>;
-  copilotFix(workflow: Workflow, onProgress: (p: Progress) => void): Promise<Proposal>;
+  /** `request` names the call for `copilotCancel`. */
+  copilotDescribe(prompt: string, onProgress: (p: Progress) => void, request?: string): Promise<Draft>;
+  copilotEdit(workflow: Workflow, prompt: string, onProgress: (p: Progress) => void, request?: string): Promise<Proposal>;
+  copilotFix(workflow: Workflow, onProgress: (p: Progress) => void, request?: string): Promise<Proposal>;
+  /** Stops a describe, edit or fix call, model request included; the call
+   * rejects with a `cancelled` error. False if it already finished. */
+  copilotCancel(request: string): Promise<boolean>;
   copilotSuggest(workflow: Workflow, nodeId: string): Promise<Suggestion[]>;
   copilotExplain(workflow: Workflow, nodeId: string): Promise<string>;
   copilotTestInputs(workflow: Workflow): Promise<InputSet[]>;
@@ -333,10 +337,12 @@ const tauriApi: Api = {
   installPlugin: (data) => invoke("plugin_install", { data }),
   removePlugin: (id) => invoke("plugin_remove", { id }),
   copilotValidate: (workflow) => invoke("copilot_validate", { workflow }),
-  copilotDescribe: (prompt, onProgress) => invoke("copilot_describe", { prompt, onProgress: channel(onProgress) }),
-  copilotEdit: (workflow, prompt, onProgress) =>
-    invoke("copilot_edit", { workflow, prompt, onProgress: channel(onProgress) }),
-  copilotFix: (workflow, onProgress) => invoke("copilot_fix", { workflow, onProgress: channel(onProgress) }),
+  copilotDescribe: (prompt, onProgress, request) =>
+    invoke("copilot_describe", { prompt, onProgress: channel(onProgress), request }),
+  copilotEdit: (workflow, prompt, onProgress, request) =>
+    invoke("copilot_edit", { workflow, prompt, onProgress: channel(onProgress), request }),
+  copilotFix: (workflow, onProgress, request) => invoke("copilot_fix", { workflow, onProgress: channel(onProgress), request }),
+  copilotCancel: (request) => invoke("copilot_cancel", { request }),
   copilotSuggest: (workflow, nodeId) => invoke("copilot_suggest", { workflow, nodeId }),
   copilotExplain: (workflow, nodeId) => invoke("copilot_explain", { workflow, nodeId }),
   copilotTestInputs: (workflow) => invoke("copilot_test_inputs", { workflow }),
@@ -797,6 +803,7 @@ function browserCopilot(): Pick<
   | "copilotDescribe"
   | "copilotEdit"
   | "copilotFix"
+  | "copilotCancel"
   | "copilotSuggest"
   | "copilotExplain"
   | "copilotTestInputs"
@@ -804,9 +811,10 @@ function browserCopilot(): Pick<
   const sim = () => import("./simulate-copilot");
   return {
     copilotValidate: async (wf) => (await sim()).validate(wf),
-    copilotDescribe: async (prompt, onProgress) => (await sim()).describe(prompt, onProgress),
-    copilotEdit: async (wf, prompt, onProgress) => (await sim()).edit(wf, prompt, onProgress),
-    copilotFix: async (wf, onProgress) => (await sim()).fix(wf, onProgress),
+    copilotDescribe: async (prompt, onProgress, request) => (await sim()).describe(prompt, onProgress, request),
+    copilotEdit: async (wf, prompt, onProgress, request) => (await sim()).edit(wf, prompt, onProgress, request),
+    copilotFix: async (wf, onProgress, request) => (await sim()).fix(wf, onProgress, request),
+    copilotCancel: async (request) => (await sim()).cancel(request),
     copilotSuggest: async (wf, nodeId) => (await sim()).suggest(wf, nodeId),
     copilotExplain: async (wf, nodeId) => (await sim()).explain(wf, nodeId),
     copilotTestInputs: async (wf) => (await sim()).testInputs(wf),

@@ -3,7 +3,7 @@ import { api } from "../lib/ipc";
 import type { Workflow, WorkflowSummary } from "../lib/types";
 import { toast } from "./toast";
 import { useApp } from "./app";
-import { useGraph } from "./graph";
+import { onWorkflowRename, useGraph } from "./graph";
 
 const LAST_KEY = "minicoder.lastWorkflow";
 const SAVE_DELAY_MS = 400;
@@ -214,3 +214,10 @@ useGraph.subscribe((s, prev) => {
 window.addEventListener("blur", () => void useWorkflows.getState().flush());
 document.addEventListener("visibilitychange", () => void useWorkflows.getState().flush());
 window.addEventListener("pagehide", () => void useWorkflows.getState().flush());
+
+// Undo and Redo of a step that renamed the workflow (a generated draft)
+// rename it back and forth too.
+onWorkflowRename((name) => {
+  const { currentId, rename } = useWorkflows.getState();
+  if (currentId) void rename(currentId, name);
+});

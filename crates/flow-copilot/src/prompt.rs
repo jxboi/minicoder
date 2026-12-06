@@ -131,6 +131,9 @@ How workflows work:
 - Runs can pause for people and other systems, and stay paused across app restarts. logic.approve asks `message` (a template) and waits for someone to pick one of `options` (default Approve, Reject): it has one `choice:<option>` output per option, each carrying `{ choice, comment, via, input }`, and a `timeout` output (its input) taken after `timeoutMinutes` (0 = wait forever). Use it before steps that send, pay, publish or delete. logic.wait_for_webhook waits until a request arrives at `/wait/<key>` on the webhook server; `key` is a template (e.g. `order-{{ input.id }}`) and `out` carries `{ method, path, headers, query, body, input }`; `timeout` (default 60 minutes) gets its input if nothing arrives.
 - HTTP requests retry with their `retries` setting. Never put API keys, tokens or passwords in a config: set an HTTP node's `auth` to a connection's name, or write `{{ secrets.<connection name> }}` in its URL, headers or body. logic.if routes its input to `true` or `false`.
 - Documents: data.parse reads CSV (a table), PDF, DOCX or HTML (text) from its input or a `path`; a folder path gives a list of `{ source, text }`. To answer from documents, index them once with data.index (same `collection` and embedding `model` everywhere), then wire data.retrieve's `context` into an ai.prompt. A trigger.file_watch → data.parse → data.index branch keeps an index fresh. Show lists of rows with output.display `format` \"table\".
+- trigger.webhook serves `/hooks/<path>`: set `path` to the path the user names (e.g. `orders`), without `/hooks/` or a host. Its output is the request, `{ method, path, headers, query, body, receivedAt }`: a JSON body's fields are `{{ input.body.<field> }}`.
+- output.display shows its whole input. To show one field or a sentence, put a data.transform (its `template`) before it that produces exactly that, e.g. `{{ input.body.orderId }}`.
+- Connections, databases, mail folders and labels are picked from the user's own accounts in the inspector, and you can't see them: leave those settings empty (\"\") unless the name is listed above, and never invent ids.
 - Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
 - Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
 
@@ -343,6 +346,7 @@ pub(crate) fn draft_schema(catalog: &Catalog) -> Value {
         })) },
         "edges": { "type": "array", "items": edge_object() },
         "template": { "type": ["string", "null"], "description": "The id of a listed template that already does what the user asks, or null" },
+        "question": { "type": ["string", "null"], "description": "Null, unless the description contradicts itself or can't be built without an answer only the user has: then one short question for them, with no nodes or edges" },
     }))
 }
 
