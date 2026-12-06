@@ -1,7 +1,8 @@
 //! Keeping the background runner alive (docs/PUBLISHED-ROUTINES-PLAN.md,
 //! Phase 3). On macOS a per-user `launchd` agent (a LaunchAgent plist in
-//! `~/Library/LaunchAgents`) starts `minicoder-cli serve --published` for a
-//! data folder at login and restarts it if it exits. It is installed while
+//! `~/Library/LaunchAgents`) starts a headless dispatcher for a data folder at login
+//! and restarts it if it exits. The desktop agent runs the app executable with
+//! `--published-runner` so it retains the app’s Keychain identity. It is installed while
 //! the folder has at least one routine that isn't paused, and removed when
 //! the last one is paused or unpublished.
 //!
@@ -10,7 +11,7 @@
 //! report that supervision isn't supported yet: there the runner is
 //! whatever `minicoder-cli serve --published` the user starts.
 //!
-//! Which `minicoder-cli` the agent starts is [`find_cli`]: `MINICODER_CLI`,
+//! For CLI-managed agents, the executable is selected by [`find_cli`]: `MINICODER_CLI`,
 //! else this process when it is the CLI, else a `minicoder-cli` next to this
 //! process's executable (`target/<profile>/` in development, `Contents/MacOS`
 //! in a bundled app, where Tauri's `externalBin` puts sidecars), else one on
