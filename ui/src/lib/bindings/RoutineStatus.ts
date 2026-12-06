@@ -47,4 +47,9 @@ lastRun?: RoutineRun,
 /**
  * Runs admitted and not started yet, or going, oldest first.
  */
-queue: Array<QueueItem>, runner: RunnerStatus, };
+queue: Array<QueueItem>, runner: RunnerStatus, 
+/**
+ * The active revision's Form triggers' links on the runner's port,
+ * while it serves published webhooks and forms.
+ */
+forms: Array<string>, };

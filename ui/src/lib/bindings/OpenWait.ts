@@ -6,7 +6,8 @@ import type { Wait } from "./Wait";
  */
 export type OpenWait = { runId: string, workflowId: string, wait: Wait, 
 /**
- * The signed approval link, while the webhook server listens.
+ * The signed approval link (or, for a form wait, answer link), while
+ * the webhook server listens.
  */
 link?: string, 
 /**

@@ -324,7 +324,7 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       const given = runInput && typeof runInput === "object" && !Array.isArray(runInput) ? (runInput as Ports) : {};
       for (const f of formFields(config.fields)) {
         const raw = Object.hasOwn(given, f.name) ? given[f.name] : f.value;
-        const v = typeof raw === "boolean" ? raw : String(raw ?? "");
+        const v = typeof raw === "boolean" ? raw : Array.isArray(raw) ? raw.map(String) : String(raw ?? "");
         const loose = { ...f, required: false };
         out[f.name] = fieldError(loose, initialValue(f, v)) ? (raw ?? null) : typedValue(f, initialValue(f, v));
       }
@@ -428,6 +428,21 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       if (!answer) return { timeout: input };
       const out = { choice: answer.choice ?? null, comment: answer.comment ?? null, via: answer.via, input };
       return { [`choice:${answer.choice}`]: out };
+    }
+    case "logic.ask": {
+      const fields = Array.isArray(config.fields) ? config.fields : [];
+      if (!formFields(fields).some((f) => f.type !== "hidden")) throw new Error("add at least one field to fill in");
+      const minutes = Number(config.timeoutMinutes ?? 0);
+      const answer = await io.wait({
+        key: io.node,
+        kind: "form",
+        message: asText(evalTemplate(String(config.message ?? "A few details, please"), s)).trim(),
+        options: [],
+        fields,
+        ...(minutes > 0 ? { deadline: Date.now() + minutes * 60_000 } : {}),
+      });
+      if (!answer) return { timeout: input };
+      return { answers: { answers: answer.data, via: answer.via, input } };
     }
     case "logic.wait_for_webhook": {
       const raw = asText(evalTemplate(String(config.key ?? "{{ input.id }}"), s));

@@ -27,19 +27,24 @@ pub fn watch<R: tauri::Runtime>(
         let (Some(notifier), WaitChange::Opened { run_id, wait }) = (&notifier, change) else {
             return;
         };
-        if wait.kind != WaitKind::Approval {
-            return;
-        }
+        let (title, how) = match wait.kind {
+            WaitKind::Approval => (
+                "needs your approval",
+                "Answer in Preview, or with the approval link there.",
+            ),
+            WaitKind::Form => (
+                "needs a few answers",
+                "Answer in Preview or the Inbox, or with the answer link there.",
+            ),
+            WaitKind::Webhook => return,
+        };
         let workflow = names
             .history_run(run_id)
             .map(|r| r.workflow.name)
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "A workflow".into());
         let body: String = wait.message.chars().take(180).collect();
-        let _ = notifier.notify(
-            &format!("{workflow} needs your approval"),
-            &format!("{body}\n\nAnswer in Preview, or with the approval link there."),
-        );
+        let _ = notifier.notify(&format!("{workflow} {title}"), &format!("{body}\n\n{how}"));
     });
 }
 
@@ -52,15 +57,25 @@ pub async fn waits_list(
     Ok(flow_app::waits::open(&runtime, &triggers.hub).await)
 }
 
-/// Answers an approval from Preview. A run saved as waiting that isn't
-/// going yet is picked up from its checkpoint.
+/// Answers an approval (`choice`) or a Wait for answers node (`data`)
+/// from Preview. A run saved as waiting that isn't going yet is picked up
+/// from its checkpoint.
 #[tauri::command]
 pub fn run_answer(
     runtime: State<'_, Runtime>,
     run_id: String,
     key: String,
-    choice: String,
+    choice: Option<String>,
     comment: Option<String>,
+    data: Option<serde_json::Value>,
 ) -> CmdResult<()> {
-    flow_app::waits::answer(&runtime, &run_id, &key, choice, comment, "preview")
+    flow_app::waits::answer(
+        &runtime,
+        &run_id,
+        &key,
+        choice,
+        comment,
+        data.unwrap_or_default(),
+        "preview",
+    )
 }

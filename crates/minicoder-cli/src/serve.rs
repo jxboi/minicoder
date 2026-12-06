@@ -300,6 +300,7 @@ fn watch_waits(services: &AppServices) {
             for _ in 0..20 {
                 url = match wait.kind {
                     WaitKind::Approval => hub.approval_url(&run_id, &wait.key).await,
+                    WaitKind::Form => hub.answer_url(&run_id, &wait.key).await,
                     WaitKind::Webhook => {
                         hub.wait_url(wait.correlation.as_deref().unwrap_or_default())
                             .await
@@ -313,6 +314,7 @@ fn watch_waits(services: &AppServices) {
             let when = Local::now().format("%H:%M:%S");
             let what = match wait.kind {
                 WaitKind::Approval => "needs approval",
+                WaitKind::Form => "needs answers",
                 WaitKind::Webhook => "waits for a request",
             };
             eprintln!("{when}  {name} {what}: {}", wait.message);

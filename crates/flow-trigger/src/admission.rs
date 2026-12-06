@@ -24,6 +24,16 @@
 //! `Idempotent-Replayed: true`), or, for "after run", that run's output.
 //! It is never queued again, even when the queue is full or the routine is
 //! paused.
+//!
+//! FORMS-PLAN Phase 4: published Form triggers are served here too, at
+//! `/forms/<path>`. `GET` shows the published revision's form; a valid
+//! `POST` passes the same checks as the editor's (`form.rs`: limit,
+//! honeypot, access code, fields) and is then admitted like a webhook
+//! delivery and answered with the thank-you page. "Respond with the
+//! result" waits for the run only when the routine had nothing queued or
+//! going; otherwise it shows the thank-you message, since the run may not
+//! start for a while. A full queue gets a 429 page, a paused routine a
+//! 503 page that says so.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +48,7 @@ use flow_engine::RunRecord;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
+use crate::form::{self, FormConfig, Limits, Submitted};
 pub use crate::webhook::{AFTER_RUN_TIMEOUT, AUTH_HEADERS, Route};
 use crate::webhook::{
     BODY_LIMIT, Listening, acknowledge, after_run, event, listen, problem, refusal,
@@ -56,6 +67,20 @@ pub struct Delivery {
     pub path: String,
     /// Its id, from the route's delivery-id header, when it has one.
     pub delivery_id: Option<String>,
+    /// The trigger's kind: `trigger.webhook` or `trigger.form`.
+    pub kind: String,
+}
+
+/// A published Form trigger, as its active revision has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublishedForm {
+    pub workflow_id: String,
+    pub node: String,
+    /// The node's config in the published revision (not the draft's).
+    pub config: Value,
+    /// The routine is paused: the page says so instead of showing the
+    /// form, so no one fills it in for nothing.
+    pub paused: bool,
 }
 
 /// What an [`Admitter`] did with a delivery.
@@ -90,6 +115,20 @@ pub trait Admitter: Send + Sync + 'static {
     fn after_run_timeout(&self) -> Duration {
         AFTER_RUN_TIMEOUT
     }
+    /// The published form served at `/forms/<path>`, if any.
+    fn form(&self, _path: &str) -> Option<PublishedForm> {
+        None
+    }
+    /// Whether the routine has no run queued or going.
+    fn idle(&self, _workflow_id: &str) -> bool {
+        false
+    }
+}
+
+#[derive(Clone)]
+struct Served {
+    admitter: Arc<dyn Admitter>,
+    limits: Arc<Limits>,
 }
 
 /// The longest delivery id accepted.
@@ -104,6 +143,7 @@ pub const PAUSED_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// The runner's webhook listener. Serves nothing until [`listen`](Self::listen).
 pub struct AdmissionServer {
     admitter: Arc<dyn Admitter>,
+    limits: Arc<Limits>,
     listening: tokio::sync::Mutex<Option<Listening>>,
 }
 
@@ -111,6 +151,7 @@ impl AdmissionServer {
     pub fn new(admitter: Arc<dyn Admitter>) -> Self {
         Self {
             admitter,
+            limits: Arc::default(),
             listening: tokio::sync::Mutex::new(None),
         }
     }
@@ -127,11 +168,16 @@ impl AdmissionServer {
                 l.shut().await;
             }
         }
+        let served = Served {
+            admitter: self.admitter.clone(),
+            limits: self.limits.clone(),
+        };
         let app = Router::new()
             .route("/hooks/{*path}", any(handle))
+            .route("/forms/{*path}", any(handle_form))
             .fallback(|| async { problem(StatusCode::NOT_FOUND, "No webhook here") })
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
-            .with_state(self.admitter.clone());
+            .with_state(served);
         let l = listen(port, app).await?;
         let bound = l.port;
         *listening = Some(l);
@@ -162,7 +208,7 @@ fn retry_after(status: StatusCode, message: &str, after: Duration) -> Response {
 }
 
 async fn handle(
-    State(admitter): State<Arc<dyn Admitter>>,
+    State(Served { admitter, .. }): State<Served>,
     Path(path): Path<String>,
     method: Method,
     headers: HeaderMap,
@@ -214,6 +260,7 @@ async fn handle(
         detail,
         path: path.clone(),
         delivery_id,
+        kind: flow_nodes::kinds::WEBHOOK.into(),
     };
     let admitted = {
         let admitter = admitter.clone();
@@ -254,6 +301,108 @@ async fn handle(
             .insert(REPLAYED, HeaderValue::from_static("true"));
     }
     answer
+}
+
+async fn handle_form(
+    State(Served { admitter, limits }): State<Served>,
+    Path(path): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let path = path.trim_matches('/').to_string();
+    let published = {
+        let (admitter, path) = (admitter.clone(), path.clone());
+        tokio::task::spawn_blocking(move || admitter.form(&path))
+            .await
+            .ok()
+            .flatten()
+    };
+    let Some(published) = published else {
+        return form::closed();
+    };
+    let cfg = FormConfig::new(&published.config);
+    if published.paused {
+        return paused_page(method == Method::POST);
+    }
+    if method == Method::GET || method == Method::HEAD {
+        return form::prefilled_page(&cfg, &uri);
+    }
+    if method != Method::POST {
+        return form::notice(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Not allowed",
+            "Use the form to submit.",
+        );
+    }
+    let given = form::body(&headers, &body);
+    let answers = match form::submit(&cfg, &path, &limits, &given) {
+        Submitted::Answers(a) => a,
+        Submitted::Page(p) => return p,
+    };
+    // Waiting for the result makes sense only when the run starts now.
+    let wait_for_it = cfg.with_result && {
+        let (admitter, wf) = (admitter.clone(), published.workflow_id.clone());
+        tokio::task::spawn_blocking(move || admitter.idle(&wf))
+            .await
+            .unwrap_or(false)
+    };
+    let delivery = Delivery {
+        workflow_id: published.workflow_id.clone(),
+        node: published.node.clone(),
+        event: Value::Object(answers),
+        detail: format!("Form /forms/{path}"),
+        path: format!("forms/{path}"),
+        delivery_id: None,
+        kind: flow_nodes::kinds::FORM.into(),
+    };
+    let admitted = {
+        let admitter = admitter.clone();
+        tokio::task::spawn_blocking(move || admitter.admit(delivery))
+            .await
+            .unwrap_or_else(|e| Admit::Failed(e.to_string()))
+    };
+    match admitted {
+        Admit::Queued { run_id } | Admit::Duplicate { run_id } => {
+            if !wait_for_it {
+                return form::thanks_page(&cfg, &path);
+            }
+            let done = admitter.wait(&run_id);
+            match tokio::time::timeout(admitter.after_run_timeout(), done).await {
+                Ok(Ok(record)) => form::result_page(&cfg, &path, &record),
+                _ => form::follow_up_page(&cfg, &path),
+            }
+        }
+        Admit::Full { retry_after: after } => form::retry_later(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Busy",
+            "This form has more answers waiting than it can take right now. Try again in a moment; your answers weren't sent.",
+            after,
+        ),
+        Admit::Paused => paused_page(true),
+        Admit::NotPublished => form::closed(),
+        Admit::Failed(_) => form::retry_later(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Couldn't save your answers",
+            "Something went wrong on our side. Try again in a moment; your answers weren't sent.",
+            Duration::from_secs(5),
+        ),
+    }
+}
+
+/// `sent`: someone submitted, so the page says their answers didn't go.
+fn paused_page(sent: bool) -> Response {
+    form::retry_later(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This form is paused",
+        if sent {
+            "It isn't taking answers right now. Try again later; your answers weren't sent."
+        } else {
+            "It isn't taking answers right now. Try again later."
+        },
+        PAUSED_RETRY_AFTER,
+    )
 }
 
 /// The answer for an admitted delivery (or a retry of one).

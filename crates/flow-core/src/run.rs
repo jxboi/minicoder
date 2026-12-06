@@ -66,6 +66,9 @@ pub enum WaitKind {
     Approval,
     /// A request to the webhook server at `/wait/<correlation>`.
     Webhook,
+    /// A person fills in the wait's `fields` (Wait for answers node), in
+    /// the app or at its signed link.
+    Form,
 }
 
 /// A node paused until someone (or something) answers it. The run keeps
@@ -88,6 +91,10 @@ pub struct Wait {
     /// The choices of an approval.
     #[serde(default)]
     pub options: Vec<String>,
+    /// For a form wait: the fields to fill in, as a Form node lists them.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[ts(as = "Option<Value>", optional)]
+    pub fields: Value,
     /// For a webhook wait: the key a request names in `/wait/<key>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -113,9 +120,10 @@ pub struct Answer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub comment: Option<String>,
-    /// Where the answer came from: `preview`, `link` or `webhook`.
+    /// Where the answer came from: `preview`, `inbox`, `link` or `webhook`.
     pub via: String,
-    /// What came with it: a webhook request's `{ method, body, headers, query }`.
+    /// What came with it: a webhook request's `{ method, body, headers,
+    /// query }`, or a form wait's answers keyed by field.
     pub data: Value,
 }
 

@@ -1,5 +1,6 @@
 //! Nodes that pause the run: Approve waits for a person to pick an option,
-//! Wait for webhook for a request to the webhook server. Both pause through
+//! Wait for answers for a person to fill in fields, Wait for webhook for a
+//! request to the webhook server. They pause through
 //! [`NodeContext::wait`], so a run paused on them is saved as `waiting`,
 //! survives the app restarting, and resumes when answered.
 
@@ -93,6 +94,7 @@ impl NodeExecutor for Approve {
             message: message.trim().to_string(),
             options,
             correlation: None,
+            fields: serde_json::Value::Null,
             since,
             deadline: deadline(since, cfg.timeout_minutes),
         };
@@ -109,6 +111,87 @@ impl NodeExecutor for Approve {
                         "via": answer.via,
                         "input": value,
                     }),
+                ))
+            }
+            None => {
+                ctx.log("no answer in time");
+                Ok(out(TIMEOUT_PORT, json!({ "input": value })))
+            }
+        }
+    }
+
+    fn policy(&self, config: &Value) -> RunPolicy {
+        pause_policy(config)
+    }
+}
+
+/// Pauses until one person fills in `fields` (designed like a Form
+/// trigger's), in the app or at a signed link, then sends the typed
+/// answers to `answers`, or the input to `timeout` if no one answers in
+/// time.
+pub struct Ask;
+
+/// The port a Wait for answers node's answers go to.
+pub const ANSWERS_PORT: &str = "answers";
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskConfig {
+    pub message: String,
+    pub fields: Value,
+    /// 0 waits until answered.
+    pub timeout_minutes: f64,
+}
+
+impl Default for AskConfig {
+    fn default() -> Self {
+        Self {
+            message: "A few details, please".into(),
+            fields: Value::Array(Vec::new()),
+            timeout_minutes: 0.0,
+        }
+    }
+}
+
+#[async_trait]
+impl NodeExecutor for Ask {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let cfg: AskConfig = crate::config::parse(config)?;
+        let fields = super::form::fields(&json!({ "fields": cfg.fields }));
+        if fields.iter().all(|f| f.ty == "hidden") {
+            return Err(NodeError::new("add at least one field to fill in"));
+        }
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let message = template::render(&cfg.message, &scope)?;
+        let since = crate::now_ms();
+        let wait = Wait {
+            key: ctx.wait_key(None),
+            node: String::new(),
+            iteration: None,
+            kind: WaitKind::Form,
+            message: message.trim().to_string(),
+            options: Vec::new(),
+            correlation: None,
+            fields: cfg.fields.clone(),
+            since,
+            deadline: deadline(since, cfg.timeout_minutes),
+        };
+        let value = input(&inputs);
+        match ctx.wait(wait).await {
+            Some(answer) => {
+                let given = answer.data.as_object().cloned().unwrap_or_default();
+                // Checked when answered; typed again here so the output
+                // is the same whichever way it came.
+                let answers = super::form::validate(&fields, &given).unwrap_or(given);
+                ctx.log(format!("answered (via {})", answer.via));
+                Ok(out(
+                    ANSWERS_PORT,
+                    json!({ "answers": answers, "via": answer.via, "input": value }),
                 ))
             }
             None => {
@@ -186,6 +269,7 @@ impl NodeExecutor for WaitForWebhook {
             message: format!("Waiting for a request to /wait/{key}"),
             options: Vec::new(),
             correlation: Some(key),
+            fields: serde_json::Value::Null,
             since,
             deadline: deadline(since, cfg.timeout_minutes),
         };
@@ -260,6 +344,52 @@ pub(crate) fn builtins() -> Vec<Builtin> {
             cfg(
                 io(
                     def(
+                        crate::kinds::ASK,
+                        "Wait for answers",
+                        Logic,
+                        "Pause until someone fills in a few fields",
+                        "clipboard-pen",
+                    ),
+                    vec![port("in", "Input", Any)],
+                    vec![
+                        port(ANSWERS_PORT, "Answers", Object),
+                        port(TIMEOUT_PORT, "No answer", Object),
+                    ],
+                ),
+                vec![
+                    (
+                        "message",
+                        about(
+                            text("Question", "A few details, please", Some("template")),
+                            "What the person is asked, above the fields. Shown in Preview, the Inbox and the answer link.",
+                        ),
+                    ),
+                    (
+                        "fields",
+                        about(
+                            super::form::fields_schema(json!([
+                                { "label": "Room", "name": "room", "type": "select", "required": true, "options": "Studio A\nStudio B", "value": "Studio A" },
+                                { "label": "Note", "name": "note", "type": "long_text", "required": false, "value": "" }
+                            ])),
+                            "Checked like a form's. Answers sends { answers, via, input }; answers are keyed by each field's key.",
+                        ),
+                    ),
+                    (
+                        "timeoutMinutes",
+                        about(
+                            number("Timeout (minutes)", 0.0, 525_600.0, 0.0),
+                            "Give up after this long and send the input to No answer; 0 waits until answered.",
+                        ),
+                    ),
+                ],
+            )
+            .summary("message"),
+            |_| Arc::new(Ask),
+        ),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
                         crate::kinds::WAIT_FOR_WEBHOOK,
                         "Wait for webhook",
                         Logic,
@@ -313,6 +443,80 @@ mod tests {
             }
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn ask_checks_and_types_the_answers() {
+        let waits = Waits::new();
+        let c = ctx(&waits);
+        let config = json!({
+            "message": "Room for {{ input.group }}?",
+            "fields": [
+                { "name": "room", "type": "select", "options": "A\nB", "required": true },
+                { "name": "seats", "type": "number" }
+            ]
+        });
+        let task = tokio::spawn(async move {
+            Ask.execute(out("in", json!({ "group": 7 })), &config, &c)
+                .await
+        });
+        let (run, wait) = opened(&waits).await;
+        assert_eq!(wait.kind, WaitKind::Form);
+        assert_eq!(wait.message, "Room for 7?");
+        let answer = |data: Value| Answer {
+            via: "link".into(),
+            data,
+            ..Answer::default()
+        };
+        let wrong = waits
+            .answer(
+                &run,
+                &wait.key,
+                answer(json!({ "room": "C", "seats": "x" })),
+            )
+            .unwrap_err();
+        assert_eq!(
+            wrong,
+            "Room: Choose one of the options; Seats: Enter a number"
+        );
+        waits
+            .answer(
+                &run,
+                &wait.key,
+                answer(json!({ "room": "B", "seats": "12" })),
+            )
+            .unwrap();
+        let ports = task.await.unwrap().unwrap();
+        assert_eq!(
+            ports[ANSWERS_PORT],
+            json!({ "answers": { "room": "B", "seats": 12 }, "via": "link", "input": { "group": 7 } })
+        );
+        assert!(
+            waits
+                .answer(&run, &wait.key, answer(json!({ "room": "A" })))
+                .is_err(),
+            "a second answer is refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn ask_takes_the_timeout_port_when_no_one_answers() {
+        let waits = Waits::new();
+        let c = ctx(&waits);
+        let config = json!({
+            "fields": [{ "name": "room", "type": "text" }],
+            "timeoutMinutes": 0.0005
+        });
+        let ports = Ask
+            .execute(out("in", json!("x")), &config, &c)
+            .await
+            .unwrap();
+        assert_eq!(ports[TIMEOUT_PORT], json!({ "input": "x" }));
+        let empty = Ask
+            .execute(Ports::new(), &json!({ "fields": [] }), &ctx(&waits))
+            .await
+            .unwrap_err();
+        assert!(empty.0.contains("add at least one field"), "{empty:?}");
     }
 
     #[tokio::test]

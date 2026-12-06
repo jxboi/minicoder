@@ -122,6 +122,7 @@ impl NodeExecutor for Ask {
                 message: "go?".into(),
                 options: vec!["Go".into(), "Stop".into()],
                 correlation: None,
+                fields: serde_json::Value::Null,
                 since: flow_nodes::now_ms(),
                 deadline: None,
             })
@@ -1568,6 +1569,7 @@ async fn a_resumed_run_keeps_what_settled_and_runs_the_rest() {
         message: "go?".into(),
         options: vec!["Go".into(), "Stop".into()],
         correlation: None,
+        fields: serde_json::Value::Null,
         since: 0,
         deadline: None,
     };

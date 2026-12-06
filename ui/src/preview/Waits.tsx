@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, ExternalLink, Link2, UserCheck, Webhook } from "lucide-react";
+import { ClipboardPen, Copy, ExternalLink, Link2, UserCheck, Webhook } from "lucide-react";
 import type { OpenWait } from "../lib/types";
 import { usePreview } from "../store/preview";
 import { useRun } from "../store/run";
@@ -7,9 +7,11 @@ import { toast } from "../store/toast";
 import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { useRelativeTime } from "./History";
+import { AnswerFields } from "./AnswerFields";
 
-/** What this workflow's runs are paused on: approvals to answer here (or
- * with their link), and webhook waits with the URL that resumes them. */
+/** What this workflow's runs are paused on: approvals and Wait for answers
+ * nodes to answer here (or with their link), and webhook waits with the
+ * URL that resumes them. */
 export function Waits() {
   const workflowId = useWorkflows((s) => s.currentId);
   const liveRun = useRun((s) => s.runId);
@@ -43,6 +45,7 @@ function WaitCard({ w }: { w: OpenWait }) {
   const index = runs.findIndex((r) => r.id === w.runId);
   const number = index >= 0 ? runs.length - index : null;
   const approval = w.wait.kind === "approval";
+  const form = w.wait.kind === "form";
   const deadline = w.wait.deadline
     ? new Date(w.wait.deadline).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
     : null;
@@ -50,8 +53,14 @@ function WaitCard({ w }: { w: OpenWait }) {
   return (
     <section className="wait-card" data-kind={w.wait.kind}>
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
-        {approval ? <UserCheck size={13} className="text-[var(--cat-logic)]" /> : <Webhook size={13} className="text-[var(--cat-logic)]" />}
-        <span className="font-medium">{approval ? "Waiting for your approval" : "Waiting for a webhook"}</span>
+        {approval ? (
+          <UserCheck size={13} className="text-[var(--cat-logic)]" />
+        ) : form ? (
+          <ClipboardPen size={13} className="text-[var(--cat-logic)]" />
+        ) : (
+          <Webhook size={13} className="text-[var(--cat-logic)]" />
+        )}
+        <span className="font-medium">{approval ? "Waiting for your approval" : form ? "Waiting for your answers" : "Waiting for a webhook"}</span>
         <span className="text-subtle">
           {number ? `Run #${number} · ` : ""}
           {since}
@@ -65,7 +74,9 @@ function WaitCard({ w }: { w: OpenWait }) {
         )}
       </header>
       <p className="wait-message">{w.wait.message}</p>
-      {approval ? (
+      {form ? (
+        <AnswerFields w={w} idPrefix="wait" />
+      ) : approval ? (
         <>
           <textarea
             className="wait-comment"

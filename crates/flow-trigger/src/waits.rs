@@ -1,7 +1,8 @@
 //! What the webhook server does for paused runs: a signed approval link
 //! per open approval (`/approve/<run>/<key>?sig=…`, a small page with a
-//! button per option), and `/wait/<key>`, which resumes the run whose
-//! Wait for webhook node waits for that key.
+//! button per option), a signed answer link per Wait for answers node
+//! (`/answer/<run>/<key>?sig=…`, its fields as a form), and `/wait/<key>`,
+//! which resumes the run whose Wait for webhook node waits for that key.
 //!
 //! The server listens while any wait is open, not only while a workflow
 //! has a Webhook trigger, so links and webhook waits work for runs picked
@@ -18,6 +19,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::Inner;
+use crate::form::{body as form_body, fields_html};
 use crate::html::{escape, page};
 use crate::webhook::{SECRET_HEADER, pairs, parse_body, problem, same};
 
@@ -60,6 +62,21 @@ fn encode(text: &str) -> String {
     out
 }
 
+/// The signature an answer link (a Wait for answers node's) carries.
+/// Signed apart from approval links, so one can't stand in for the other.
+pub(crate) fn answer_signature(secret: &[u8], run_id: &str, key: &str) -> String {
+    hmac(secret, format!("answer\n{run_id}\n{key}").as_bytes())
+}
+
+pub(crate) fn answer_path(secret: &[u8], run_id: &str, key: &str) -> String {
+    format!(
+        "/answer/{}/{}?sig={}",
+        encode(run_id),
+        encode(key),
+        answer_signature(secret, run_id, key)
+    )
+}
+
 pub(crate) fn approval_path(secret: &[u8], run_id: &str, key: &str) -> String {
     format!(
         "/approve/{}/{}?sig={}",
@@ -88,14 +105,7 @@ pub(crate) async fn approve(
     };
     let expected = signature(&hub.link_secret(), &run_id, &key);
     if !same(sig.as_bytes(), expected.as_bytes()) {
-        return (
-            StatusCode::FORBIDDEN,
-            page(
-                "Link not valid",
-                "<h1>This link isn't valid</h1><p class=muted>Open the run in Minicoder to answer it there.</p>",
-            ),
-        )
-            .into_response();
+        return not_valid();
     }
     let wait = hub
         .runtime
@@ -163,6 +173,106 @@ pub(crate) async fn approve(
             escape(&wait.message)
         ),
     )
+}
+
+fn not_valid() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        page(
+            "Link not valid",
+            "<h1>This link isn't valid</h1><p class=muted>Open the run in Minicoder to answer it there.</p>",
+        ),
+    )
+        .into_response()
+}
+
+fn already_answered() -> Response {
+    (
+        StatusCode::CONFLICT,
+        page(
+            "Already answered",
+            "<h1>This was already answered</h1><p class=muted>Or it timed out, or the run ended. Nothing more to do here.</p>",
+        ),
+    )
+        .into_response()
+}
+
+/// A Wait for answers node's link: its question and fields as a form. A
+/// submission is checked like a Form trigger's; one that passes resumes
+/// the run with the typed answers.
+pub(crate) async fn answer(
+    State(hub): State<Weak<Inner>>,
+    Path((run_id, key)): Path<(String, String)>,
+    Query(Signed { sig }): Query<Signed>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(hub) = hub.upgrade() else {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "Shutting down");
+    };
+    let expected = answer_signature(&hub.link_secret(), &run_id, &key);
+    if !same(sig.as_bytes(), expected.as_bytes()) {
+        return not_valid();
+    }
+    let open = hub
+        .runtime
+        .waits()
+        .open()
+        .into_iter()
+        .find(|(r, w)| r == &run_id && w.key == key)
+        .map(|(_, w)| w);
+    let wait = open.or_else(|| {
+        // Saved before a restart and not picked up yet.
+        hub.runtime
+            .history_run(&run_id)
+            .filter(|r| r.status == flow_engine::RunStatus::Waiting)
+            .and_then(|r| r.waits.into_iter().find(|w| w.key == key))
+    });
+    let Some(wait) = wait.filter(|w| w.kind == WaitKind::Form) else {
+        return already_answered();
+    };
+    let fields = flow_nodes::nodes::form::fields(&json!({ "fields": wait.fields }));
+    let show = |given: &Map<String, Value>, wrong: &[(String, String)]| {
+        page(
+            "Your answers, please",
+            &format!(
+                r#"<h1>Your answers, please</h1><pre>{}</pre><form method="post">{}<button type="submit">Send</button></form>"#,
+                escape(&wait.message),
+                fields_html(&fields, given, wrong)
+            ),
+        )
+    };
+    if method != Method::POST {
+        let start: Map<String, Value> = fields
+            .iter()
+            .filter(|f| !f.value.is_null() && f.ty == "hidden")
+            .map(|f| (f.name.clone(), f.value.clone()))
+            .collect();
+        return show(&start, &[]);
+    }
+    let given = form_body(&headers, &body);
+    let answers = match flow_nodes::nodes::form::validate(&fields, &given) {
+        Ok(a) => a,
+        Err(wrong) => {
+            let mut r = show(&given, &wrong);
+            *r.status_mut() = StatusCode::BAD_REQUEST;
+            return r;
+        }
+    };
+    let answer = Answer {
+        choice: None,
+        comment: None,
+        via: "link".into(),
+        data: Value::Object(answers),
+    };
+    match hub.runtime.answer(&run_id, &key, answer, Arc::new(|_| {})) {
+        Ok(()) => page(
+            "Answered",
+            "<h1>Thanks — your answers were sent</h1><p class=muted>The run carries on. You can close this page.</p>",
+        ),
+        Err(_) => already_answered(),
+    }
 }
 
 pub(crate) async fn webhook(
@@ -253,6 +363,12 @@ mod tests {
             signature(b"secret", "r", "a"),
             signature(b"other", "r", "a")
         );
+        assert_ne!(
+            signature(b"secret", "r", "a"),
+            answer_signature(b"secret", "r", "a"),
+            "an approval link can't answer a form wait, or the other way"
+        );
+        assert!(answer_path(b"s", "r", "k").starts_with("/answer/r/k?sig="));
         assert_eq!(escape("<b>&\""), "&lt;b&gt;&amp;&quot;");
     }
 }

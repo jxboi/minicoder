@@ -35,12 +35,12 @@ use chrono::{DateTime, TimeZone, Utc};
 use flow_core::Workflow;
 use flow_core::run::{RunRecord, RunStatus, RunSummary, RunTrigger};
 use flow_engine::{Engine, RunOptions};
-use flow_nodes::kinds::{DISPLAY, MANUAL, SCHEDULE, WEBHOOK};
+use flow_nodes::kinds::{DISPLAY, FORM, MANUAL, SCHEDULE, WEBHOOK};
 use flow_runtime::{RunRequest, Runtime};
 use flow_store::routines::{
     Admission, Admitted, CheckedPublish, DeliveryKey, QueuedRun, Recovered, Revision,
 };
-use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery};
+use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery, PublishedForm};
 use flow_trigger::schedule::LATE_AFTER;
 use flow_trigger::{Clock, CronSpec, Route, SystemClock, route_path};
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,7 @@ const CODE: &str = "logic.code";
 pub const ALLOWED_KINDS: &[&str] = &[
     SCHEDULE,
     WEBHOOK,
+    FORM,
     MANUAL,
     TRANSFORM,
     CODE,
@@ -400,6 +401,7 @@ pub fn connection_problems(
 pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -> AppResult<()> {
     let mut problems = Vec::new();
     let mut paths = HashSet::new();
+    let mut form_paths = HashSet::new();
     for node in &workflow.nodes {
         let name = node.label.as_deref().unwrap_or(&node.id);
         if !ALLOWED_KINDS.contains(&node.kind.as_str()) {
@@ -449,14 +451,26 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
                     "“{name}”: another Webhook trigger here has the same path"
                 ));
             }
+        } else if node.kind == FORM {
+            if !settings.published_webhooks {
+                problems.push(format!(
+                    "“{name}”: published webhooks and forms are turned off \
+                     (Settings → Routines → Published webhooks)"
+                ));
+            }
+            if !form_paths.insert(webhook_path(&workflow.id, &node.config)) {
+                problems.push(format!(
+                    "“{name}”: another Form trigger here has the same path"
+                ));
+            }
         }
     }
     if !workflow
         .nodes
         .iter()
-        .any(|n| n.kind == SCHEDULE || n.kind == WEBHOOK)
+        .any(|n| n.kind == SCHEDULE || n.kind == WEBHOOK || n.kind == FORM)
     {
-        problems.push("It has no Schedule or Webhook trigger to run on".into());
+        problems.push("It has no Schedule, Webhook or Form trigger to run on".into());
     }
     if let Err(invalid) = engine.check(workflow) {
         problems.extend(invalid.0);
@@ -567,11 +581,13 @@ pub async fn publish_checked(
                     continue;
                 }
                 let revision = s.revision(&p.revision_id)?;
-                for n in revision.workflow.nodes.iter().filter(|n| n.kind == WEBHOOK) {
-                    taken.insert(
-                        webhook_path(&p.workflow_id, &n.config),
-                        revision.workflow.name.clone(),
-                    );
+                for n in revision
+                    .workflow
+                    .nodes
+                    .iter()
+                    .filter(|n| n.kind == WEBHOOK || n.kind == FORM)
+                {
+                    taken.insert(served_at(&p.workflow_id, n), revision.workflow.name.clone());
                 }
             }
             Ok((draft, tests, active, taken))
@@ -581,11 +597,15 @@ pub async fn publish_checked(
         Ok(()) => Vec::new(),
         Err(e) => vec![e],
     };
-    for n in draft.nodes.iter().filter(|n| n.kind == WEBHOOK) {
-        let path = webhook_path(&draft.id, &n.config);
+    for n in draft
+        .nodes
+        .iter()
+        .filter(|n| n.kind == WEBHOOK || n.kind == FORM)
+    {
+        let path = served_at(&draft.id, n);
         if let Some(other) = taken.get(&path) {
             problems.push(format!(
-                "“{}”: /hooks/{path} is served by “{other}”, published already",
+                "“{}”: {path} is served by “{other}”, published already",
                 n.label.as_deref().unwrap_or(&n.id)
             ));
         }
@@ -701,9 +721,17 @@ fn changed_message(draft: bool, tests: bool, active: Option<i64>) -> String {
     )
 }
 
-/// Where a Webhook trigger is served, below `/hooks/`.
+/// Where a Webhook trigger is served, below `/hooks/` (a Form trigger,
+/// below `/forms/`).
 fn webhook_path(workflow_id: &str, config: &Value) -> String {
     route_path(config["path"].as_str().unwrap_or(""), workflow_id)
+}
+
+/// A Webhook or Form trigger's whole path: `/hooks/<path>` or
+/// `/forms/<path>`.
+fn served_at(workflow_id: &str, node: &flow_core::Node) -> String {
+    let below = if node.kind == FORM { "forms" } else { "hooks" };
+    format!("/{below}/{}", webhook_path(workflow_id, &node.config))
 }
 
 fn cron_of(config: &Value) -> Result<CronSpec, String> {
@@ -1157,7 +1185,7 @@ impl Admitter for Hooks {
         let event = Admission::delivery(
             &delivery.workflow_id,
             &delivery.node,
-            WEBHOOK,
+            &delivery.kind,
             delivery.event.clone(),
             delivery.detail.clone(),
             capacity,
@@ -1186,6 +1214,47 @@ impl Admitter for Hooks {
         self.0
             .upgrade()
             .map_or(flow_trigger::AFTER_RUN_TIMEOUT, |i| i.after_run_timeout)
+    }
+
+    fn form(&self, path: &str) -> Option<PublishedForm> {
+        let inner = self.0.upgrade()?;
+        if !(inner.settings)().published_webhooks {
+            return None;
+        }
+        inner
+            .db
+            .with(|s| {
+                for p in s.published_all()? {
+                    let revision = s.revision(&p.revision_id)?;
+                    for n in revision.workflow.nodes.iter().filter(|n| n.kind == FORM) {
+                        if webhook_path(&p.workflow_id, &n.config) == path {
+                            return Ok(Some(PublishedForm {
+                                workflow_id: p.workflow_id.clone(),
+                                node: n.id.clone(),
+                                config: n.config.clone(),
+                                paused: p.paused_at.is_some(),
+                            }));
+                        }
+                    }
+                }
+                Ok(None)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn idle(&self, workflow_id: &str) -> bool {
+        let Some(inner) = self.0.upgrade() else {
+            return false;
+        };
+        inner
+            .db
+            .with(|s| {
+                Ok(s.queue(Some(workflow_id))?
+                    .iter()
+                    .all(|q| !matches!(q.state, QueueState::Queued | QueueState::Running)))
+            })
+            .unwrap_or(false)
     }
 
     fn wait(&self, run_id: &str) -> oneshot::Receiver<RunRecord> {
@@ -1295,6 +1364,9 @@ pub struct RoutineStatus {
     /// Runs admitted and not started yet, or going, oldest first.
     pub queue: Vec<QueueItem>,
     pub runner: RunnerStatus,
+    /// The active revision's Form triggers' links on the runner's port,
+    /// while it serves published webhooks and forms.
+    pub forms: Vec<String>,
 }
 
 /// What **Publish** did: the routine's status after it, and how its
@@ -1794,6 +1866,21 @@ impl Routines {
                         queue.push(queue_item(&q, number));
                     }
                 }
+                let forms = match &revision {
+                    Some(r) if settings.published_webhooks => r
+                        .workflow
+                        .nodes
+                        .iter()
+                        .filter(|n| n.kind == FORM)
+                        .map(|n| {
+                            flow_trigger::form_url(
+                                settings.webhook_port,
+                                &webhook_path(&id, &n.config),
+                            )
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let mut problems: Vec<String> = match check(&engine, &draft, &settings) {
                     Ok(()) => Vec::new(),
                     Err(e) => e.lines().map(String::from).collect(),
@@ -1812,6 +1899,7 @@ impl Routines {
                     problems,
                     last_run: history.into_iter().next(),
                     runner,
+                    forms,
                     now: Utc::now(),
                 }))
             })
@@ -1985,6 +2073,7 @@ struct LiveParts {
     problems: Vec<String>,
     last_run: Option<RoutineRun>,
     runner: RunnerStatus,
+    forms: Vec<String>,
     now: DateTime<Utc>,
 }
 
@@ -2034,5 +2123,6 @@ fn live(p: LiveParts) -> RoutineStatus {
         last_run: p.last_run,
         queue: p.queue,
         runner: p.runner,
+        forms: p.forms,
     }
 }

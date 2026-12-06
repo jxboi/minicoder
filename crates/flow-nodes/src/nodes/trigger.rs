@@ -391,45 +391,52 @@ cfg(
                 (
                     "fields",
                     about(
-                        json!({
-                            "type": "array",
-                            "title": "Fields",
-                            "x-widget": "form_fields",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "label": { "type": "string", "title": "Label" },
-                                    "name": { "type": "string", "title": "Key" },
-                                    "type": { "type": "string", "title": "Type", "enum": crate::nodes::form::FIELD_TYPES, "default": "text" },
-                                    "required": { "type": "boolean", "title": "Required", "default": false },
-                                    "options": { "type": "string", "title": "Options" },
-                                    "placeholder": { "type": "string", "title": "Placeholder" },
-                                    "help": { "type": "string", "title": "Help text" },
-                                    "value": { "type": "string", "title": "Test value" }
-                                }
-                            },
-                            "default": [
-                                { "label": "Name", "name": "name", "type": "text", "required": true, "value": "Ada" },
-                                { "label": "Email", "name": "email", "type": "email", "required": false, "value": "ada@example.com" },
-                                { "label": "Message", "name": "message", "type": "long_text", "required": true, "value": "Loving it so far." }
-                            ]
-                        }),
+                        crate::nodes::form::fields_schema(json!([
+                            { "label": "Name", "name": "name", "type": "text", "required": true, "value": "Ada" },
+                            { "label": "Email", "name": "email", "type": "email", "required": false, "value": "ada@example.com" },
+                            { "label": "Message", "name": "message", "type": "long_text", "required": true, "value": "Loving it so far." }
+                        ])),
                         "Each submission starts a run; the answers, keyed by each field's key, are its input. Test values are used when you press Run.",
                     ),
                 ),
                 ("submitLabel", text("Button", "Submit", None)),
                 (
+                    "respond",
+                    about(
+                        choice(
+                            "Respond",
+                            &["right away", "with the result"],
+                            "right away",
+                        ),
+                        "“with the result” waits up to 30 s for the run and shows what its Display nodes produced, as text and tables. A run that takes longer carries on, and the page says you'll follow up.",
+                    ),
+                ),
+                (
                     "thanks",
                     about(
                         text("After submitting", "Thanks — your answers were sent.", None),
-                        "Shown once the run has started.",
+                        "Shown once the run has started (with the result: when it shows nothing, or takes too long).",
+                    ),
+                ),
+                (
+                    "accessCode",
+                    about(
+                        placeholder(text("Access code", "", Some("secret")), "None"),
+                        "When set, the page asks for this code and a submission without it starts no run. Share it with the link.",
+                    ),
+                ),
+                (
+                    "maxPerMinute",
+                    about(
+                        integer("Submissions a minute", 0, 10_000, 0),
+                        "More than this in a minute are refused with “Too many answers”. 0 for no limit.",
                     ),
                 ),
                 (
                     "path",
                     about(
                         placeholder(text("Path", "", None), "Workflow id"),
-                        "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. Anyone who can reach that address can submit, so share it through a tunnel only with people you trust.",
+                        "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. `?<key>=<value>` in the link fills a field in. Anyone who can reach that address can submit, so before sharing it through a tunnel set an access code and a limit.",
                     ),
                 ),
             ],

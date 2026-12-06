@@ -18,7 +18,18 @@ pub const FIELD_TYPES: &[&str] = &[
     "select",
     "checkbox",
     "date",
+    "multiple",
+    "rating",
+    "url",
+    "hidden",
 ];
+
+/// Keys the served page uses for itself (the access code, the honeypot);
+/// a field can't take a name that starts with this.
+pub const RESERVED_PREFIX: &str = "_mc_";
+
+/// The highest rating a rating field takes (the lowest is 1).
+pub const RATING_MAX: i64 = 5;
 
 /// One field of a form, as its node's config lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,12 +40,51 @@ pub struct FormField {
     /// One of [`FIELD_TYPES`].
     pub ty: String,
     pub required: bool,
-    /// A select's choices.
+    /// A select's or a multiple choice's choices.
     pub options: Vec<String>,
     pub placeholder: String,
     pub help: String,
     /// The test value used when the workflow is run by hand.
     pub value: Value,
+}
+
+/// The config schema of a field list (the `form_fields` editor), starting
+/// with `default`. The Form trigger and Wait for answers share it.
+pub fn fields_schema(default: Value) -> Value {
+    serde_json::json!({
+        "type": "array",
+        "title": "Fields",
+        "x-widget": "form_fields",
+        "items": {
+            "type": "object",
+            "properties": {
+                "label": { "type": "string", "title": "Label" },
+                "name": { "type": "string", "title": "Key" },
+                "type": { "type": "string", "title": "Type", "enum": FIELD_TYPES, "default": "text" },
+                "required": { "type": "boolean", "title": "Required", "default": false },
+                "options": { "type": "string", "title": "Options" },
+                "placeholder": { "type": "string", "title": "Placeholder" },
+                "help": { "type": "string", "title": "Help text" },
+                "value": { "type": "string", "title": "Test value" }
+            }
+        },
+        "default": default
+    })
+}
+
+/// What's wrong with each field, as one line: `Email: Required; …`.
+pub fn describe(fields: &[FormField], wrong: &[(String, String)]) -> String {
+    wrong
+        .iter()
+        .map(|(name, e)| {
+            let label = fields
+                .iter()
+                .find(|f| &f.name == name)
+                .map_or(name.as_str(), |f| f.label.as_str());
+            format!("{label}: {e}")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// `Your name` → `your_name`: a field's key when only its label is set.
@@ -71,7 +121,7 @@ pub fn fields(config: &Value) -> Vec<FormField> {
             n if n.is_empty() => name_from_label(&label),
             n => n,
         };
-        if name.is_empty() || !seen.insert(name.clone()) {
+        if name.is_empty() || name.starts_with(RESERVED_PREFIX) || !seen.insert(name.clone()) {
             continue;
         }
         let ty = match s("type") {
@@ -79,6 +129,7 @@ pub fn fields(config: &Value) -> Vec<FormField> {
             t if t == "boolean" => "checkbox".into(),
             _ => "text".into(),
         };
+        let required = ty != "hidden" && crate::template::truthy(&f["required"]);
         let options = match &f["options"] {
             Value::Array(a) => a
                 .iter()
@@ -96,7 +147,8 @@ pub fn fields(config: &Value) -> Vec<FormField> {
             },
             name,
             ty,
-            required: crate::template::truthy(&f["required"]),
+            // No one can fill in a hidden field, so it can't be required.
+            required,
             options: options.into_iter().filter(|o| !o.is_empty()).collect(),
             placeholder: s("placeholder"),
             help: s("help"),
@@ -121,6 +173,18 @@ fn is_email(s: &str) -> bool {
         && !domain.ends_with('.')
 }
 
+/// An `http://` or `https://` address with a host and no spaces.
+fn is_url(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && !s.contains(char::is_whitespace)
+}
+
 fn number(s: &str) -> Option<Value> {
     let f = s.trim().parse::<f64>().ok().filter(|f| f.is_finite())?;
     if f.fract() == 0.0 && f.abs() < 9e15 {
@@ -140,6 +204,27 @@ pub fn check(field: &FormField, raw: Option<&Value>) -> Result<Value, String> {
         }
         return Ok(Value::Bool(on));
     }
+    if field.ty == "multiple" {
+        let picked: Vec<String> = match raw {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(a)) => a.iter().map(as_text).collect(),
+            // A test value lists one choice per line.
+            Some(other) => as_text(other).lines().map(str::to_string).collect(),
+        };
+        let mut chosen = Vec::new();
+        for p in picked.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            if !field.options.iter().any(|o| o == p) {
+                return Err("Choose from the options".into());
+            }
+            if !chosen.iter().any(|c: &Value| c == p) {
+                chosen.push(Value::String(p.to_string()));
+            }
+        }
+        if field.required && chosen.is_empty() {
+            return Err("Choose at least one".into());
+        }
+        return Ok(Value::Array(chosen));
+    }
     let text = match raw {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.trim().to_string(),
@@ -150,7 +235,7 @@ pub fn check(field: &FormField, raw: Option<&Value>) -> Result<Value, String> {
             return Err("Required".into());
         }
         return Ok(match field.ty.as_str() {
-            "number" | "date" | "select" => Value::Null,
+            "number" | "date" | "select" | "rating" => Value::Null,
             _ => Value::String(String::new()),
         });
     }
@@ -159,8 +244,52 @@ pub fn check(field: &FormField, raw: Option<&Value>) -> Result<Value, String> {
         "email" if !is_email(&text) => Err("Enter an email address".into()),
         "date" if !is_date(&text) => Err("Enter a date as YYYY-MM-DD".into()),
         "select" if !field.options.contains(&text) => Err("Choose one of the options".into()),
+        "rating" => match text.parse::<i64>() {
+            Ok(n) if (1..=RATING_MAX).contains(&n) => Ok(Value::from(n)),
+            _ => Err(format!("Choose a rating from 1 to {RATING_MAX}")),
+        },
+        "url" if !is_url(&text) => {
+            Err("Enter a web address starting with http:// or https://".into())
+        }
         _ => Ok(Value::String(text)),
     }
+}
+
+fn as_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The starting values a link gives (`/forms/<path>?email=a@b.c`): each
+/// field's value from `given` that passes its rule. A wrong value, an empty
+/// one or a key no field names is dropped, never shown as an error.
+pub fn prefill(fields: &[FormField], given: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for f in fields {
+        let Some(raw) = given.get(&f.name) else {
+            continue;
+        };
+        let loose = FormField {
+            required: false,
+            ..f.clone()
+        };
+        let empty = match raw {
+            Value::String(s) => s.trim().is_empty(),
+            Value::Array(a) => a.is_empty(),
+            Value::Null => true,
+            _ => false,
+        };
+        if empty {
+            continue;
+        }
+        if let Ok(v) = check(&loose, Some(raw)) {
+            out.insert(f.name.clone(), v);
+        }
+    }
+    out
 }
 
 /// Every field's answer, typed, or each wrong field with what's wrong.
@@ -303,6 +432,46 @@ mod tests {
         assert_eq!(check(&f[1], None).unwrap(), json!(""));
         assert_eq!(check(&f[3], Some(&json!(""))).unwrap(), Value::Null);
         assert_eq!(check(&f[3], Some(&json!(2.5))).unwrap(), json!(2.5));
+    }
+
+    /// The cases `ui/tests/form-fields.test.mjs` checks too, so the page
+    /// and Preview agree on every rule.
+    #[test]
+    fn shared_cases_pass() {
+        let file: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/form-cases.json")).unwrap();
+        for case in file["cases"].as_array().unwrap() {
+            let field = fields(&json!({ "fields": [case["field"].clone()] })).remove(0);
+            let given = (!case["given"].is_null()).then(|| &case["given"]);
+            let got = check(&field, given);
+            match case.get("ok") {
+                Some(ok) => assert_eq!(got.as_ref(), Ok(ok), "{case}"),
+                None => assert_eq!(
+                    got.as_ref().map_err(String::as_str),
+                    Err(case["error"].as_str().unwrap()),
+                    "{case}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn links_prefill_only_values_that_pass() {
+        let f = fields(&json!({ "fields": [
+            { "name": "email", "type": "email", "required": true },
+            { "name": "plan", "type": "select", "options": "free\npro" },
+            { "name": "source", "type": "hidden" },
+            { "name": "days", "type": "multiple", "options": "Mon\nTue" },
+            { "name": "_mc_code", "type": "text" }
+        ]}));
+        assert_eq!(f.len(), 4, "reserved names are skipped");
+        let given = json!({ "email": "a@b.c", "plan": "gold", "source": "newsletter", "days": "Tue", "other": "x" });
+        assert_eq!(
+            Value::Object(prefill(&f, given.as_object().unwrap())),
+            json!({ "email": "a@b.c", "source": "newsletter", "days": ["Tue"] })
+        );
+        let bad = json!({ "email": "nope" });
+        assert!(prefill(&f, bad.as_object().unwrap()).is_empty());
     }
 
     #[tokio::test]

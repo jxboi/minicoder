@@ -138,6 +138,7 @@ fn paused(
         .unwrap_or_else(|| node.to_string());
     let what = match wait.kind {
         WaitKind::Approval => "an approval",
+        WaitKind::Form => "answers",
         WaitKind::Webhook => "a webhook request",
     };
     eprintln!(

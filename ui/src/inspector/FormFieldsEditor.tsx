@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Copy, Plus, X } from "lucide-react";
 import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
-import { FIELD_TYPES, FIELD_TYPE_LABELS, fieldError, formFields, initialValue, nameFromLabel, optionList } from "../lib/form-fields";
+import { FIELD_TYPES, FIELD_TYPE_LABELS, RATING_MAX, fieldError, formFields, initialValue, nameFromLabel, optionList, type FieldValue } from "../lib/form-fields";
 import { FieldInput } from "../preview/InputForm";
 
 type Item = Record<string, JsonValue>;
@@ -103,7 +103,7 @@ export function FormFieldsEditor({ value, onChange }: { value: JsonValue; onChan
               </select>
               <code className={clsx(dupes.has(key) && "text-[var(--danger)]")}>{key || "no key"}</code>
               {it.required === true && <span>required</span>}
-              {type === "select" && <span>{optionList(it.options).length} options</span>}
+              {(type === "select" || type === "multiple") && <span>{optionList(it.options).length} options</span>}
               {dupes.has(key) && <span className="text-[var(--danger)]">key used twice: only the first counts</span>}
             </div>
             {expanded && (
@@ -151,13 +151,13 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
   return (
     <div className="flex flex-col gap-1.5 pl-[26px] pt-1">
       {row("Key", input("name", nameFromLabel(s(item.label)) || "answer_key"))}
-      {row(
+      {type !== "hidden" && row(
         "Required",
         <button type="button" role="switch" aria-checked={item.required === true} onClick={() => onPatch({ required: item.required !== true })} className="switch justify-self-start">
           <span />
         </button>,
       )}
-      {type === "select" &&
+      {(type === "select" || type === "multiple") &&
         row(
           "Options",
           <textarea
@@ -168,7 +168,8 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
             onChange={(e) => onPatch({ options: e.target.value })}
           />,
         )}
-      {type !== "checkbox" && type !== "select" && row("Placeholder", input("placeholder"))}
+      {!["checkbox", "select", "multiple", "rating", "hidden"].includes(type) && row("Placeholder", input("placeholder"))}
+      {type === "hidden" && <p className="text-[11.5px] text-subtle">Not shown on the page. A link sets it with ?{s(item.name) || "key"}=…, else it's the test value.</p>}
       {row("Help text", input("help", "Shown under the field"))}
       {row(
         "Test value",
@@ -182,6 +183,21 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
           >
             <span />
           </button>
+        ) : type === "multiple" ? (
+          <textarea
+            className="field resize-y py-1 text-[12px]"
+            rows={2}
+            value={s(item.value)}
+            placeholder="Choices ticked, one per line"
+            onChange={(e) => onPatch({ value: e.target.value })}
+          />
+        ) : type === "rating" ? (
+          <select className="field h-[26px] py-0 text-[12px]" value={s(item.value)} onChange={(e) => onPatch({ value: e.target.value })}>
+            <option value="">None</option>
+            {Array.from({ length: RATING_MAX }, (_, i) => (
+              <option key={i}>{i + 1}</option>
+            ))}
+          </select>
         ) : type === "select" ? (
           <select className="field h-[26px] py-0 text-[12px]" value={s(item.value)} onChange={(e) => onPatch({ value: e.target.value })}>
             <option value="">None</option>
@@ -204,7 +220,7 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
  * here aren't kept. */
 function FormPreview({ value }: { value: JsonValue }) {
   const fields = useMemo(() => formFields(value), [value]);
-  const [typed, setTyped] = useState<Record<string, string | boolean>>({});
+  const [typed, setTyped] = useState<Record<string, FieldValue>>({});
   if (fields.length === 0) return null;
   return (
     <div className="form-preview" data-form-preview>

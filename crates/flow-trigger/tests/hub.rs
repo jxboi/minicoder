@@ -656,3 +656,473 @@ async fn form_pages_check_answers_and_start_runs() {
     assert_eq!(hub.webhook_port().await, None);
     hub.shutdown().await;
 }
+
+/// A raw response's status, headers (lower-cased) and body.
+async fn raw(port: u16, request: String) -> (u16, String, String) {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).await.unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    (
+        text[9..12].parse().unwrap(),
+        head.to_ascii_lowercase(),
+        body.to_string(),
+    )
+}
+
+/// A one-trigger form workflow: form → `step` → display.
+fn form_workflow(id: &str, form_config: Value, step: Node) -> Workflow {
+    let step_id = step.id.clone();
+    Workflow {
+        id: id.into(),
+        name: id.into(),
+        nodes: vec![
+            node("ask", "trigger.form", form_config),
+            step,
+            node("show", "output.display", json!({ "title": "Booking" })),
+        ],
+        edges: vec![wire("ask", &step_id), wire(&step_id, "show")],
+        frames: Vec::new(),
+    }
+}
+
+/// FORMS-PLAN Phase 1: "with the result" shows the run's Display output
+/// (escaped), a failure shows a generic line and the run id but not the
+/// error, and a run still going at the limit gets the follow-up message
+/// and carries on.
+#[tokio::test(flavor = "multi_thread")]
+async fn forms_respond_with_the_result() {
+    let host = Arc::new(Host::default());
+    let hub = hub(&host);
+    hub.set_after_run_timeout(Duration::from_millis(400));
+    let fields = json!([{ "name": "name", "type": "text", "required": true }]);
+    let shows = form_workflow(
+        "wf-result",
+        json!({ "path": "result", "respond": "with the result", "thanks": "Thanks!", "fields": fields }),
+        node(
+            "shape",
+            "data.transform",
+            json!({ "template": "Seat saved for {{ input.name }}, 3 places left" }),
+        ),
+    );
+    let fails = form_workflow(
+        "wf-fails",
+        json!({ "path": "fails", "respond": "with the result", "fields": fields }),
+        node(
+            "shape",
+            "logic.code",
+            json!({ "script": "throw \"db password hunter2 at /srv/app\"" }),
+        ),
+    );
+    let mut pauses = form_workflow(
+        "wf-slow",
+        json!({ "path": "slow", "respond": "with the result", "thanks": "Thanks!", "fields": fields }),
+        node(
+            "shape",
+            "logic.approve",
+            json!({ "message": "ok?", "options": ["Yes"] }),
+        ),
+    );
+    pauses.edges[1].source_port = "choice:Yes".into();
+    for wf in [shows, fails, pauses] {
+        hub.enable(wf, &[]).await.unwrap();
+    }
+    let port = hub.webhook_port().await.unwrap();
+
+    let (code, _, page) = raw(
+        port,
+        form("/forms/result", "name=%3Cscript%3Ealert(1)%3C%2Fscript%3E"),
+    )
+    .await;
+    assert_eq!(code, 200, "{page}");
+    assert!(page.contains("<h2>Booking</h2>"), "{page}");
+    assert!(
+        page.contains("Seat saved for &lt;script&gt;alert(1)&lt;/script&gt;, 3 places left"),
+        "shown as text: {page}"
+    );
+    assert!(!page.contains("<script>"));
+
+    let (code, _, page) = raw(port, form("/forms/fails", "name=Ada")).await;
+    assert_eq!(code, 500);
+    assert!(
+        page.contains("Something went wrong; your answers were received"),
+        "{page}"
+    );
+    assert!(!page.contains("hunter2"), "no error text: {page}");
+    let failed = host.wait_for_runs(2, Duration::from_secs(5)).await;
+    let failed = failed.iter().find(|r| r.workflow_id == "wf-fails").unwrap();
+    assert!(page.contains(&failed.id), "the run id is shown");
+
+    let (code, _, page) = raw(port, form("/forms/slow", "name=Ada")).await;
+    assert_eq!(code, 200);
+    assert!(
+        page.contains("Thanks!") && page.contains("We'll follow up."),
+        "{page}"
+    );
+    assert_eq!(hub.status("wf-slow").running, 1, "the run carries on");
+
+    hub.shutdown().await;
+}
+
+/// FORMS-PLAN Phase 2: links prefill fields (dropping wrong values),
+/// hidden fields reach the run, the new field types are checked and typed,
+/// and the access code, the per-minute limit and the honeypot each keep a
+/// submission from starting a run.
+#[tokio::test(flavor = "multi_thread")]
+async fn forms_prefill_and_protect() {
+    let host = Arc::new(Host::default());
+    let hub = hub(&host);
+    let wf = workflow(
+        "wf-signup",
+        node(
+            "ask",
+            "trigger.form",
+            json!({
+                "path": "signup",
+                "accessCode": "s3same",
+                "maxPerMinute": 3,
+                "fields": [
+                    { "name": "email", "type": "email", "required": true },
+                    { "name": "plan", "type": "select", "options": "free\npro" },
+                    { "name": "days", "type": "multiple", "options": "Mon\nTue\nWed", "required": true },
+                    { "name": "stars", "type": "rating" },
+                    { "name": "site", "type": "url" },
+                    { "name": "source", "type": "hidden", "value": "direct" }
+                ]
+            }),
+        ),
+        "{{ input.email }}",
+    );
+    hub.enable(wf, &[]).await.unwrap();
+    let port = hub.webhook_port().await.unwrap();
+
+    let (code, _, page) = raw(
+        port,
+        get("/forms/signup?email=a%40b.c&plan=gold&source=newsletter&days=Tue"),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(page.contains(r#"name="email" value="a@b.c""#), "{page}");
+    assert!(
+        !page.contains(r#"value="gold" selected"#) && !page.contains("Choose one of the options"),
+        "a wrong value is dropped quietly"
+    );
+    assert!(
+        page.contains(r#"<input type="hidden" name="source" value="newsletter">"#),
+        "{page}"
+    );
+    assert!(page.contains(r#"value="Tue" checked"#), "{page}");
+    assert!(page.contains(r#"name="_mc_code""#) && page.contains(r#"name="_mc_website""#));
+    let (_, _, page) = raw(port, get("/forms/signup?email=nope")).await;
+    assert!(
+        page.contains(r#"name="email" value="""#) && !page.contains("Enter an email address"),
+        "{page}"
+    );
+    let (_, _, page) = raw(port, get("/forms/signup")).await;
+    assert!(
+        page.contains(r#"name="source" value="direct""#),
+        "the test value otherwise"
+    );
+
+    let good =
+        "email=a%40b.c&days=Mon&days=Wed&stars=4&site=https%3A%2F%2Fa.example&source=newsletter";
+    let (code, _, page) = raw(
+        port,
+        form("/forms/signup", &format!("{good}&_mc_code=wrong")),
+    )
+    .await;
+    assert_eq!(code, 403);
+    assert!(
+        page.contains("That access code isn't right") && !page.contains("wrong\""),
+        "{page}"
+    );
+    let (code, _, page) = raw(
+        port,
+        form(
+            "/forms/signup",
+            "_mc_code=s3same&email=a%40b.c&stars=9&site=a.example",
+        ),
+    )
+    .await;
+    assert_eq!(code, 400);
+    assert!(
+        page.contains("Choose at least one")
+            && page.contains("Choose a rating from 1 to 5")
+            && page.contains("Enter a web address"),
+        "{page}"
+    );
+    let (code, _, page) = raw(
+        port,
+        form(
+            "/forms/signup",
+            &format!("{good}&_mc_code=s3same&_mc_website=spam.example"),
+        ),
+    )
+    .await;
+    assert_eq!(code, 200, "a bot sees the thank-you page");
+    assert!(page.contains("your answers were sent"));
+    assert!(
+        host.runs.lock().unwrap().is_empty(),
+        "none of these started a run"
+    );
+
+    // That was 4 submissions; the limit of 3 a minute refuses the next.
+    let (code, head, page) = raw(
+        port,
+        form("/forms/signup", &format!("{good}&_mc_code=s3same")),
+    )
+    .await;
+    assert_eq!(code, 429, "{page}");
+    assert!(head.contains("retry-after: 60") && page.contains("Too many answers"));
+
+    hub.disable("wf-signup").await;
+    let mut wf = workflow(
+        "wf-signup",
+        node(
+            "ask",
+            "trigger.form",
+            json!({
+                "path": "signup2",
+                "accessCode": "s3same",
+                "maxPerMinute": 3,
+                "fields": [
+                    { "name": "email", "type": "email", "required": true },
+                    { "name": "days", "type": "multiple", "options": "Mon\nTue\nWed", "required": true },
+                    { "name": "stars", "type": "rating" },
+                    { "name": "site", "type": "url" },
+                    { "name": "source", "type": "hidden", "value": "direct" }
+                ]
+            }),
+        ),
+        "{{ input.email }}",
+    );
+    wf.id = "wf-signup-2".into();
+    hub.enable(wf, &[]).await.unwrap();
+    let port = hub.webhook_port().await.unwrap();
+    let mut accepted = 0;
+    for _ in 0..6 {
+        let (code, _, _) = raw(
+            port,
+            form("/forms/signup2", &format!("{good}&_mc_code=s3same")),
+        )
+        .await;
+        accepted += u32::from(code == 200);
+    }
+    assert_eq!(accepted, 3, "only the allowed number");
+    let runs = host.wait_for_runs(3, Duration::from_secs(5)).await;
+    assert_eq!(runs.len(), 3);
+    assert_eq!(
+        runs[0].input,
+        json!({ "email": "a@b.c", "days": ["Mon", "Wed"], "stars": 4, "site": "https://a.example", "source": "newsletter" })
+    );
+    hub.shutdown().await;
+}
+
+/// Runs saved in memory, so a "restarted" runtime finds the paused run.
+#[derive(Default)]
+struct Saved(Mutex<Vec<RunRecord>>);
+
+impl flow_runtime::RunHistory for Saved {
+    fn save_run(&self, record: &RunRecord) {
+        let mut all = self.0.lock().unwrap();
+        match all.iter_mut().find(|r| r.id == record.id) {
+            Some(r) => *r = record.clone(),
+            None => all.push(record.clone()),
+        }
+    }
+    fn load_run(&self, id: &str) -> Option<RunRecord> {
+        self.0.lock().unwrap().iter().find(|r| r.id == id).cloned()
+    }
+    fn unfinished_runs(&self) -> Vec<RunRecord> {
+        let all = self.0.lock().unwrap();
+        all.iter()
+            .filter(|r| !r.status.is_finished())
+            .cloned()
+            .collect()
+    }
+}
+
+fn session<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(f)
+}
+
+async fn answer_link(
+    hub: &TriggerHub,
+    runtime: &flow_runtime::Runtime,
+    run_id: &str,
+) -> (u16, String) {
+    let url = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if !runtime.waits().open().is_empty()
+                && let Some(url) = hub.answer_url(run_id, "room").await
+            {
+                return url;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the server comes up for the wait");
+    let port: u16 = url[17..].split('/').next().unwrap().parse().unwrap();
+    (port, url[url.find("/answer").unwrap()..].to_string())
+}
+
+/// FORMS-PLAN Phase 3: a Wait for answers node pauses the run; its signed
+/// link shows the fields, keeps the good answers when one is wrong, and
+/// survives a restart; the right answers resume the run typed, and a
+/// second answer is refused.
+#[test]
+fn wait_for_answers_links_take_typed_answers_across_a_restart() {
+    use flow_runtime::{RunRequest, Runtime};
+    let history = Arc::new(Saved::default());
+    let wf = Workflow {
+        id: "wf-ask".into(),
+        name: "Ask".into(),
+        nodes: vec![
+            node("start", "trigger.manual", json!({})),
+            node(
+                "room",
+                "logic.ask",
+                json!({
+                    "message": "Which room for <{{ input.group }}>?",
+                    "fields": [
+                        { "label": "Room", "name": "room", "type": "select", "options": "Studio A\nStudio B", "required": true },
+                        { "label": "Seats", "name": "seats", "type": "number", "required": true },
+                        { "label": "Note", "name": "note", "type": "long_text" }
+                    ]
+                }),
+            ),
+            node("show", "output.display", json!({})),
+        ],
+        edges: vec![
+            wire("start", "room"),
+            Edge {
+                id: "room->show".into(),
+                source: "room".into(),
+                source_port: "answers".into(),
+                target: "show".into(),
+                target_port: "in".into(),
+            },
+        ],
+        frames: Vec::new(),
+    };
+
+    let (run_id, path) = session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let hub = TriggerHub::new(
+            runtime.clone(),
+            Arc::new(Host::default()),
+            TriggerSettings { webhook_port: 0 },
+        );
+        hub.set_link_secret(b"kept in the keychain");
+        let started = runtime
+            .start(
+                RunRequest::new(wf, json!({ "group": "Team 7" })),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let run_id = started.run_id.clone();
+        let (port, path) = answer_link(&hub, &runtime, &run_id).await;
+        assert!(
+            path.starts_with(&format!("/answer/{run_id}/room?sig=")),
+            "{path}"
+        );
+
+        let (code, _, page) = raw(port, get(&path)).await;
+        assert_eq!(code, 200);
+        assert!(
+            page.contains("Which room for &lt;Team 7&gt;?"),
+            "escaped: {page}"
+        );
+        assert!(page.contains(r#"<option value="Studio B">"#) && page.contains(r#"name="seats""#));
+        assert_eq!(
+            raw(port, get(&path.replace("sig=", "sig=0"))).await.0,
+            403,
+            "a changed signature"
+        );
+        assert_eq!(
+            raw(port, get(&path.replace("/answer/", "/approve/")))
+                .await
+                .0,
+            403,
+            "an answer link's signature doesn't open the approval page"
+        );
+
+        let (code, _, page) = raw(
+            port,
+            form(&path, "room=Studio+C&seats=lots&note=Bring+chairs"),
+        )
+        .await;
+        assert_eq!(code, 400);
+        assert!(
+            page.contains("Choose one of the options") && page.contains("Enter a number"),
+            "{page}"
+        );
+        assert!(
+            page.contains(">Bring chairs</textarea>"),
+            "good answers are kept: {page}"
+        );
+        assert_eq!(runtime.waits().open().len(), 1, "still waiting");
+        hub.shutdown().await;
+        (run_id, path)
+    });
+    assert_eq!(
+        flow_runtime::RunHistory::load_run(&*history, &run_id)
+            .unwrap()
+            .status,
+        RunStatus::Waiting,
+        "saved as waiting when the app quit"
+    );
+
+    session(async {
+        let runtime = Runtime::new(Engine::builtin(), history.clone());
+        let hub = TriggerHub::new(
+            runtime.clone(),
+            Arc::new(Host::default()),
+            TriggerSettings { webhook_port: 0 },
+        );
+        hub.set_link_secret(b"kept in the keychain");
+        assert_eq!(
+            runtime.restore(Arc::new(|_| {})),
+            std::slice::from_ref(&run_id)
+        );
+        let (port, again) = answer_link(&hub, &runtime, &run_id).await;
+        assert_eq!(again, path, "the same link works after the restart");
+
+        let (code, _, page) = raw(port, form(&path, "room=Studio+B&seats=12&note=")).await;
+        assert_eq!(code, 200, "{page}");
+        let done = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(r) = runtime
+                    .history_run(&run_id)
+                    .filter(|r| r.status.is_finished())
+                {
+                    return r;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(done.status, RunStatus::Succeeded, "{:?}", done.error);
+        let shown = &done.nodes["show"].outputs.as_ref().unwrap()["display"]["value"];
+        assert_eq!(
+            shown["answers"],
+            json!({ "room": "Studio B", "seats": 12, "note": "" })
+        );
+        assert_eq!(shown["via"], json!("link"));
+
+        let (code, _, page) = raw(port, form(&path, "room=Studio+A&seats=1")).await;
+        assert_eq!(code, 409);
+        assert!(page.contains("already answered"), "{page}");
+        hub.shutdown().await;
+    });
+}

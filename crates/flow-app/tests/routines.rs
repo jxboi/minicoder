@@ -144,7 +144,7 @@ fn revisions_are_published_from_drafts_and_survive_edits() {
             .await
             .unwrap_err();
         assert!(
-            refused.contains("no Schedule or Webhook trigger"),
+            refused.contains("no Schedule, Webhook or Form trigger"),
             "{refused}"
         );
         assert!(refused.contains("logic.approve"), "{refused}");

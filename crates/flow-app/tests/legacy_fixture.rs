@@ -220,8 +220,9 @@ fn its_saved_approval_is_answered_after_a_restart() {
             &app.runtime,
             &run_id,
             &wait.key,
-            "Approve".into(),
+            Some("Approve".into()),
             None,
+            serde_json::Value::Null,
             "preview",
         )
         .unwrap();

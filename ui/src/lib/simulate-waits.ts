@@ -2,7 +2,8 @@
 // open a wait here and resume when it's answered from Preview, or at its
 // deadline. (The desktop app keeps waits in Rust and survives restarts;
 // this lives only as long as the page.)
-import type { Answer, OpenWait, Wait } from "./types";
+import type { Answer, OpenWait, Wait, WaitReply } from "./types";
+import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "./form-fields";
 
 interface Open {
   wait: OpenWait;
@@ -53,13 +54,28 @@ export function list(): OpenWait[] {
   return [...open.values()].map((o) => o.wait).sort((a, b) => a.wait.since - b.wait.since);
 }
 
-export function answer(runId: string, key: string, choice: string, comment?: string) {
+export function answer(runId: string, key: string, reply: WaitReply) {
   const o = open.get(keyOf(runId, key));
   if (!o) throw new Error("nothing is waiting for that in this run (it may have been answered already)");
-  if (o.wait.wait.kind === "approval" && !o.wait.wait.options.includes(choice)) {
+  const w = o.wait.wait;
+  if (w.kind === "form") {
+    // Like `flow_nodes::waits`: checked against the wait's fields.
+    const given = (reply.data && typeof reply.data === "object" && !Array.isArray(reply.data) ? reply.data : {}) as Record<string, FieldValue>;
+    const fields = formFields(w.fields ?? []);
+    const wrong = fields.flatMap((f) => {
+      const e = fieldError(f, initialValue(f, given[f.name] ?? (f.type === "checkbox" ? false : "")));
+      return e ? [`${f.label}: ${e}`] : [];
+    });
+    if (wrong.length) throw new Error(wrong.join("; "));
+    const data = Object.fromEntries(fields.map((f) => [f.name, typedValue(f, initialValue(f, given[f.name] ?? (f.type === "checkbox" ? false : "")))]));
+    o.resolve({ via: "preview", data });
+    return;
+  }
+  const choice = reply.choice ?? "";
+  if (w.kind === "approval" && !w.options.includes(choice)) {
     throw new Error(`“${choice}” isn't one of the options`);
   }
-  o.resolve({ choice, comment: comment?.trim() || undefined, via: "preview", data: null });
+  o.resolve({ choice, comment: reply.comment?.trim() || undefined, via: "preview", data: null });
 }
 
 /** Simulates a request arriving at `/wait/<correlation>` (dev console). */
