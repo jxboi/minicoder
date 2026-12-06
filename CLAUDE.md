@@ -6,6 +6,9 @@ Every PR includes screenshots and a short video of what it changes, and has Auto
 
 ### Screenshots and video
 
+- For each UI issue fixed, capture at least one new screenshot of the running, fixed application showing the corrected behavior. Embed it in the PR description as described below. Caption it with the issue number, what the screenshot demonstrates, and the test environment. Original issue screenshots document the bug and do not count toward this requirement.
+- For a platform-specific UI issue, capture the fix on the affected platform. If capture is blocked, explain why in the PR and explicitly mark visual verification for that issue as pending.
+- Use only sanitized test data. Review screenshots, recordings, captions, and logs for private information before publishing.
 - Capture what the PR changes or adds: new nodes in the inspector, new Settings panes, a run that uses the feature, and the dark theme when the PR touches the UI.
 - Take them from `pnpm dev:ui -- --memory`, the browser preview on the real Rust backend, with an empty database plus the examples in `docs/examples/cli`. Add any other workflows, connections or settings the feature needs through the server's API (`POST /api/<command>`, the same commands as the desktop app; see `docs/PHASE-7-SERVER.md`).
 - AI nodes and the copilot need keys there. To show them with no keys or network, use `pnpm dev:ui:sim` instead: the in-browser simulators, seeded through `localStorage` (`minicoder.dev.workflows`) the way `ui/src/lib/ipc.ts` and `ui/src/lib/simulate*.ts` expect. Say in the PR which one each shot comes from. If neither can show the change, capture the desktop app (`pnpm dev`) instead and say so.
@@ -14,7 +17,7 @@ Every PR includes screenshots and a short video of what it changes, and has Auto
   - Playwright's `recordVideo` needs its own ffmpeg build, which may be missing. Recording frames with the DevTools screencast (`Page.startScreencast`) and joining them with the system `ffmpeg` works.
 - Commit the files to `docs/media/` named after the work, e.g. `p4-01-day-trip.jpg` and `p4-walkthrough.gif`/`.mp4`.
 - In the PR description, embed them from `https://raw.githubusercontent.com/jxboi/minicoder/<commit sha>/docs/media/...`, pinned to the commit that added them: the GIF first, a "Full-quality MP4" link to the `blob` URL, then a two-column table of screenshots with a caption under each. PR #14 is the model.
-- A PR with nothing to see (docs, CI, a refactor with no UI change) says so in a line in place of the media.
+- A PR with nothing to see (docs, CI, a refactor with no UI change) states that a screenshot is not applicable and provides relevant test results or log evidence in place of the media.
 
 ### Auto-fix
 
