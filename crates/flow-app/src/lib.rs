@@ -143,6 +143,15 @@ impl AppServices {
     /// Builds the services. Nothing starts until it's used: MCP servers
     /// start lazily and triggers when they're enabled.
     pub fn build(config: AppConfig) -> Self {
+        Self::build_with_notion_reader(config, None)
+    }
+
+    /// The native dispatcher can supply a separate reader only to the Notion
+    /// query executor. Templates, other nodes and management APIs keep the general vault.
+    pub fn build_with_notion_reader(
+        config: AppConfig,
+        reader: Option<flow_nodes::nodes::notion::ReadToken>,
+    ) -> Self {
         let AppConfig {
             store,
             ai,
@@ -186,6 +195,7 @@ impl AppServices {
             .with_microsoft(microsoft.clone())
             .with_google(google.clone())
             .with_notion_api(notion_api.clone());
+        deps.notion_reader = reader;
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));
         }

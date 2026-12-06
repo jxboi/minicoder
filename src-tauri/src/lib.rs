@@ -62,7 +62,7 @@ fn manage_services<R: tauri::Runtime>(
         plugins_dir: dir.as_deref().map(flow_app::plugins::default_dir),
         // Tests have no data folder, and must never touch LaunchAgents.
         supervisor: match dir {
-            Some(_) => flow_app::supervisor::Supervisor::platform(),
+            Some(_) => flow_app::supervisor::Supervisor::desktop(),
             None => flow_app::supervisor::Supervisor::off("no data folder"),
         },
     });
@@ -192,7 +192,32 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
     ])
 }
 
+#[cfg(target_os = "macos")]
+fn run_published(service: &str) -> Result<(), String> {
+    // Hold the process-wide guard until dispatch and shutdown finish. Never
+    // request Keychain interaction, change ACLs, or persist another token.
+    let _guard = security_framework::os::macos::keychain::SecKeychain::disable_user_interaction()
+        .map_err(|e| format!("could not disable Keychain prompts: {e}"))?;
+    let dir = dirs::data_dir()
+        .ok_or("could not locate Application Support")?
+        .join(service);
+    let keys = flow_ai::Keychain::new(service);
+    tauri::async_runtime::block_on(minicoder_cli::serve_desktop_routines(
+        dir,
+        Arc::new(move |id| flow_ai::SecretStore::get_secret(&keys, id)),
+    ))
+}
+
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--published-runner")) {
+        if let Err(error) = run_published(&context.config().identifier) {
+            eprintln!("Background runner: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     with_commands(tauri::Builder::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -223,7 +248,7 @@ pub fn run() {
             app.manage(triggers);
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Minicoder")
         .run(|app, event| {
             // The app owns MCP server processes: stop them on the way out.

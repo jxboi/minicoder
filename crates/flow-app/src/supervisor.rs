@@ -1,7 +1,8 @@
 //! Keeping the background runner alive (docs/PUBLISHED-ROUTINES-PLAN.md,
 //! Phase 3). On macOS a per-user `launchd` agent (a LaunchAgent plist in
-//! `~/Library/LaunchAgents`) starts `minicoder-cli serve --published` for a
-//! data folder at login and restarts it if it exits. It is installed while
+//! `~/Library/LaunchAgents`) starts a headless dispatcher for a data folder at login
+//! and restarts it if it exits. The desktop agent runs the app executable with
+//! `--published-runner` so it retains the app’s Keychain identity. It is installed while
 //! the folder has at least one routine that isn't paused, and removed when
 //! the last one is paused or unpublished.
 //!
@@ -10,7 +11,7 @@
 //! report that supervision isn't supported yet: there the runner is
 //! whatever `minicoder-cli serve --published` the user starts.
 //!
-//! Which `minicoder-cli` the agent starts is [`find_cli`]: `MINICODER_CLI`,
+//! For CLI-managed agents, the executable is selected by [`find_cli`]: `MINICODER_CLI`,
 //! else this process when it is the CLI, else a `minicoder-cli` next to this
 //! process's executable (`target/<profile>/` in development, `Contents/MacOS`
 //! in a bundled app, where Tauri's `externalBin` puts sidecars), else one on
@@ -152,6 +153,7 @@ enum Kind {
         agents: Arc<dyn LaunchAgents>,
         /// The `minicoder-cli` to start, or why none was found.
         cli: Result<PathBuf, String>,
+        desktop: bool,
         /// A label to use instead of the data folder's.
         label: Option<String>,
     },
@@ -161,6 +163,16 @@ impl Supervisor {
     /// This OS's supervision: `launchd` on macOS (unless `MINICODER_LAUNCH_AGENTS=off`),
     /// none elsewhere yet.
     pub fn platform() -> Self {
+        Self::with_program(find_cli(), false)
+    }
+
+    /// Use the signed desktop executable itself so Keychain sees the same
+    /// application identity when the editor window is closed.
+    pub fn desktop() -> Self {
+        Self::with_program(std::env::current_exe().map_err(|e| e.to_string()), true)
+    }
+
+    fn with_program(program: Result<PathBuf, String>, desktop: bool) -> Self {
         if std::env::var(AGENTS_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
             return Self::off(format!(
                 "Runner supervision is turned off ({AGENTS_ENV}=off): run `minicoder-cli serve --published` yourself"
@@ -176,7 +188,12 @@ impl Supervisor {
             .ok()
             .filter(|l| !l.trim().is_empty());
         match Launchctl::for_user() {
-            Ok(agents) => Self::new(Arc::new(agents), find_cli(), label),
+            Ok(agents) => Self(Kind::Agents {
+                agents: Arc::new(agents),
+                cli: program,
+                label,
+                desktop,
+            }),
             Err(e) => Self::off(format!("Runner supervision isn't available: {e}")),
         }
     }
@@ -193,15 +210,25 @@ impl Supervisor {
         cli: Result<PathBuf, String>,
         label: Option<String>,
     ) -> Self {
-        Self(Kind::Agents { agents, cli, label })
+        Self(Kind::Agents {
+            agents,
+            cli,
+            label,
+            desktop: false,
+        })
     }
 
     /// The agent's state for `data_dir`; `wanted` says whether a routine
     /// needs it. Changes nothing.
     pub fn status(&self, data_dir: Option<&Path>, wanted: bool) -> AgentStatus {
-        let (agents, cli, label) = match &self.0 {
+        let (agents, cli, label, desktop) = match &self.0 {
             Kind::Off(why) => return AgentStatus::unsupported(why.clone()),
-            Kind::Agents { agents, cli, label } => (agents, cli, label),
+            Kind::Agents {
+                agents,
+                cli,
+                label,
+                desktop,
+            } => (agents, cli, label, *desktop),
         };
         let Some(dir) = data_dir else {
             return AgentStatus::unsupported(
@@ -235,7 +262,10 @@ impl Supervisor {
             status.pid = job.pid;
             status.last_exit = job.last_exit;
         }
-        let desired = cli.as_ref().ok().map(|cli| plist(&label, cli, dir));
+        let desired = cli
+            .as_ref()
+            .ok()
+            .map(|cli| agent_plist(&label, cli, dir, desktop));
         status.state = match (&installed, &job, wanted) {
             (None, None, false) => AgentState::Idle,
             (_, _, false) => AgentState::Leftover,
@@ -262,7 +292,7 @@ impl Supervisor {
             },
             AgentState::NotLoaded => "The runner's agent is installed but not loaded".into(),
             AgentState::Missing => "The runner's agent isn't installed".into(),
-            AgentState::Outdated => "The runner's agent starts a different minicoder-cli".into(),
+            AgentState::Outdated => "The runner's launch command has changed. Repair the agent to use the current runner.".into(),
             AgentState::Leftover => {
                 "The runner's agent is installed, but no routine needs it".into()
             }
@@ -280,13 +310,21 @@ impl Supervisor {
     /// the status's detail: publishing doesn't fail for it.
     pub fn sync(&self, data_dir: Option<&Path>, wanted: bool) -> AgentStatus {
         let before = self.status(data_dir, wanted);
-        let (Kind::Agents { agents, cli, .. }, Some(dir), Some(label)) =
-            (&self.0, data_dir, before.label.clone())
+        let (
+            Kind::Agents {
+                agents,
+                cli,
+                desktop,
+                ..
+            },
+            Some(dir),
+            Some(label),
+        ) = (&self.0, data_dir, before.label.clone())
         else {
             return before;
         };
         let done = if wanted {
-            install(agents.as_ref(), cli, &label, dir, before.state)
+            install(agents.as_ref(), cli, &label, dir, before.state, *desktop)
         } else {
             remove(agents.as_ref(), &label, before.state)
         };
@@ -304,12 +342,13 @@ fn install(
     label: &str,
     dir: &Path,
     state: AgentState,
+    desktop: bool,
 ) -> Result<(), String> {
     if state == AgentState::Running {
         return Ok(());
     }
     let cli = cli.as_ref().map_err(String::clone)?;
-    let desired = plist(label, cli, dir);
+    let desired = agent_plist(label, cli, dir, desktop);
     let loaded = agents.job(label)?.is_some();
     if agents.read_plist(label)?.as_deref() != Some(desired.as_str()) {
         if loaded {
@@ -366,18 +405,25 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 /// The agent's plist: `minicoder-cli --data-dir <dir> --no-keychain serve
 /// --published`, started at load (login) and kept alive, logging to
-/// `runner.log` in the data folder. No keychain: published routines don't
-/// use keys yet, and a background process mustn't prompt.
+/// `runner.log` in the data folder. The standalone CLI gets no Keychain access.
 pub fn plist(label: &str, cli: &Path, data_dir: &Path) -> String {
+    agent_plist(label, cli, data_dir, false)
+}
+
+fn agent_plist(label: &str, cli: &Path, data_dir: &Path, desktop: bool) -> String {
     let log = data_dir.join(LOG_FILE);
-    let args = [
-        cli.display().to_string(),
-        "--data-dir".into(),
-        data_dir.display().to_string(),
-        "--no-keychain".into(),
-        "serve".into(),
-        "--published".into(),
-    ];
+    let args = if desktop {
+        vec![cli.display().to_string(), "--published-runner".into()]
+    } else {
+        vec![
+            cli.display().to_string(),
+            "--data-dir".into(),
+            data_dir.display().to_string(),
+            "--no-keychain".into(),
+            "serve".into(),
+            "--published".into(),
+        ]
+    };
     let args: String = args
         .iter()
         .map(|a| format!("\n        <string>{}</string>", xml(a)))
@@ -608,6 +654,17 @@ mod tests {
             "{label}"
         );
         assert_eq!(label, label_for(dir));
+        let desktop = agent_plist(&label, Path::new("/bundle/App"), dir, true);
+        let args = desktop
+            .split("<array>")
+            .nth(1)
+            .unwrap()
+            .split("</array>")
+            .next()
+            .unwrap();
+        assert_eq!(args.matches("<string>").count(), 2);
+        assert!(args.contains("<string>/bundle/App</string>"));
+        assert!(args.contains("<string>--published-runner</string>"));
         let text = plist(&label, Path::new("/opt/m&c/minicoder-cli"), dir);
         assert!(text.contains("<string>/opt/m&amp;c/minicoder-cli</string>"));
         assert!(text.contains("<string>--published</string>"));

@@ -23,7 +23,7 @@ export function NotionAccess() {
     <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-relaxed text-muted" data-notion-access>
       <li>
         The token reaches <b className="font-medium text-text">only the pages and databases you share with the integration</b>, from
-        each page's <b className="font-medium text-text">••• → Connections</b> menu in Notion.
+        each page's <b className="font-medium text-text">Actions → More → Connections</b> menu in Notion.
       </li>
       <li>
         MiniCoder reads <b className="font-medium text-text">only the database each routine is bound to</b>: titles, properties, edit
@@ -78,11 +78,11 @@ export function NotionConnect({ onDone }: { onDone: () => void }) {
             >
               Integrations
             </a>{" "}
-            and create an <b className="font-medium">internal</b> integration with <b className="font-medium">Read content</b>.
+            and choose <b className="font-medium">New connection → API token</b>.
           </li>
-          <li>Copy its Internal Integration Secret from the Configuration tab.</li>
+          <li>Under content capabilities, leave only <b className="font-medium">Read content</b> enabled. Turn off <b className="font-medium">Insert content</b> and <b className="font-medium">Update content</b>, then copy the API token.</li>
           <li>
-            Open the database to read, then <b className="font-medium">••• → Connections</b> and add the integration.
+            Open the database to read, then <b className="font-medium">Actions → More → Connections</b> and add the integration.
           </li>
         </ol>
         <NotionAccess />
@@ -224,25 +224,26 @@ export function NotionCard({ status }: { status: ConnectionStatus }) {
 /** Picks a database (data source) the node's Notion connection can reach.
  * Sets its id, its name and the workspace together, so a run reads exactly
  * that database. */
-export function NotionDataSourcePicker({
-  id,
-  value,
-  siblings,
-  onPatch,
-}: {
+interface PickerProps {
   id: string;
   value: string;
   siblings: Record<string, unknown>;
   onPatch: (patch: Record<string, string>) => void;
-}) {
-  const connection = typeof siblings.connection === "string" ? siblings.connection : "";
+}
+
+export function NotionDataSourcePicker(props: PickerProps) {
+  const connection = props.siblings.connection;
+  if (typeof connection !== "string" || !connection) return <p className="text-[12px] text-subtle">Choose a Notion connection first.</p>;
+  return <DatabasePicker key={connection} {...props} connection={connection} />;
+}
+
+function DatabasePicker({ id, value, siblings, onPatch, connection }: PickerProps & { connection: string }) {
   const name = typeof siblings.dataSourceName === "string" ? siblings.dataSourceName : "";
   const workspace = typeof siblings.workspaceName === "string" ? siblings.workspaceName : "";
   const [sources, setSources] = useState<NotionDataSources | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = async () => {
-    if (!connection) return;
     setLoading(true);
     setError(null);
     try {
@@ -253,11 +254,6 @@ export function NotionDataSourcePicker({
       setLoading(false);
     }
   };
-  useEffect(() => {
-    setSources(null);
-    setError(null);
-  }, [connection]);
-  if (!connection) return <p className="text-[12px] text-subtle">Choose a Notion connection first.</p>;
   if (!sources) {
     return (
       <div className="flex flex-col gap-1.5" data-notion-picker>
@@ -301,9 +297,13 @@ export function NotionDataSourcePicker({
         ))}
         {value && !sources.dataSources.some((d) => d.id === value) && <option value={value}>{name || value} (not shared)</option>}
       </select>
+      <button type="button" disabled={loading} onClick={() => void load()} className="btn h-[30px] self-start disabled:opacity-50">
+        <RefreshCw size={12} /> {loading ? "Refreshing…" : "Refresh databases"}
+      </button>
+      {error && <p role="alert" className="text-[11.5px] text-[var(--danger)]">{error}</p>}
       <span className="text-[11.5px] text-subtle">
         {sources.dataSources.length === 0
-          ? "No databases are shared with this integration yet: in Notion, open one and add it under ••• → Connections."
+          ? "No databases are shared with this integration yet: in Notion, open one and add it under Actions → More → Connections."
           : `In ${sources.workspaceName || "this workspace"}; only databases shared with the integration are listed.`}
       </span>
     </div>

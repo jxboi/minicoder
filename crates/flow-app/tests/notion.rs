@@ -115,7 +115,32 @@ fn connect_pick_publish_and_read_one_database_with_the_editor_closed() {
     });
 
     // The editor is closed: the runner reads the database.
-    let first = session(async || run_once(&app(), &clock, ROUTINE).await);
+    let runner_app = || {
+        let empty = Arc::new(flow_ai::MemoryKeys::default());
+        let config = flow_app::AppConfig {
+            store: flow_store::Store::open(&path).unwrap(),
+            ai: flow_app::AiState::load(None, empty.clone()),
+            vault: flow_app::Vault(empty),
+            data_dir: None,
+            home: None,
+            notifier: None,
+            host: Arc::new(Host::default()),
+            on_run_saved: None,
+            plugins_dir: None,
+            supervisor: flow_app::supervisor::Supervisor::off("test"),
+            github_api: flow_nodes::nodes::github::GITHUB_API.into(),
+            microsoft: Default::default(),
+            google: Default::default(),
+            notion_api: notion.api.clone(),
+        };
+        let keys = keys.clone();
+        let read = Arc::new(move |id: &str| flow_ai::SecretStore::get_secret(&*keys, id));
+        let app = flow_app::AppServices::build_with_notion_reader(config, Some(read));
+        let connections = flow_app::connections::statuses(&app.db, &app.vault).unwrap();
+        assert!(!connections[0].has_value, "general vault must stay empty");
+        app
+    };
+    let first = session(async || run_once(&runner_app(), &clock, ROUTINE).await);
     session(async || {
         let app = app();
         let record = app.db.with(|s| s.load_run(&first)).unwrap();
@@ -155,7 +180,7 @@ fn connect_pick_publish_and_read_one_database_with_the_editor_closed() {
     // The user unshares the database. The next run fails with a
     // connection failure that History and Inbox show.
     notion.unshare(FEEDBACK);
-    let failed = session(async || run_once(&app(), &clock, ROUTINE).await);
+    let failed = session(async || run_once(&runner_app(), &clock, ROUTINE).await);
     session(async || {
         let app = app();
         let record = app.db.with(|s| s.load_run(&failed)).unwrap();
@@ -174,7 +199,7 @@ fn connect_pick_publish_and_read_one_database_with_the_editor_closed() {
 
     // Shared again: the next good run closes the item.
     notion.share(FEEDBACK);
-    let recovered = session(async || run_once(&app(), &clock, ROUTINE).await);
+    let recovered = session(async || run_once(&runner_app(), &clock, ROUTINE).await);
     session(async || {
         let app = app();
         let record = app.db.with(|s| s.load_run(&recovered)).unwrap();

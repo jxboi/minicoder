@@ -59,6 +59,10 @@ use super::out;
 use crate::secrets::{Redactor, Secrets};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports};
 
+/// Reads one connection account. The headless dispatcher gives this capability
+/// only to the Notion query node, never to its general secret resolver.
+pub type ReadToken = Arc<dyn Fn(&str) -> Result<Option<String>, flow_ai::AiError> + Send + Sync>;
+
 /// The node kind.
 pub const KIND: &str = "data.notion_query";
 
@@ -233,6 +237,7 @@ pub(crate) fn sign_in(
     name: &str,
     api: &str,
     redactor: &Redactor,
+    reader: Option<&ReadToken>,
 ) -> Result<(Connection, Token), NotionError> {
     let connection = secrets
         .connection(name)
@@ -249,10 +254,12 @@ pub(crate) fn sign_in(
             connection.host_allowlist.join(", ")
         )));
     }
-    let token = secrets
-        .value(&connection.id)
-        .map_err(|e| NotionError::Failed(format!("couldn't read connection `{name}`: {e}")))?
-        .and_then(|v| Token::parse(&v));
+    let token = match reader {
+        Some(read) => read(&connection.id).map_err(|e| NodeError(e.to_string())),
+        None => secrets.value(&connection.id),
+    }
+    .map_err(|e| NotionError::Failed(format!("couldn't read connection `{name}`: {e}")))?
+    .and_then(|v| Token::parse(&v));
     let Some(token) = token else {
         return Err(NotionError::Reauthorize {
             connection: connection.id.clone(),
@@ -847,7 +854,7 @@ pub async fn properties(
         )));
     }
     let redactor = Redactor::default();
-    let (c, token) = sign_in(secrets, connection, api, &redactor)?;
+    let (c, token) = sign_in(secrets, connection, api, &redactor, None)?;
     let client = Client::new(&c, &token.token, api, CancellationToken::new())?;
     let a = client
         .send(
@@ -923,7 +930,7 @@ pub async fn data_sources(
     connection: &str,
 ) -> Result<DataSources, NotionError> {
     let redactor = Redactor::default();
-    let (c, token) = sign_in(secrets, connection, api, &redactor)?;
+    let (c, token) = sign_in(secrets, connection, api, &redactor, None)?;
     let client = Client::new(&c, &token.token, api, CancellationToken::new())?;
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
@@ -1083,6 +1090,7 @@ fn looks_like_time(s: &str) -> bool {
 
 /// Reads one data source's recently edited pages.
 pub struct NotionQuery {
+    reader: Option<ReadToken>,
     secrets: Secrets,
     api: String,
     max_wait: Duration,
@@ -1097,6 +1105,7 @@ impl NotionQuery {
     pub fn new(secrets: Secrets, api: impl Into<String>) -> Self {
         Self {
             secrets,
+            reader: None,
             api: api.into(),
             max_wait: MAX_RETRY_WAIT,
             checkpoints: Arc::new(crate::checkpoints::NoCheckpoints),
@@ -1582,8 +1591,14 @@ impl NodeExecutor for NotionQuery {
     ) -> Result<Ports, NodeError> {
         // The input is never read: the request comes from the config alone.
         let b = binding(config).map_err(NodeError)?;
-        let (connection, token) = sign_in(&self.secrets, &b.connection, &self.api, &ctx.redactor)
-            .map_err(|e| reauthorize(ctx, e))?;
+        let (connection, token) = sign_in(
+            &self.secrets,
+            &b.connection,
+            &self.api,
+            &ctx.redactor,
+            self.reader.as_ref(),
+        )
+        .map_err(|e| reauthorize(ctx, e))?;
         if !b.workspace.is_empty()
             && !token.workspace_id.is_empty()
             && !same_id(&b.workspace, &token.workspace_id)
@@ -1738,10 +1753,10 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
         )
         .summary("dataSourceName"),
         |deps| {
-            Arc::new(
-                NotionQuery::new(deps.secrets.clone(), deps.notion_api.clone())
-                    .with_checkpoints(deps.baselines.clone()),
-            )
+            let mut query = NotionQuery::new(deps.secrets.clone(), deps.notion_api.clone())
+                .with_checkpoints(deps.baselines.clone());
+            query.reader = deps.notion_reader.clone();
+            Arc::new(query)
         },
     )]
 }
