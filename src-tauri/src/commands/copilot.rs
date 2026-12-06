@@ -30,11 +30,14 @@ pub async fn copilot_describe(
     copilot: State<'_, CopilotState>,
     prompt: String,
     on_progress: Channel<Progress>,
+    request: Option<String>,
 ) -> CopilotResult<Draft> {
-    copilot
-        .0
-        .describe(&prompt, &progress_sink(on_progress))
-        .await
+    let c = &copilot.0;
+    c.tracked(
+        request.as_deref(),
+        c.describe(&prompt, &progress_sink(on_progress)),
+    )
+    .await
 }
 
 /// Proposed changes to `workflow` for `prompt`, for the user to review.
@@ -44,11 +47,14 @@ pub async fn copilot_edit(
     workflow: Workflow,
     prompt: String,
     on_progress: Channel<Progress>,
+    request: Option<String>,
 ) -> CopilotResult<Proposal> {
-    copilot
-        .0
-        .edit(&workflow, &prompt, &progress_sink(on_progress))
-        .await
+    let c = &copilot.0;
+    c.tracked(
+        request.as_deref(),
+        c.edit(&workflow, &prompt, &progress_sink(on_progress)),
+    )
+    .await
 }
 
 /// Proposed changes that fix `workflow`'s validation errors.
@@ -57,8 +63,21 @@ pub async fn copilot_fix(
     copilot: State<'_, CopilotState>,
     workflow: Workflow,
     on_progress: Channel<Progress>,
+    request: Option<String>,
 ) -> CopilotResult<Proposal> {
-    copilot.0.fix(&workflow, &progress_sink(on_progress)).await
+    let c = &copilot.0;
+    c.tracked(
+        request.as_deref(),
+        c.fix(&workflow, &progress_sink(on_progress)),
+    )
+    .await
+}
+
+/// Stops a describe, edit or fix request, model call included. False if
+/// it had already finished.
+#[tauri::command]
+pub fn copilot_cancel(copilot: State<CopilotState>, request: String) -> bool {
+    copilot.0.cancel(&request)
 }
 
 #[tauri::command]

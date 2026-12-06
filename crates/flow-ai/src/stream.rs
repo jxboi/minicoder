@@ -179,15 +179,144 @@ fn error_message(provider: &str, body: &str) -> String {
     }
     let body = body.trim();
     if body.is_empty() {
-        "no details".into()
-    } else {
-        body.chars().take(300).collect()
+        return "no details".into();
     }
+    if looks_like_html(body) {
+        return html_summary(body).unwrap_or_else(|| "an error page with no details".into());
+    }
+    body.chars().take(300).collect()
+}
+
+/// Proxies and servers in front of a model often answer with an HTML page.
+fn looks_like_html(body: &str) -> bool {
+    let head: String = body
+        .chars()
+        .take(200)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    head.starts_with("<!doctype html") || head.starts_with("<html") || head.contains("<body")
+}
+
+/// The point of an HTML error page, in one line: its `Message:` line (the
+/// layout Python's and many proxies' error pages use), else its first
+/// heading or title.
+fn html_summary(body: &str) -> Option<String> {
+    let text = html_text(body);
+    let found = text
+        .iter()
+        .find_map(|line| line.strip_prefix("Message:").map(str::trim))
+        .or_else(|| text.iter().map(String::as_str).find(|l| !is_boilerplate(l)))?;
+    let line: String = found.chars().take(200).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+fn is_boilerplate(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    l == "error response" || l.starts_with("error code") || l.chars().all(|c| !c.is_alphabetic())
+}
+
+/// The text of each block element, without tags, scripts or styles.
+fn html_text(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    let mut rest = body;
+    let mut skip: Option<&str> = None;
+    while let Some(open) = rest.find('<') {
+        if skip.is_none() {
+            line.push_str(&rest[..open]);
+        }
+        let Some(close) = rest[open..].find('>') else {
+            break;
+        };
+        let tag = rest[open + 1..open + close].trim().to_ascii_lowercase();
+        let name = tag
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        match skip {
+            Some(s) if tag.starts_with('/') && name == s => skip = None,
+            Some(_) => {}
+            None if name == "script" || name == "style" => {
+                skip = Some(if name == "script" { "script" } else { "style" })
+            }
+            None => {
+                if matches!(
+                    name,
+                    "p" | "br"
+                        | "div"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "title"
+                        | "li"
+                        | "tr"
+                        | "pre"
+                        | "head"
+                        | "body"
+                ) {
+                    flush(&mut line, &mut out);
+                }
+            }
+        }
+        rest = &rest[open + close + 1..];
+    }
+    if skip.is_none() {
+        line.push_str(rest);
+    }
+    flush(&mut line, &mut out);
+    out
+}
+
+fn flush(line: &mut String, out: &mut Vec<String>) {
+    let text = decode_entities(&line.split_whitespace().collect::<Vec<_>>().join(" "));
+    if !text.is_empty() {
+        out.push(text);
+    }
+    line.clear();
+}
+
+fn decode_entities(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_html_error_page_becomes_its_message() {
+        let page = r#"<!DOCTYPE HTML>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <title>Error response</title>
+    </head>
+    <body>
+        <h1>Error response</h1>
+        <p>Error code: 503</p>
+        <p>Message: Synthetic provider unavailable.</p>
+        <p>Error code explanation: 503 - The server cannot process the request due to a high load</p>
+    </body>
+</html>"#;
+        assert_eq!(
+            error_message("Ollama", page),
+            "Synthetic provider unavailable."
+        );
+        let nginx = "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>";
+        assert_eq!(error_message("Ollama", nginx), "502 Bad Gateway");
+        let scripted = "<html><head><style>p{color:red}</style><script>var x = '<p>';</script></head><body><p>Upstream &amp; proxy down</p></body></html>";
+        assert_eq!(error_message("Ollama", scripted), "Upstream & proxy down");
+        assert_eq!(
+            error_message("Ollama", "<html><body></body></html>"),
+            "an error page with no details"
+        );
+    }
 
     #[test]
     fn sse_handles_arbitrary_chunking_and_multibyte_text() {

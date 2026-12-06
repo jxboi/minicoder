@@ -136,3 +136,52 @@ for (const [job, method] of [["edit", "copilotEdit"], ["fix", "copilotFix"]]) {
     assert.equal(copilot().busy, null);
   });
 }
+
+// Cancel and switching away stop the backend request by its id (#102).
+test("cancel stops the backend request it started", async () => {
+  const reply = delayed("copilotDescribe", draft);
+  const cancels = mock.method(api, "copilotCancel", async () => true);
+  copilot().openComposer("describe", "Greet Maya.");
+  const submitted = copilot().submit();
+  await reply.started;
+  const request = api.copilotDescribe.mock.calls[0].arguments[2];
+  assert.match(request, /^copilot-/);
+  copilot().cancel();
+  assert.deepEqual(cancels.mock.calls.map((c) => c.arguments[0]), [request]);
+  reply.release();
+  assert.equal(await submitted, null);
+  copilot().cancel();
+  assert.equal(cancels.mock.callCount(), 1, "nothing left to cancel");
+});
+
+test("switching workflows stops the backend request too", async () => {
+  const reply = delayed("copilotEdit", proposal);
+  const cancels = mock.method(api, "copilotCancel", async () => true);
+  copilot().openComposer("edit", "Add a node");
+  const submitted = copilot().submit();
+  await reply.started;
+  await workflows().open(first);
+  assert.equal(cancels.mock.callCount(), 1);
+  assert.equal(cancels.mock.calls[0].arguments[0], api.copilotEdit.mock.calls[0].arguments[3]);
+  reply.release();
+  await submitted;
+});
+
+// Undo of a generated draft restores the name it replaced (#103).
+test("undo and redo of a generated draft restore its name", async () => {
+  copilot().openComposer("describe", "Greet Maya.");
+  mock.method(api, "copilotDescribe", async () => draft);
+  assert.equal(await copilot().submit(), "draft");
+  const name = () => workflows().list.find((w) => w.id === second)?.name;
+  assert.equal(name(), "Greeting");
+  graph().undo();
+  assert.deepEqual(graph().nodes, []);
+  assert.equal(name(), "Untitled workflow 2");
+  graph().redo();
+  assert.equal(graph().nodes.length, 2);
+  assert.equal(name(), "Greeting");
+  graph().undo();
+  await workflows().flush();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal((await names())[second], "Untitled workflow 2");
+});

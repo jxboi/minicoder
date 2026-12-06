@@ -98,7 +98,7 @@ Every desktop command is `POST /api/<command>`, with the same name and the same 
 | Models | `ai_settings`, `ai_save_settings {settings}`, `ai_providers`, `ai_set_key {provider, key}`, `ai_clear_key {provider}` |
 | Connections | `connection_list`, `connection_create {name, kind, header?, hostAllowlist, value}`, `connection_update {connection, value?}`, `connection_delete {id}` |
 | MCP servers | `mcp_list`, `mcp_save {server, previous?}`, `mcp_delete {name}`, `mcp_tools {name}` |
-| Copilot | `copilot_validate {workflow}`, `copilot_describe {prompt}`, `copilot_edit {workflow, prompt}`, `copilot_fix {workflow}`, `copilot_suggest {workflow, nodeId}`, `copilot_explain {workflow, nodeId}`, `copilot_test_inputs {workflow}` |
+| Copilot | `copilot_validate {workflow}`, `copilot_describe {prompt, request?}`, `copilot_edit {workflow, prompt, request?}`, `copilot_fix {workflow, request?}`, `copilot_cancel {request}`, `copilot_suggest {workflow, nodeId}`, `copilot_explain {workflow, nodeId}`, `copilot_test_inputs {workflow}` |
 | Triggers | `triggers_enable {workflowId}`, `triggers_disable {workflowId}`, `triggers_status`, `trigger_preview {workflowId, kind, config}`, `trigger_settings`, `trigger_save_settings {settings}` |
 | Routines | `routine_publish {workflowId}`, `routine_pause {workflowId}`, `routine_resume {workflowId}`, `routine_unpublish {workflowId}`, `routine_status {workflowId}`, `routine_list`, `routine_history {workflowId}`, `routine_rerun {runId}`, `routine_settings`, `routine_save_settings {settings}`, `runner_status`, `runner_repair` (see `PUBLISHED-ROUTINES-PLAN.md`) |
 
@@ -111,7 +111,7 @@ Besides the commands:
 | `GET /api/health` | `{ ok, version }` |
 | `GET /api/runs/<id>/events` | The run's `RunEvent`s as SSE, from `runStarted` to `runFinished`, then the stream ends. Events are kept from the moment the run starts, so subscribing after `run_workflow` returns misses nothing. Each event's SSE id is its index, so a client that reconnects with `Last-Event-ID` picks up where it left off. A finished run stays streamable for 5 minutes. A run that wasn't started here (by a trigger, or before a restart) is a `404`. Its record is in `run_load`. |
 | `GET /api/events` | The events the desktop app sends its window, as SSE named after them: `run-saved` (a `RunSummary`), `waits-changed`, `trigger-status` (a `WorkflowTriggers`) and `trigger-run` (a `RunSummary`). |
-| `POST /api/copilot_describe` / `copilot_edit` / `copilot_fix` | These take a progress channel in Tauri. Over HTTP they answer SSE: `progress` events, then one `result` or `error`. |
+| `POST /api/copilot_describe` / `copilot_edit` / `copilot_fix` | These take a progress channel in Tauri. Over HTTP they answer SSE: `progress` events, then one `result` or `error`. `copilot_cancel {request}` stops one by the id it was sent with, model request included, as does closing the connection. |
 
 ### Example
 

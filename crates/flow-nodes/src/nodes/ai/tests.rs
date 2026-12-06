@@ -78,6 +78,23 @@ async fn prompt_renders_templates_and_streams_tokens() {
 }
 
 #[tokio::test]
+async fn a_reply_cut_off_at_the_token_limit_fails_the_node() {
+    let (_, ai) = scripted(Scripted::new().truncated("In"));
+    let err = Prompt::new(ai)
+        .execute(
+            out("in", json!("Write a long story.")),
+            &json!({ "maxTokens": 1 }),
+            &ctx(Arc::default()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.0,
+        "the reply was cut off at the token limit after 2 characters; raise Max tokens"
+    );
+}
+
+#[tokio::test]
 async fn a_missing_key_is_a_clear_error() {
     let ai = Arc::new(Ai::offline());
     let err = Prompt::new(ai)

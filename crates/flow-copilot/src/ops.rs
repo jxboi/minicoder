@@ -25,18 +25,118 @@ pub(crate) fn json_reply(text: &str) -> Result<Value, String> {
 }
 
 /// Config arrives as JSON text (strict schemas allow no free-form objects);
-/// lenient models may send an object.
-fn parse_config(v: Value, who: &str) -> Result<Value, String> {
+/// lenient models may send an object. Small local models often write
+/// JavaScript-style objects (bare keys, single quotes, trailing commas) or
+/// encode the text twice, so those are read too.
+pub(crate) fn parse_config(v: Value, who: &str) -> Result<Value, String> {
     match v {
         Value::Null => Ok(Value::Object(Map::new())),
         Value::String(s) if s.trim().is_empty() => Ok(Value::Object(Map::new())),
         Value::String(s) => match serde_json::from_str::<Value>(&s) {
             Ok(v @ Value::Object(_)) => Ok(v),
+            Ok(Value::String(inner)) if inner.trim_start().starts_with('{') => {
+                parse_config(Value::String(inner), who)
+            }
             Ok(_) => Err(format!("{who}: config must be a JSON object")),
-            Err(e) => Err(format!("{who}: config isn't valid JSON ({e})")),
+            Err(e) => match loose_object(&s) {
+                Some(v) => Ok(v),
+                None => Err(format!("{who}: config isn't valid JSON ({e})")),
+            },
         },
         v @ Value::Object(_) => Ok(v),
         _ => Err(format!("{who}: config must be a JSON object")),
+    }
+}
+
+/// Reads a JavaScript-style object literal as JSON: bare and single-quoted
+/// keys, single-quoted strings, trailing commas, code fences, and a missing
+/// pair of outer braces.
+pub(crate) fn loose_object(raw: &str) -> Option<Value> {
+    let mut text = raw.trim();
+    if let Some(rest) = text.strip_prefix("```") {
+        text = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+        text = text.trim_end().trim_end_matches("```").trim();
+    }
+    let owned;
+    if !text.starts_with('{') {
+        if !text.contains(':') {
+            return None;
+        }
+        owned = format!("{{{text}}}");
+        text = &owned;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '"' | '\'' => {
+                // A string: re-emit it double-quoted.
+                let quote = c;
+                out.push('"');
+                i += 1;
+                while i < chars.len() && chars[i] != quote {
+                    match chars[i] {
+                        '\\' if i + 1 < chars.len() => {
+                            let next = chars[i + 1];
+                            if next == '\'' {
+                                out.push('\'');
+                            } else {
+                                out.push('\\');
+                                out.push(next);
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        '"' => out.push_str("\\\""),
+                        '\n' => out.push_str("\\n"),
+                        ch => out.push(ch),
+                    }
+                    i += 1;
+                }
+                out.push('"');
+                i += 1;
+            }
+            ',' => {
+                // Drop a trailing comma.
+                let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+                if !matches!(next, Some('}') | Some(']')) {
+                    out.push(',');
+                }
+                i += 1;
+            }
+            c if c.is_alphabetic() || c == '_' || c == '$' => {
+                let start = i;
+                while i < chars.len()
+                    && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '$')
+                {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                let next = chars[i..].iter().find(|c| !c.is_whitespace());
+                if next == Some(&':') {
+                    out.push('"');
+                    out.push_str(&word);
+                    out.push('"');
+                } else {
+                    out.push_str(match word.as_str() {
+                        "True" => "true",
+                        "False" => "false",
+                        "None" | "undefined" => "null",
+                        w => w,
+                    });
+                }
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    match serde_json::from_str::<Value>(&out) {
+        Ok(v @ Value::Object(_)) => Some(v),
+        _ => None,
     }
 }
 
@@ -91,6 +191,13 @@ struct RawEdge {
     target_port: String,
 }
 
+/// The question a "describe" reply asks instead of building, if any.
+pub(crate) fn draft_question(text: &str) -> Option<String> {
+    let value = json_reply(text).ok()?;
+    let q = value["question"].as_str()?.trim();
+    (!q.is_empty()).then(|| q.to_string())
+}
+
 /// The template a "describe" reply points to, if any.
 pub(crate) fn draft_template(text: &str) -> Option<String> {
     let value = json_reply(text).ok()?;
@@ -98,10 +205,13 @@ pub(crate) fn draft_template(text: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_string())
 }
 
-/// A new workflow from a "describe" reply, checked and repaired.
+/// A new workflow from a "describe" reply, checked and repaired. On the
+/// `last` try, a node whose settings can't be read starts from its
+/// defaults (with a note) rather than failing the whole draft.
 pub(crate) fn build_draft(
     text: &str,
     catalog: &Catalog,
+    last: bool,
 ) -> Result<(String, Workflow, Report), Vec<String>> {
     let value = json_reply(text).map_err(|e| vec![e])?;
     let raw: RawDraft = serde_json::from_value(value)
@@ -124,7 +234,11 @@ pub(crate) fn build_draft(
         renamed.entry(n.id.clone()).or_insert_with(|| id.clone());
         ids.insert(id.clone());
         let config = parse_config(n.config, &format!("node `{id}`")).unwrap_or_else(|e| {
-            issues.push(e);
+            if last {
+                notes.push(format!("{e}; it starts with its default settings"));
+            } else {
+                issues.push(e);
+            }
             Value::Object(Map::new())
         });
         nodes.push(Node {
@@ -165,6 +279,8 @@ pub(crate) fn build_draft(
         nodes,
         edges,
     };
+    crate::setup::add_missing_trigger(&mut wf, catalog, &mut notes);
+    crate::setup::webhook_paths(&mut wf, &mut notes);
     let mut report = check_workflow(&mut wf, catalog, true, None);
     if wf.nodes.is_empty() {
         report.issues.push("the workflow has no nodes".into());
@@ -387,6 +503,7 @@ pub(crate) fn apply_ops(
     } else {
         HashSet::new()
     };
+    crate::setup::webhook_paths(&mut wf, &mut notes);
     let mut report = check_workflow(&mut wf, catalog, true, Some(&touched));
     report.issues.retain(|i| !existing.contains(i));
     issues.append(&mut report.issues);

@@ -1362,6 +1362,17 @@ select.field {
   line-height: 1.45;
 }
 .copilot-error > svg { color: var(--danger); }
+.copilot-question {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--cat-ai) 30%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cat-ai) 7%, transparent);
+  font-size: 12px;
+}
+.copilot-question > svg { color: var(--cat-ai); }
 .kbd-accent {
   display: inline-flex;
   align-items: center;

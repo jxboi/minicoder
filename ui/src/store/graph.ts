@@ -35,6 +35,16 @@ export interface Diff {
   nodes: Record<string, Pair<FlowNode>>;
   edges: Record<string, Pair<FlowEdge>>;
   frames?: Record<string, Pair<FrameNode>>;
+  /** The workflow's name before and after, for a step that renames it
+   * (a generated draft), so Undo restores the name with the graph. */
+  name?: [before: string, after: string];
+}
+
+/** Renames the open workflow when a step with a `name` is applied or
+ * undone. The workflows store sets it (it owns names and saving). */
+let renameWorkflow: (name: string) => void = () => {};
+export function onWorkflowRename(fn: (name: string) => void) {
+  renameWorkflow = fn;
 }
 interface Command {
   label: string;
@@ -60,6 +70,7 @@ export function mergeDiffs(a: Diff, b: Diff): Diff {
     }
     out.frames = frames;
   }
+  if (a.name || b.name) out.name = [(a.name ?? b.name)![0], (b.name ?? a.name)![1]];
   for (const [id, [before, after]] of Object.entries(b.nodes)) {
     out.nodes[id] = [id in a.nodes ? a.nodes[id][0] : before, after];
   }
@@ -150,7 +161,12 @@ interface GraphState {
 }
 
 function isEmpty(d: Diff) {
-  return Object.keys(d.nodes).length === 0 && Object.keys(d.edges).length === 0 && Object.keys(d.frames ?? {}).length === 0;
+  return (
+    Object.keys(d.nodes).length === 0 &&
+    Object.keys(d.edges).length === 0 &&
+    Object.keys(d.frames ?? {}).length === 0 &&
+    (!d.name || d.name[0] === d.name[1])
+  );
 }
 
 export const useGraph = create<GraphState>()((set, get) => {
@@ -162,6 +178,7 @@ export const useGraph = create<GraphState>()((set, get) => {
       frames: applySide(s.frames, diff.frames ?? {}, side, sel),
       revision: s.revision + 1,
     }));
+    if (diff.name && diff.name[0] !== diff.name[1]) renameWorkflow(diff.name[side]);
   };
 
   return {
@@ -203,6 +220,7 @@ export const useGraph = create<GraphState>()((set, get) => {
             Object.entries(raw.frames).map(([id, [b, a]]) => [id, [b && cleanFrame(b), a && cleanFrame(a)]]),
           ),
         }),
+        ...(raw.name && { name: raw.name }),
       };
       if (isEmpty(diff)) return;
       write(diff, 1, opts.select ?? null);
