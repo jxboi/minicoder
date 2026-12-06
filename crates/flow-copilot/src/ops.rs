@@ -571,6 +571,7 @@ pub(crate) fn diff(
         removed_edges: vec![],
         items: vec![],
         notes,
+        setup: vec![],
         attempts,
     };
     for n in &after.nodes {

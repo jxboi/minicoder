@@ -24,4 +24,10 @@ template: string | null,
  * What the user still has to choose before it runs (a connection, a
  * database…), a line per node.
  */
-setup: Array<string>, };
+setup: Array<string>, 
+/**
+ * What the description asked for that the draft doesn't do (settings
+ * that fell back to defaults, a schedule's time, "no AI"…), for the
+ * user to check before relying on it. Unlike `notes`, never harmless.
+ */
+warnings: Array<string>, };

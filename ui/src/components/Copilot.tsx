@@ -11,7 +11,9 @@ import {
   MessageCircleQuestionMark,
   Minus,
   Plus,
+  RefreshCw,
   Settings2,
+  TriangleAlert,
   Sparkles,
   Wand2,
   X,
@@ -20,7 +22,7 @@ import { PROVIDER_LABELS } from "../lib/ipc";
 import type { ChangeItem, CopilotError, Progress } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
-import { useCopilot, useCopilotMissingKey, useIssues, type Job } from "../store/copilot";
+import { staleReview, useCopilot, useCopilotMissingKey, useIssues, type Job } from "../store/copilot";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 
 const EXAMPLES: Record<"describe" | "edit", string[]> = {
@@ -270,9 +272,12 @@ function ItemRow({ item }: { item: ChangeItem }) {
 /** The proposed changes, while the canvas shows them highlighted. */
 export function DiffReview() {
   const review = useCopilot((s) => s.review);
+  const nodes = useGraph((s) => s.nodes);
   const [showNotes, setShowNotes] = useState(false);
   if (!review) return null;
   const p = review.proposal;
+  const stale = staleReview(review, nodes);
+  const setup = p.setup ?? [];
   const count = (c: ChangeItem["change"]) => p.items.filter((i) => i.change === c).length;
   const s = useCopilot.getState();
 
@@ -300,6 +305,33 @@ export function DiffReview() {
             <ItemRow key={i} item={item} />
           ))}
         </ul>
+        {setup.length > 0 && (
+          <div className="flex items-start gap-2 border-t border-line px-3.5 py-2 text-[12px]" data-review-setup>
+            <Settings2 size={13} className="mt-0.5 shrink-0 text-[var(--cat-ai)]" />
+            <div className="min-w-0">
+              <div className="font-medium">Needs setup before it runs</div>
+              <ul className="mt-0.5 flex flex-col gap-0.5 text-muted">
+                {setup.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+        {stale.length > 0 && (
+          <div className="copilot-warn flex items-start gap-2 border-t border-line px-3.5 py-2 text-[12px]" data-review-stale>
+            <TriangleAlert size={13} className="mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-medium">This proposal is out of date</div>
+              <ul className="mt-0.5 flex flex-col gap-0.5">
+                {stale.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+              <div className="mt-0.5">Accepting it would undo that. Ask again to build on the workflow as it is now.</div>
+            </div>
+          </div>
+        )}
         {p.notes.length > 0 && (
           <div className="border-t border-line px-3.5 py-1.5 text-[11.5px] text-subtle">
             <button className="hover:text-text" onClick={() => setShowNotes(!showNotes)}>
@@ -315,13 +347,21 @@ export function DiffReview() {
           </div>
         )}
         <div className="flex items-center gap-2 border-t border-line px-3 py-2">
-          <span className="flex-1 text-[11.5px] text-subtle">Accepting is one undo step.</span>
+          <span className="flex-1 text-[11.5px] text-subtle">
+            {stale.length > 0 ? "Your changes are kept either way." : "Accepting is one undo step."}
+          </span>
           <button className="btn h-[28px]" onClick={s.reject}>
             Reject <kbd className="kbd ml-0.5">esc</kbd>
           </button>
-          <button className="btn-primary h-[28px] gap-1.5" onClick={s.accept} autoFocus>
-            <Check size={13} /> Accept <kbd className="kbd-accent">↵</kbd>
-          </button>
+          {stale.length > 0 ? (
+            <button className="btn-primary h-[28px] gap-1.5" onClick={() => void s.regenerate()} autoFocus>
+              <RefreshCw size={13} /> Ask again
+            </button>
+          ) : (
+            <button className="btn-primary h-[28px] gap-1.5" onClick={s.accept} autoFocus>
+              <Check size={13} /> Accept <kbd className="kbd-accent">↵</kbd>
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -403,29 +443,65 @@ export function SparkButton({ onClick, children, busy, title }: { onClick: () =>
   );
 }
 
-/** After "describe": what the draft still needs the user to choose, such
- * as a connection or a database the copilot can't see. */
+/** After a draft or an accepted change: what the draft lost of what was
+ * asked, and what it still needs the user to choose, such as a connection
+ * or a database the copilot can't see. */
 export function SetupHint() {
   const lines = useCopilot((s) => s.setupHint);
-  const open = useCopilot((s) => s.open);
+  const warnings = useCopilot((s) => s.draftWarnings);
+  const prompt = useCopilot((s) => s.draftPrompt);
+  const open = useCopilot((s) => s.open || !!s.review);
   const template = useCopilot((s) => s.templateHint);
-  if (!lines.length || open || template) return null;
-  const dismiss = () => useCopilot.setState({ setupHint: [] });
+  if ((!lines.length && !warnings.length) || open || template) return null;
+  const dismiss = () => useCopilot.setState({ setupHint: [], draftWarnings: [] });
   return (
     <div className="copilot-dock">
-      <div className="pop-up flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2 shadow-pop" data-setup-hint>
-        <Settings2 size={14} className="mt-0.5 shrink-0 text-[var(--cat-ai)]" />
-        <div className="min-w-0 flex-1 text-[12.5px]">
-          <div className="font-medium">Before it runs</div>
-          <ul className="mt-0.5 flex flex-col gap-0.5 text-muted">
-            {lines.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-          </ul>
-        </div>
-        <button className="icon-btn" onClick={dismiss} title="Dismiss">
-          <X size={14} />
-        </button>
+      <div className="pop-up w-[520px] max-w-full rounded-lg border border-line bg-surface shadow-pop" data-setup-hint>
+        {warnings.length > 0 && (
+          <div className="copilot-warn flex items-start gap-3 px-3 py-2" data-draft-warnings>
+            <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+            <div className="min-w-0 flex-1 text-[12.5px]">
+              <div className="font-medium">Check this draft: it doesn't do everything you asked</div>
+              <ul className="mt-0.5 flex flex-col gap-0.5">
+                {warnings.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+              {prompt && (
+                <button
+                  className="btn mt-1.5 h-7 gap-1.5 text-[12px]"
+                  onClick={() => {
+                    dismiss();
+                    useCopilot.getState().openComposer("describe", prompt);
+                  }}
+                >
+                  <RefreshCw size={12} /> Edit the request
+                </button>
+              )}
+            </div>
+            <button className="icon-btn" onClick={dismiss} title="Dismiss">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {lines.length > 0 && (
+          <div className={clsx("flex items-start gap-3 px-3 py-2", warnings.length > 0 && "border-t border-line")}>
+            <Settings2 size={14} className="mt-0.5 shrink-0 text-[var(--cat-ai)]" />
+            <div className="min-w-0 flex-1 text-[12.5px]">
+              <div className="font-medium">Before it runs</div>
+              <ul className="mt-0.5 flex flex-col gap-0.5 text-muted">
+                {lines.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+            {!warnings.length && (
+              <button className="icon-btn" onClick={dismiss} title="Dismiss">
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

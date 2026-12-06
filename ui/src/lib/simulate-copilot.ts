@@ -219,7 +219,7 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
       edges: [edge("start", "think"), edge("think", "show")],
     };
   }
-  return { ...draft, notes: [], attempts: 1, template: null, setup };
+  return { ...draft, notes: [], attempts: 1, template: null, setup, warnings: [] };
 }
 
 // ── Edit and fix ────────────────────────────────────────────────────
@@ -412,6 +412,7 @@ function diff(before: Workflow, after: Workflow, summary: string): Proposal {
     removedEdges: [],
     items: [],
     notes: [],
+    setup: [],
     attempts: 1,
   };
   const old = new Map(before.nodes.map((n) => [n.id, n]));

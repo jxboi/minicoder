@@ -1186,3 +1186,111 @@ async fn cancel_drops_the_model_request() {
         "a finished request can't be cancelled again"
     );
 }
+
+/// An edit that adds a Notion reader says, in its own list, what the new
+/// step still needs, not only in the repair notes (#114).
+#[tokio::test]
+async fn an_added_notion_reader_needs_setup_in_the_proposal() {
+    let config =
+        json!({ "connection": "notion_main", "dataSource": "abc", "hours": 168 }).to_string();
+    let ops = json!({
+        "summary": "Read recent Notion pages",
+        "operations": [
+            { "op": "addNode", "id": "read", "kind": "data.notion_query", "label": "Read Notion database", "config": config, "source": null, "sourcePort": null, "target": null, "targetPort": null },
+            { "op": "addEdge", "id": null, "kind": null, "label": null, "config": null, "source": "start", "sourcePort": "out", "target": "read", "targetPort": "in" },
+        ],
+    });
+    let mut wf = fetch_flow();
+    // An existing step that already needed setup isn't this change's to report.
+    wf.nodes.push(node("old", "data.notion_query", json!({})));
+    let (c, _) = copilot(Scripted::new().text(&reply(ops)));
+    let p = c
+        .edit(
+            &wf,
+            "Add a read-only Notion reader for the last 7 days",
+            &quiet(),
+        )
+        .await
+        .unwrap();
+    let read = &p.added_nodes[0];
+    assert_eq!(read.config["connection"], "");
+    assert_eq!(
+        p.setup,
+        vec!["“Read Notion database”: choose its connection and database in the inspector"]
+    );
+    assert!(
+        p.notes.iter().all(|n| !n.contains("in the inspector")),
+        "{:?}",
+        p.notes
+    );
+}
+
+/// A draft that lost what was asked says so (#113): a schedule at the
+/// wrong time and zone, a Display that fell back to defaults, and AI in a
+/// draft that asked for none. Harmless repairs stay in `notes`.
+#[tokio::test]
+async fn drafts_warn_about_what_they_lost() {
+    let bad = json!({
+        "name": "Review reminder",
+        "nodes": [
+            { "id": "when", "kind": "trigger.schedule", "label": "Weekdays", "config": "{\"cron\":\"0 9 * * 1-5\",\"timezone\":\"local\"}" },
+            { "id": "ask", "kind": "ai.prompt", "label": null, "config": "{}" },
+            { "id": "show", "kind": "output.display", "label": "Reminder", "config": "show 'Time to review'" },
+        ],
+        "edges": [
+            { "source": "when", "sourcePort": "out", "target": "ask", "targetPort": "in" },
+            { "source": "ask", "sourcePort": "out", "target": "show", "targetPort": "in" },
+        ],
+        "template": null,
+        "question": null,
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(bad.clone())).text(&reply(bad)));
+    let d = c
+        .describe(
+            "Every weekday at 9:30 a.m. Singapore time show ‘Time to review’. No real notifications, network calls, AI, or publication; just draft it.",
+            &quiet(),
+        )
+        .await
+        .unwrap();
+    let w = d.warnings.join("\n");
+    assert!(
+        w.contains("“Reminder”: its settings couldn't be read"),
+        "{w}"
+    );
+    assert!(
+        w.contains("You asked for no AI, but the draft uses “Prompt”"),
+        "{w}"
+    );
+    assert!(
+        w.contains("You asked for 9:30 AM, but “Weekdays” runs at 9:00 AM"),
+        "{w}"
+    );
+    assert!(
+        w.contains("You asked for Singapore time, but “Weekdays” uses this computer's time zone"),
+        "{w}"
+    );
+}
+
+/// Nothing to warn about when the draft does what was asked.
+#[tokio::test]
+async fn drafts_that_keep_the_request_have_no_warnings() {
+    let good = json!({
+        "name": "Review reminder",
+        "nodes": [
+            { "id": "when", "kind": "trigger.schedule", "label": null, "config": "{\"cron\":\"30 9 * * 1-5\",\"timezone\":\"Asia/Singapore\"}" },
+            { "id": "show", "kind": "output.display", "label": null, "config": "{\"title\":\"Time to review\"}" },
+        ],
+        "edges": [{ "source": "when", "sourcePort": "out", "target": "show", "targetPort": "in" }],
+        "template": null,
+        "question": null,
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(good)));
+    let d = c
+        .describe(
+            "Every weekday at 9:30 a.m. Singapore time show ‘Time to review’. No AI.",
+            &quiet(),
+        )
+        .await
+        .unwrap();
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+}
