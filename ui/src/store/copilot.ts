@@ -53,7 +53,8 @@ interface CopilotState {
   open: boolean;
   mode: ComposerMode;
   text: string;
-  busy: { job: Job; progress: Progress | null; startedAt: number } | null;
+  /** The request in flight, and the workflow it was asked about. */
+  busy: { job: Job; progress: Progress | null; startedAt: number; workflowId: string | null } | null;
   error: CopilotError | null;
   review: Review | null;
   /** A change line being hovered: its node or edge lights up. */
@@ -80,15 +81,24 @@ interface CopilotState {
 
 /** Each request gets a number; replies to a superseded one are ignored. */
 let ticket = 0;
+/** True while a reply is being put on the canvas: a draft may open a new
+ * workflow for itself, which is not the user switching away. */
+let applying = false;
+
+/** Shown when switching workflows stops a request. */
+export const SWITCHED_AWAY = "Stopped because you switched workflows. Send it again to use this one.";
 
 export const useCopilot = create<CopilotState>()((set, get) => {
   const begin = (job: Job) => {
     const id = ++ticket;
-    set({ busy: { job, progress: null, startedAt: performance.now() }, error: null });
+    const workflowId = useWorkflows.getState().currentId;
+    set({ busy: { job, progress: null, startedAt: performance.now(), workflowId }, error: null });
     const onProgress = (progress: Progress) => {
       if (id === ticket) set((s) => (s.busy ? { busy: { ...s.busy, progress } } : s));
     };
-    return { id, onProgress, live: () => id === ticket };
+    // A reply counts only while it is still the latest request and its
+    // workflow is still the one open.
+    return { id, onProgress, live: () => id === ticket && useWorkflows.getState().currentId === workflowId };
   };
 
   const toReview = (job: "edit" | "fix", prompt: string, proposal: Proposal) => {
@@ -140,7 +150,12 @@ export const useCopilot = create<CopilotState>()((set, get) => {
         if (mode === "describe") {
           const draft = await api.copilotDescribe(prompt, job.onProgress);
           if (!job.live()) return null;
-          await placeDraft(draft.name, draft.nodes, draft.edges);
+          applying = true;
+          try {
+            await placeDraft(draft.name, draft.nodes, draft.edges);
+          } finally {
+            applying = false;
+          }
           set({ busy: null, open: false, text: "", templateHint: draft.template });
           return "draft";
         }
@@ -332,7 +347,15 @@ useCatalog.subscribe((s, prev) => {
 });
 useWorkflows.subscribe((s, prev) => {
   if (s.currentId !== prev.currentId) {
-    useCopilot.setState({ review: null, hover: null, error: null });
+    // A request in flight belongs to the workflow it was asked about, so
+    // switching away stops it rather than letting its reply land here.
+    const stopped = !applying && useCopilot.getState().busy !== null;
+    if (stopped) useCopilot.getState().cancel();
+    useCopilot.setState({
+      review: null,
+      hover: null,
+      error: stopped ? { kind: "badRequest", message: SWITCHED_AWAY } : null,
+    });
     useAssist.setState({ inputs: null, applied: null });
     scheduleValidation();
   }
