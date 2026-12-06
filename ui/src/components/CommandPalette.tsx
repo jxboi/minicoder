@@ -279,7 +279,7 @@ export function CommandPalette() {
                   icon={icon(Download)}
                   onSelect={run(() => void useBundles.getState().exportWorkflow(currentId))}
                 >
-                  Export workflow…
+                  Export workflow without saved tests…
                 </Item>
               )}
               <Item

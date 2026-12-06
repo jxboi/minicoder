@@ -20,7 +20,7 @@ import { formatDuration } from "../canvas/FlowNode";
 import { nodeIcon } from "../lib/icons";
 import { useCatalog } from "../store/catalog";
 import { usePreview } from "../store/preview";
-import { useEdgeRun, useNodeRun, useViewGraph } from "./view";
+import { approvalDecision, useEdgeRun, useNodeRun, useViewGraph } from "./view";
 
 type MapNodeData = { kind: string; label?: string; pinned: boolean };
 type MapNode = Node<MapNodeData, "map">;
@@ -37,6 +37,7 @@ function MapNodeCard({ id, data }: NodeProps<MapNode>) {
   const run = useNodeRun(id);
   const selected = usePreview((s) => s.selected === id);
   const Icon = nodeIcon(d?.icon ?? "box");
+  const decision = approvalDecision(data.kind, run);
   const status = run?.status;
   return (
     <div
@@ -61,7 +62,7 @@ function MapNodeCard({ id, data }: NodeProps<MapNode>) {
               <RotateCcw size={9} /> Last run
             </span>
           ) : (
-            <span className="truncate">{subtitle(run)}</span>
+            <span className="truncate">{decision ? `Decision: ${decision}` : subtitle(run)}</span>
           )}
         </span>
       </span>

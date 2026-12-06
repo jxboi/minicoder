@@ -44,6 +44,7 @@ const humanize = (name: string) => {
  * per field (numbers, switches), validated, and kept per workflow. */
 export function InputForm() {
   const trigger = useGraph((s) => triggerOf(s.nodes));
+  const webhooks = useGraph((s) => s.nodes).filter((n) => n.data.kind === "trigger.webhook");
   const fields = useMemo(() => fieldsOf(trigger), [trigger]);
   const wf = useWorkflows((s) => s.currentId);
   const typed = usePreview((s) => (wf ? s.values[wf] : undefined));
@@ -100,9 +101,14 @@ export function InputForm() {
           ))}
         </div>
       )}
-      {!trigger ? (
+      {!trigger && webhooks.length > 0 ? (
+        <div className="text-[12px] text-muted">
+          Preview simulates a webhook request. Edit the trigger’s test body in Editor to change the sample.
+          {webhooks.map((n) => <pre key={n.id} className="mt-2 whitespace-pre-wrap break-all">{String(n.data.config.testBody || "(empty body)")}</pre>)}
+        </div>
+      ) : !trigger ? (
         <p className="text-[12px] text-muted">
-          This workflow has no Manual trigger, so runs start without input.
+          This workflow has no manual input fields.
         </p>
       ) : fields.length === 0 ? (
         <p className="text-[12px] text-muted">The Manual trigger has no input fields. Add some in the editor.</p>

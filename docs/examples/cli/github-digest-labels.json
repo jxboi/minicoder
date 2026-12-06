@@ -1,7 +1,7 @@
 {
   "id": "cli-github-digest-labels",
   "name": "GitHub issues digest with labels",
-  "description": "Every weekday at 08:00, lists one repository's open issues with what changed since the last digest, and suggests labels by your rule. You approve or skip each suggestion in the routine's Live panel; an approved label is added to that one issue after rechecking it (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 4).",
+  "description": "Every weekday at 08:00, lists one repository's open issues with what changed since the last digest, and suggests labels by your rule. You approve or skip each suggestion in the routine's Live panel; an approved label is added to that one issue after rechecking it.",
   "nodes": [
     {
       "id": "morning",

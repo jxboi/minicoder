@@ -89,6 +89,21 @@ export function centeredAt(kind: string, at: XYPosition): XYPosition {
   return { x: at.x - NODE_WIDTH / 2, y: at.y - nodeHeight(rowsOf(kind)) / 2 };
 }
 
+/** Keep an automatically placed card clear of existing cards in its column. */
+export function freePosition(kind: string, at: XYPosition): XYPosition {
+  const x = Math.round(at.x / GRID) * GRID;
+  let y = Math.round(at.y / GRID) * GRID;
+  const height = nodeHeight(rowsOf(kind));
+  const column = g().nodes.filter((n) =>
+    x < n.position.x + (n.measured?.width ?? NODE_WIDTH) + GRID && x + NODE_WIDTH + GRID > n.position.x
+  ).sort((a, b) => a.position.y - b.position.y);
+  for (const n of column) {
+    const bottom = n.position.y + (n.measured?.height ?? nodeHeight(rowsOf(n.data.kind, n.data.config)));
+    if (y < bottom + GRID && y + height + GRID > n.position.y) y = Math.ceil(bottom / GRID) * GRID + GRID;
+  }
+  return { x, y };
+}
+
 /** Add a node; `dropPoint` (flow space) is where the pointer let go, used to
  * detect a drop onto an edge. */
 export function addNode(kind: string, position: XYPosition, dropPoint?: XYPosition): string | null {

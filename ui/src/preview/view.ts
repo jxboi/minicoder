@@ -9,6 +9,12 @@ import { useGraph } from "../store/graph";
 import { usePreview } from "../store/preview";
 import { useRun, type EdgeRun, type NodeRun } from "../store/run";
 
+export function approvalDecision(kind: string, run?: NodeRun): string | undefined {
+  if (kind !== "logic.approve" || run?.status !== "done") return;
+  const port = Object.keys(run.outputs ?? {}).find((key) => key.startsWith("choice:"));
+  return port?.slice("choice:".length);
+}
+
 export function useNodeRun(id: string): NodeRun | undefined {
   const opened = usePreview((s) => s.opened);
   const live = useRun((s) => (opened ? undefined : s.nodes[id]));

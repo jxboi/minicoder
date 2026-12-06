@@ -1,7 +1,7 @@
 {
   "id": "cli-github-digest",
   "name": "GitHub issues digest",
-  "description": "Every weekday at 08:00, lists the open issues of one repository with links. The repository and connection are fixed when it's published (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 1).",
+  "description": "Every weekday at 08:00, lists the open issues of one repository with links. The repository and connection are fixed when it's published.",
   "nodes": [
     {
       "id": "morning",

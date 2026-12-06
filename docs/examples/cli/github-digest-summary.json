@@ -1,7 +1,7 @@
 {
   "id": "cli-github-digest-summary",
   "name": "GitHub issues digest with a summary",
-  "description": "Every weekday at 08:00, lists one repository's open issues and asks a model which need a decision, spending at most $0.05 a run. Without a model or budget the list still goes out, saying why the summary was skipped (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 2).",
+  "description": "Every weekday at 08:00, lists one repository's open issues and asks a model which need a decision, spending at most $0.05 a run. Without a model or budget the list still goes out, saying why the summary was skipped.",
   "nodes": [
     {
       "id": "morning",

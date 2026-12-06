@@ -4,7 +4,7 @@ import { describe, outputsOf, useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
 import { emptyDiff, useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 import { useWorkflows } from "../store/workflows";
-import { addNode, centeredAt, compatiblePort, makeNode } from "./commands";
+import { addNode, centeredAt, compatiblePort, freePosition, makeNode } from "./commands";
 import { GRID, NODE_WIDTH, portCenterY } from "./layout";
 
 type RF = ReactFlowInstance<FlowNode, FlowEdge>;
@@ -55,15 +55,7 @@ export function addAtCenter(rf: RF, kind: string) {
   const c = viewportCenter(rf);
   if (!c) return;
   const p = centeredAt(kind, c);
-  const pos = { x: Math.round(p.x / GRID) * GRID, y: Math.round(p.y / GRID) * GRID };
-  // Repeated adds cascade instead of stacking exactly on top of each other.
-  const taken = (q: XYPosition) =>
-    useGraph.getState().nodes.some((n) => Math.abs(n.position.x - q.x) < GRID && Math.abs(n.position.y - q.y) < GRID);
-  for (let i = 0; i < 50 && taken(pos); i++) {
-    pos.x += 2 * GRID;
-    pos.y += 2 * GRID;
-  }
-  addNode(kind, pos);
+  addNode(kind, freePosition(kind, p));
 }
 
 /**

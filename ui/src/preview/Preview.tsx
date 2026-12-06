@@ -7,7 +7,7 @@ import { Compare } from "./Compare";
 import { ExecutionMap } from "./ExecutionMap";
 import { History } from "./History";
 import { InputForm } from "./InputForm";
-import { SaveTestButton, Tests } from "./Tests";
+import { ReviewTestAction, Tests } from "./Tests";
 import { Outputs } from "./Outputs";
 import { TracePanel } from "./Trace";
 import { useViewGraph, useViewSummary } from "./view";
@@ -139,7 +139,9 @@ function RunBar() {
           <CornerLeftUp size={11} /> Parent run
         </button>
       )}
-      {opened?.record.status === "succeeded" && !opened.record.fromNode && <SaveTestButton runId={opened.record.id} className="btn h-7" label="Save as test" />}
+      {opened?.record.status === "succeeded" && !opened.record.fromNode && (
+        <ReviewTestAction key={opened.record.id} runId={opened.record.id} />
+      )}
       {opened && (
         <button className="btn h-7" onClick={() => void replay(opened.record.id)} title="Run again with this run's input">
           <Play size={11} /> Replay

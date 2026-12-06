@@ -5,10 +5,7 @@ import { rankNodes } from "../lib/node-search";
 import { CATEGORY_LABELS, CATEGORY_ORDER, PORT_TYPE_LABELS, type NodeDescriptor } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
-import { addConnected, addNode, centeredAt, kindsFor, portOf } from "./commands";
-import { GRID } from "./layout";
-
-const snap = (v: number) => Math.round(v / GRID) * GRID;
+import { addConnected, addNode, centeredAt, freePosition, kindsFor, portOf } from "./commands";
 
 /** The `/` menu, also opened by dropping a dragged port on empty canvas. */
 export function QuickAdd() {
@@ -47,7 +44,7 @@ export function QuickAdd() {
     if (state.from) addConnected(kind, state.at, state.from);
     else {
       const p = centeredAt(kind, state.at);
-      addNode(kind, { x: snap(p.x), y: snap(p.y) });
+      addNode(kind, freePosition(kind, p));
     }
   };
 

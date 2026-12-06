@@ -328,7 +328,16 @@ async fn exporting_a_call_to_a_missing_workflow_fails() {
 #[tokio::test]
 async fn every_template_imports_without_issues() {
     let app = services();
+    let mut names = std::collections::HashSet::new();
     for t in crate::templates::list() {
+        assert!(
+            names.insert(t.name.clone()),
+            "duplicate template: {}",
+            t.name
+        );
+        if t.name.starts_with("GitHub issues digest") {
+            assert!(!t.description.contains("docs/"), "{}", t.description);
+        }
         let report = crate::templates::use_template(&app.db, &app.mail, &t.id)
             .await
             .unwrap();

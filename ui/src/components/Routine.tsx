@@ -80,7 +80,7 @@ export function RoutineButton() {
         aria-haspopup="dialog"
         data-health={health}
         data-open={open || undefined}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(e) => { e.currentTarget.focus(); setOpen((v) => !v); }}
         title={published ? "Live status and History of this routine" : "Publish: keep this workflow running in the background"}
       >
         {published ? <span className="trigger-dot" data-health={dotHealth(health)} /> : <CloudUpload size={13} />}

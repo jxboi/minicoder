@@ -3,7 +3,9 @@ import { ArrowRight, Check, CircleAlert, LayoutTemplate, Link2, Plug, Puzzle, Wo
 import { transport } from "../lib/ipc";
 import { nodeIcon } from "../lib/icons";
 import type { NeededConnection, NeededMcpServer, Template } from "../lib/types";
-import { useAi } from "../store/ai";
+import { useWorkflows } from "../store/workflows";
+import { useGraph } from "../store/graph";
+import { MODEL_KINDS, nodeProvider, useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { describe } from "../store/catalog";
 
@@ -57,10 +59,11 @@ function Header({ icon, title, onClose }: { icon: ReactNode; title: string; onCl
 }
 
 /** What a template or bundle needs, as small chips. */
-function Needs({ connections, servers }: { connections: NeededConnection[]; servers: NeededMcpServer[] }) {
-  if (!connections.length && !servers.length) return <span className="bundle-chip" data-kind="none">Needs nothing to set up</span>;
+function Needs({ connections, servers, needsModel }: { needsModel: boolean; connections: NeededConnection[]; servers: NeededMcpServer[] }) {
+  if (!needsModel && !connections.length && !servers.length) return <span className="bundle-chip" data-kind="none">Needs nothing to set up</span>;
   return (
     <>
+      {needsModel && <span className="bundle-chip">Uses an AI provider</span>}
       {connections.map((c) => (
         <span key={`c-${c.name}`} className="bundle-chip" title="A connection: its value stays on your machine">
           <Link2 size={11} />
@@ -104,7 +107,7 @@ function TemplateCard({ t }: { t: Template }) {
         <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{t.description}</p>
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-1.5">
-        <Needs connections={t.requires.connections} servers={t.requires.mcpServers} />
+        <Needs needsModel={t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind))} connections={t.requires.connections} servers={t.requires.mcpServers} />
         {t.subWorkflows.map((w) => (
           <span key={w} className="bundle-chip" title="Brings this workflow along, for its Call workflow node">
             <Workflow size={11} />
@@ -135,9 +138,10 @@ export function TemplateGallery() {
         {templates === null ? (
           <div className="h-48" />
         ) : templates.length === 0 ? (
-          <p className="py-10 text-center text-[12.5px] text-subtle">
-            {transport === "simulator" ? "Templates need the server or the desktop app: run pnpm dev:ui." : "No templates."}
-          </p>
+          <div className="grid justify-items-center gap-3 py-10 text-[12.5px] text-subtle">
+            {transport === "simulator" ? "Templates are available in the desktop app or when connected to the server." : "No templates available."}
+            <button className="btn" onClick={() => { close(); void useWorkflows.getState().create(); }}>Start from scratch</button>
+          </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
             {templates.map((t) => (
@@ -174,7 +178,14 @@ export function ImportSummary() {
   const source = useBundles((s) => s.source);
   const close = useBundles.getState().closeReport;
   useEscape(!!report, close);
+  const nodes = useGraph((s) => s.nodes);
+  const { settings: aiSettings, providers, loaded } = useAi();
   if (!report) return null;
+  const models = nodes.filter((n) => MODEL_KINDS.has(n.data.kind));
+  const needsProvider = models.some((n) => {
+    const provider = providers.find((p) => p.provider === nodeProvider(n.data.config, aiSettings));
+    return !provider || (provider.needsKey && !provider.hasKey);
+  });
   const settings = (section: "connections" | "mcp", name: string, kind?: NeededConnection["kind"]) => {
     close();
     useAi.getState().openSettings(section, { name, kind });
@@ -184,7 +195,7 @@ export function ImportSummary() {
   return (
     <Dialog label="Import summary" width={520} onClose={close}>
       <Header
-        icon={missing ? <CircleAlert size={15} /> : <Check size={15} />}
+        icon={missing || needsProvider ? <CircleAlert size={15} /> : <Check size={15} />}
         title={source === "template" ? "Created from template" : "Workflow imported"}
         onClose={close}
       />
@@ -195,10 +206,17 @@ export function ImportSummary() {
             {subs.length
               ? `Saved with the ${subs.length === 1 ? "workflow" : `${subs.length} workflows`} it calls: ${subs.map((w) => `“${w.name}”`).join(", ")}.`
               : "Saved as a new workflow."}{" "}
-            {missing ? "Set up what's below before you run it." : "Everything it needs is set up here."}
+            {missing || needsProvider ? "Set up what's below before you run it." : "No missing connections or servers were found."}
           </p>
         </div>
 
+        {source === "file" && <p>Saved tests stay on the original machine. Workflow files exclude their recorded inputs and outputs.</p>}
+        {needsProvider && (
+          <section>
+            <p>{loaded ? "Configure an AI provider for the model steps before running." : "Check your AI provider settings before running."}</p>
+            <button className="btn mt-2" onClick={() => { close(); useAi.getState().openSettings("ai"); }}>Open AI settings</button>
+          </section>
+        )}
         {report.missingConnections.length > 0 && (
           <section>
             <h3 className="section-title">Connections to add</h3>

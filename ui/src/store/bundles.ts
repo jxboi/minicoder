@@ -63,7 +63,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
     const name = useWorkflows.getState().list.find((w) => w.id === id)?.name ?? "workflow";
     try {
       const where = await api.exportWorkflow(id, name);
-      if (where) toast(`Exported “${name}” to ${where}`);
+      if (where) toast(`Exported “${name}” to ${where}. Saved tests stay on this machine.`);
     } catch (e) {
       toast(`Couldn't export: ${e}`, 6000);
     }
