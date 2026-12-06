@@ -12,12 +12,13 @@ use std::sync::{Arc, Weak};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use flow_core::run::{Answer, WaitKind};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::Inner;
+use crate::html::{escape, page};
 use crate::webhook::{SECRET_HEADER, pairs, parse_body, problem, same};
 
 /// HMAC-SHA256 of `message` under `key`, as lowercase hex.
@@ -66,22 +67,6 @@ pub(crate) fn approval_path(secret: &[u8], run_id: &str, key: &str) -> String {
         encode(key),
         signature(secret, run_id, key)
     )
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn page(title: &str, body: &str) -> Response {
-    Html(format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>{title} · Minicoder</title>
-<style>body{{font:15px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#1d1d1f}}pre{{white-space:pre-wrap;background:#f4f4f5;padding:.75rem;border-radius:8px}}textarea{{width:100%;box-sizing:border-box;margin:.5rem 0 1rem;padding:.5rem;border-radius:8px;border:1px solid #d4d4d8;font:inherit}}button{{font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0;border-radius:8px;border:1px solid #d4d4d8;background:#fff;cursor:pointer}}button:first-of-type{{background:#18181b;color:#fff;border-color:#18181b}}.muted{{color:#71717a}}</style></head><body>{body}</body></html>"#,
-        title = escape(title),
-    ))
-    .into_response()
 }
 
 #[derive(serde::Deserialize)]

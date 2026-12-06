@@ -56,7 +56,7 @@ struct Global {
 enum Command {
     /// Run a workflow once and print what its Display nodes show.
     Run(run::RunArgs),
-    /// Turn workflows' schedule, webhook and file triggers on and run them
+    /// Turn workflows' schedule, webhook, form and file triggers on and run them
     /// until interrupted (Ctrl-C). With --http, also serve the app's
     /// commands over HTTP for the UI.
     Serve(serve::ServeArgs),

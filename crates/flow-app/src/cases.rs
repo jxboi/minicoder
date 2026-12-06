@@ -29,7 +29,7 @@ use chrono::Utc;
 use flow_core::Workflow;
 use flow_core::run::{NodeStatus, RunRecord, RunStatus};
 use flow_engine::{Engine, RunOptions};
-use flow_nodes::kinds::{DISPLAY, MANUAL};
+use flow_nodes::kinds::{DISPLAY, FORM, MANUAL};
 use flow_runtime::{NoHistory, RunRequest, Runtime};
 use flow_store::cases::StoredCase;
 use serde::{Deserialize, Serialize};
@@ -225,12 +225,14 @@ fn label(workflow: &Workflow, node: &str) -> String {
 }
 
 /// Why a workflow can't run as a test: nodes of kinds a published
-/// routine can't use.
+/// routine can't use. A Form trigger is fine here (a test hands its saved
+/// answers straight to the trigger's output), though routines can't serve
+/// forms yet.
 fn unsupported(workflow: &Workflow) -> Option<String> {
     let step = workflow
         .nodes
         .iter()
-        .find(|n| !ALLOWED_KINDS.contains(&n.kind.as_str()))?;
+        .find(|n| n.kind != FORM && !ALLOWED_KINDS.contains(&n.kind.as_str()))?;
     if step.kind == "logic.call_workflow" {
         return Some("Runs that call another workflow can’t be saved as tests yet.".into());
     }
@@ -244,8 +246,8 @@ fn started_at(record: &RunRecord) -> Option<(String, Value)> {
         return Some((trigger.node.clone(), record.input.clone()));
     }
     // A run from the editor: the trigger node that ran emitted its input.
-    // Run fires every trigger; the Manual trigger is the one Preview's form
-    // filled in, so it's the one to replay when several ran.
+    // Run fires every trigger; the Form or Manual trigger is the one
+    // Preview's form filled in, so it's the one to replay when several ran.
     let ran: Vec<(String, Value, bool)> = record
         .workflow
         .nodes
@@ -257,7 +259,7 @@ fn started_at(record: &RunRecord) -> Option<(String, Value)> {
                 return None;
             }
             let out = trace.outputs.as_ref()?.get("out")?.clone();
-            Some((n.id.clone(), out, n.kind == MANUAL))
+            Some((n.id.clone(), out, n.kind == MANUAL || n.kind == FORM))
         })
         .collect();
     let pick = ran.iter().position(|(_, _, manual)| *manual).unwrap_or(0);
@@ -873,6 +875,15 @@ mod tests {
             unsupported(&greet.workflow).as_deref(),
             Some("Runs that call another workflow can’t be saved as tests yet.")
         );
+    }
+
+    #[test]
+    fn form_workflows_can_be_tested() {
+        let signup: Workflow = serde_json::from_str(include_str!(
+            "../../../docs/examples/cli/workshop-signup.json"
+        ))
+        .unwrap();
+        assert_eq!(unsupported(&signup), None);
     }
 
     #[test]

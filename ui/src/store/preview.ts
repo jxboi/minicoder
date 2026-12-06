@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { JsonValue, RunRecord, RunSummary } from "../lib/types";
+import type { RunRecord, RunSummary } from "../lib/types";
+import { fieldError, formFields, initialValue, manualFields, typedValue, type FormField } from "../lib/form-fields";
 import { useApp } from "./app";
 import { useGraph, type FlowNode, type Ports } from "./graph";
 import { fromTrace, isActive, useRun, type EdgeRun, type NodeRun } from "./run";
@@ -8,13 +9,8 @@ import { toast } from "./toast";
 import { onRunsChanged } from "./waits";
 import { useWorkflows } from "./workflows";
 
-/** A Manual trigger's form field, as its config stores it. */
-export interface FormField {
-  name: string;
-  type: "text" | "number" | "boolean" | "file";
-  /** The test value: the form's starting value. */
-  value: string;
-}
+export type { FormField } from "../lib/form-fields";
+export { fieldError } from "../lib/form-fields";
 
 /** A past run opened from the history, with its traces in live-run shape. */
 export interface OpenedRun {
@@ -162,38 +158,20 @@ function persistValues() {
   persistTimer = setTimeout(() => localStorage.setItem(VALUES_KEY, JSON.stringify(usePreview.getState().values)), 300);
 }
 
-/** The first Manual trigger: its fields are the Preview form. */
+/** The workflow's first Form or Manual trigger: its fields are the Preview form. */
 export function triggerOf(nodes: FlowNode[]): FlowNode | undefined {
-  return nodes.find((n) => n.data.kind === "trigger.manual");
+  return nodes.find((n) => n.data.kind === "trigger.form" || n.data.kind === "trigger.manual");
 }
 
 export function fieldsOf(trigger: FlowNode | undefined): FormField[] {
-  const raw = trigger?.data.config.fields;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((f) => {
-      const o = (f && typeof f === "object" && !Array.isArray(f) ? f : {}) as Record<string, JsonValue>;
-      const type = ["text", "number", "boolean", "file"].includes(String(o.type)) ? (o.type as FormField["type"]) : "text";
-      return { name: String(o.name ?? "").trim(), type, value: o.value == null ? "" : String(o.value) };
-    })
-    .filter((f) => f.name);
+  if (!trigger) return [];
+  const raw = trigger.data.config.fields;
+  return trigger.data.kind === "trigger.form" ? formFields(raw) : manualFields(raw);
 }
-
-const truthy = (s: string) => /^(true|yes|on|1)$/i.test(s.trim());
 
 /** The value a field shows: what was typed, else its test value. */
 export function fieldValue(f: FormField, typed: Record<string, string | boolean> | undefined): string | boolean {
-  const v = typed && Object.hasOwn(typed, f.name) ? typed[f.name] : f.value;
-  if (f.type === "boolean") return typeof v === "boolean" ? v : truthy(v);
-  return String(v);
-}
-
-export function fieldError(f: FormField, v: string | boolean): string | null {
-  if (f.type === "number" && typeof v === "string") {
-    if (!v.trim()) return "Enter a number";
-    if (!Number.isFinite(Number(v))) return "Not a number";
-  }
-  return null;
+  return initialValue(f, typed && Object.hasOwn(typed, f.name) ? typed[f.name] : f.value);
 }
 
 /** The run payload: every field, typed. Null if any field is invalid. */
@@ -202,7 +180,7 @@ export function buildInput(fields: FormField[], typed: Record<string, string | b
   for (const f of fields) {
     const v = fieldValue(f, typed);
     if (fieldError(f, v)) return null;
-    out[f.name] = f.type === "number" ? Number(v) : f.type === "boolean" ? Boolean(v) : String(v);
+    out[f.name] = typedValue(f, v);
   }
   return out;
 }

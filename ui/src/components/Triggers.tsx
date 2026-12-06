@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Clock, FolderOpen, Webhook, Zap } from "lucide-react";
+import { ChevronDown, ClipboardList, Clock, ExternalLink, FolderOpen, Webhook, Zap } from "lucide-react";
 import clsx from "clsx";
 import { CopyButton } from "../inspector/RunPanel";
 import { relativeTime } from "../preview/History";
@@ -13,6 +13,7 @@ import { useWorkflows } from "../store/workflows";
 const KIND_ICON = {
   "trigger.schedule": Clock,
   "trigger.webhook": Webhook,
+  "trigger.form": ClipboardList,
   "trigger.file_watch": FolderOpen,
 } as Record<string, typeof Clock>;
 
@@ -71,7 +72,7 @@ export function TriggerToggle() {
           on={on}
           busy={busy}
           onClick={() => void useTriggers.getState().toggle(id)}
-          title={on ? "Turn this workflow's triggers off" : "Turn on: run on its schedule, webhook and file triggers while the app is open"}
+          title={on ? "Turn this workflow's triggers off" : "Turn on: run on its schedule, webhook, form and file triggers while the app is open"}
         />
         <button className="trigger-toggle-label" onClick={() => setOpen((v) => !v)} title="Trigger status">
           <span className="trigger-dot" data-health={health} key={pulse} data-pulse={pulse ? true : undefined} />
@@ -94,7 +95,7 @@ export function TriggerToggle() {
           ) : (
             <p className="px-3 pb-3 text-[12px] text-muted">
               This workflow has {triggerCount} {triggerCount === 1 ? "trigger" : "triggers"}. Turn them on to run it on a schedule, from
-              a webhook or when files change.
+              a webhook or form, or when files change.
             </p>
           )}
         </div>
@@ -131,7 +132,7 @@ function TriggerRow({ t, onSelect }: { t: TriggerStatus; onSelect: () => void })
           <LastFired t={t} />
         </span>
       </button>
-      {t.url && <CopyButton text={t.url} title="Copy the webhook URL" />}
+      {t.url && <CopyButton text={t.url} title={t.kind === "trigger.form" ? "Copy the form link" : "Copy the webhook URL"} />}
     </div>
   );
 }
@@ -227,6 +228,27 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
               curl <CopyButton text={curl} title="Copy a curl command that calls it" />
             </span>
           </div>
+        </div>
+      )}
+
+      {kind === "trigger.form" && url && (
+        <div className="flex flex-col gap-2" data-form-link>
+          <div className="trigger-url">
+            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={url}>
+              {url}
+            </span>
+            <CopyButton text={url} title="Copy the form link" />
+            {on && (
+              <a href={url} target="_blank" rel="noreferrer" className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text" title="Open the form">
+                <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
+          <span className="text-[11.5px] text-subtle">
+            {on
+              ? "Open on this computer. To share it, put a tunnel in front of this address; each submission starts a run."
+              : "Turn triggers on to open the form; each submission starts a run."}
+          </span>
         </div>
       )}
 

@@ -5,6 +5,7 @@
 // AI nodes stream made-up replies (no keys, no network), and agents call
 // the nodes on their tools port.
 import { MODEL_KINDS, nodeModel, nodeProvider, useAi } from "../store/ai";
+import { fieldError, formFields, initialValue, typedValue } from "./form-fields";
 import { PROVIDER_LABELS } from "./ipc";
 import { indexDocuments, parseDocument, retrieveChunks } from "./simulate-data";
 import { executeReach, mcpToolSet } from "./simulate-mcp";
@@ -316,6 +317,17 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
         out[f.name] = f.type === "number" ? Number(raw) || 0 : f.type === "boolean" ? /^(true|yes|1|on)$/i.test(raw) : raw;
       }
       if (runInput && typeof runInput === "object" && !Array.isArray(runInput)) Object.assign(out, runInput);
+      return { out };
+    }
+    case "trigger.form": {
+      const out: Ports = {};
+      const given = runInput && typeof runInput === "object" && !Array.isArray(runInput) ? (runInput as Ports) : {};
+      for (const f of formFields(config.fields)) {
+        const raw = Object.hasOwn(given, f.name) ? given[f.name] : f.value;
+        const v = typeof raw === "boolean" ? raw : String(raw ?? "");
+        const loose = { ...f, required: false };
+        out[f.name] = fieldError(loose, initialValue(f, v)) ? (raw ?? null) : typedValue(f, initialValue(f, v));
+      }
       return { out };
     }
     case "trigger.schedule":

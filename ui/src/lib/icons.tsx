@@ -1,6 +1,7 @@
 import {
   AlignLeft,
   CircleDot,
+  ClipboardList,
   Mail,
   Archive,
   Brain,
@@ -73,6 +74,7 @@ const ICONS: Record<string, LucideIcon> = {
   merge: Merge,
   monitor: Monitor,
   play: Play,
+  "clipboard-list": ClipboardList,
   repeat: Repeat,
   "scan-text": ScanText,
   search: Search,

@@ -1,6 +1,7 @@
 //! The local webhook server: one axum server on 127.0.0.1 for every
 //! enabled workflow, routing `/hooks/<path>` to the Webhook node that owns
-//! the path. It also serves paused runs (see `waits.rs`). It runs while at
+//! the path. It also serves paused runs (see `waits.rs`) and Form
+//! triggers' pages (see `form.rs`). It runs while at
 //! least one route or wait exists.
 
 use std::collections::HashMap;
@@ -116,6 +117,7 @@ impl Listening {
 #[derive(Default)]
 pub struct Server {
     routes: RwLock<HashMap<String, Route>>,
+    forms: RwLock<HashMap<String, crate::FormRoute>>,
     listening: tokio::sync::Mutex<Option<Listening>>,
 }
 
@@ -139,15 +141,44 @@ impl Server {
         Ok(())
     }
 
+    /// Claims `path` below `/forms/` for a Form node. Fails if another
+    /// node has it.
+    pub fn add_form(&self, path: &str, route: crate::FormRoute) -> Result<(), String> {
+        let mut forms = self.forms.write().expect("forms lock");
+        if let Some(other) = forms.get(path)
+            && other != &route
+        {
+            return Err(format!(
+                "/forms/{path} is already used by another {}",
+                if other.workflow == route.workflow {
+                    "Form node in this workflow"
+                } else {
+                    "workflow"
+                }
+            ));
+        }
+        forms.insert(path.into(), route);
+        Ok(())
+    }
+
+    pub(crate) fn form(&self, path: &str) -> Option<crate::FormRoute> {
+        self.forms.read().expect("forms lock").get(path).cloned()
+    }
+
     pub fn remove_workflow(&self, workflow: &str) {
         self.routes
             .write()
             .expect("routes lock")
             .retain(|_, r| r.workflow != workflow);
+        self.forms
+            .write()
+            .expect("forms lock")
+            .retain(|_, r| r.workflow != workflow);
     }
 
     pub fn is_empty(&self) -> bool {
         self.routes.read().expect("routes lock").is_empty()
+            && self.forms.read().expect("forms lock").is_empty()
     }
 
     fn route(&self, path: &str) -> Option<Route> {
@@ -173,6 +204,7 @@ impl Server {
                 axum::routing::get(crate::waits::approve).post(crate::waits::approve),
             )
             .route("/wait/{*key}", any(crate::waits::webhook))
+            .route("/forms/{*path}", any(crate::form::handle))
             .fallback(|| async { problem(StatusCode::NOT_FOUND, "No webhook here") })
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(hub);
