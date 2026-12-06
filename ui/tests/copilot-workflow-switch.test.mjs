@@ -14,7 +14,12 @@ globalThis.localStorage = window.localStorage = {
   setItem: (key, value) => storage.set(key, value),
 };
 const server = await createServer({
-  root: "ui", cacheDir: "../node_modules/.vite-copilot-tests", configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  root: "ui",
+  cacheDir: "../node_modules/.vite-copilot-tests",
+  configFile: false,
+  // No websocket or dependency scan, so this can run beside the other test files.
+  optimizeDeps: { noDiscovery: true, include: [] },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
 });
 after(() => server.close());
 const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");
