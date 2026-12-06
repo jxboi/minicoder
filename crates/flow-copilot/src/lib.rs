@@ -9,6 +9,7 @@
 //! listed, before the request fails.
 
 mod check;
+mod intent;
 mod ops;
 mod prompt;
 mod setup;
@@ -47,6 +48,10 @@ pub struct Draft {
     /// What the user still has to choose before it runs (a connection, a
     /// database…), a line per node.
     pub setup: Vec<String>,
+    /// What the description asked for that the draft doesn't do (settings
+    /// that fell back to defaults, a schedule's time, "no AI"…), for the
+    /// user to check before relying on it. Unlike `notes`, never harmless.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -95,6 +100,9 @@ pub struct Proposal {
     pub removed_edges: Vec<String>,
     pub items: Vec<ChangeItem>,
     pub notes: Vec<String>,
+    /// What the user still has to choose before an added or changed node
+    /// runs (a connection, a database…), a line per node.
+    pub setup: Vec<String>,
     pub attempts: u32,
 }
 
@@ -538,6 +546,7 @@ impl Copilot {
             &known.connections,
             &mut report.notes,
         );
+        let warnings = intent::draft_warnings(description, &wf, &catalog, &report.notes);
         // Only a template that exists.
         let template = template.filter(|id| known.templates.iter().any(|t| &t.0 == id));
         Ok(Draft {
@@ -547,7 +556,8 @@ impl Copilot {
             notes: report.notes,
             attempts,
             template,
-            setup,
+            setup: setup.into_iter().map(|(_, line)| line).collect(),
+            warnings,
         })
     }
 
@@ -584,15 +594,28 @@ impl Copilot {
             &known.connections,
             &mut notes,
         );
-        notes.extend(setup);
-        Ok(ops::diff(
+        let mut p = ops::diff(
             wf,
             &applied.workflow,
             &catalog,
             applied.summary,
             notes,
             attempts,
-        ))
+        );
+        // Only what this change adds or touches; a node it leaves alone
+        // keeps whatever hint it already had.
+        let touched: HashSet<&str> = p
+            .added_nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .chain(p.updated_nodes.iter().map(|u| u.node.id.as_str()))
+            .collect();
+        p.setup = setup
+            .into_iter()
+            .filter(|(id, _)| touched.contains(id.as_str()))
+            .map(|(_, line)| line)
+            .collect();
+        Ok(p)
     }
 
     /// Changes to `wf` that do what `instruction` asks, for review.
