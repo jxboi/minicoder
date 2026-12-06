@@ -1,0 +1,133 @@
+// Run with node --test ui/tests/copilot-workflow-switch.test.mjs
+// A copilot reply belongs to the workflow it was asked about (issue #101).
+import assert from "node:assert/strict";
+import { after, beforeEach, mock, test } from "node:test";
+import { createServer } from "vite";
+
+globalThis.window = new EventTarget();
+globalThis.window.setTimeout = setTimeout;
+globalThis.document = new EventTarget();
+globalThis.performance ??= { now: () => Date.now() };
+const storage = new Map();
+globalThis.localStorage = window.localStorage = {
+  getItem: (key) => storage.get(key) ?? null,
+  setItem: (key, value) => storage.set(key, value),
+};
+const server = await createServer({
+  root: "ui", cacheDir: "../node_modules/.vite-copilot-tests", configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+});
+after(() => server.close());
+const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");
+const { useGraph } = await server.ssrLoadModule("/src/store/graph.ts");
+const { useWorkflows } = await server.ssrLoadModule("/src/store/workflows.ts");
+const { useCopilot, SWITCHED_AWAY } = await server.ssrLoadModule("/src/store/copilot.ts");
+const workflows = useWorkflows.getState;
+const copilot = useCopilot.getState;
+const graph = useGraph.getState;
+let first, second;
+
+const draft = {
+  name: "Greeting",
+  template: null,
+  nodes: [
+    { id: "t", kind: "trigger.manual", position: { x: 0, y: 0 }, config: {} },
+    { id: "g", kind: "text.template", position: { x: 0, y: 0 }, config: {} },
+  ],
+  edges: [{ id: "e", source: "t", sourcePort: "out", target: "g", targetPort: "in" }],
+};
+const proposal = { summary: "Add a node", items: [{ kind: "add", node: "x", text: "Add x" }], addedNodes: [{ id: "x", kind: "text.template", position: { x: 0, y: 0 }, config: {} }], updatedNodes: [], removedNodes: [], addedEdges: [], removedEdges: [] };
+
+// Holds a copilot reply until the test releases it, like a slow model.
+function delayed(method, reply) {
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  mock.method(api, method, async () => {
+    started.resolve();
+    await gate.promise;
+    return reply;
+  });
+  return { started: started.promise, release: gate.resolve };
+}
+
+const names = async () => Object.fromEntries((await api.listWorkflows()).map((w) => [w.id, w.name]));
+const nodeIds = async (id) => (await api.loadWorkflow(id)).nodes.map((n) => n.id).sort();
+
+beforeEach(async () => {
+  mock.restoreAll();
+  storage.clear();
+  useWorkflows.setState({ currentId: null, list: [], saveState: "saved" });
+  useCopilot.setState({ open: false, busy: null, error: null, review: null, text: "" });
+  first = await workflows().create("Untitled workflow");
+  second = await workflows().create("Untitled workflow 2");
+});
+
+test("a draft that arrives after switching workflows changes neither workflow", async () => {
+  const reply = delayed("copilotDescribe", draft);
+  copilot().openComposer("describe", "Create a manual workflow that greets Maya.");
+  const submitted = copilot().submit();
+  await reply.started;
+  await workflows().open(first);
+  assert.equal(copilot().busy, null);
+  assert.equal(copilot().error?.message, SWITCHED_AWAY);
+  assert.equal(copilot().text, "Create a manual workflow that greets Maya.");
+  reply.release();
+  assert.equal(await submitted, null);
+  await workflows().flush();
+  assert.equal(workflows().currentId, first);
+  assert.deepEqual(graph().nodes, []);
+  assert.deepEqual(await nodeIds(first), []);
+  assert.deepEqual(await nodeIds(second), []);
+  const n = await names();
+  assert.equal(n[first], "Untitled workflow");
+  assert.equal(n[second], "Untitled workflow 2");
+});
+
+test("a draft that arrives on the same workflow is applied there", async () => {
+  const reply = delayed("copilotDescribe", draft);
+  copilot().openComposer("describe", "Greet Maya.");
+  const submitted = copilot().submit();
+  await reply.started;
+  reply.release();
+  assert.equal(await submitted, "draft");
+  assert.equal(copilot().error, null);
+  await workflows().flush();
+  assert.equal(workflows().currentId, second);
+  assert.deepEqual(await nodeIds(second), ["g", "t"]);
+  assert.equal((await names())[second], "Greeting");
+});
+
+test("a draft for a non-empty workflow opens its own without being stopped", async () => {
+  useCopilot.setState({ appear: {} });
+  graph().exec("Add node", { nodes: { keep: [null, { id: "keep", type: "flow", position: { x: 0, y: 0 }, data: { kind: "test", config: {} } }] }, edges: {} });
+  const reply = delayed("copilotDescribe", draft);
+  copilot().openComposer("describe", "Greet Maya.");
+  const submitted = copilot().submit();
+  await reply.started;
+  reply.release();
+  assert.equal(await submitted, "draft");
+  assert.equal(copilot().error, null);
+  assert.notEqual(workflows().currentId, second);
+  await workflows().flush();
+  assert.deepEqual(await nodeIds(workflows().currentId), ["g", "t"]);
+  assert.deepEqual(await nodeIds(second), ["keep"]);
+});
+
+for (const [job, method] of [["edit", "copilotEdit"], ["fix", "copilotFix"]]) {
+  test(`a${job === "edit" ? "n" : ""} ${job} proposal that arrives after switching workflows is not offered for review`, async () => {
+    const reply = delayed(method, proposal);
+    let pending;
+    if (job === "edit") {
+      copilot().openComposer("edit", "Add a node");
+      pending = copilot().submit();
+    } else {
+      pending = copilot().fix();
+    }
+    await reply.started;
+    await workflows().open(first);
+    assert.equal(copilot().error?.message, SWITCHED_AWAY);
+    reply.release();
+    assert.ok(!(await pending));
+    assert.equal(copilot().review, null);
+    assert.equal(copilot().busy, null);
+  });
+}
