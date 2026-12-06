@@ -2,16 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import { EyeOff, FlaskConical, GitBranch, Monitor, X } from "lucide-react";
 import clsx from "clsx";
 import type { Expectation, JsonValue } from "../lib/types";
+import { useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
 import { useTests } from "../store/tests";
 
 /** A node's label in the open workflow, else its id. */
 export function useNodeLabel(): (id: string) => string {
   const nodes = useGraph((s) => s.nodes);
+  const catalog = useCatalog((s) => s.byKind);
   return useMemo(() => {
-    const labels = new Map(nodes.map((n) => [n.id, n.data.label || n.id]));
-    return (id: string) => labels.get(id) ?? id;
-  }, [nodes]);
+    const labels = new Map(nodes.map((n) => [n.id, n.data.label?.trim() || catalog[n.data.kind]?.label || "Unnamed step"]));
+    return (id: string) => labels.get(id) ?? "Missing step";
+  }, [nodes, catalog]);
 }
 
 export function valueText(v: JsonValue | undefined): string {

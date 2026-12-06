@@ -1,7 +1,8 @@
 import { memo, useEffect, useState } from "react";
 import { CircleAlert, FlaskConical, Play, Trash2 } from "lucide-react";
 import clsx from "clsx";
-import type { AssertionResult, CaseResult, TestCase } from "../lib/types";
+import type { AssertionResult, CaseDraft, CaseResult, TestCase } from "../lib/types";
+import { api, transport } from "../lib/ipc";
 import { useTests } from "../store/tests";
 import { useWorkflows } from "../store/workflows";
 import { expectationText, portName, useNodeLabel, valueText } from "./SaveTest";
@@ -158,6 +159,24 @@ function Assertion({ a }: { a: AssertionResult }) {
       )}
     </div>
   );
+}
+
+/** Read the selected run once. Capture only prepares the review; Save test persists it. */
+export function ReviewTestAction({ runId }: { runId: string }) {
+  const [review, setReview] = useState<CaseDraft | string | null>(null);
+  useEffect(() => {
+    if (transport === "simulator") return;
+    let active = true;
+    api.captureTest(runId).then(
+      (draft) => { if (active) setReview(draft); },
+      (error) => { if (active) setReview(String(error)); },
+    );
+    return () => { active = false; };
+  }, [runId]);
+  if (transport === "simulator") return <span className="text-subtle">Save tests in the desktop app or with the server.</span>;
+  if (typeof review === "string") return <span className="text-subtle">{review}</span>;
+  if (!review) return null;
+  return <button className="btn h-7" onClick={() => useTests.setState({ draft: review })}><FlaskConical size={11} /> Save as test</button>;
 }
 
 /** Save as test, for a History run: an icon (`label` unset) or a button. */

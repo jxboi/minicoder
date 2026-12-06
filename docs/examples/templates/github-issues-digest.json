@@ -1,7 +1,7 @@
 {
   "id": "tpl-github-issues",
-  "name": "GitHub issues digest",
-  "description": "Every weekday morning, lists a repository's open issues with links and what changed since the last digest, read with your github connection, and asks your default model which need a decision (at most $0.05 a run; the list still goes out without it). Publish it as a routine to get the digest while the editor is closed (docs/GITHUB-ISSUES-DIGEST-PLAN.md).",
+  "name": "GitHub issues digest with changes and AI summary",
+  "description": "Every weekday morning, lists a repository's open issues with links and what changed since the last digest, read with your github connection, and asks your default model which need a decision (at most $0.05 a run; the list still goes out without it). Publish it as a routine to get the digest while the editor is closed.",
   "nodes": [
     {
       "id": "morning",

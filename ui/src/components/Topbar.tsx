@@ -88,7 +88,7 @@ export function Topbar() {
           <Redo2 size={14} />
         </IconButton>
         <IconButton
-          title="Export as a .minicoder file"
+          title="Export as a .minicoder file (saved tests stay on this machine)"
           disabled={!currentId}
           onClick={() => currentId && void useBundles.getState().exportWorkflow(currentId)}
         >

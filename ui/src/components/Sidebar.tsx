@@ -132,7 +132,7 @@ export function Sidebar() {
               <>
                 <span className="text-[11px] text-subtle tabular-nums group-hover:hidden">{w.nodeCount || ""}</span>
                 <button
-                  title="Export as a .minicoder file"
+                  title="Export as a .minicoder file (saved tests stay on this machine)"
                   onClick={(e) => {
                     e.stopPropagation();
                     void useBundles.getState().exportWorkflow(w.id);

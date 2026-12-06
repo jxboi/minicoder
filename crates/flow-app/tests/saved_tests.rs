@@ -348,7 +348,10 @@ fn editor_runs_save_and_unsupported_kinds_refuse() {
         let report = app.routines.run_tests(&wf.id, None).await.unwrap();
         assert_eq!(report.failed, 1);
         let error = report.cases[0].error.clone().unwrap();
-        assert!(error.contains("“Fetch rates” (data.http)"), "{error}");
+        assert!(
+            error.contains("Saved tests can’t replay “Fetch rates”"),
+            "{error}"
+        );
         assert_eq!(app.db.with(|s| s.list_runs(&wf.id)).unwrap().len(), 1);
     });
     let _ = std::fs::remove_dir_all(Path::new(&dir));

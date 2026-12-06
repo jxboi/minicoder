@@ -10,7 +10,7 @@ import { useCatalog } from "../store/catalog";
 import { pinNode, useGraph, type Ports } from "../store/graph";
 import { rerunFrom, usePreview } from "../store/preview";
 import { isActive, useRun, type NodeRun } from "../store/run";
-import { useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary } from "./view";
+import { approvalDecision, useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary } from "./view";
 
 const STATUS_TEXT: Record<NodeRun["status"], string> = {
   queued: "Queued",
@@ -40,6 +40,7 @@ function NodeTrace({ id }: { id: string }) {
   const d = useCatalog((s) => s.byKind[node.kind]);
   const run = useNodeRun(id);
   const Icon = nodeIcon(d?.icon ?? "box");
+  const decision = approvalDecision(node.kind, run);
   const display = run?.outputs?.display as { title?: string; value?: JsonValue } | undefined;
 
   return (
@@ -72,6 +73,7 @@ function NodeTrace({ id }: { id: string }) {
         ) : (
           <>
             <Metrics run={run} />
+            {decision && <p>Decision: {decision}</p>}
             {run.origin && (
               <p className="trace-note" data-kind={run.origin}>
                 {run.origin === "pinned" ? <Pin size={12} /> : <RotateCcw size={12} />}

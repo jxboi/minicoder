@@ -1,7 +1,7 @@
 {
   "id": "cli-github-digest-changes",
   "name": "GitHub issues digest with changes",
-  "description": "Every weekday at 08:00, lists one repository's open issues with what changed since the last successful digest: new, closed (confirmed with GitHub), reopened and still open. A failed fetch keeps the last baseline (docs/GITHUB-ISSUES-DIGEST-PLAN.md, Phase 3).",
+  "description": "Every weekday at 08:00, lists one repository's open issues with what changed since the last successful digest: new, closed (confirmed with GitHub), reopened and still open. A failed fetch keeps the last baseline.",
   "nodes": [
     {
       "id": "morning",

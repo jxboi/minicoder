@@ -227,18 +227,15 @@ fn label(workflow: &Workflow, node: &str) -> String {
 /// Why a workflow can't run as a test: nodes of kinds a published
 /// routine can't use.
 fn unsupported(workflow: &Workflow) -> Option<String> {
-    let bad: Vec<String> = workflow
+    let step = workflow
         .nodes
         .iter()
-        .filter(|n| !ALLOWED_KINDS.contains(&n.kind.as_str()))
-        .map(|n| format!("“{}” ({})", n.label.as_deref().unwrap_or(&n.id), n.kind))
-        .collect();
-    (!bad.is_empty()).then(|| {
-        format!(
-            "{} can't run in a test: tests use the node kinds a published routine may use",
-            bad.join(", ")
-        )
-    })
+        .find(|n| !ALLOWED_KINDS.contains(&n.kind.as_str()))?;
+    if step.kind == "logic.call_workflow" {
+        return Some("Runs that call another workflow can’t be saved as tests yet.".into());
+    }
+    let name = step.label.as_deref().unwrap_or("an unsupported step");
+    Some(format!("Saved tests can’t replay “{name}” yet."))
 }
 
 /// The trigger node a run started at, and the input it emitted.
@@ -843,6 +840,15 @@ fn check(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn greet_explains_why_its_run_cannot_be_saved() {
+        let greet = crate::templates::bundle("greet").unwrap();
+        assert_eq!(
+            unsupported(&greet.workflow).as_deref(),
+            Some("Runs that call another workflow can’t be saved as tests yet.")
+        );
+    }
 
     #[test]
     fn redaction_replaces_values_and_refuses_unknown_paths() {
