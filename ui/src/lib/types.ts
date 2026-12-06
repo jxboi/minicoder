@@ -138,7 +138,7 @@ export type { PublishCheck } from "./bindings/PublishCheck";
 export type { PublishResult } from "./bindings/PublishResult";
 
 /** Trigger kinds that run in the background once a workflow is enabled. */
-export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.file_watch"]);
+export const BACKGROUND_TRIGGERS = new Set(["trigger.schedule", "trigger.webhook", "trigger.form", "trigger.file_watch"]);
 
 export const CATEGORY_LABELS: Record<NodeCategory, string> = {
   trigger: "Triggers",

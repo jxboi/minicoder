@@ -24,7 +24,7 @@ The binary is `target/release/minicoder-cli`. (The desktop app's binary is alrea
 | Command | What it does |
 |---|---|
 | `minicoder-cli run <workflow>` | Runs once. `<workflow>` is a JSON file, or a saved workflow's id or exact name. Progress goes to stderr, and what the Display nodes showed goes to stdout. |
-| `minicoder-cli serve [workflow…]` | Turns on schedule, webhook and file triggers and keeps running until Ctrl-C. With no workflows named, it turns on the ones whose triggers are on in the app. |
+| `minicoder-cli serve [workflow…]` | Turns on schedule, webhook, form and file triggers and keeps running until Ctrl-C. With no workflows named, it turns on the ones whose triggers are on in the app. |
 | `minicoder-cli list` | Lists saved workflows, with whether they're published and whether their triggers are on. |
 | `minicoder-cli publish <workflow>` | Publishes a workflow's draft as its next revision, for the background runner. A workflow with saved tests publishes only if they pass on the draft (exit 1 otherwise). See [Published routines](#published-routines-headless) and [Publish checks](#publish-checks). |
 | `minicoder-cli pause\|resume\|unpublish <workflow>` | Pauses a routine (no new runs; queued ones wait), resumes it from now, or hands it back to the editor's triggers. See [Desktop publishing](#desktop-publishing-and-the-runners-agent). |

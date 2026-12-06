@@ -21,6 +21,7 @@ interface TriggersState {
 const KIND_LABEL: Record<string, string> = {
   "trigger.schedule": "Schedule",
   "trigger.webhook": "Webhook",
+  "trigger.form": "Form",
   "trigger.file_watch": "File watcher",
   "logic.call_workflow": "Sub-workflow",
 };

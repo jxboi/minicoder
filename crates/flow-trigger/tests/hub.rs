@@ -549,3 +549,110 @@ async fn paused_runs_are_answered_over_http() {
     .await
     .expect("the server stops");
 }
+
+/// A Form trigger's page: shown at `/forms/<path>`, a submission that
+/// doesn't pass comes back with what's wrong and starts nothing, and one
+/// that passes starts a run with the typed answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn form_pages_check_answers_and_start_runs() {
+    let host = Arc::new(Host::default());
+    let hub = hub(&host);
+    let wf = workflow(
+        "wf-form",
+        node(
+            "ask",
+            "trigger.form",
+            json!({
+                "title": "Feedback <beta>",
+                "path": "feedback",
+                "submitLabel": "Send it",
+                "thanks": "Got it!",
+                "fields": [
+                    { "label": "Your name", "type": "text", "required": true, "placeholder": "\"Ada\"" },
+                    { "name": "rating", "type": "select", "options": "Great\nPoor", "required": true },
+                    { "name": "count", "type": "number" },
+                    { "name": "agree", "type": "checkbox" }
+                ]
+            }),
+        ),
+        "{{ input.your_name }} says {{ input.rating }}",
+    );
+    let status = hub.enable(wf.clone(), &[]).await.unwrap();
+    let t = &status.triggers[0];
+    assert_eq!(t.state, TriggerState::Active, "{:?}", t.error);
+    let port = hub.webhook_port().await.unwrap();
+    assert_eq!(
+        t.url.as_deref(),
+        Some(format!("http://127.0.0.1:{port}/forms/feedback").as_str())
+    );
+
+    let (code, page) = http(port, get("/forms/feedback")).await;
+    let page = page.as_str().unwrap().to_string();
+    assert_eq!(code, 200);
+    assert!(page.contains("<h1>Feedback &lt;beta&gt;</h1>"), "{page}");
+    assert!(page.contains(r#"name="your_name""#));
+    assert!(page.contains(r#"placeholder="&quot;Ada&quot;""#));
+    assert!(page.contains(r#"<option value="Great">"#));
+    assert!(page.contains("Send it</button>"));
+
+    let (code, page) = http(
+        port,
+        form("/forms/feedback", "your_name=Ada&rating=Meh&count=lots"),
+    )
+    .await;
+    let page = page.as_str().unwrap().to_string();
+    assert_eq!(code, 400);
+    assert!(page.contains("Choose one of the options"), "{page}");
+    assert!(page.contains("Enter a number"));
+    assert!(page.contains(r#"value="Ada""#), "answers are kept");
+    let (code, _) = http(port, get("/forms/elsewhere")).await;
+    assert_eq!(code, 404);
+    assert!(host.runs.lock().unwrap().is_empty());
+
+    let (code, page) = http(
+        port,
+        form(
+            "/forms/feedback",
+            "your_name=Ada+L&rating=Great&count=3&agree=on",
+        ),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(page.as_str().unwrap().contains("Got it!"));
+    let runs = host.wait_for_runs(1, Duration::from_secs(5)).await;
+    let run = &runs[0];
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        run.input,
+        json!({ "your_name": "Ada L", "rating": "Great", "count": 3, "agree": true })
+    );
+    let trigger = run.trigger.as_ref().unwrap();
+    assert_eq!(trigger.kind, "trigger.form");
+    assert_eq!(trigger.detail, "Form /forms/feedback");
+    assert_eq!(
+        run.nodes["shape"].outputs.as_ref().unwrap()["out"],
+        "Ada L says Great"
+    );
+
+    // Another workflow can't take the same path.
+    let mut other = wf.clone();
+    other.id = "wf-form-2".into();
+    let clash = hub.enable(other, &[]).await.unwrap();
+    assert_eq!(clash.triggers[0].state, TriggerState::Error);
+    assert!(
+        clash.triggers[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("/forms/feedback is already used"),
+        "{:?}",
+        clash.triggers[0].error
+    );
+
+    // Turned off, the page goes with it (and so does the server, with
+    // nothing left to serve).
+    hub.disable("wf-form").await;
+    hub.disable("wf-form-2").await;
+    assert_eq!(hub.webhook_port().await, None);
+    hub.shutdown().await;
+}

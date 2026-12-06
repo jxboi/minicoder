@@ -5,6 +5,7 @@ import { useGraph } from "../store/graph";
 import { CopilotErrorView, SparkButton } from "../components/Copilot";
 import { loadTestInputs, useAssist } from "../store/copilot";
 import type { InputSet } from "../lib/types";
+import { FIELD_TYPE_LABELS } from "../lib/form-fields";
 import {
   fieldError,
   fieldsOf,
@@ -35,12 +36,7 @@ export async function generateTestInputs() {
   if (sets?.[0]) applyInputSet(sets[0], 0);
 }
 
-const humanize = (name: string) => {
-  const spaced = name.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-};
-
-/** The form built from the Manual trigger's input fields. Values are typed
+/** The form built from the Form or Manual trigger's fields. Values are typed
  * per field (numbers, switches), validated, and kept per workflow. */
 export function InputForm() {
   const trigger = useGraph((s) => triggerOf(s.nodes));
@@ -111,9 +107,17 @@ export function InputForm() {
           This workflow has no manual input fields.
         </p>
       ) : fields.length === 0 ? (
-        <p className="text-[12px] text-muted">The Manual trigger has no input fields. Add some in the editor.</p>
+        <p className="text-[12px] text-muted">The trigger has no input fields. Add some in the editor.</p>
       ) : (
-        fields.map((f, i) => <Field key={f.name} field={f} value={fieldValue(f, typed)} error={errors[i]} />)
+        fields.map((f, i) => (
+          <FieldInput
+            key={f.name}
+            field={f}
+            value={fieldValue(f, typed)}
+            error={errors[i]}
+            onChange={(v) => usePreview.getState().setValue(f.name, v)}
+          />
+        ))
       )}
       <button
         type="submit"
@@ -137,53 +141,103 @@ export function InputForm() {
   );
 }
 
-function Field({ field, value, error }: { field: FormField; value: string | boolean; error: string | null }) {
-  const set = (v: string | boolean) => usePreview.getState().setValue(field.name, v);
-  const id = `in-${field.name}`;
-  if (field.type === "boolean") {
+/** One field of a form: its label, control, help and error. The form
+ * editor's live preview uses it too. */
+export function FieldInput({
+  field,
+  value,
+  error,
+  onChange,
+  idPrefix = "in",
+}: {
+  field: FormField;
+  value: string | boolean;
+  error: string | null;
+  onChange: (v: string | boolean) => void;
+  idPrefix?: string;
+}) {
+  const id = `${idPrefix}-${field.name}`;
+  const star = field.required ? (
+    <span className="text-[var(--danger)]" aria-hidden>
+      *
+    </span>
+  ) : null;
+  const help = field.help ? <span className="text-[11.5px] text-subtle">{field.help}</span> : null;
+  const shownError = error && <span className="text-[11.5px] text-[var(--danger)]">{error}</span>;
+  if (field.type === "checkbox") {
     return (
-      <label htmlFor={id} className="flex items-center justify-between gap-3">
-        <span className="text-[12px] font-medium">{humanize(field.name)}</span>
-        <button
-          id={id}
-          type="button"
-          role="switch"
-          aria-checked={!!value}
-          onClick={() => set(!value)}
-          className="switch"
-        >
-          <span />
-        </button>
-      </label>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={id} className="flex items-center justify-between gap-3">
+          <span className="text-[12px] font-medium">
+            {field.label} {star}
+          </span>
+          <button id={id} type="button" role="switch" aria-checked={value === true} onClick={() => onChange(value !== true)} className="switch">
+            <span />
+          </button>
+        </label>
+        {help}
+        {shownError}
+      </div>
     );
   }
+  const text = String(value);
+  const kind = ["text", "long_text", "select"].includes(field.type) ? "" : FIELD_TYPE_LABELS[field.type].toLowerCase();
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="flex items-baseline gap-2 text-[12px] font-medium">
-        {humanize(field.name)}
-        <span className="font-normal text-subtle">{field.type === "text" ? "" : field.type}</span>
+        <span>
+          {field.label} {star}
+        </span>
+        <span className="font-normal text-subtle">{kind}</span>
       </label>
-      {field.type === "text" ? (
-        <AutoTextarea id={id} value={String(value)} onChange={set} invalid={!!error} />
+      {field.type === "text" || field.type === "long_text" ? (
+        <AutoTextarea id={id} value={text} onChange={onChange} invalid={!!error} placeholder={field.placeholder} long={field.type === "long_text"} />
+      ) : field.type === "select" ? (
+        <select id={id} className={clsx("field", error && "is-invalid")} value={text} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error}>
+          <option value="">Choose…</option>
+          {text && !field.options.includes(text) && <option value={text}>{text}</option>}
+          {field.options.map((o) => (
+            <option key={o} value={o}>
+              {o}
+            </option>
+          ))}
+        </select>
       ) : (
         <input
           id={id}
+          type={field.type === "date" ? "date" : field.type === "email" ? "email" : "text"}
           className={clsx("field", error && "is-invalid")}
           inputMode={field.type === "number" ? "decimal" : undefined}
-          placeholder={field.type === "file" ? "/path/to/file" : field.type === "number" ? "0" : ""}
-          value={String(value)}
+          placeholder={field.placeholder}
+          value={text}
           spellCheck={false}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => onChange(e.target.value)}
           aria-invalid={!!error}
         />
       )}
-      {error && <span className="text-[11.5px] text-[var(--danger)]">{error}</span>}
+      {help}
+      {shownError}
     </div>
   );
 }
 
-/** Grows with its content up to a few lines. Enter runs; ⇧Enter is a newline. */
-function AutoTextarea({ id, value, onChange, invalid }: { id: string; value: string; onChange: (v: string) => void; invalid: boolean }) {
+/** Grows with its content up to a few lines. Enter runs; ⇧Enter is a
+ * newline. Long text starts taller, and Enter is a newline there. */
+function AutoTextarea({
+  id,
+  value,
+  onChange,
+  invalid,
+  placeholder,
+  long,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  invalid: boolean;
+  placeholder?: string;
+  long?: boolean;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -195,12 +249,13 @@ function AutoTextarea({ id, value, onChange, invalid }: { id: string; value: str
     <textarea
       id={id}
       ref={ref}
-      rows={1}
+      rows={long ? 3 : 1}
+      placeholder={placeholder}
       className={clsx("field resize-none py-[5px]", invalid && "is-invalid")}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+        if (!long && e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
           e.preventDefault();
           e.currentTarget.form?.requestSubmit();
         }

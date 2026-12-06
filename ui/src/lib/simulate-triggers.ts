@@ -153,6 +153,9 @@ const hookPath = (configured: string, workflowId: string) => {
   return p.replace(/[^A-Za-z0-9\-_./]/g, "-");
 };
 const hookUrl = (path: string) => `${location.origin}/hooks/${path}`;
+/** Where the desktop app serves a Form trigger. The browser dev build only
+ * shows the address: `pnpm dev:ui` serves the real page. */
+const formUrl = (path: string) => `http://127.0.0.1:8787/forms/${path}`;
 
 const text = (config: Record<string, JsonValue>, key: string, fallback = "") =>
   typeof config[key] === "string" ? (config[key] as string) : fallback;
@@ -239,7 +242,7 @@ export function createTriggerHub(deps: HubDeps) {
 
   function start(wf: Workflow, previous?: WorkflowTriggers): WorkflowTriggers {
     const nodes = wf.nodes.filter((n) => BACKGROUND_TRIGGERS.has(n.kind));
-    if (!nodes.length) throw new Error("This workflow has no Schedule, Webhook or File watcher trigger to turn on");
+    if (!nodes.length) throw new Error("This workflow has no Schedule, Webhook, Form or File watcher trigger to turn on");
     stop(wf.id);
     const a: Active = { workflow: wf, status: { workflowId: wf.id, enabled: true, triggers: [], running: 0 }, timers: [], routes: [] };
     active.set(wf.id, a);
@@ -266,6 +269,9 @@ export function createTriggerHub(deps: HubDeps) {
           if (owner && (owner.workflow !== wf.id || owner.node !== n.id)) throw new Error(`/hooks/${path} is already used by another workflow`);
           routes.set(path, { workflow: wf.id, node: n.id });
           a.routes.push(path);
+        } else if (n.kind === "trigger.form") {
+          t.url = formUrl(hookPath(text(config, "path"), wf.id));
+          throw new Error("Forms are served by the desktop app and `pnpm dev:ui` (this is the browser dev build)");
         } else {
           t.folder = text(config, "folder");
           throw new Error("File watching runs in the desktop app (this is the browser dev build)");
@@ -369,6 +375,7 @@ export function createTriggerHub(deps: HubDeps) {
           return next.length ? { nextRuns: next } : { nextRuns: [], error: "This expression never matches" };
         }
         if (kind === "trigger.webhook") return { nextRuns: [], url: hookUrl(hookPath(text(config, "path"), workflowId)) };
+        if (kind === "trigger.form") return { nextRuns: [], url: formUrl(hookPath(text(config, "path"), workflowId)) };
         if (kind === "trigger.file_watch") return { nextRuns: [], folder: text(config, "folder") };
       } catch (e) {
         return { nextRuns: [], error: (e as Error).message };

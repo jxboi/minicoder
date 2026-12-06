@@ -11,6 +11,7 @@ import { MailFolderPicker } from "../components/Outlook";
 import { NotionDataSourcePicker, NotionRulesEditor } from "../components/Notion";
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
+import { FormFieldsEditor } from "./FormFieldsEditor";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -35,7 +36,8 @@ export interface FieldSchema {
     | "mail_folder"
     | "mail_label"
     | "notion_data_source"
-    | "notion_rules";
+    | "notion_rules"
+    | "form_fields";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   "x-order"?: string[];
@@ -154,6 +156,9 @@ function Control({
   const server = typeof siblings?.server === "string" ? siblings.server : "";
   if (schema["x-widget"] === "notion_rules") {
     return <NotionRulesEditor value={value} siblings={siblings ?? {}} onChange={onChange} />;
+  }
+  if (schema["x-widget"] === "form_fields") {
+    return <FormFieldsEditor value={value} onChange={onChange} />;
   }
   if (schema["x-widget"] === "mcp_tools") {
     return <McpToolsPicker server={server} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />;

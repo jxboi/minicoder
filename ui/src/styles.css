@@ -2399,3 +2399,11 @@ select.field {
   font-size: 13px;
   text-align: center;
 }
+
+/* Form trigger: the field list editor and its preview. */
+.form-field-card { display: flex; flex-direction: column; gap: 3px; padding: 6px 6px 6px 4px; border: 1px solid var(--line); border-radius: 6px; }
+.form-field-card.is-open { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); padding-bottom: 8px; }
+.form-field-icon { display: inline-grid; place-items: center; width: 22px; height: 22px; flex-shrink: 0; border-radius: 4px; color: var(--subtle); }
+.form-field-icon:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.form-field-icon:disabled { opacity: 0.35; }
+.form-preview { margin-top: 4px; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
