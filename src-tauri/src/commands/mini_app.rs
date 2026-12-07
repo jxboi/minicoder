@@ -1,9 +1,11 @@
 //! Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): the list, save, delete,
-//! **Try it**, and the Records tab with its CSV.
+//! **Try it**, and the Records tab with its CSV; and the Events section
+//! (Phase 1b).
 
+use flow_app::events::{Event, EventDraft, Events};
 use flow_app::mini_apps::{
-    MiniApp, MiniAppDeleted, MiniAppDraft, MiniAppRecord, MiniAppSummary, MiniApps, RecordPage,
-    RecordQuery,
+    MiniApp, MiniAppDeleted, MiniAppDraft, MiniAppSummary, MiniApps, RecordPage, RecordQuery,
+    Submitted,
 };
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Runtime, State};
@@ -40,7 +42,7 @@ pub async fn mini_app_submit(
     apps: State<'_, MiniApps>,
     id: String,
     values: Map<String, Value>,
-) -> CmdResult<MiniAppRecord> {
+) -> CmdResult<Submitted> {
     apps.submit(&id, values).await
 }
 
@@ -93,4 +95,25 @@ pub async fn mini_app_records_csv_file<R: Runtime>(
     };
     std::fs::write(&path, csv).map_err(|e| e.to_string())?;
     Ok(Some(path.display().to_string()))
+}
+
+#[tauri::command]
+pub async fn event_list(events: State<'_, Events>) -> CmdResult<Vec<Event>> {
+    events.list().await
+}
+
+#[tauri::command]
+pub async fn event_get(events: State<'_, Events>, id: String) -> CmdResult<Event> {
+    events.get(&id).await
+}
+
+/// Creates (no id) or saves an event, including closing it by hand.
+#[tauri::command]
+pub async fn event_save(events: State<'_, Events>, event: EventDraft) -> CmdResult<Event> {
+    events.save(event).await
+}
+
+#[tauri::command]
+pub async fn event_delete(events: State<'_, Events>, id: String) -> CmdResult<()> {
+    events.delete(&id).await
 }

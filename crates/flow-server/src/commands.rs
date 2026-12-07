@@ -720,6 +720,24 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.mini_apps.delete_record(&id).await?)
         }
+        // Events and quotas (docs/MINI-APPS-PLAN.md, Phase 1b)
+        "event_list" => ok(s.events.list().await?),
+        "event_get" => {
+            let Id { id } = args(body)?;
+            ok(s.events.get(&id).await?)
+        }
+        "event_save" => {
+            #[derive(Deserialize)]
+            struct Save {
+                event: flow_app::events::EventDraft,
+            }
+            let Save { event } = args(body)?;
+            ok(s.events.save(event).await?)
+        }
+        "event_delete" => {
+            let Id { id } = args(body)?;
+            ok(s.events.delete(&id).await?)
+        }
         // Saved workflow tests (Phase 6)
         "test_capture" => {
             let RunId { run_id } = args(body)?;

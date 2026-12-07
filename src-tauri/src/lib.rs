@@ -79,6 +79,7 @@ fn manage_services<R: tauri::Runtime>(
         mail,
         notion,
         mini_apps,
+        events,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -94,6 +95,7 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(mail);
     app.manage(notion);
     app.manage(mini_apps);
+    app.manage(events);
     (
         db,
         Triggers {
@@ -153,6 +155,10 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::mini_app_records_csv,
         mini_app::mini_app_records_csv_file,
         mini_app::mini_app_record_delete,
+        mini_app::event_list,
+        mini_app::event_get,
+        mini_app::event_save,
+        mini_app::event_delete,
         connection::connection_create,
         connection::connection_update,
         connection::connection_delete,

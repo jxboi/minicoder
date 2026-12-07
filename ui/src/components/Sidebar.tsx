@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppWindow, Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
+import { AppWindow, CalendarDays, Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
@@ -64,12 +64,28 @@ function SidebarMiniApps() {
   );
 }
 
+/** Events: what people sign up for, with their seats. */
+function SidebarEvents() {
+  const active = useApp((s) => s.events);
+  return (
+    <button
+      className="sidebar-inbox"
+      data-active={active || undefined}
+      onClick={() => useApp.getState().setEvents(true)}
+      title="What people sign up for, with seats"
+    >
+      <CalendarDays size={14} className="shrink-0 text-subtle" />
+      <span className="flex-1 text-left">Events</span>
+    </button>
+  );
+}
+
 export function Sidebar() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
   const list = useWorkflows((s) => s.list);
   const currentId = useWorkflows((s) => s.currentId);
-  const inInbox = useApp((s) => s.inbox || s.miniApps);
+  const inInbox = useApp((s) => s.inbox || s.miniApps || s.events);
   const { open, create, rename, remove } = useWorkflows.getState();
   const [confirming, setConfirming] = useState<string | null>(null);
 
@@ -87,6 +103,7 @@ export function Sidebar() {
 
       <SidebarInbox />
       <SidebarMiniApps />
+      <SidebarEvents />
 
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[11px] font-medium text-subtle">Workflows</span>

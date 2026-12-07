@@ -100,6 +100,8 @@ export function FormFieldsEditor({ value, onChange }: { value: JsonValue; onChan
                     {FIELD_TYPE_LABELS[t]}
                   </option>
                 ))}
+                {/* A mini app's Event field (Phase 1b), added from its Settings. */}
+                {!(FIELD_TYPES as readonly string[]).includes(type) && <option value={type}>{type === "event" ? "Event" : type}</option>}
               </select>
               <code className={clsx(dupes.has(key) && "text-[var(--danger)]")}>{key || "no key"}</code>
               {it.required === true && <span>required</span>}

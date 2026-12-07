@@ -50,7 +50,8 @@ fn gala_rsvp_release_check() {
         let ada = apps
             .submit(&gala.id, values(json!({ "name": "Ada Lovelace", "email": "ada@example.com", "phone": "+44 20 7946 0000" })))
             .await
-            .unwrap();
+            .unwrap()
+            .record;
         let bad = apps
             .submit(
                 &gala.id,
@@ -64,7 +65,8 @@ fn gala_rsvp_release_check() {
         let cy = apps
             .submit(&gala.id, values(json!({ "name": "Cy, \"the\" Organiser", "email": "cy@example.com", "phone": "line one\nline two" })))
             .await
-            .unwrap();
+            .unwrap()
+            .record;
         assert_eq!((ada.source, ada.revision), (RecordSource::Page, 1));
         assert_ne!(ada.confirmation, cy.confirmation);
         let page = apps
@@ -93,7 +95,8 @@ fn gala_rsvp_release_check() {
                 values(json!({ "name": "Dee", "email": "dee@example.com", "phone": "555 0101" })),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .record;
         assert_eq!(dee.revision, 2);
         let page = apps
             .records(&gala.id, RecordQuery::default())
@@ -231,7 +234,8 @@ fn saving_refuses_a_taken_slug_and_a_missing_name() {
                 values(json!({ "guests": "3", "days": ["Tue"], "agree": "on" })),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .record;
         assert_eq!(
             r.values,
             json!({ "guests": 3, "days": ["Tue"], "agree": true })

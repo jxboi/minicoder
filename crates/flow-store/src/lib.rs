@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 pub mod cases;
 pub mod digest;
+pub mod events;
 pub mod failures;
 pub mod labels;
 mod memory;
@@ -161,6 +162,7 @@ const MIGRATIONS: &[&str] = &[
     replies::MIGRATION_DRAFTS,
     page_items::MIGRATION,
     mini_apps::MIGRATION,
+    events::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

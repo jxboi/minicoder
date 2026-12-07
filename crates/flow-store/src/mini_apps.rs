@@ -9,14 +9,18 @@
 //! insert. The check itself is the Form trigger's (`flow_nodes`), passed in
 //! by the caller, since this crate sits below the nodes.
 //!
-//! `event_id` and `status` stay null until events (Phase 1b) link an app to
-//! one; the columns are here so that phase needs no migration.
+//! An app whose settings link events (Phase 1b, `events.rs`) gives each
+//! record an `event_id` and a `status`, decided in the insert's
+//! transaction; a plain app leaves both null.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+use crate::events::{
+    self, EVENT_FIELD_TYPE, EventLink, EventMode, FullReason, RecordStatus, WhenFull,
+};
 use crate::{Result, Store, StoreError, now_ms};
 
 /// A mini app's settings, kept in each revision with its fields.
@@ -39,6 +43,8 @@ pub struct MiniAppSettings {
     #[ts(type = "number")]
     pub max_per_minute: u32,
     pub confirmation: ConfirmationFormat,
+    /// The events its records are for (Phase 1b); none by default.
+    pub event: EventLink,
 }
 
 impl Default for MiniAppSettings {
@@ -52,6 +58,7 @@ impl Default for MiniAppSettings {
             access_code: String::new(),
             max_per_minute: 0,
             confirmation: ConfirmationFormat::default(),
+            event: EventLink::default(),
         }
     }
 }
@@ -182,8 +189,13 @@ pub struct MiniAppRecord {
     pub confirmation: String,
     /// The event it's for (Phase 1b); null when the app links none.
     pub event_id: Option<String>,
-    /// `confirmed` or `full` (Phase 1b); null when the app links no event.
-    pub status: Option<String>,
+    /// Whether it got a seat; null when it names no event.
+    pub status: Option<RecordStatus>,
+    /// Why it's `full`.
+    pub reason: Option<FullReason>,
+    /// Seats it holds: 0 unless `confirmed`.
+    #[ts(type = "number")]
+    pub seats: i64,
     #[ts(type = "number")]
     pub created_at: i64,
 }
@@ -417,11 +429,19 @@ impl Store {
     /// Deletes a mini app with its revisions and records. Answers how many
     /// records went with it.
     pub fn delete_mini_app(&self, id: &str) -> Result<i64> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let records: i64 = tx.query_row(
             "SELECT COUNT(*) FROM mini_app_records WHERE app_id = ?1",
             [id],
             |r| r.get(0),
+        )?;
+        // Its confirmed records' seats go back to their events.
+        tx.execute(
+            "UPDATE events SET seats_taken = MAX(0, seats_taken - (
+               SELECT COALESCE(SUM(seats), 0) FROM mini_app_records
+               WHERE app_id = ?1 AND event_id = events.id))
+             WHERE id IN (SELECT event_id FROM mini_app_records WHERE app_id = ?1)",
+            [id],
         )?;
         if tx.execute("DELETE FROM mini_apps WHERE id = ?1", [id])? == 0 {
             return Err(not_found(id));
@@ -436,10 +456,33 @@ impl Store {
     /// Checks `record.values` against its revision with `check` and, if
     /// they pass, adds the record with a new confirmation number, all in
     /// one transaction. The only way a record is written.
+    ///
+    /// When the revision links events, the same transaction finds the
+    /// record's event, decides its status and takes its seats. It starts as
+    /// `IMMEDIATE`, so another connection adding a record waits for this one
+    /// to commit instead of reading the same seat count.
     pub fn add_record(&self, record: NewRecord, check: Check) -> Result<MiniAppRecord> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let rev = revision_in(&tx, record.app_id, Some(record.revision))?;
-        let values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
+        let mut values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
+        let now = now_ms();
+        let seating = match pick_event(&tx, &rev, &mut values, now)? {
+            None => None,
+            Some(event) => {
+                let seats = events::seats_for(event.seats_by.as_deref(), &values);
+                let seating = events::take_seats(&tx, &event, seats, now)?;
+                if seating.status == RecordStatus::Full
+                    && rev.settings.event.when_full == WhenFull::Refuse
+                    && record.source == RecordSource::Page
+                {
+                    return Err(StoreError::Invalid(full_message(
+                        &event.name,
+                        seating.reason,
+                    )));
+                }
+                Some(seating)
+            }
+        };
         let name: String = tx.query_row(
             "SELECT name FROM mini_apps WHERE id = ?1",
             [record.app_id],
@@ -454,15 +497,17 @@ impl Store {
             source: record.source,
             source_run: record.source_run.map(str::to_string),
             confirmation,
-            event_id: None,
-            status: None,
-            created_at: now_ms(),
+            event_id: seating.as_ref().map(|s| s.event_id.clone()),
+            status: seating.as_ref().map(|s| s.status),
+            reason: seating.as_ref().and_then(|s| s.reason),
+            seats: seating.as_ref().map_or(0, |s| s.seats),
+            created_at: now,
         };
         tx.execute(
             "INSERT INTO mini_app_records
                (id, app_id, revision, \"values\", source, source_run, confirmation,
-                event_id, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                event_id, status, reason, seats, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 out.id,
                 out.app_id,
@@ -472,7 +517,9 @@ impl Store {
                 out.source_run,
                 out.confirmation,
                 out.event_id,
-                out.status,
+                out.status.map(RecordStatus::as_str),
+                out.reason.map(FullReason::as_str),
+                out.seats,
                 out.created_at,
             ],
         )?;
@@ -515,7 +562,7 @@ impl Store {
         let (after_at, after_seq) = after.unzip();
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                    event_id, status, created_at, rowid
+                    event_id, status, reason, seats, created_at, rowid
              FROM mini_app_records
              WHERE {filter}
                AND (?5 IS NULL OR created_at < ?5 OR (created_at = ?5 AND rowid < ?6))
@@ -532,7 +579,7 @@ impl Store {
                 after_seq,
                 limit + 1
             ],
-            |r| Ok((record_row(r)?, r.get::<_, i64>(10)?)),
+            |r| Ok((record_row(r)?, r.get::<_, i64>(12)?)),
         )?;
         let mut records = Vec::new();
         let mut cursors = Vec::new();
@@ -580,7 +627,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                        event_id, status, created_at
+                        event_id, status, reason, seats, created_at
                  FROM mini_app_records WHERE id = ?1",
                 [id],
                 record_row,
@@ -589,14 +636,88 @@ impl Store {
             .ok_or_else(|| StoreError::Invalid(format!("record `{id}` not found")))?
     }
 
-    /// Deletes one record. Its confirmation number is never given out again.
+    /// Deletes one record. Its confirmation number is never given out
+    /// again, and the seats it held go back to its event. That doesn't
+    /// confirm a `full` record by itself.
     pub fn delete_record(&self, id: &str) -> Result<()> {
-        match self
-            .conn
-            .execute("DELETE FROM mini_app_records WHERE id = ?1", [id])?
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let held: Option<(Option<String>, i64)> = tx
+            .query_row(
+                "SELECT event_id, seats FROM mini_app_records WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((event_id, seats)) = held else {
+            return Err(StoreError::Invalid(format!("record `{id}` not found")));
+        };
+        tx.execute("DELETE FROM mini_app_records WHERE id = ?1", [id])?;
+        if let Some(event_id) = event_id
+            && seats > 0
         {
-            0 => Err(StoreError::Invalid(format!("record `{id}` not found"))),
-            _ => Ok(()),
+            events::give_back(&tx, &event_id, seats)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// "Sorry, *Gala Night* is full": what a guest is told when a record for
+/// `event` can't take a seat.
+pub fn full_message(event: &str, reason: Option<FullReason>) -> String {
+    match reason {
+        Some(FullReason::Closed) => format!("Sorry, registration for {event} is closed"),
+        _ => format!("Sorry, {event} is full"),
+    }
+}
+
+/// The event a new record is for, by the revision's link: its one event,
+/// or the one the guest's **Event** answer names among the ticked events
+/// (the answer is then stored as the event's name). None for a plain form,
+/// or an optional Event field left empty.
+fn pick_event(
+    tx: &Transaction,
+    rev: &Revision,
+    values: &mut Map<String, Value>,
+    now: i64,
+) -> Result<Option<events::Event>> {
+    let link = &rev.settings.event;
+    match link.mode {
+        EventMode::None => Ok(None),
+        EventMode::One => {
+            let id = link.event_id.as_deref().unwrap_or("");
+            match events::event_in(tx, id, now)? {
+                Some(e) => Ok(Some(e)),
+                None => Err(StoreError::Invalid(
+                    "This form's event was deleted; pick another in its Settings".into(),
+                )),
+            }
+        }
+        EventMode::GuestPicks => {
+            let Some((key, label)) = events::event_field(&rev.fields) else {
+                return Err(StoreError::Invalid(format!(
+                    "This form lets guests pick an event but has no {EVENT_FIELD_TYPE} field; add one in its Settings"
+                )));
+            };
+            let answer = match values.get(&key) {
+                Some(Value::String(s)) => s.trim().to_string(),
+                Some(Value::Null) | None => String::new(),
+                Some(other) => other.to_string(),
+            };
+            if answer.is_empty() {
+                return Ok(None);
+            }
+            let mut allowed = Vec::new();
+            for id in &link.event_ids {
+                if let Some(e) = events::event_in(tx, id, now)? {
+                    allowed.push(e);
+                }
+            }
+            let event = events::match_event(&answer, &allowed)
+                .map_err(|e| StoreError::Invalid(format!("{label}: {e}")))?
+                .clone();
+            values.insert(key, Value::String(event.name.clone()));
+            Ok(Some(event))
         }
     }
 }
@@ -747,8 +868,10 @@ fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRecord>> {
     let values: String = r.get(3)?;
     let source: String = r.get(4)?;
     let (id, app_id, revision) = (r.get(0)?, r.get(1)?, r.get(2)?);
-    let (source_run, confirmation, event_id, status, created_at) =
-        (r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?);
+    let (source_run, confirmation, event_id) = (r.get(5)?, r.get(6)?, r.get(7)?);
+    let status: Option<String> = r.get(8)?;
+    let reason: Option<String> = r.get(9)?;
+    let (seats, created_at) = (r.get(10)?, r.get(11)?);
     Ok(serde_json::from_str(&values)
         .map_err(StoreError::from)
         .map(|values| MiniAppRecord {
@@ -760,7 +883,9 @@ fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRecord>> {
             source_run,
             confirmation,
             event_id,
-            status,
+            status: status.as_deref().and_then(RecordStatus::parse),
+            reason: reason.as_deref().and_then(FullReason::parse),
+            seats,
             created_at,
         }))
 }

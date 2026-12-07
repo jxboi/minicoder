@@ -57,10 +57,12 @@ import type {
   MiniApp,
   MiniAppDeleted,
   MiniAppDraft,
-  MiniAppRecord,
   MiniAppSummary,
   RecordPage,
   RecordQuery,
+  Submitted,
+  Event as SignUpEvent,
+  EventDraft,
 } from "./types";
 import { download, fileStem } from "./files";
 
@@ -284,14 +286,22 @@ export interface Api {
   saveMiniApp(app: MiniAppDraft): Promise<MiniApp>;
   /** Deletes the app with its records; resolves with how many went. */
   deleteMiniApp(id: string): Promise<MiniAppDeleted>;
-  /** **Try it**: adds a record with source `page`, or rejects with what's
-   * wrong, field by field (`Email: Enter an email address`). */
-  submitMiniApp(id: string, values: Record<string, JsonValue>): Promise<MiniAppRecord>;
+  /** **Try it**: adds a record with source `page` and resolves with what
+   * the guest sees next, or rejects with what's wrong, field by field
+   * (`Email: Enter an email address`). */
+  submitMiniApp(id: string, values: Record<string, JsonValue>): Promise<Submitted>;
   miniAppRecords(id: string, query: RecordQuery): Promise<RecordPage>;
   /** **Export CSV**: saves the records matching `query` (a dialog, or a
    * download); resolves with where they went, or null if cancelled. */
   exportMiniAppRecords(id: string, name: string, query: RecordQuery): Promise<string | null>;
   deleteMiniAppRecord(id: string): Promise<void>;
+  // Events and quotas (Phase 1b).
+  /** Every event, soonest first, with its seats as they stand. */
+  listEvents(): Promise<SignUpEvent[]>;
+  /** Creates (`id` null) or saves an event, including closing it by hand. */
+  saveEvent(event: EventDraft): Promise<SignUpEvent>;
+  /** Refused while it has records (close it instead) or a mini app links it. */
+  deleteEvent(id: string): Promise<void>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -434,6 +444,9 @@ const tauriApi: Api = {
   miniAppRecords: (id, query) => invoke("mini_app_records", { id, query }),
   exportMiniAppRecords: (id, _name, query) => invoke("mini_app_records_csv_file", { id, query }),
   deleteMiniAppRecord: (id) => invoke("mini_app_record_delete", { id }),
+  listEvents: () => invoke("event_list"),
+  saveEvent: (event) => invoke("event_save", { event }),
+  deleteEvent: (id) => invoke("event_delete", { id }),
 };
 
 /** The simulators have no background runner: Live says so, and the
@@ -844,7 +857,8 @@ function browserApi(): Api {
   };
 }
 
-/** Browser dev build: mini apps in localStorage (`minicoder.dev.miniApps`). */
+/** Browser dev build: mini apps in localStorage (`minicoder.dev.miniApps`),
+ * events in `minicoder.dev.events`. */
 function browserMiniApps(): Pick<
   Api,
   | "listMiniApps"
@@ -855,8 +869,12 @@ function browserMiniApps(): Pick<
   | "miniAppRecords"
   | "exportMiniAppRecords"
   | "deleteMiniAppRecord"
+  | "listEvents"
+  | "saveEvent"
+  | "deleteEvent"
 > {
   const sim = () => import("./simulate-mini-apps");
+  const events = () => import("./simulate-events");
   return {
     listMiniApps: async () => (await sim()).list(),
     getMiniApp: async (id) => (await sim()).get(id),
@@ -870,6 +888,9 @@ function browserMiniApps(): Pick<
       return file;
     },
     deleteMiniAppRecord: async (id) => (await sim()).removeRecord(id),
+    listEvents: async () => (await events()).list(),
+    saveEvent: async (event) => (await events()).save(event),
+    deleteEvent: async (id) => (await events()).remove(id, (await sim()).linkedApp),
   };
 }
 
