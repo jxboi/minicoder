@@ -7,6 +7,7 @@ use flow_app::mini_apps::{
     MiniApp, MiniAppDeleted, MiniAppDraft, MiniAppSummary, MiniApps, RecordPage, RecordQuery,
     Submitted,
 };
+use flow_app::overview::{EventAppCount, ImportRow, MiniAppOverview, RecordImport, SummaryQuery};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
@@ -125,4 +126,55 @@ pub async fn event_set_closed(
 #[tauri::command]
 pub async fn event_delete(events: State<'_, Events>, id: String) -> CmdResult<()> {
     events.delete(&id).await
+}
+
+/// **Overview** (Phase 1c): totals, the chart, counts per answer and seats.
+#[tauri::command]
+pub async fn mini_app_summary(
+    apps: State<'_, MiniApps>,
+    id: String,
+    query: Option<SummaryQuery>,
+) -> CmdResult<MiniAppOverview> {
+    apps.summary(&id, query.unwrap_or_default()).await
+}
+
+/// Adds records that arrived earlier, with source `import`.
+#[tauri::command]
+pub async fn mini_app_import(
+    apps: State<'_, MiniApps>,
+    id: String,
+    records: Vec<ImportRow>,
+) -> CmdResult<RecordImport> {
+    apps.import(&id, records).await
+}
+
+/// An event's records per mini app, for its page in **Events**.
+#[tauri::command]
+pub async fn event_apps(apps: State<'_, MiniApps>, id: String) -> CmdResult<Vec<EventAppCount>> {
+    apps.event_apps(&id).await
+}
+
+/// Overview's **Export CSV**: the breakdown table, made by the page, saved
+/// where the user picks. Resolves with the path, or `null` if cancelled.
+#[tauri::command]
+pub async fn mini_app_overview_csv_file<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    csv: String,
+) -> CmdResult<Option<String>> {
+    let file = format!("{} overview.csv", file_stem(&name));
+    let Some(path) = pick(move || {
+        app.dialog()
+            .file()
+            .set_title("Export overview")
+            .set_file_name(file)
+            .add_filter("CSV", &["csv"])
+            .blocking_save_file()
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+    std::fs::write(&path, csv).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
 }

@@ -45,6 +45,9 @@ pub struct MiniAppSettings {
     pub confirmation: ConfirmationFormat,
     /// The events its records are for (Phase 1b); none by default.
     pub event: EventLink,
+    /// A number field the Overview sums, such as `guests` (Phase 1c).
+    /// None: the linked event's **Counts seats by** field, if any.
+    pub count_by: Option<String>,
 }
 
 impl Default for MiniAppSettings {
@@ -59,6 +62,7 @@ impl Default for MiniAppSettings {
             max_per_minute: 0,
             confirmation: ConfirmationFormat::default(),
             event: EventLink::default(),
+            count_by: None,
         }
     }
 }
@@ -459,10 +463,25 @@ impl Store {
     /// `IMMEDIATE`, so another connection adding a record waits for this one
     /// to commit instead of reading the same seat count.
     pub fn add_record(&self, record: NewRecord, check: Check) -> Result<MiniAppRecord> {
+        self.add_record_at(record, check, now_ms())
+    }
+
+    /// [`Store::add_record`] for a record that arrived at `at`, such as
+    /// one imported from a spreadsheet: it's checked, seated and numbered
+    /// the same way, as of that time. A time in the future is refused.
+    pub fn import_record(&self, record: NewRecord, check: Check, at: i64) -> Result<MiniAppRecord> {
+        if at > now_ms() {
+            return Err(StoreError::Invalid(
+                "A record can't arrive in the future".into(),
+            ));
+        }
+        self.add_record_at(record, check, at)
+    }
+
+    fn add_record_at(&self, record: NewRecord, check: Check, now: i64) -> Result<MiniAppRecord> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let rev = revision_in(&tx, record.app_id, Some(record.revision))?;
         let mut values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
-        let now = now_ms();
         let seating = match pick_event(&tx, &rev, &mut values, now)? {
             None => None,
             Some(event) => {
@@ -873,7 +892,7 @@ fn parse_cursor(c: &str) -> Result<(i64, i64)> {
         .ok_or_else(|| StoreError::Invalid(format!("bad page cursor `{c}`")))
 }
 
-fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRecord>> {
+pub(crate) fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRecord>> {
     let values: String = r.get(3)?;
     let source: String = r.get(4)?;
     let (id, app_id, revision) = (r.get(0)?, r.get(1)?, r.get(2)?);

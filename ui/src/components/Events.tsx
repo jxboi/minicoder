@@ -8,7 +8,7 @@ import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { eventPhase, eventWhen, localTimeZone, seatsText, type EventPhase } from "../lib/events";
 import { formFields } from "../lib/form-fields";
-import type { Event, EventDraft } from "../lib/types";
+import type { Event, EventAppCount, EventDraft } from "../lib/types";
 import { useEvents } from "../store/events";
 import { toast } from "../store/toast";
 
@@ -146,7 +146,7 @@ export function Events() {
   const dirty = !!draft && (!current || JSON.stringify(draftOf(current)) !== JSON.stringify(draft));
 
   return (
-    <div className="inbox mini-apps flex min-w-0 flex-1 flex-col">
+    <div className="inbox mini-apps flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
         <CalendarDays size={15} className="text-subtle" />
         <h1>Events</h1>
@@ -280,6 +280,18 @@ function SeatsBar({ event: e }: { event: Event }) {
 
 /** Where its seats stand, and whether it takes sign-ups now. */
 function EventSummary({ event: e }: { event: Event }) {
+  // Its records per mini app: every form that fills its seats.
+  const [apps, setApps] = useState<EventAppCount[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .eventApps(e.id)
+      .then((a) => live && setApps(a))
+      .catch(() => live && setApps([]));
+    return () => {
+      live = false;
+    };
+  }, [e.id, e.records, e.seatsTaken]);
   const over = e.quota != null && e.seatsTaken > e.quota;
   const state = e.closed ? "Closed by hand" : e.open ? "Taking sign-ups" : Date.now() < (e.opensAt ?? 0) ? "Registration not open yet" : "Registration closed";
   return (
@@ -305,7 +317,39 @@ function EventSummary({ event: e }: { event: Event }) {
         <span className="text-[11px] text-subtle">Registration</span>
         <span className={clsx("event-state", e.open ? "is-open" : "is-closed")}>{state}</span>
       </div>
+      <div className="flex flex-col gap-0.5">
+        <span className="text-[11px] text-subtle">Arrived full or closed</span>
+        <span className="text-[15px] font-semibold tabular-nums" data-turned-away>
+          {apps == null ? "…" : apps.reduce((n, a) => n + a.noSeats + a.closed, 0)}
+        </span>
+      </div>
       {over && <p className="w-full text-[11.5px] text-[var(--warn)]">Over quota: the quota is below the seats already taken, so it takes no more.</p>}
+      {apps && apps.length > 0 && (
+        <table className="event-apps w-full" aria-label="Mini apps filling its seats" data-event-apps>
+          <thead>
+            <tr>
+              <th>Mini app</th>
+              <th>Records</th>
+              <th>Got a seat</th>
+              <th>Seats</th>
+              <th>Arrived full</th>
+              <th>Arrived closed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {apps.map((a) => (
+              <tr key={a.appId}>
+                <td>{a.appName || "Deleted mini app"}</td>
+                <td>{a.records}</td>
+                <td>{a.confirmed}</td>
+                <td>{a.seats}</td>
+                <td>{a.noSeats}</td>
+                <td>{a.closed}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

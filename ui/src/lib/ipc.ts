@@ -58,6 +58,11 @@ import type {
   MiniAppDeleted,
   MiniAppDraft,
   MiniAppSummary,
+  MiniAppOverview,
+  SummaryQuery,
+  ImportRow,
+  RecordImport,
+  EventAppCount,
   RecordPage,
   RecordQuery,
   Submitted,
@@ -295,6 +300,17 @@ export interface Api {
    * download); resolves with where they went, or null if cancelled. */
   exportMiniAppRecords(id: string, name: string, query: RecordQuery): Promise<string | null>;
   deleteMiniAppRecord(id: string): Promise<void>;
+  // Overview (Phase 1c).
+  /** Totals, records per day by source, counts per answer and seats per
+   * event, counted by the store. */
+  miniAppSummary(id: string, query: SummaryQuery): Promise<MiniAppOverview>;
+  /** Adds records that arrived earlier, with source `import`. */
+  importMiniAppRecords(id: string, records: ImportRow[]): Promise<RecordImport>;
+  /** Overview's **Export CSV**: saves `csv` (a dialog, or a download);
+   * resolves with where it went, or null if cancelled. */
+  exportMiniAppOverview(name: string, csv: string): Promise<string | null>;
+  /** An event's records per mini app, for its page in Events. */
+  eventApps(eventId: string): Promise<EventAppCount[]>;
   // Events and quotas (Phase 1b).
   /** Every event, soonest first, with its seats as they stand. */
   listEvents(): Promise<SignUpEvent[]>;
@@ -445,6 +461,10 @@ const tauriApi: Api = {
   miniAppRecords: (id, query) => invoke("mini_app_records", { id, query }),
   exportMiniAppRecords: (id, _name, query) => invoke("mini_app_records_csv_file", { id, query }),
   deleteMiniAppRecord: (id) => invoke("mini_app_record_delete", { id }),
+  miniAppSummary: (id, query) => invoke("mini_app_summary", { id, query }),
+  importMiniAppRecords: (id, records) => invoke("mini_app_import", { id, records }),
+  exportMiniAppOverview: (name, csv) => invoke("mini_app_overview_csv_file", { name, csv }),
+  eventApps: (id) => invoke("event_apps", { id }),
   listEvents: () => invoke("event_list"),
   saveEvent: (event) => invoke("event_save", { event }),
   setEventClosed: (id, closed) => invoke("event_set_closed", { id, closed }),
@@ -871,6 +891,10 @@ function browserMiniApps(): Pick<
   | "miniAppRecords"
   | "exportMiniAppRecords"
   | "deleteMiniAppRecord"
+  | "miniAppSummary"
+  | "importMiniAppRecords"
+  | "exportMiniAppOverview"
+  | "eventApps"
   | "listEvents"
   | "saveEvent"
   | "setEventClosed"
@@ -891,6 +915,14 @@ function browserMiniApps(): Pick<
       return file;
     },
     deleteMiniAppRecord: async (id) => (await sim()).removeRecord(id),
+    miniAppSummary: async (id, query) => (await sim()).summary(id, query),
+    importMiniAppRecords: async (id, records) => (await sim()).importRecords(id, records),
+    exportMiniAppOverview: async (name, csv) => {
+      const file = `${fileStem(name)} overview.csv`;
+      download(file, csv, "text/csv");
+      return file;
+    },
+    eventApps: async (id) => (await sim()).eventApps(id),
     listEvents: async () => (await events()).list(),
     saveEvent: async (event) => (await events()).save(event),
     setEventClosed: async (id, closed) => (await events()).setClosed(id, closed),

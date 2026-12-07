@@ -12,6 +12,7 @@ import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
 import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { FormFieldsEditor } from "../inspector/FormFieldsEditor";
+import { MiniAppOverview } from "./MiniAppOverview";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
 import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
@@ -49,7 +50,7 @@ export function MiniApps() {
   };
 
   return (
-    <div className="inbox mini-apps flex min-w-0 flex-1 flex-col">
+    <div className="inbox mini-apps flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
         <AppWindow size={15} className="text-subtle" />
         <h1>Mini apps</h1>
@@ -131,7 +132,7 @@ export function MiniApps() {
               </button>
             </div>
             <div className="mini-app-tabs" role="tablist">
-              {(["fields", "settings", "records"] as MiniAppTab[]).map((t) => (
+              {(["overview", "fields", "settings", "records"] as MiniAppTab[]).map((t) => (
                 <button
                   key={t}
                   role="tab"
@@ -139,13 +140,14 @@ export function MiniApps() {
                   className="mini-app-tab"
                   onClick={() => useMiniApps.getState().setTab(t)}
                 >
-                  {t === "fields" ? "Fields" : t === "settings" ? "Settings" : "Records"}
+                  {t === "overview" ? "Overview" : t === "fields" ? "Fields" : t === "settings" ? "Settings" : "Records"}
                   {t === "records" && <span className="ml-1.5 tabular-nums text-subtle">{saved.records}</span>}
                 </button>
               ))}
             </div>
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1 overflow-y-auto">
+                {tab === "overview" && <MiniAppOverview app={saved} />}
                 {tab === "fields" && (
                   <div className="mini-app-pane max-w-[560px]">
                     <p className="mb-3 text-[12px] text-muted">
@@ -202,6 +204,7 @@ function SettingsPane() {
         <textarea className="field py-1.5" rows={2} value={s.thanks} onChange={(e) => set({ thanks: e.target.value })} />
       </Labeled>
       <EventSettings />
+      <CountSetting />
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">Confirmation numbers</legend>
         <div className="flex gap-3">
@@ -355,6 +358,32 @@ function EventSettings() {
   );
 }
 
+/** **Count**: a number field Overview sums, such as Guests, so it reads
+ * "48 RSVPs, 112 guests". Unset, it's the linked event's seats field. */
+function CountSetting() {
+  const draft = useMiniApps((s) => s.draft)!;
+  const numbers = formFields(draft.fields).filter((f) => f.type === "number");
+  const value = draft.settings.countBy ?? "";
+  return (
+    <Labeled label="Count on Overview" hint="Overview sums this field, for example “48 records, 112 guests”. With none picked, it sums the linked event's Counts seats by field.">
+      <select
+        className="field w-[360px]"
+        data-count-by
+        value={value}
+        onChange={(e) => useMiniApps.getState().edit({ settings: { ...draft.settings, countBy: e.target.value || null } })}
+      >
+        <option value="">{numbers.length ? "The event's seats field, if any" : "No number fields"}</option>
+        {numbers.map((f) => (
+          <option key={f.name} value={f.name}>
+            {f.label}
+          </option>
+        ))}
+        {value && !numbers.some((f) => f.name === value) && <option value={value}>`{value}` (not a number field)</option>}
+      </select>
+    </Labeled>
+  );
+}
+
 /** `Gala RSVP` → `GALA`, as the Rust side picks a prefix. */
 function defaultPrefix(name: string): string {
   const p = (name.trim().split(/\s+/)[0] ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
@@ -366,8 +395,9 @@ const dayStart = (day: string) => (day ? new Date(`${day}T00:00:00`).getTime() :
 
 function RecordsPane({ app }: { app: MiniApp }) {
   const version = useMiniApps((s) => s.recordsVersion);
-  const [search, setSearch] = useState("");
-  const [typed, setTyped] = useState("");
+  const asked = useMiniApps((s) => s.recordSearch);
+  const [search, setSearch] = useState(asked ?? "");
+  const [typed, setTyped] = useState(asked ?? "");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [records, setRecords] = useState<MiniAppRecord[]>([]);
@@ -386,6 +416,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
     const end = dayStart(to);
     return { after: null, limit: PAGE, from: dayStart(from), to: end == null ? null : end + 86_400_000, search: search || null };
   }, [from, to, search]);
+
+  // A record picked on Overview: search for it once.
+  useEffect(() => {
+    if (asked == null) return;
+    setTyped(asked);
+    setSearch(asked);
+    useMiniApps.setState({ recordSearch: null });
+  }, [asked]);
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(typed.trim()), 200);

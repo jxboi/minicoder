@@ -108,7 +108,7 @@ pub fn local_ms(tz: Tz, local: NaiveDateTime) -> Result<i64, String> {
 
 /// Midnight starting `day` in `tz`, or the first moment of the day where
 /// the clocks skip midnight itself.
-fn day_start_ms(tz: Tz, day: NaiveDate) -> i64 {
+pub fn day_start_ms(tz: Tz, day: NaiveDate) -> i64 {
     (0..=3)
         .find_map(|h| local_ms(tz, day.and_time(NaiveTime::from_hms_opt(h, 0, 0)?)).ok())
         .unwrap_or_else(|| day.and_time(NaiveTime::MIN).and_utc().timestamp_millis())
