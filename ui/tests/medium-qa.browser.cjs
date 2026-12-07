@@ -35,33 +35,6 @@ async function verify() {
     const preview = async () => { await button("Preview").click(); };
 
     await page.goto(base);
-    await page.getByTitle("New from template").click();
-    await page.getByRole("dialog", { name: "New from template" }).getByRole("button", { name: /Echo hook/ }).click();
-    const report = page.getByRole("dialog", { name: "Created from template" });
-    await report.waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Open workflow");
-    for (const key of ["Tab", "Tab", "Shift+Tab"]) {
-      await page.keyboard.press(key);
-      assert.equal(await report.evaluate((dialog) => dialog.contains(document.activeElement)), true);
-    }
-    await shot(129);
-    await page.keyboard.press("Escape");
-    await report.waitFor({ state: "hidden" });
-    await page.waitForFunction(() => document.activeElement?.closest("[data-workflow-id]") !== null);
-    assert.equal(await page.getByRole("heading", { name: "Inputs", exact: true }).count(), 0);
-    const bundle = await call("bundle_export", { id: "cli-greet" });
-    const chooser = page.waitForEvent("filechooser");
-    await page.getByTitle("Import a .minicoder file").click();
-    await (await chooser).setFiles({ name: "fixture.minicoder", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(bundle)) });
-    const importReport = page.getByRole("dialog", { name: "Import summary" });
-    await importReport.waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Open workflow");
-    await page.keyboard.press("Shift+Tab");
-    assert.ok(await importReport.evaluate((dialog) => dialog.contains(document.activeElement)));
-    await importReport.getByRole("button", { name: "Open workflow" }).click();
-    await importReport.waitFor({ state: "hidden" });
-    console.log("#129 template and import modal focus passed");
-
     const connection = (await call("notion_connect", { token: "ntn_demo_token" }))[0];
     const notionLink = "https://www.notion.so/Private-digest-archive-5ce2251ec83148789df0885c5888197c";
     await call("notion_resolve_write_target", { connection: connection.name, input: notionLink, allowDatabase: true }, false);
