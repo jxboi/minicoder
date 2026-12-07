@@ -34,12 +34,14 @@ use watch::WatchSpec;
 pub use watch::expand_home;
 pub use webhook::{AFTER_RUN_TIMEOUT, Route, SECRET_HEADER, route_path, url as webhook_url};
 
-pub use flow_nodes::kinds::{FILE_WATCH, FORM, SCHEDULE, WEBHOOK};
+pub use flow_nodes::kinds::{FILE_WATCH, FORM, MINI_APP, SCHEDULE, WEBHOOK};
 pub use form::{FormRoute, url as form_url};
 
 /// Node kinds the hub starts. (Manual triggers only run from the editor.)
+/// A **Mini app submitted** node listens for nothing itself: the app hands
+/// the hub each new record's run ([`TriggerHub::fire`]).
 pub fn is_background(kind: &str) -> bool {
-    matches!(kind, SCHEDULE | WEBHOOK | FORM | FILE_WATCH)
+    matches!(kind, SCHEDULE | WEBHOOK | FORM | FILE_WATCH | MINI_APP)
 }
 
 /// Runs one workflow's triggers may have going at once; more are refused
@@ -153,7 +155,9 @@ impl Default for TriggerSettings {
 pub enum TriggerError {
     #[error("{0}")]
     Invalid(String),
-    #[error("This workflow has no Schedule, Webhook, Form or File watcher trigger to turn on")]
+    #[error(
+        "This workflow has no Schedule, Webhook, Form, File watcher or Mini app submitted trigger to turn on"
+    )]
     NoTriggers,
 }
 
@@ -172,8 +176,9 @@ pub trait TriggerHost: Send + Sync + 'static {
 /// this hub still has them on.
 pub type Admission = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-#[derive(Debug)]
-pub(crate) enum FireError {
+/// Why a trigger event didn't become a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FireError {
     /// Too many runs going.
     Busy,
     /// The workflow was disabled.
@@ -954,7 +959,33 @@ impl Active {
     }
 }
 
+impl std::fmt::Display for FireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => f.write_str("too many runs in progress"),
+            Self::Disabled => f.write_str("its triggers are off"),
+            Self::Refused(e) | Self::Invalid(e) => f.write_str(e),
+        }
+    }
+}
+
 impl TriggerHub {
+    /// Starts a run of an enabled workflow's trigger `node` with `input`,
+    /// as the trigger's own events do (the same admission check and run
+    /// limit). Answers the run's id. The app starts **Mini app submitted**
+    /// runs this way.
+    pub fn fire(
+        &self,
+        workflow_id: &str,
+        node: &str,
+        input: Value,
+        detail: String,
+    ) -> Result<String, FireError> {
+        self.0
+            .fire(workflow_id, node, input, detail)
+            .map(|fired| fired.run_id)
+    }
+
     /// The webhook server's port, while it is listening.
     pub async fn webhook_port(&self) -> Option<u16> {
         self.0.web.port().await

@@ -48,16 +48,31 @@ export function outputsOf(d: NodeDescriptor, config?: Record<string, JsonValue> 
 function configOutputs(d: NodeDescriptor, config?: Record<string, JsonValue> | null): PortSpec[] {
   const from = d.outputsFrom;
   if (!from) return d.outputs;
-  const list = (config ?? defaultConfig(d))[from.field];
+  const ports = grown(from, config ?? defaultConfig(d)).filter((p) => !d.outputs.some((o) => o.id === p.id));
+  return [...ports, ...d.outputs];
+}
+
+/**
+ * Mirrors `NodeDescriptor::inputs_for`: the fixed inputs, then those a node
+ * grows from its config (Add to mini app's fields). Without a config, the
+ * defaults.
+ */
+export function inputsOf(d: NodeDescriptor, config?: Record<string, JsonValue> | null): PortSpec[] {
+  const from = d.inputsFrom;
+  if (!from) return d.inputs;
+  return [...d.inputs, ...grown(from, config ?? defaultConfig(d)).filter((p) => !d.inputs.some((i) => i.id === p.id))];
+}
+
+function grown(from: NonNullable<NodeDescriptor["inputsFrom"]>, config: Record<string, JsonValue>): PortSpec[] {
+  const list = config[from.field];
   const seen = new Set<string>();
   const ports: PortSpec[] = [];
   for (const v of Array.isArray(list) ? list : []) {
     if (typeof v !== "string" || !v.trim() || seen.has(v)) continue;
     seen.add(v);
-    const id = from.prefix + v;
-    if (!d.outputs.some((p) => p.id === id)) ports.push({ id, label: v, type: from.type, multiple: false });
+    ports.push({ id: from.prefix + v, label: v, type: from.type, multiple: false });
   }
-  return [...ports, ...d.outputs];
+  return ports;
 }
 
 /** Mirrors `NodeDescriptor::default_config`. */

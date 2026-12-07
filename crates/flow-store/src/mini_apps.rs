@@ -241,6 +241,46 @@ pub struct NewRecord<'a> {
     pub values: &'a Map<String, Value>,
     pub source: RecordSource,
     pub source_run: Option<&'a str>,
+    /// The workflow `source_run` belongs to: its **Mini app submitted**
+    /// triggers don't start again for this record (the loop guard).
+    pub source_workflow: Option<&'a str>,
+}
+
+/// The kind of **Mini app submitted** nodes (`flow_nodes::kinds::MINI_APP`;
+/// this crate sits below the nodes).
+pub const SUBMITTED_KIND: &str = "trigger.mini_app";
+
+/// A run a new record is owed: one per record and listening trigger node,
+/// written in the record's own transaction (Phase 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingStart {
+    pub record_id: String,
+    pub app_id: String,
+    pub workflow_id: String,
+    pub node_id: String,
+}
+
+/// What became of a [`PendingStart`] once it was claimed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartOutcome {
+    /// Its run started.
+    Started { run_id: String },
+    /// It couldn't start yet (too many runs going): claim it again later.
+    Retry,
+    /// It won't start (its triggers were turned off, the workflow can't
+    /// run): kept with the reason.
+    Dropped { reason: String },
+}
+
+/// A start as it stands, for tests and diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartRow {
+    pub workflow_id: String,
+    pub node_id: String,
+    /// `pending`, `claimed`, `started` or `dropped`.
+    pub state: String,
+    pub run_id: Option<String>,
+    pub error: Option<String>,
 }
 
 /// Checks a submission against a revision's fields: the typed values, or
@@ -450,6 +490,7 @@ impl Store {
         tx.execute("DELETE FROM mini_app_revisions WHERE app_id = ?1", [id])?;
         tx.execute("DELETE FROM mini_app_records WHERE app_id = ?1", [id])?;
         tx.execute("DELETE FROM mini_app_numbers WHERE app_id = ?1", [id])?;
+        tx.execute("DELETE FROM mini_app_starts WHERE app_id = ?1", [id])?;
         tx.commit()?;
         Ok(records)
     }
@@ -539,8 +580,152 @@ impl Store {
                 out.created_at,
             ],
         )?;
+        // The runs it starts, in the same transaction: a crash keeps both
+        // or neither. Imported records arrived earlier and start none.
+        let slug: String = tx.query_row(
+            "SELECT slug FROM mini_apps WHERE id = ?1",
+            [record.app_id],
+            |r| r.get(0),
+        )?;
+        let starts = match record.source {
+            RecordSource::Import => Vec::new(),
+            _ => listeners(&tx, record.app_id, &slug, record.source_workflow)?,
+        };
+        for (workflow_id, node_id) in starts {
+            tx.execute(
+                "INSERT OR IGNORE INTO mini_app_starts
+                   (record_id, app_id, workflow_id, node_id, state, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 'pending', ?5)",
+                params![out.id, out.app_id, workflow_id, node_id, now],
+            )?;
+        }
         tx.commit()?;
         Ok(out)
+    }
+
+    /// A mini app's id from its id or its slug.
+    pub fn mini_app_id(&self, id_or_slug: &str) -> Result<String> {
+        self.conn
+            .query_row(
+                "SELECT id FROM mini_apps WHERE id = ?1
+                 UNION ALL SELECT id FROM mini_apps WHERE slug = ?1 LIMIT 1",
+                [id_or_slug.trim()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| not_found(id_or_slug))
+    }
+
+    /// The names of the workflows with a node bound to this mini app (by
+    /// id or slug), in name order.
+    pub fn mini_app_users(&self, app_id: &str) -> Result<Vec<String>> {
+        let slug: String = self
+            .conn
+            .query_row("SELECT slug FROM mini_apps WHERE id = ?1", [app_id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| not_found(app_id))?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT w.name FROM workflows w, json_each(w.graph, '$.nodes') n
+             WHERE json_extract(n.value, '$.config.miniApp') IN (?1, ?2)
+             ORDER BY w.name",
+        )?;
+        let rows = stmt.query_map(params![app_id, slug], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// An app's newest record, if it has any.
+    pub fn latest_record(&self, app_id: &str) -> Result<Option<MiniAppRecord>> {
+        self.conn
+            .query_row(
+                "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
+                        event_id, status, reason, seats, created_at
+                 FROM mini_app_records WHERE app_id = ?1
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                [app_id],
+                record_row,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    /// Claims every pending start, oldest first: each is claimed once,
+    /// whichever process asks.
+    pub fn claim_starts(&self) -> Result<Vec<PendingStart>> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let claimed = {
+            let mut stmt = tx.prepare(
+                "UPDATE mini_app_starts SET state = 'claimed' WHERE state = 'pending'
+                 RETURNING record_id, app_id, workflow_id, node_id, created_at, rowid",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    PendingStart {
+                        record_id: r.get(0)?,
+                        app_id: r.get(1)?,
+                        workflow_id: r.get(2)?,
+                        node_id: r.get(3)?,
+                    },
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            })?;
+            let mut out: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+            out.sort_by_key(|(_, at, seq)| (*at, *seq));
+            out.into_iter().map(|(s, _, _)| s).collect()
+        };
+        tx.commit()?;
+        Ok(claimed)
+    }
+
+    /// Records what became of a claimed start.
+    pub fn settle_start(&self, start: &PendingStart, outcome: &StartOutcome) -> Result<()> {
+        let (state, run_id, error) = match outcome {
+            StartOutcome::Started { run_id } => ("started", Some(run_id.as_str()), None),
+            StartOutcome::Retry => ("pending", None, None),
+            StartOutcome::Dropped { reason } => ("dropped", None, Some(reason.as_str())),
+        };
+        self.conn.execute(
+            "UPDATE mini_app_starts SET state = ?4, run_id = ?5, error = ?6
+             WHERE record_id = ?1 AND workflow_id = ?2 AND node_id = ?3",
+            params![
+                start.record_id,
+                start.workflow_id,
+                start.node_id,
+                state,
+                run_id,
+                error
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// After a restart: starts claimed by a process that stopped before
+    /// it started their run are pending again. Returns how many.
+    pub fn recover_starts(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE mini_app_starts SET state = 'pending' WHERE state = 'claimed'",
+            [],
+        )?)
+    }
+
+    /// The starts a record is owed or got, by workflow and node.
+    pub fn record_starts(&self, record_id: &str) -> Result<Vec<StartRow>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT workflow_id, node_id, state, run_id, error FROM mini_app_starts
+             WHERE record_id = ?1 ORDER BY workflow_id, node_id",
+        )?;
+        let rows = stmt.query_map([record_id], |r| {
+            Ok(StartRow {
+                workflow_id: r.get(0)?,
+                node_id: r.get(1)?,
+                state: r.get(2)?,
+                run_id: r.get(3)?,
+                error: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// A page of a mini app's records, newest first.
@@ -748,6 +933,33 @@ fn pick_event(
             Ok(Some(event))
         }
     }
+}
+
+/// The **Mini app submitted** nodes a new record of `app_id` starts: in
+/// every workflow whose triggers are on and that the background runner
+/// doesn't own, bound to the app by id or slug, except `source_workflow`'s
+/// (a record a run adds doesn't start that workflow again).
+fn listeners(
+    tx: &Transaction,
+    app_id: &str,
+    slug: &str,
+    source_workflow: Option<&str>,
+) -> Result<Vec<(String, String)>> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT w.id, json_extract(n.value, '$.id')
+         FROM workflows w, json_each(w.graph, '$.nodes') n
+         WHERE w.triggers_enabled = 1
+           AND w.id IS NOT ?4
+           AND NOT EXISTS (SELECT 1 FROM published p WHERE p.workflow_id = w.id)
+           AND json_extract(n.value, '$.kind') = ?1
+           AND json_extract(n.value, '$.config.miniApp') IN (?2, ?3)
+         ORDER BY w.id, n.key",
+    )?;
+    let rows = stmt.query_map(
+        params![SUBMITTED_KIND, app_id, slug, source_workflow],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn not_found(id: &str) -> StoreError {
@@ -959,6 +1171,23 @@ pub(crate) const MIGRATION: &str = "
         PRIMARY KEY (app_id, confirmation)
     );";
 
+/// Phase 3: the runs each record is owed, one per listening **Mini app
+/// submitted** node, written with the record. `pending` until the app
+/// claims it, then `started` (with its run) or `dropped` (with why).
+pub(crate) const MIGRATION_STARTS: &str = "
+    CREATE TABLE mini_app_starts (
+        record_id    TEXT NOT NULL,
+        app_id       TEXT NOT NULL,
+        workflow_id  TEXT NOT NULL,
+        node_id      TEXT NOT NULL,
+        state        TEXT NOT NULL,
+        run_id       TEXT,
+        error        TEXT,
+        created_at   INTEGER NOT NULL,
+        PRIMARY KEY (record_id, workflow_id, node_id)
+    );
+    CREATE INDEX mini_app_starts_by_state ON mini_app_starts (state, created_at);";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -998,6 +1227,7 @@ mod tests {
                 values: values.as_object().unwrap(),
                 source: RecordSource::Page,
                 source_run: None,
+                source_workflow: None,
             },
             &check,
         )
@@ -1099,6 +1329,7 @@ mod tests {
                 values: &Map::new(),
                 source: RecordSource::Page,
                 source_run: None,
+                source_workflow: None,
             },
             &check,
         );
@@ -1296,5 +1527,124 @@ mod tests {
                 .total,
             1
         );
+    }
+
+    /// A workflow whose node `node` of `kind` is bound to `app`.
+    fn listening(store: &Store, id: &str, kind: &str, app: &str, on: bool) -> flow_core::Workflow {
+        let wf: flow_core::Workflow = serde_json::from_value(json!({
+            "id": id, "name": id,
+            "nodes": [{ "id": "n", "kind": kind, "position": { "x": 0, "y": 0 },
+                        "config": { "miniApp": app } }],
+            "edges": []
+        }))
+        .unwrap();
+        store.import(&wf).unwrap();
+        store.set_triggers_enabled(id, on).unwrap();
+        wf
+    }
+
+    #[test]
+    fn a_record_owes_each_listening_trigger_one_start() {
+        let store = Store::open_in_memory().unwrap();
+        let app = store
+            .create_mini_app("Gala RSVP", "", &fields(), &MiniAppSettings::default())
+            .unwrap();
+        listening(&store, "by-id", SUBMITTED_KIND, &app.id, true);
+        listening(&store, "by-slug", SUBMITTED_KIND, "gala-rsvp", true);
+        listening(&store, "off", SUBMITTED_KIND, &app.id, false);
+        listening(&store, "adder", "output.mini_app_add", &app.id, true);
+        let published = listening(&store, "published", SUBMITTED_KIND, &app.id, true);
+        store.publish(&published, &[], now_ms()).unwrap();
+
+        let ada = add(
+            &store,
+            &app,
+            json!({ "name": "Ada", "email": "ada@example.com" }),
+        )
+        .unwrap();
+        let owed: Vec<_> = store
+            .record_starts(&ada.id)
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.workflow_id, s.state))
+            .collect();
+        assert_eq!(
+            owed,
+            [
+                ("by-id".into(), "pending".into()),
+                ("by-slug".into(), "pending".into())
+            ],
+            "triggers that are off, other kinds and published workflows aren't owed one"
+        );
+
+        // Claimed once: a second claim (another process) gets nothing.
+        let claimed = store.claim_starts().unwrap();
+        assert_eq!(claimed.len(), 2);
+        assert!(store.claim_starts().unwrap().is_empty());
+        store
+            .settle_start(
+                &claimed[0],
+                &StartOutcome::Started {
+                    run_id: "r1".into(),
+                },
+            )
+            .unwrap();
+        store
+            .settle_start(&claimed[1], &StartOutcome::Retry)
+            .unwrap();
+        assert_eq!(store.claim_starts().unwrap(), [claimed[1].clone()]);
+        // A process that stopped holding a claim gives it back on restart.
+        assert_eq!(store.recover_starts().unwrap(), 1);
+        assert_eq!(store.claim_starts().unwrap().len(), 1);
+        let rows = store.record_starts(&ada.id).unwrap();
+        assert_eq!(rows[0].run_id.as_deref(), Some("r1"));
+
+        // The loop guard: a record a run of `by-id` adds doesn't start it.
+        let values = json!({ "name": "Bo", "email": "bo@example.com" });
+        let bo = store
+            .add_record(
+                NewRecord {
+                    app_id: &app.id,
+                    revision: app.revision,
+                    values: values.as_object().unwrap(),
+                    source: RecordSource::Workflow,
+                    source_run: Some("run-of-by-id"),
+                    source_workflow: Some("by-id"),
+                },
+                &check,
+            )
+            .unwrap();
+        let owed: Vec<_> = store
+            .record_starts(&bo.id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.workflow_id)
+            .collect();
+        assert_eq!(owed, ["by-slug"]);
+
+        // A refused record owes nothing, and nor does an imported one.
+        assert!(add(&store, &app, json!({ "name": "Cy", "email": "nope" })).is_err());
+        let dee = json!({ "name": "Dee", "email": "dee@example.com" });
+        let imported = store
+            .import_record(
+                NewRecord {
+                    app_id: &app.id,
+                    revision: app.revision,
+                    values: dee.as_object().unwrap(),
+                    source: RecordSource::Import,
+                    source_run: None,
+                    source_workflow: None,
+                },
+                &check,
+                now_ms() - 60_000,
+            )
+            .unwrap();
+        assert!(store.record_starts(&imported.id).unwrap().is_empty());
+        assert_eq!(store.claim_starts().unwrap().len(), 1, "only Bo's start");
+
+        let users = store.mini_app_users(&app.id).unwrap();
+        assert_eq!(users, ["adder", "by-id", "by-slug", "off", "published"]);
+        assert_eq!(store.mini_app_id("gala-rsvp").unwrap(), app.id);
+        assert_eq!(store.latest_record(&app.id).unwrap().unwrap().id, bo.id);
     }
 }

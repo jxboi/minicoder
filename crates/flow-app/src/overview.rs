@@ -442,6 +442,7 @@ impl MiniApps {
                         values: &row.values,
                         source: RecordSource::Import,
                         source_run: None,
+                        source_workflow: None,
                     };
                     let at = row
                         .received_at
@@ -501,9 +502,10 @@ fn event_json(e: &Event) -> Value {
     v
 }
 
-#[async_trait::async_trait]
-impl flow_nodes::MiniAppData for MiniApps {
-    async fn summary(&self, app: &str, event: &str) -> Result<Value, String> {
+impl MiniApps {
+    /// **Mini app summary**'s answer; [`flow_nodes::MiniAppData::summary`]
+    /// (implemented in `mini_apps.rs`) calls it.
+    pub(crate) async fn node_summary(&self, app: &str, event: &str) -> Result<Value, String> {
         use serde_json::json;
         let all = self.list().await.map_err(|e| e.to_string())?;
         let apps: Vec<(String, String)> =

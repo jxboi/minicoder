@@ -46,12 +46,20 @@ pub async fn enable(db: &Db, hub: &TriggerHub, workflow_id: &str) -> AppResult<W
     if published {
         return Err(PUBLISHED.into());
     }
+    let wf = workflow.clone();
+    let problems = db
+        .call(move |s| Ok(crate::mini_apps::check_workflow(s, &wf)))
+        .await?;
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
     let status = hub
         .enable(workflow, &history)
         .await
         .map_err(|e| e.to_string())?;
     let id = workflow_id.to_string();
     db.call(move |s| s.set_triggers_enabled(&id, true)).await?;
+    crate::mini_apps::dispatch(db, hub).await;
     Ok(status)
 }
 
@@ -93,6 +101,10 @@ pub async fn restore(db: &Db, hub: &TriggerHub) -> Vec<(String, AppResult<Workfl
         };
         out.push((id, result));
     }
+    // Records added while no process was starting their runs, or whose
+    // start a stopped process had claimed, start now.
+    let _ = db.call(|s| s.recover_starts()).await;
+    crate::mini_apps::dispatch(db, hub).await;
     out
 }
 

@@ -12,6 +12,11 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            // `mini-apps/` holds mini app and event drafts for the workflows
+            // that use them (loaded through `mini_app_save`), not workflows.
+            if path.file_name().is_some_and(|n| n == "mini-apps") {
+                continue;
+            }
             collect(&path, out);
         } else if path.extension().is_some_and(|x| x == "json") {
             out.push(path);

@@ -53,7 +53,9 @@ pub struct NodeDeps {
     pub notion_api: String,
     pub notion_writes: Option<Arc<dyn crate::nodes::notion::write::Journal>>,
     pub notion_reader: Option<crate::nodes::notion::ReadToken>,
-    /// What `data.mini_app_summary` reads; none by default.
+    /// Mini apps and events for `data.mini_app_summary`,
+    /// `trigger.mini_app`, `output.mini_app_add` and
+    /// `data.event_availability`; none by default.
     pub mini_apps: Arc<dyn crate::MiniAppData>,
 }
 

@@ -119,6 +119,7 @@ fn convert(plugin: &str, node: &Node) -> Result<NodeDescriptor, Vec<String>> {
         inputs,
         outputs,
         outputs_from: None,
+        inputs_from: None,
         config_schema,
     };
     if problems.is_empty() {

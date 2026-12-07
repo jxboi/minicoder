@@ -1,0 +1,63 @@
+{
+  "id": "cli-register-patron",
+  "name": "Register patron",
+  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email. Turn triggers on, then add a record with Try it: a confirmed RSVP shows its confirmation, one that arrived when Gala Night was full says so. Needs the Gala RSVP mini app and its Gala Night event.",
+  "nodes": [
+    {
+      "id": "submitted",
+      "kind": "trigger.mini_app",
+      "label": "Gala RSVP submitted",
+      "position": { "x": 0, "y": 0 },
+      "config": {
+        "miniApp": "gala-rsvp",
+        "fields": ["patron_name", "email", "contact_number", "event", "guests"]
+      }
+    },
+    {
+      "id": "confirmed",
+      "kind": "logic.if",
+      "label": "Got a seat?",
+      "position": { "x": 300, "y": 0 },
+      "config": { "condition": "{{ input == \"confirmed\" }}" }
+    },
+    {
+      "id": "registered",
+      "kind": "data.transform",
+      "label": "Registered",
+      "position": { "x": 600, "y": -100 },
+      "config": {
+        "template": "Registered {{ nodes.submitted.output.patron_name }} for {{ nodes.submitted.output.event.name }} on {{ nodes.submitted.output.event.starts }}, confirmation {{ nodes.submitted.output.confirmation }}"
+      }
+    },
+    {
+      "id": "full",
+      "kind": "data.transform",
+      "label": "Event full",
+      "position": { "x": 600, "y": 100 },
+      "config": {
+        "template": "{{ nodes.submitted.output.event.name }} is full, {{ nodes.submitted.output.patron_name }} not registered"
+      }
+    },
+    {
+      "id": "show_registered",
+      "kind": "output.display",
+      "label": "Show registration",
+      "position": { "x": 900, "y": -100 },
+      "config": { "title": "Registered" }
+    },
+    {
+      "id": "show_full",
+      "kind": "output.display",
+      "label": "Show full",
+      "position": { "x": 900, "y": 100 },
+      "config": { "title": "Event full" }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "submitted", "sourcePort": "status", "target": "confirmed", "targetPort": "in" },
+    { "id": "e2", "source": "confirmed", "sourcePort": "true", "target": "registered", "targetPort": "in" },
+    { "id": "e3", "source": "confirmed", "sourcePort": "false", "target": "full", "targetPort": "in" },
+    { "id": "e4", "source": "registered", "sourcePort": "out", "target": "show_registered", "targetPort": "in" },
+    { "id": "e5", "source": "full", "sourcePort": "out", "target": "show_full", "targetPort": "in" }
+  ]
+}

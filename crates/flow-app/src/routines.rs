@@ -89,7 +89,7 @@ pub const ALLOWED_KINDS: &[&str] = &[
 
 /// **Mini app summary** (docs/MINI-APPS-PLAN.md, Phase 1c): reads counts
 /// from the local store, so a daily summary can run unattended.
-pub const MINI_APP_SUMMARY: &str = flow_nodes::nodes::mini_app::KIND;
+pub const MINI_APP_SUMMARY: &str = flow_nodes::nodes::mini_app::SUMMARY_KIND;
 
 /// **Read Outlook folder** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 1): a
 /// metadata read whose connection, account and folder are fixed in the
