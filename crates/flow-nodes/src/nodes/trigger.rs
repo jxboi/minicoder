@@ -436,7 +436,7 @@ cfg(
                     "path",
                     about(
                         placeholder(text("Path", "", None), "Workflow id"),
-                        "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. `?<key>=<value>` in the link fills a field in. Anyone who can reach that address can submit, so before sharing it through a tunnel set an access code and a limit.",
+                        "Served at http://127.0.0.1:<port>/forms/<path> while triggers are on. `?<key>=<value>` in the link fills a field in; repeat the key (`?days=Mon&days=Tue`) to tick several multiple choices. Anyone who can reach that address can submit, so before sharing it through a tunnel set an access code and a limit.",
                     ),
                 ),
             ],

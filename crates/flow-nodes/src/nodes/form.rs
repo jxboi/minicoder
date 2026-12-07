@@ -269,9 +269,17 @@ fn as_text(v: &Value) -> String {
 pub fn prefill(fields: &[FormField], given: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for f in fields {
-        let Some(raw) = given.get(&f.name) else {
+        let Some(mut raw) = given.get(&f.name) else {
             continue;
         };
+        // A key repeated in the link lists every value; only a multiple
+        // choice takes them all, any other field its last.
+        if f.ty != "multiple"
+            && let Value::Array(a) = raw
+            && let Some(last) = a.last()
+        {
+            raw = last;
+        }
         let loose = FormField {
             required: false,
             ..f.clone()
@@ -469,6 +477,12 @@ mod tests {
         assert_eq!(
             Value::Object(prefill(&f, given.as_object().unwrap())),
             json!({ "email": "a@b.c", "source": "newsletter", "days": ["Tue"] })
+        );
+        let repeated = json!({ "days": ["Mon", "Tue"], "plan": ["free", "pro"] });
+        assert_eq!(
+            Value::Object(prefill(&f, repeated.as_object().unwrap())),
+            json!({ "days": ["Mon", "Tue"], "plan": "pro" }),
+            "a repeated key ticks each choice; other fields keep the last"
         );
         let bad = json!({ "email": "nope" });
         assert!(prefill(&f, bad.as_object().unwrap()).is_empty());

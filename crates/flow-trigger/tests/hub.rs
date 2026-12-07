@@ -817,6 +817,16 @@ async fn forms_prefill_and_protect() {
     );
     assert!(page.contains(r#"value="Tue" checked"#), "{page}");
     assert!(page.contains(r#"name="_mc_code""#) && page.contains(r#"name="_mc_website""#));
+    let (_, _, page) = raw(
+        port,
+        get("/forms/signup?days=Mon&days=Wed&plan=free&plan=pro"),
+    )
+    .await;
+    assert!(
+        page.contains(r#"value="Mon" checked"#) && page.contains(r#"value="Wed" checked"#),
+        "a repeated key ticks every choice it names: {page}"
+    );
+    assert!(page.contains(r#"value="pro" selected"#), "{page}");
     let (_, _, page) = raw(port, get("/forms/signup?email=nope")).await;
     assert!(
         page.contains(r#"name="email" value="""#) && !page.contains("Enter an email address"),
