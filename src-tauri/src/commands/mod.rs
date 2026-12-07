@@ -7,6 +7,7 @@ pub mod connection;
 pub mod copilot;
 pub mod mail;
 pub mod mcp;
+pub mod mini_app;
 pub mod notion;
 pub mod plugin;
 pub mod routine;

@@ -1,0 +1,241 @@
+//! Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): the list, the editor's
+//! save, **Try it**, the Records tab and its CSV, for every adapter.
+//!
+//! Records are checked with the Form trigger's own rules
+//! ([`flow_nodes::nodes::form::validate`]), so a mini app refuses exactly
+//! what a Form trigger's page refuses, in the same words.
+
+use flow_nodes::nodes::form;
+use flow_store::mini_apps::NewRecord;
+pub use flow_store::mini_apps::{
+    MiniApp, MiniAppRecord, MiniAppSettings, MiniAppSummary, RecordPage, RecordQuery, RecordSource,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use ts_rs::TS;
+
+use crate::db::{AppResult, Db};
+
+/// A mini app as the editor sends it: no id yet for a new one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct MiniAppDraft {
+    pub id: Option<String>,
+    pub name: String,
+    /// Empty for a new app: made from the name.
+    pub slug: String,
+    pub fields: Value,
+    pub settings: MiniAppSettings,
+}
+
+/// What deleting a mini app took with it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MiniAppDeleted {
+    #[ts(type = "number")]
+    pub records: i64,
+}
+
+/// The mini apps service.
+#[derive(Clone)]
+pub struct MiniApps {
+    db: Db,
+}
+
+/// Checks `values` with the Form trigger's rules against a revision's
+/// `fields`: the typed values, or each wrong field and what's wrong.
+pub fn check(fields: &Value, values: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let fields = form::fields(&serde_json::json!({ "fields": fields }));
+    form::validate(&fields, values).map_err(|wrong| form::describe(&fields, &wrong))
+}
+
+impl MiniApps {
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+
+    pub async fn list(&self) -> AppResult<Vec<MiniAppSummary>> {
+        self.db.call(|s| s.mini_apps()).await
+    }
+
+    pub async fn get(&self, id: &str) -> AppResult<MiniApp> {
+        let id = id.to_string();
+        self.db.call(move |s| s.mini_app(&id)).await
+    }
+
+    /// Creates the app (no id) or saves it; a new revision only when its
+    /// fields or settings changed.
+    pub async fn save(&self, draft: MiniAppDraft) -> AppResult<MiniApp> {
+        let fields = match draft.fields {
+            Value::Null => Value::Array(Vec::new()),
+            f => f,
+        };
+        self.db
+            .call(move |s| match &draft.id {
+                None => s.create_mini_app(&draft.name, &draft.slug, &fields, &draft.settings),
+                Some(id) => s.save_mini_app(id, &draft.name, &draft.slug, &fields, &draft.settings),
+            })
+            .await
+    }
+
+    /// Deletes an app with its records. Workflows can't use a mini app
+    /// yet; when **Mini app submitted** and **Add to mini app** arrive
+    /// (Phase 3), this refuses while one does.
+    pub async fn delete(&self, id: &str) -> AppResult<MiniAppDeleted> {
+        let id = id.to_string();
+        let records = self.db.call(move |s| s.delete_mini_app(&id)).await?;
+        Ok(MiniAppDeleted { records })
+    }
+
+    /// Adds a record from the app's page or **Try it**, checked against the
+    /// current revision.
+    pub async fn submit(&self, id: &str, values: Map<String, Value>) -> AppResult<MiniAppRecord> {
+        self.add(id, None, values, RecordSource::Page, None).await
+    }
+
+    /// Adds a record checked against `revision` (the current one if
+    /// `None`). Every source goes through here.
+    pub async fn add(
+        &self,
+        id: &str,
+        revision: Option<i64>,
+        values: Map<String, Value>,
+        source: RecordSource,
+        source_run: Option<String>,
+    ) -> AppResult<MiniAppRecord> {
+        let id = id.to_string();
+        self.db
+            .call(move |s| {
+                let revision = match revision {
+                    Some(r) => r,
+                    None => s.mini_app_revision(&id, None)?.revision,
+                };
+                s.add_record(
+                    NewRecord {
+                        app_id: &id,
+                        revision,
+                        values: &values,
+                        source,
+                        source_run: source_run.as_deref(),
+                    },
+                    &check,
+                )
+            })
+            .await
+    }
+
+    pub async fn records(&self, id: &str, query: RecordQuery) -> AppResult<RecordPage> {
+        let id = id.to_string();
+        self.db.call(move |s| s.records(&id, &query)).await
+    }
+
+    /// The records matching `query`'s filters as CSV, one column per field
+    /// of the current revision.
+    pub async fn records_csv(&self, id: &str, query: RecordQuery) -> AppResult<String> {
+        let id = id.to_string();
+        let (app, records) = self
+            .db
+            .call(move |s| Ok((s.mini_app(&id)?, s.all_records(&id, &query)?)))
+            .await?;
+        Ok(records_csv(&app.fields, &records))
+    }
+
+    pub async fn delete_record(&self, id: &str) -> AppResult<()> {
+        let id = id.to_string();
+        self.db.call(move |s| s.delete_record(&id)).await
+    }
+}
+
+/// Records as CSV: Confirmation, one column per field (by label), Source
+/// and Received (UTC). Fields a record's revision didn't have are empty.
+/// Lines end in CRLF, as spreadsheet apps expect.
+pub fn records_csv(fields: &Value, records: &[MiniAppRecord]) -> String {
+    let fields = form::fields(&serde_json::json!({ "fields": fields }));
+    let mut out = String::new();
+    let mut header = vec!["Confirmation".to_string()];
+    header.extend(fields.iter().map(|f| f.label.clone()));
+    header.extend(["Source".into(), "Received (UTC)".into()]);
+    push_row(&mut out, &header);
+    for r in records {
+        let mut row = vec![r.confirmation.clone()];
+        row.extend(fields.iter().map(|f| cell_text(r.values.get(&f.name))));
+        row.push(
+            serde_json::to_value(r.source)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        );
+        row.push(
+            chrono::DateTime::from_timestamp_millis(r.created_at)
+                .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
+                .unwrap_or_default(),
+        );
+        push_row(&mut out, &row);
+    }
+    out
+}
+
+/// An answer as a cell: choices joined with `, `, ticks as Yes or No.
+pub fn cell_text(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Bool(b)) => if *b { "Yes" } else { "No" }.into(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| cell_text(Some(x)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn push_row(out: &mut String, cells: &[String]) {
+    let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
+    out.push_str(&line.join(","));
+    out.push_str("\r\n");
+}
+
+/// One CSV cell: quoted when it holds a comma, a quote or a line break
+/// (quotes doubled). A cell a spreadsheet would run as a formula (`=…`,
+/// `@…`, or `+`/`-` not starting a number) gets a leading `'`.
+pub fn csv_cell(text: &str) -> String {
+    let formula = match text.chars().next() {
+        Some('=' | '@' | '\t' | '\r') => true,
+        Some('+' | '-') => !text[1..]
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '('),
+        _ => false,
+    };
+    let text = if formula {
+        format!("'{text}")
+    } else {
+        text.to_string()
+    };
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_are_quoted_only_when_they_need_it() {
+        assert_eq!(csv_cell("Ada"), "Ada");
+        assert_eq!(csv_cell("Lee, Ada"), "\"Lee, Ada\"");
+        assert_eq!(csv_cell("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(csv_cell("line one\nline two"), "\"line one\nline two\"");
+        assert_eq!(csv_cell("=SUM(A1)"), "'=SUM(A1)");
+        assert_eq!(csv_cell("+65 6123 4567"), "+65 6123 4567");
+        assert_eq!(csv_cell("-cmd"), "'-cmd");
+        assert_eq!(cell_text(Some(&serde_json::json!(["a", "b"]))), "a, b");
+        assert_eq!(cell_text(Some(&serde_json::json!(true))), "Yes");
+        assert_eq!(cell_text(Some(&serde_json::json!(3))), "3");
+    }
+}

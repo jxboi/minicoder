@@ -12,7 +12,7 @@ A mini app is a named, saved form that lives outside any workflow. It has fields
 - the store's numbered migrations (`MIGRATIONS` in `crates/flow-store/src/lib.rs`)
 - the templates gallery from bundles ([PHASE-7-BUNDLES.md](PHASE-7-BUNDLES.md))
 
-**Where it stands.** Not started.
+**Where it stands.** Phase 1 is built: the store tables and their migration (`crates/flow-store/src/mini_apps.rs`), the commands on the desktop app and `flow-server` (`crates/flow-app/src/mini_apps.rs`, plus `mini_app_submit` for **Try it** and `mini_app_records_csv_file` for the desktop save dialog), the browser simulator (`ui/src/lib/simulate-mini-apps.ts`) and the **Mini apps** page (`ui/src/components/MiniApps.tsx`). Phases 1b onwards are not started.
 
 ## Words
 
