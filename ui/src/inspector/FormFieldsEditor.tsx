@@ -169,6 +169,15 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
           />,
         )}
       {!["checkbox", "select", "multiple", "rating", "hidden"].includes(type) && row("Placeholder", input("placeholder"))}
+      {type === "multiple" && (
+        <p className="text-[11.5px] text-subtle" data-multiple-link-help>
+          A link ticks several choices by repeating the key:
+          <br />
+          <code className="break-all">
+            ?{s(item.name) || "key"}={options[0] ?? "A"}&amp;{s(item.name) || "key"}={options[1] ?? "B"}
+          </code>
+        </p>
+      )}
       {type === "hidden" && <p className="text-[11.5px] text-subtle">Not shown on the page. A link sets it with ?{s(item.name) || "key"}=…, else it's the test value.</p>}
       {row("Help text", input("help", "Shown under the field"))}
       {row(
@@ -217,14 +226,22 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
 }
 
 /** The form as people will see it, to try out right here. Answers typed
- * here aren't kept. */
+ * here aren't kept. Hidden fields are left out, as on the real page: their
+ * test value is set in the field's details. */
 function FormPreview({ value }: { value: JsonValue }) {
-  const fields = useMemo(() => formFields(value), [value]);
+  const all = useMemo(() => formFields(value), [value]);
+  const fields = all.filter((f) => f.type !== "hidden");
+  const hidden = all.length - fields.length;
   const [typed, setTyped] = useState<Record<string, FieldValue>>({});
-  if (fields.length === 0) return null;
+  if (all.length === 0) return null;
   return (
     <div className="form-preview" data-form-preview>
       <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-subtle">Preview</div>
+      {hidden > 0 && (
+        <p className="mb-2 text-[11.5px] text-subtle" data-form-preview-hidden>
+          {hidden === 1 ? "1 hidden field isn't" : `${hidden} hidden fields aren't`} shown to respondents.
+        </p>
+      )}
       <div className="flex flex-col gap-3">
         {fields.map((f) => {
           const v = initialValue(f, Object.hasOwn(typed, f.name) ? typed[f.name] : f.value);

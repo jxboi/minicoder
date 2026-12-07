@@ -24,7 +24,7 @@ use flow_nodes::nodes::form::{self, FormField, RATING_MAX, RESERVED_PREFIX};
 use serde_json::{Map, Value};
 
 use crate::html::{escape, page};
-use crate::webhook::{pairs, same};
+use crate::webhook::same;
 use crate::{FireError, Inner};
 
 /// The Form node a path belongs to.
@@ -189,22 +189,27 @@ pub(crate) fn body(headers: &HeaderMap, bytes: &Bytes) -> Map<String, Value> {
         && let Ok(axum::extract::Query(list)) =
             axum::extract::Query::<Vec<(String, String)>>::try_from_uri(&uri)
     {
-        let mut out = Map::new();
-        for (k, v) in list {
-            match out.get_mut(&k) {
-                None => {
-                    out.insert(k, Value::String(v));
-                }
-                Some(Value::Array(a)) => a.push(Value::String(v)),
-                Some(first) => *first = Value::Array(vec![first.take(), Value::String(v)]),
-            }
-        }
-        return out;
+        return gather(list);
     }
     match serde_json::from_slice(bytes) {
         Ok(Value::Object(o)) => o,
         _ => Map::new(),
     }
+}
+
+/// Key-value pairs as answers: a key given more than once becomes a list.
+fn gather(list: Vec<(String, String)>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (k, v) in list {
+        match out.get_mut(&k) {
+            None => {
+                out.insert(k, Value::String(v));
+            }
+            Some(Value::Array(a)) => a.push(Value::String(v)),
+            Some(first) => *first = Value::Array(vec![first.take(), Value::String(v)]),
+        }
+    }
+    out
 }
 
 /// What a `POST` to a form comes to.
@@ -330,7 +335,10 @@ pub(crate) async fn handle(
 /// The form for a `GET`, filled with the values the link gives that pass
 /// their rules.
 pub(crate) fn prefilled_page(cfg: &FormConfig, uri: &Uri) -> Response {
-    let query = pairs(uri).unwrap_or_default();
+    // A key repeated in the link (`?days=Mon&days=Tue`) ticks each choice.
+    let query = axum::extract::Query::<Vec<(String, String)>>::try_from_uri(uri)
+        .map(|q| gather(q.0))
+        .unwrap_or_default();
     let mut start = form::prefill(&cfg.fields, &query);
     // Hidden fields carry the link's value as typed, else their test
     // value; prefill dropped neither unless it was empty.
