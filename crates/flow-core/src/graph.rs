@@ -224,7 +224,7 @@ impl Workflow {
                 continue; // reported by `validate` or as an unknown kind
             };
             let out = src.0.output_for(src.1, &edge.source_port);
-            let inp = dst.0.input(&edge.target_port);
+            let inp = dst.0.input_for(dst.1, &edge.target_port);
             if out.is_none() {
                 errors.push(ValidationError::MissingPort {
                     edge: edge.id.clone(),
@@ -299,6 +299,7 @@ mod tests {
             inputs,
             outputs,
             outputs_from: None,
+            inputs_from: None,
             config_schema: json!({ "type": "object", "properties": {} }),
         };
         vec![

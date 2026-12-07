@@ -12,6 +12,7 @@ import { NotionDataSourcePicker, NotionRulesEditor, NotionWriteTarget } from "..
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 import { FormFieldsEditor } from "./FormFieldsEditor";
+import { EventPicker, MiniAppPicker } from "./MiniAppPickers";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -39,7 +40,9 @@ export interface FieldSchema {
     | "notion_rules"
     | "notion_create_target"
     | "notion_update_target"
-    | "form_fields";
+    | "form_fields"
+    | "mini_app"
+    | "event";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   "x-order"?: string[];
@@ -106,7 +109,7 @@ export function Field({
   /** The rest of the config, for pickers that depend on another field. */
   siblings?: Obj;
   /** Sets several config fields at once (a picker that fills hidden ones). */
-  onPatch?: (patch: Record<string, string>) => void;
+  onPatch?: (patch: Record<string, JsonValue>) => void;
 }) {
   const id = useId();
   const label = schema.title ?? name;
@@ -153,7 +156,7 @@ function Control({
   onChange: (v: JsonValue) => void;
   label: string;
   siblings?: Obj;
-  onPatch?: (patch: Record<string, string>) => void;
+  onPatch?: (patch: Record<string, JsonValue>) => void;
 }) {
   const server = typeof siblings?.server === "string" ? siblings.server : "";
   if (schema["x-widget"] === "notion_rules") {
@@ -226,6 +229,9 @@ function Control({
           />
         );
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mini_app")
+        return <MiniAppPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.miniApp ?? ""))} />;
+      if (widget === "event") return <EventPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_tool") return <McpToolPicker id={id} server={server} value={text} onChange={onChange} />;
       if (widget) {

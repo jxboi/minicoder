@@ -656,6 +656,7 @@ mod tests {
                     .unwrap(),
                 source,
                 source_run: None,
+                source_workflow: None,
             },
             &check,
         )

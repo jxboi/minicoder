@@ -163,6 +163,7 @@ const MIGRATIONS: &[&str] = &[
     page_items::MIGRATION,
     mini_apps::MIGRATION,
     events::MIGRATION,
+    mini_apps::MIGRATION_STARTS,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

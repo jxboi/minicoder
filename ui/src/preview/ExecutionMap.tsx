@@ -18,11 +18,12 @@ import clsx from "clsx";
 import { Pin, RotateCcw } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { nodeIcon } from "../lib/icons";
-import { useCatalog } from "../store/catalog";
+import { inputsOf, useCatalog } from "../store/catalog";
+import type { JsonValue } from "../lib/types";
 import { usePreview } from "../store/preview";
 import { approvalDecision, useEdgeRun, useNodeRun, useViewGraph } from "./view";
 
-type MapNodeData = { kind: string; label?: string; pinned: boolean };
+type MapNodeData = { kind: string; label?: string; pinned: boolean; config?: Record<string, JsonValue> | null };
 type MapNode = Node<MapNodeData, "map">;
 
 const MAP_NODE_W = 152;
@@ -46,7 +47,7 @@ function MapNodeCard({ id, data }: NodeProps<MapNode>) {
       data-run={status}
       style={{ width: MAP_NODE_W }}
     >
-      {d?.inputs.map((p) => <Handle key={p.id} id={p.id} type="target" position={Position.Left} className="map-port" />)}
+      {d && inputsOf(d, data.config).map((p) => <Handle key={p.id} id={p.id} type="target" position={Position.Left} className="map-port" />)}
       <span className="flow-node-icon grid size-6 shrink-0 place-items-center rounded-md">
         <Icon size={13} strokeWidth={2} />
       </span>
@@ -121,7 +122,7 @@ function MapCanvas() {
         id: n.id,
         type: "map",
         position: { x: n.position.x * SCALE_X, y: n.position.y * SCALE_Y },
-        data: { kind: n.kind, label: n.label, pinned: !!n.pinned },
+        data: { kind: n.kind, label: n.label, pinned: !!n.pinned, config: n.config as Record<string, JsonValue> | null },
         draggable: false,
         connectable: false,
         selectable: false,

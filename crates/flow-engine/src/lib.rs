@@ -275,8 +275,15 @@ impl Engine {
                     origin: None,
                 };
                 if &node.id == fired {
-                    let port = node.first_output.clone().unwrap_or_else(|| "out".into());
-                    let outputs = Ports::from_iter([(port, input.clone())]);
+                    let outputs = if node.trigger_ports.is_empty() {
+                        let port = node.first_output.clone().unwrap_or_else(|| "out".into());
+                        Ports::from_iter([(port, input.clone())])
+                    } else {
+                        node.trigger_ports
+                            .iter()
+                            .map(|p| (p.clone(), input.get(p).cloned().unwrap_or(Value::Null)))
+                            .collect()
+                    };
                     sink(RunEvent::NodeStarted {
                         node: node.id.clone(),
                         iteration: None,

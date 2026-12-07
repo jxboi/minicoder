@@ -1,7 +1,7 @@
 // Editing operations. Each builds a diff against the current graph and runs
 // it through `exec`, so every one of them is a single undo step.
 import type { Connection, XYPosition } from "@xyflow/react";
-import { defaultConfig, describe, ERROR_PORT, ON_ERROR, outputsOf } from "../store/catalog";
+import { defaultConfig, describe, ERROR_PORT, ON_ERROR, inputsOf, outputsOf } from "../store/catalog";
 import {
   emptyDiff,
   mergeDiffs,
@@ -23,7 +23,7 @@ export function portOf(nodeId: string, side: HandleSide, portId: string | null |
   const node = g().nodes.find((n) => n.id === nodeId);
   const d = node && describe(node.data.kind);
   if (!d) return undefined;
-  return (side === "source" ? outputsOf(d, node.data.config) : d.inputs).find((p) => p.id === portId);
+  return (side === "source" ? outputsOf(d, node.data.config) : inputsOf(d, node.data.config)).find((p) => p.id === portId);
 }
 
 /** First port on `d`'s `side` that can connect to a port of type `other`. */
@@ -82,7 +82,7 @@ export function makeNode(kind: string, position: XYPosition, config?: NodeConfig
 /** Center a new node on `at` (both axes), the way a drop feels natural. */
 export function rowsOf(kind: string, config?: NodeConfig | null): number {
   const d = describe(kind);
-  return d ? Math.max(d.inputs.length, outputsOf(d, config).length) : 0;
+  return d ? Math.max(inputsOf(d, config).length, outputsOf(d, config).length) : 0;
 }
 
 export function centeredAt(kind: string, at: XYPosition): XYPosition {

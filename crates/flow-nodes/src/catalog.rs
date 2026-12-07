@@ -68,6 +68,16 @@ mod tests {
     #[test]
     fn ports_are_well_formed() {
         for n in catalog() {
+            // Ports grown from config (a Switch's cases, a mini app's
+            // fields) never take the place of a fixed one.
+            for from in [&n.inputs_from, &n.outputs_from].into_iter().flatten() {
+                assert!(
+                    n.config_schema["properties"][from.field.as_str()]["type"] == "array",
+                    "{}: {} is a list",
+                    n.kind,
+                    from.field
+                );
+            }
             for ports in [&n.inputs, &n.outputs] {
                 let ids: HashSet<_> = ports.iter().map(|p| p.id.as_str()).collect();
                 assert_eq!(ids.len(), ports.len(), "{}: duplicate port id", n.kind);
@@ -82,7 +92,11 @@ mod tests {
                 }
                 _ => None,
             };
-            if let Some(port) = expected_output {
+            if n.kind == crate::kinds::MINI_APP_ADD {
+                // The record it added and its status, or what was wrong.
+                let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ids, ["record", "status", "errors"], "{}", n.kind);
+            } else if let Some(port) = expected_output {
                 assert_eq!(n.outputs.len(), 1, "{}: outputs", n.kind);
                 assert_eq!(n.outputs[0].id, port, "{}: output port", n.kind);
             } else {

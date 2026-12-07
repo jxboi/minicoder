@@ -116,6 +116,12 @@ pub struct NodeDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub outputs_from: Option<PortsFrom>,
+    /// More inputs derived from the node's config, listed after `inputs`;
+    /// see [`NodeDescriptor::inputs_for`]. **Add to mini app** takes one
+    /// per field of its mini app this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inputs_from: Option<PortsFrom>,
     /// JSON Schema (an `object` schema) for the node's `config`.
     pub config_schema: Value,
 }
@@ -136,6 +142,30 @@ pub fn routes_errors(config: &Value) -> bool {
 impl NodeDescriptor {
     pub fn input(&self, id: &str) -> Option<&PortSpec> {
         self.inputs.iter().find(|p| p.id == id)
+    }
+
+    /// The input ports of a node with this `config`: the fixed ones, then
+    /// those derived from it.
+    pub fn inputs_for(&self, config: &Value) -> Vec<PortSpec> {
+        let mut ports = self.inputs.clone();
+        if let Some(from) = &self.inputs_from {
+            ports.extend(
+                from.ports(config)
+                    .into_iter()
+                    .filter(|p| self.input(&p.id).is_none()),
+            );
+        }
+        ports
+    }
+
+    /// The input port `id` of a node with this `config`.
+    pub fn input_for(&self, config: &Value, id: &str) -> Option<PortSpec> {
+        if let Some(p) = self.input(id) {
+            return Some(p.clone());
+        }
+        let from = self.inputs_from.as_ref()?;
+        id.strip_prefix(from.prefix.as_str())?;
+        from.ports(config).into_iter().find(|p| p.id == id)
     }
 
     /// A fixed output port. Nodes with [`PortsFrom`] have more; see
@@ -223,6 +253,7 @@ mod tests {
             inputs: vec![],
             outputs: vec![PortSpec::new("out", "Out", PortType::Text)],
             outputs_from: None,
+            inputs_from: None,
             config_schema: json!({
                 "type": "object",
                 "properties": {
@@ -252,6 +283,7 @@ mod tests {
                 prefix: "case:".into(),
                 ty: PortType::Any,
             }),
+            inputs_from: None,
             config_schema: json!({}),
         };
         let config = json!({ "cases": ["a", "", "b", "a", 3] });
@@ -261,6 +293,32 @@ mod tests {
         assert!(d.output_for(&config, "case:c").is_none());
         assert!(d.output_for(&json!({}), "default").is_some());
         assert_eq!(d.outputs_for(&json!(null)).len(), 1);
+    }
+
+    #[test]
+    fn inputs_can_grow_from_config() {
+        let d = NodeDescriptor {
+            kind: "output.mini_app_add".into(),
+            label: "Add to mini app".into(),
+            category: NodeCategory::Output,
+            description: String::new(),
+            icon: "table".into(),
+            inputs: vec![PortSpec::new("values", "Values", PortType::Object)],
+            outputs: vec![],
+            outputs_from: None,
+            inputs_from: Some(PortsFrom {
+                field: "fields".into(),
+                prefix: String::new(),
+                ty: PortType::Any,
+            }),
+            config_schema: json!({}),
+        };
+        let config = json!({ "fields": ["email", "values", "name"] });
+        let ids: Vec<_> = d.inputs_for(&config).into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["values", "email", "name"], "a field can't hide a fixed input");
+        assert_eq!(d.input_for(&config, "email").unwrap().ty, PortType::Any);
+        assert!(d.input_for(&config, "phone").is_none());
+        assert!(d.input_for(&json!({}), "values").is_some());
     }
 
     #[test]
@@ -274,6 +332,7 @@ mod tests {
             inputs: vec![],
             outputs: vec![PortSpec::new("out", "Out", PortType::Any)],
             outputs_from: None,
+            inputs_from: None,
             config_schema: json!({}),
         };
         let on = json!({ "onError": true });

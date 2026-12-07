@@ -14,6 +14,7 @@ pub mod issue_summary;
 mod logic;
 pub mod mail;
 mod mcp;
+pub mod mini_app;
 mod memory;
 pub mod notion;
 pub mod outlook;
@@ -56,6 +57,7 @@ use crate::Ports;
 pub(crate) fn builtins() -> Vec<crate::Builtin> {
     [
         trigger::builtins(),
+        mini_app::builtins(),
         ai::builtins(),
         mcp::builtins(),
         logic::builtins(),

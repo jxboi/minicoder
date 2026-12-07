@@ -5,11 +5,12 @@ import { CircleAlert, KeyRound, Pin } from "lucide-react";
 import { nodeIcon } from "../lib/icons";
 import type { JsonValue, NodeDescriptor, PortSpec } from "../lib/types";
 import { useMissingKey } from "../store/ai";
-import { outputsOf, useCatalog } from "../store/catalog";
+import { inputsOf, outputsOf, useCatalog } from "../store/catalog";
 import { useCopilot, useIssues } from "../store/copilot";
 import type { FlowNode, NodeConfig } from "../store/graph";
 import { useRun, type NodeRun } from "../store/run";
 import { useWorkflows } from "../store/workflows";
+import { miniAppName } from "../inspector/MiniAppPickers";
 import { BODY_PAD, HEADER_H, NODE_WIDTH, ROW_H } from "./layout";
 
 /** A short line under the ports: the schema's `x-summary` field, else the
@@ -28,6 +29,8 @@ function summary(d: NodeDescriptor, config: NodeConfig): string | null {
       if (typeof value === "string" && value.trim() && value !== "https://") {
         // A Call workflow node shows the workflow's name, not its id.
         if (prop["x-widget"] === "workflow") return useWorkflows.getState().list.find((w) => w.id === value)?.name ?? value;
+        // A mini app node shows the app's name, not its id.
+        if (prop["x-widget"] === "mini_app") return miniAppName(value);
         return value.replace(/\s+/g, " ");
       }
     }
@@ -132,7 +135,7 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   // A Switch's ports follow its cases; React Flow must re-measure handles
   // when they change.
   const outputs = d ? outputsOf(d, data.config) : [];
-  const portKey = outputs.map((p) => p.id).join("\n");
+  const portKey = [...outputs, ...(d ? inputsOf(d, data.config) : [])].map((p) => p.id).join("\n");
   const updateInternals = useUpdateNodeInternals();
   useEffect(() => updateInternals(id), [id, portKey, updateInternals]);
   if (!d) {
@@ -143,7 +146,8 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
     );
   }
   const Icon = nodeIcon(d.icon, d.kind);
-  const rows = Math.max(d.inputs.length, outputs.length);
+  const inputs = inputsOf(d, data.config);
+  const rows = Math.max(inputs.length, outputs.length);
   const line = summary(d, data.config);
 
   return (
@@ -178,7 +182,7 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
       {rows > 0 && (
         <div className="border-t border-line" style={{ paddingBlock: BODY_PAD }}>
           {Array.from({ length: rows }, (_, i) => (
-            <PortRow key={i} input={d.inputs[i]} output={outputs[i]} />
+            <PortRow key={i} input={inputs[i]} output={outputs[i]} />
           ))}
         </div>
       )}

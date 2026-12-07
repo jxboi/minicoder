@@ -66,6 +66,7 @@ fn descriptor(kind: &str, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> Node
         inputs,
         outputs,
         outputs_from: None,
+        inputs_from: None,
         config_schema: json!({ "type": "object", "properties": {} }),
     }
 }

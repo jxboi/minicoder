@@ -189,6 +189,9 @@ impl AppServices {
             None => McpHub::new(secrets.clone()),
         }
         .with_servers(db.with(|s| s.mcp_servers()).unwrap_or_default());
+        // Mini app nodes add and read records through the service; it
+        // starts their runs once the hub below exists.
+        let mini_apps = mini_apps::MiniApps::new(db.clone());
         let labeler = flow_nodes::nodes::github::Labeler::new(secrets.clone(), github_api.clone());
         let mut deps = NodeDeps::new(ai.ai.clone())
             .with_secrets(secrets)
@@ -200,7 +203,8 @@ impl AppServices {
             .with_github_api(github_api.clone())
             .with_microsoft(microsoft.clone())
             .with_google(google.clone())
-            .with_notion_api(notion_api.clone());
+            .with_notion_api(notion_api.clone())
+            .with_mini_apps(Arc::new(mini_apps.clone()));
         if data_dir.is_some() && reader.is_none() {
             deps.notion_writes = Some(Arc::new(db.clone()));
         }
@@ -227,7 +231,6 @@ impl AppServices {
         let mail =
             mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
         let notion = notion::Notion::new(db.clone(), &vault, notion_api);
-        let mini_apps = mini_apps::MiniApps::new(db.clone());
         let events = events::Events::new(db.clone());
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(
@@ -238,6 +241,7 @@ impl AppServices {
         // Published workflows belong to the background runner: this hub
         // checks before admitting each event.
         triggers::guard(&db, &triggers);
+        mini_apps.attach(triggers.clone());
 
         let copilot = Copilot::new(ai.ai.clone())
             .with_catalog_source({

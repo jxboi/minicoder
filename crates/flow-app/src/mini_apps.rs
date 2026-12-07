@@ -6,11 +6,27 @@
 //! what a Form trigger's page refuses, in the same words. An app linked to
 //! events (Phase 1b) gets each record's event, status and seats from the
 //! store, in the insert's own transaction.
+//!
+//! Phase 3 connects them to workflows. Every new record, from any source,
+//! is written with the runs it owes each listening **Mini app submitted**
+//! node (the store's starts), and [`dispatch`] hands those to the trigger
+//! hub. [`MiniApps`] is also the [`MiniAppBook`] the workflow nodes use.
 
 use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use async_trait::async_trait;
+use flow_core::Workflow;
+use flow_nodes::kinds::{MINI_APP, MINI_APP_ADD};
+use flow_nodes::mini_apps::{AddError, FieldError, MiniAppBook, RunRef, submission};
 use flow_nodes::nodes::form;
-use flow_store::mini_apps::NewRecord;
+use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
+use flow_store::Store;
+use flow_store::mini_apps::{NewRecord, PendingStart, StartOutcome};
+use flow_trigger::{FireError, TriggerHub};
 pub use flow_store::mini_apps::{
     MiniApp, MiniAppRecord, MiniAppSettings, MiniAppSummary, RecordQuery, RecordSource,
 };
@@ -123,6 +139,8 @@ pub struct MiniAppDeleted {
 #[derive(Clone)]
 pub struct MiniApps {
     db: Db,
+    /// Where new records' runs start; set once the hub is built.
+    hub: Arc<Mutex<Option<TriggerHub>>>,
 }
 
 /// Checks `values` with the Form trigger's rules against a revision's
@@ -134,7 +152,19 @@ pub fn check(fields: &Value, values: &Map<String, Value>) -> Result<Map<String, 
 
 impl MiniApps {
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self {
+            db,
+            hub: Arc::default(),
+        }
+    }
+
+    /// Starts new records' runs on `hub` from now on.
+    pub fn attach(&self, hub: TriggerHub) {
+        *self.hub.lock().expect("hub") = Some(hub);
+    }
+
+    fn hub(&self) -> Option<TriggerHub> {
+        self.hub.lock().expect("hub").clone()
     }
 
     pub async fn list(&self) -> AppResult<Vec<MiniAppSummary>> {
@@ -161,12 +191,21 @@ impl MiniApps {
             .await
     }
 
-    /// Deletes an app with its records. Workflows can't use a mini app
-    /// yet; when **Mini app submitted** and **Add to mini app** arrive
-    /// (Phase 3), this refuses while one does.
+    /// Deletes an app with its records. Refused while a workflow has a
+    /// node bound to it.
     pub async fn delete(&self, id: &str) -> AppResult<MiniAppDeleted> {
         let id = id.to_string();
-        let records = self.db.call(move |s| s.delete_mini_app(&id)).await?;
+        let records = self
+            .db
+            .call(move |s| {
+                let users = s.mini_app_users(&id)?;
+                if !users.is_empty() {
+                    let name = s.mini_app(&id)?.name;
+                    return Err(flow_store::StoreError::Invalid(in_use(&name, &users)));
+                }
+                s.delete_mini_app(&id)
+            })
+            .await?;
         Ok(MiniAppDeleted { records })
     }
 
@@ -202,7 +241,7 @@ impl MiniApps {
     }
 
     /// Adds a record checked against `revision` (the current one if
-    /// `None`). Every source goes through here.
+    /// `None`), and starts the runs it owes.
     pub async fn add(
         &self,
         id: &str,
@@ -211,8 +250,25 @@ impl MiniApps {
         source: RecordSource,
         source_run: Option<String>,
     ) -> AppResult<MiniAppRecord> {
+        self.add_from(id, revision, values, source, source_run, None)
+            .await
+    }
+
+    /// [`MiniApps::add`], from a run of `source_workflow`: its own
+    /// **Mini app submitted** triggers don't start for the record. Every
+    /// source goes through here.
+    async fn add_from(
+        &self,
+        id: &str,
+        revision: Option<i64>,
+        values: Map<String, Value>,
+        source: RecordSource,
+        source_run: Option<String>,
+        source_workflow: Option<String>,
+    ) -> AppResult<MiniAppRecord> {
         let id = id.to_string();
-        self.db
+        let record = self
+            .db
             .call(move |s| {
                 let revision = match revision {
                     Some(r) => r,
@@ -225,11 +281,16 @@ impl MiniApps {
                         values: &values,
                         source,
                         source_run: source_run.as_deref(),
+                        source_workflow: source_workflow.as_deref(),
                     },
                     &check,
                 )
             })
-            .await
+            .await?;
+        if let Some(hub) = self.hub() {
+            dispatch(&self.db, &hub).await;
+        }
+        Ok(record)
     }
 
     pub async fn records(&self, id: &str, query: RecordQuery) -> AppResult<RecordPage> {
@@ -266,6 +327,252 @@ impl MiniApps {
     pub async fn delete_record(&self, id: &str) -> AppResult<()> {
         let id = id.to_string();
         self.db.call(move |s| s.delete_record(&id)).await
+    }
+}
+
+/// "*Gala RSVP* is used by *Register patron*: …": why it can't be deleted.
+fn in_use(name: &str, users: &[String]) -> String {
+    let list = match users {
+        [one] => format!("“{one}”"),
+        [rest @ .., last] => format!(
+            "{} and “{last}”",
+            rest.iter()
+                .map(|u| format!("“{u}”"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        [] => String::new(),
+    };
+    format!(
+        "“{name}” is used by {list}. Remove its Mini app nodes there first, or delete those workflows."
+    )
+}
+
+/// An event as `{{event.*}}` sees it, plus its quota.
+fn event_json(e: &Event) -> Value {
+    let mut v = events::template_values(e);
+    v["quota"] = serde_json::json!(e.quota);
+    v
+}
+
+/// What **Mini app submitted** emits for `record` (see
+/// [`flow_nodes::mini_apps::submission`]), and a line for History.
+fn submission_of(s: &Store, record: &MiniAppRecord) -> flow_store::Result<(Value, String)> {
+    let event = match &record.event_id {
+        Some(id) => event_json(&s.event(id)?),
+        None => Value::Null,
+    };
+    let whole = serde_json::to_value(record)?;
+    let source = whole["source"].as_str().unwrap_or("").to_string();
+    let detail = match &record.status {
+        Some(status) => format!("{} from {source}, {}", record.confirmation, status.as_str()),
+        None => format!("{} from {source}", record.confirmation),
+    };
+    Ok((submission(&whole, event), detail))
+}
+
+/// Starts the runs new records owe, on `hub`: each pending start is
+/// claimed once and becomes a run of its workflow's **Mini app
+/// submitted** node. One the hub can't take yet (too many runs going) is
+/// tried again a second later; one whose workflow can't run is dropped
+/// with the reason.
+pub async fn dispatch(db: &Db, hub: &TriggerHub) {
+    let claimed = match db.call(|s| s.claim_starts()).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("couldn't read the mini app runs to start: {e}");
+            return;
+        }
+    };
+    let mut retry = false;
+    for start in claimed {
+        let record_id = start.record_id.clone();
+        let input = db
+            .call(move |s| {
+                let record = s.record(&record_id)?;
+                submission_of(s, &record)
+            })
+            .await;
+        let outcome = match input {
+            Err(reason) => StartOutcome::Dropped { reason },
+            Ok((input, detail)) => match hub.fire(&start.workflow_id, &start.node_id, input, detail) {
+                Ok(run_id) => StartOutcome::Started { run_id },
+                Err(FireError::Busy) => {
+                    retry = true;
+                    StartOutcome::Retry
+                }
+                Err(e) => StartOutcome::Dropped {
+                    reason: e.to_string(),
+                },
+            },
+        };
+        settle(db, start, outcome).await;
+    }
+    if retry {
+        let (db, hub) = (db.clone(), hub.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            dispatch_boxed(db, hub).await;
+        });
+    }
+}
+
+fn dispatch_boxed(db: Db, hub: TriggerHub) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    Box::pin(async move { dispatch(&db, &hub).await })
+}
+
+async fn settle(db: &Db, start: PendingStart, outcome: StartOutcome) {
+    if let Err(e) = db.call(move |s| s.settle_start(&start, &outcome)).await {
+        eprintln!("couldn't save a mini app run's start: {e}");
+    }
+}
+
+/// What's wrong with `workflow`'s mini app nodes, one line each: a mini
+/// app that's gone, an edge to or from a field the app's current revision
+/// doesn't have, or a template naming one (`{{ nodes.<id>.output.<key> }}`).
+/// Turning triggers on refuses a workflow with any.
+pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
+    let mut problems = Vec::new();
+    for node in &workflow.nodes {
+        if node.kind != MINI_APP && node.kind != MINI_APP_ADD {
+            continue;
+        }
+        let label = node.label.clone().unwrap_or_else(|| node.id.clone());
+        let bound = node.config["miniApp"].as_str().unwrap_or("").trim();
+        if bound.is_empty() {
+            problems.push(format!("{label}: pick a mini app"));
+            continue;
+        }
+        let Ok(app) = s.mini_app_id(bound).and_then(|id| s.mini_app(&id)) else {
+            problems.push(format!("{label}: there's no mini app “{bound}”"));
+            continue;
+        };
+        let keys: Vec<String> = form::fields(&serde_json::json!({ "fields": app.fields }))
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        let known = |port: &str| keys.iter().any(|k| k == port);
+        let mut missing = Vec::new();
+        for e in &workflow.edges {
+            if e.source == node.id && !SUBMITTED_PORTS.contains(&e.source_port.as_str()) {
+                missing.push(e.source_port.clone());
+            }
+            if e.target == node.id && e.target_port != "values" {
+                missing.push(e.target_port.clone());
+            }
+        }
+        if node.kind == MINI_APP {
+            let prefix = format!("nodes.{}.output.", node.id);
+            for other in &workflow.nodes {
+                let text = other.config.to_string();
+                for (at, _) in text.match_indices(&prefix) {
+                    let key: String = text[at + prefix.len()..]
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if !SUBMITTED_PORTS.contains(&key.as_str()) {
+                        missing.push(key);
+                    }
+                }
+            }
+        }
+        missing.retain(|k| !known(k));
+        missing.sort();
+        missing.dedup();
+        for key in missing {
+            problems.push(format!("{label}: “{}” has no field `{key}`", app.name));
+        }
+    }
+    problems
+}
+
+#[async_trait]
+impl MiniAppBook for MiniApps {
+    async fn add(
+        &self,
+        app: &str,
+        values: Map<String, Value>,
+        run: RunRef,
+    ) -> Result<Value, AddError> {
+        let app = app.to_string();
+        let (id, fields) = self
+            .db
+            .call(move |s| {
+                let id = s.mini_app_id(&app)?;
+                let rev = s.mini_app_revision(&id, None)?;
+                Ok((id, rev))
+            })
+            .await
+            .map(|(id, rev)| (id, (rev.revision, rev.fields)))
+            .map_err(AddError::Failed)?;
+        let (revision, fields) = fields;
+        // The Form trigger's check first, for each field's message.
+        let parsed = form::fields(&serde_json::json!({ "fields": fields }));
+        if let Err(wrong) = form::validate(&parsed, &values) {
+            return Err(AddError::Invalid(
+                wrong
+                    .into_iter()
+                    .map(|(field, message)| FieldError {
+                        label: parsed
+                            .iter()
+                            .find(|f| f.name == field)
+                            .map_or(field.clone(), |f| f.label.clone()),
+                        field,
+                        message,
+                    })
+                    .collect(),
+            ));
+        }
+        let record = self
+            .add_from(
+                &id,
+                Some(revision),
+                values,
+                RecordSource::Workflow,
+                (!run.run_id.is_empty()).then_some(run.run_id),
+                (!run.workflow_id.is_empty()).then_some(run.workflow_id),
+            )
+            .await
+            // What's left is the event's (an unknown event, no seat-taking
+            // event left): the store says it in the page's words.
+            .map_err(|message| {
+                AddError::Invalid(vec![FieldError {
+                    field: String::new(),
+                    label: String::new(),
+                    message,
+                }])
+            })?;
+        self.db
+            .call(move |s| submission_of(s, &record))
+            .await
+            .map(|(v, _)| v)
+            .map_err(AddError::Failed)
+    }
+
+    async fn latest(&self, app: &str) -> Result<Option<Value>, String> {
+        let app = app.to_string();
+        self.db
+            .call(move |s| {
+                let id = s.mini_app_id(&app)?;
+                match s.latest_record(&id)? {
+                    Some(r) => Ok(Some(submission_of(s, &r)?.0)),
+                    None => Ok(None),
+                }
+            })
+            .await
+    }
+
+    async fn availability(&self, event: &str) -> Result<Value, String> {
+        let all = self.db.call(|s| s.events()).await?;
+        let e = events::match_event(event, &all).map_err(|e| e.replace("No open event", "No event"))?;
+        Ok(serde_json::json!({
+            "open": e.open,
+            "quota": e.quota,
+            "seats_taken": e.seats_taken,
+            "seats_left": e.seats_left,
+            "full": e.full(),
+            "event": event_json(e),
+        }))
     }
 }
 

@@ -24,6 +24,10 @@ pub(crate) struct PlanNode {
     pub multiple: HashSet<String>,
     /// The first declared output port, if any.
     pub first_output: Option<String>,
+    /// For a trigger with several outputs (**Mini app submitted**: one per
+    /// field, then the record's): every output port. A run it starts gets
+    /// its input spread over them by key, not all on the first.
+    pub trigger_ports: Vec<String>,
     /// What the node type does (an agent shows it to the model).
     pub description: String,
     /// For agents: the port whose targets are its tools.
@@ -109,6 +113,12 @@ impl Plan {
                     .map(|p| p.id.clone())
                     .collect(),
                 first_output: descriptor.outputs.first().map(|p| p.id.clone()),
+                trigger_ports: match descriptor.outputs_for(&config) {
+                    ports if crate::is_trigger(&n.kind) && ports.len() > 1 => {
+                        ports.into_iter().map(|p| p.id).collect()
+                    }
+                    _ => Vec::new(),
+                },
                 description: descriptor.description.clone(),
                 tools_port: executor.tools_port(),
                 pinned: n.pinned.clone(),
