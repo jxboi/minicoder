@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { createServer } from "vite";
+import { test } from "node:test";
+import { uiServer } from "./support/vite.mjs";
 
-const server = await createServer({
-  root: "ui",
-  configFile: false,
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await uiServer();
 
 const { csvCell, cellText, recordsCsv } = await server.ssrLoadModule("/src/lib/csv.ts");
 

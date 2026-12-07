@@ -53,9 +53,10 @@ pub struct NodeDeps {
     pub notion_api: String,
     pub notion_writes: Option<Arc<dyn crate::nodes::notion::write::Journal>>,
     pub notion_reader: Option<crate::nodes::notion::ReadToken>,
-    /// Mini apps and events for `trigger.mini_app`, `output.mini_app_add`
-    /// and `data.event_availability`; none by default.
-    pub mini_apps: Arc<dyn crate::MiniAppBook>,
+    /// Mini apps and events for `data.mini_app_summary`,
+    /// `trigger.mini_app`, `output.mini_app_add` and
+    /// `data.event_availability`; none by default.
+    pub mini_apps: Arc<dyn crate::MiniAppData>,
 }
 
 impl NodeDeps {
@@ -81,7 +82,7 @@ impl NodeDeps {
         }
     }
 
-    pub fn with_mini_apps(mut self, mini_apps: Arc<dyn crate::MiniAppBook>) -> Self {
+    pub fn with_mini_apps(mut self, mini_apps: Arc<dyn crate::MiniAppData>) -> Self {
         self.mini_apps = mini_apps;
         self
     }

@@ -14,6 +14,7 @@ pub mod mail;
 pub mod mcp;
 pub mod mini_apps;
 pub mod notion;
+pub mod overview;
 pub mod plugins;
 pub mod routines;
 pub mod seed;

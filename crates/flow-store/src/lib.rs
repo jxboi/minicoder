@@ -24,6 +24,7 @@ pub mod mini_apps;
 pub mod page_items;
 pub mod replies;
 pub mod routines;
+pub mod summary;
 mod vectors;
 
 #[derive(Debug, thiserror::Error)]

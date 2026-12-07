@@ -5,6 +5,7 @@
 // to events takes seats through `simulate-events.ts`.
 import { checkAnswer, formFields, initialValue, type FieldValue } from "./form-fields";
 import { recordColumns, recordsCsv } from "./csv";
+import { summarize } from "./overview";
 import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
 import * as events from "./simulate-events";
 import type {
@@ -17,7 +18,13 @@ import type {
   MiniAppSummary,
   RecordPage,
   RecordQuery,
+  RecordSource,
   Submitted,
+  MiniAppOverview,
+  SummaryQuery,
+  ImportRow,
+  RecordImport,
+  EventAppCount,
   Event,
   RecordStatus,
   FullReason,
@@ -51,6 +58,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   maxPerMinute: 0,
   confirmation: { prefix: "", style: "random" },
   event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
+  countBy: null,
 };
 
 function load(): Db {
@@ -176,7 +184,7 @@ export async function remove(id: string): Promise<MiniAppDeleted> {
   return { records };
 }
 
-export async function submit(id: string, values: Record<string, JsonValue>): Promise<Submitted> {
+export async function submit(id: string, values: Record<string, JsonValue>, source: RecordSource = "page", at = Date.now()): Promise<Submitted> {
   const db = load();
   const app = find(db, id);
   const rev = current(app);
@@ -223,7 +231,7 @@ export async function submit(id: string, values: Record<string, JsonValue>): Pro
     if (!event.open) [status, reason] = ["full", "closed"];
     else if (event.quota != null && event.seatsTaken + want > event.quota) [status, reason] = ["full", "no_seats"];
     else [status, seats] = ["confirmed", want];
-    if (status === "full" && link.whenFull === "refuse") throw fullMessage(event.name, reason);
+    if (status === "full" && link.whenFull === "refuse" && source === "page") throw fullMessage(event.name, reason);
   }
 
   const { prefix, style } = rev.settings.confirmation;
@@ -238,14 +246,14 @@ export async function submit(id: string, values: Record<string, JsonValue>): Pro
     appId: id,
     revision: app.revision,
     values: typed,
-    source: "page",
+    source,
     sourceRun: null,
     confirmation,
     eventId: event?.id ?? null,
     status,
     reason,
     seats,
-    createdAt: Date.now(),
+    createdAt: at,
   };
   db.records.push(record);
   store(db);
@@ -310,4 +318,48 @@ export async function removeRecord(id: string): Promise<void> {
   if (!r) throw `record \`${id}\` not found`;
   if (r.eventId && r.seats > 0) events.takeSeats(r.eventId, -r.seats);
   store({ ...db, records: db.records.filter((r) => r.id !== id) });
+}
+
+/** Overview, counted the way `MiniApps::summary` counts it. */
+export async function summary(id: string, q: SummaryQuery): Promise<MiniAppOverview> {
+  const db = load();
+  return summarize(view(db, find(db, id)), db.records, await events.list(), q);
+}
+
+/** Adds records that arrived earlier, with source `import`, oldest first. */
+export async function importRecords(id: string, rows: ImportRow[]): Promise<RecordImport> {
+  const out: RecordImport = { added: [], problems: [] };
+  const sorted = rows.map((r, i) => ({ ...r, i })).sort((a, b) => (a.receivedAt ?? Infinity) - (b.receivedAt ?? Infinity));
+  for (const r of sorted) {
+    if (r.receivedAt != null && r.receivedAt > Date.now()) {
+      out.problems.push(`Row ${r.i + 1}: A record can't arrive in the future`);
+      continue;
+    }
+    try {
+      out.added.push((await submit(id, r.values, "import", r.receivedAt ?? Date.now())).record);
+    } catch (e) {
+      out.problems.push(`Row ${r.i + 1}: ${e}`);
+    }
+  }
+  return out;
+}
+
+/** An event's records per mini app, most first. */
+export async function eventApps(eventId: string): Promise<EventAppCount[]> {
+  const db = load();
+  const out: EventAppCount[] = [];
+  for (const a of db.apps) {
+    const rs = db.records.filter((r) => r.appId === a.id && r.eventId === eventId);
+    if (!rs.length) continue;
+    out.push({
+      appId: a.id,
+      appName: a.name,
+      records: rs.length,
+      confirmed: rs.filter((r) => r.status === "confirmed").length,
+      noSeats: rs.filter((r) => r.reason === "no_seats").length,
+      closed: rs.filter((r) => r.reason === "closed").length,
+      seats: rs.reduce((n, r) => n + r.seats, 0),
+    });
+  }
+  return out.sort((a, b) => b.records - a.records);
 }

@@ -42,6 +42,7 @@ import {
   Variable,
   Webhook,
   Workflow,
+  ChartColumn,
   type LucideIcon,
 } from "lucide-react";
 
@@ -50,6 +51,7 @@ const ICONS: Record<string, LucideIcon> = {
   "align-left": AlignLeft,
   archive: Archive,
   brain: Brain,
+  "chart-column": ChartColumn,
   "case-sensitive": CaseSensitive,
   puzzle: Puzzle,
   send: Send,

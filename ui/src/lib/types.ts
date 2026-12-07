@@ -29,6 +29,19 @@ export type { EventMode } from "./bindings/EventMode";
 export type { FullReason } from "./bindings/FullReason";
 export type { RecordStatus } from "./bindings/RecordStatus";
 export type { WhenFull } from "./bindings/WhenFull";
+export type { MiniAppOverview } from "./bindings/MiniAppOverview";
+export type { SummaryQuery } from "./bindings/SummaryQuery";
+export type { SummaryTotals } from "./bindings/SummaryTotals";
+export type { SummaryBucket } from "./bindings/SummaryBucket";
+export type { Breakdown } from "./bindings/Breakdown";
+export type { AnswerCount } from "./bindings/AnswerCount";
+export type { GroupRow } from "./bindings/GroupRow";
+export type { EventSeats } from "./bindings/EventSeats";
+export type { EventAppCount } from "./bindings/EventAppCount";
+export type { Counted } from "./bindings/Counted";
+export type { ChartUnit } from "./bindings/ChartUnit";
+export type { ImportRow } from "./bindings/ImportRow";
+export type { RecordImport } from "./bindings/RecordImport";
 
 /** A mail folder, as the folder picker lists it. */
 export interface MailFolder {

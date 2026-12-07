@@ -1,12 +1,14 @@
-//! Mini apps in a workflow (docs/MINI-APPS-PLAN.md, Phase 3): **Mini app
-//! submitted** starts a run for each new record, **Add to mini app** adds
-//! one through the same checks as the page, and **Event availability**
-//! reads an event's seats without taking any.
+//! Mini apps in a workflow (docs/MINI-APPS-PLAN.md, Phases 1c and 3):
+//! **Mini app submitted** starts a run for each new record, **Add to mini
+//! app** adds one through the same checks as the page, **Event
+//! availability** reads an event's seats without taking any, and **Mini
+//! app summary** gives a workflow the numbers a mini app's Overview shows
+//! (with an event picked, that event across every mini app linked to it).
 //!
-//! The nodes name their mini app in `miniApp` (its id, or its slug) and
-//! keep its field keys in `fields`, which the Inspector fills when the app
-//! is picked: the trigger grows an output per field, and Add to mini app
-//! an input per field. A run always checks against the app's current
+//! The first three name their mini app in `miniApp` (its id, or its slug)
+//! and keep its field keys in `fields`, which the Inspector fills when the
+//! app is picked: the trigger grows an output per field, and Add to mini
+//! app an input per field. A run always checks against the app's current
 //! revision, whatever `fields` says.
 
 use std::sync::Arc;
@@ -14,8 +16,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 
-use super::scope_with_input;
-use crate::mini_apps::{AddError, MiniAppBook, RunRef};
+use super::{out, scope_with_input};
+use crate::mini_apps::{AddError, MiniAppData, RunRef};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports, template};
 
 /// The trigger's outputs besides one per field.
@@ -53,7 +55,7 @@ fn field_keys(config: &Value) -> Vec<String> {
 
 /// **Mini app submitted**: emits the record that started the run (its run
 /// input), or, run by hand, the app's newest record.
-pub struct MiniAppSubmitted(pub Arc<dyn MiniAppBook>);
+pub struct MiniAppSubmitted(pub Arc<dyn MiniAppData>);
 
 #[async_trait]
 impl NodeExecutor for MiniAppSubmitted {
@@ -93,7 +95,7 @@ impl NodeExecutor for MiniAppSubmitted {
 /// **Add to mini app**: `values` (an object, such as AI extract's output),
 /// then each field's own input on top, checked against the app's current
 /// revision and added as a record with source `workflow`.
-pub struct MiniAppAdd(pub Arc<dyn MiniAppBook>);
+pub struct MiniAppAdd(pub Arc<dyn MiniAppData>);
 
 #[async_trait]
 impl NodeExecutor for MiniAppAdd {
@@ -143,7 +145,7 @@ impl NodeExecutor for MiniAppAdd {
 
 /// **Event availability**: an event's seats as they stand. It reserves
 /// nothing; whether a patron got a seat is always the record's `status`.
-pub struct EventAvailability(pub Arc<dyn MiniAppBook>);
+pub struct EventAvailability(pub Arc<dyn MiniAppData>);
 
 #[async_trait]
 impl NodeExecutor for EventAvailability {
@@ -172,6 +174,40 @@ impl NodeExecutor for EventAvailability {
             ports.insert(port.into(), found[port].clone());
         }
         Ok(ports)
+    }
+}
+
+/// **Mini app summary**.
+pub const SUMMARY_KIND: &str = "data.mini_app_summary";
+
+pub struct MiniAppSummary(pub Arc<dyn MiniAppData>);
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MiniAppSummaryConfig {
+    /// A mini app's name or id; a template.
+    pub app: String,
+    /// An event's name or id; a template. Empty: the app's own numbers.
+    pub event: String,
+}
+
+#[async_trait]
+impl NodeExecutor for MiniAppSummary {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let cfg: MiniAppSummaryConfig = crate::config::parse(config)?;
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let app = template::render(&cfg.app, &scope)?.trim().to_string();
+        let event = template::render(&cfg.event, &scope)?.trim().to_string();
+        if app.is_empty() && event.is_empty() {
+            return Err(NodeError::new("pick a mini app or an event"));
+        }
+        let summary = self.0.summary(&app, &event).await.map_err(NodeError)?;
+        Ok(out("out", summary))
     }
 }
 
@@ -284,6 +320,39 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
             .summary("event"),
             |deps| Arc::new(EventAvailability(deps.mini_apps.clone())),
         ),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        SUMMARY_KIND,
+                        "Mini app summary",
+                        Data,
+                        "How many have signed up: a mini app's totals and seats left",
+                        "chart-column",
+                    ),
+                    vec![port("in", "Input", Any)],
+                    vec![port("out", "Summary", Object)],
+                ),
+                vec![
+                    (
+                        "app",
+                        about(
+                            text("Mini app", "", Some("template")),
+                            "Its name or id, as in Mini apps. Can be empty when an event is picked.",
+                        ),
+                    ),
+                    (
+                        "event",
+                        about(
+                            text("Event", "", Some("template")),
+                            "An event's name or id: report it across every mini app linked to it. Empty: the mini app's own numbers.",
+                        ),
+                    ),
+                ],
+            )
+            .summary("app"),
+            |deps| Arc::new(MiniAppSummary(deps.mini_apps.clone())),
+        ),
     ]
 }
 
@@ -303,7 +372,11 @@ mod tests {
     }
 
     #[async_trait]
-    impl MiniAppBook for Book {
+    impl MiniAppData for Book {
+        async fn summary(&self, _: &str, _: &str) -> Result<Value, String> {
+            unreachable!("not used by these nodes")
+        }
+
         async fn add(
             &self,
             app: &str,
@@ -457,5 +530,63 @@ mod tests {
             (json!(2), json!(false))
         );
         assert_eq!(out["event"]["name"], "Gala Night");
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    struct Fake;
+
+    #[async_trait]
+    impl MiniAppData for Fake {
+        async fn summary(&self, app: &str, event: &str) -> Result<Value, String> {
+            Ok(json!({ "app": app, "event": event }))
+        }
+
+        async fn add(
+            &self,
+            _: &str,
+            _: serde_json::Map<String, Value>,
+            _: crate::mini_apps::RunRef,
+        ) -> Result<Value, crate::mini_apps::AddError> {
+            unreachable!("not used by Mini app summary")
+        }
+
+        async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
+            unreachable!("not used by Mini app summary")
+        }
+
+        async fn availability(&self, _: &str) -> Result<Value, String> {
+            unreachable!("not used by Mini app summary")
+        }
+    }
+
+    #[tokio::test]
+    async fn names_are_templates_and_one_is_needed() {
+        let node = MiniAppSummary(Arc::new(Fake));
+        let ctx = NodeContext::detached(json!({}));
+        let got = node
+            .execute(
+                out("in", json!({ "which": "Gala RSVP" })),
+                &json!({ "app": "{{ input.which }}" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(got["out"], json!({ "app": "Gala RSVP", "event": "" }));
+        let err = node
+            .execute(out("in", json!({})), &json!({}), &ctx)
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, "pick a mini app or an event");
+        let none = MiniAppSummary(Arc::new(crate::mini_apps::NoMiniApps))
+            .execute(out("in", json!({})), &json!({ "app": "Gala" }), &ctx)
+            .await
+            .unwrap_err();
+        assert!(none.0.contains("database"), "{}", none.0);
     }
 }

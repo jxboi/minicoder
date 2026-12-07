@@ -32,7 +32,7 @@ pub use flow_ai;
 pub use fs::FsPolicy;
 pub use mcp::{FakeMcp, McpServers, McpTool, NoMcp};
 pub use memory::{KvStore, MemoryKv};
-pub use mini_apps::{MiniAppBook, NoMiniApps};
+pub use mini_apps::{MiniAppData, NoMiniApps};
 pub use notify::{NoNotifier, Notifier};
 pub use secrets::{ConnectionBook, Redactor, Secrets};
 pub use vectors::{MemoryVectors, VectorStore};

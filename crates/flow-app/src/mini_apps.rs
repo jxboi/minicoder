@@ -10,7 +10,7 @@
 //! Phase 3 connects them to workflows. Every new record, from any source,
 //! is written with the runs it owes each listening **Mini app submitted**
 //! node (the store's starts), and [`dispatch`] hands those to the trigger
-//! hub. [`MiniApps`] is also the [`MiniAppBook`] the workflow nodes use.
+//! hub. [`MiniApps`] is also the [`MiniAppData`] the workflow nodes use.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -21,7 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use flow_core::Workflow;
 use flow_nodes::kinds::{MINI_APP, MINI_APP_ADD};
-use flow_nodes::mini_apps::{AddError, FieldError, MiniAppBook, RunRef, submission};
+use flow_nodes::mini_apps::{AddError, FieldError, MiniAppData, RunRef, submission};
 use flow_nodes::nodes::form;
 use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
 use flow_store::Store;
@@ -138,7 +138,7 @@ pub struct MiniAppDeleted {
 /// The mini apps service.
 #[derive(Clone)]
 pub struct MiniApps {
-    db: Db,
+    pub(crate) db: Db,
     /// Where new records' runs start; set once the hub is built.
     hub: Arc<Mutex<Option<TriggerHub>>>,
 }
@@ -489,7 +489,11 @@ pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
 }
 
 #[async_trait]
-impl MiniAppBook for MiniApps {
+impl MiniAppData for MiniApps {
+    async fn summary(&self, app: &str, event: &str) -> Result<Value, String> {
+        self.node_summary(app, event).await
+    }
+
     async fn add(
         &self,
         app: &str,

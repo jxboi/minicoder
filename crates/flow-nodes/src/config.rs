@@ -80,6 +80,10 @@ pub(crate) const TYPED: &[(&str, DefaultsCheck)] = &[
     ),
     ("data.kv_get", same_defaults::<crate::nodes::KvGetConfig>),
     ("data.kv_set", same_defaults::<crate::nodes::KvSetConfig>),
+    (
+        "data.mini_app_summary",
+        same_defaults::<crate::nodes::MiniAppSummaryConfig>,
+    ),
 ];
 
 #[cfg(test)]

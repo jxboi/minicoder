@@ -40,6 +40,7 @@ pub use logic::{
 };
 pub use mcp::{McpCall, McpCallConfig, McpTools, McpToolsConfig};
 pub use memory::{KvGet, KvGetConfig, KvSet, KvSetConfig};
+pub use mini_app::{MiniAppSummary, MiniAppSummaryConfig};
 pub use output::{Display, DisplayConfig, Notify, NotifyConfig, WriteFile, WriteFileConfig};
 pub use parse::{Parse, ParseConfig};
 pub use pause::{
@@ -76,6 +77,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         dir::builtins(),
         web::builtins(),
         memory::builtins(),
+        mini_app::builtins(),
         parse::builtins(),
         retrieval::builtins(),
         output::builtins(),

@@ -747,6 +747,30 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.events.delete(&id).await?)
         }
+        // Overview (docs/MINI-APPS-PLAN.md, Phase 1c)
+        "mini_app_summary" => {
+            #[derive(Deserialize)]
+            struct Summary {
+                id: String,
+                #[serde(default)]
+                query: flow_app::overview::SummaryQuery,
+            }
+            let Summary { id, query } = args(body)?;
+            ok(s.mini_apps.summary(&id, query).await?)
+        }
+        "mini_app_import" => {
+            #[derive(Deserialize)]
+            struct Import {
+                id: String,
+                records: Vec<flow_app::overview::ImportRow>,
+            }
+            let Import { id, records } = args(body)?;
+            ok(s.mini_apps.import(&id, records).await?)
+        }
+        "event_apps" => {
+            let Id { id } = args(body)?;
+            ok(s.mini_apps.event_apps(&id).await?)
+        }
         // Saved workflow tests (Phase 6)
         "test_capture" => {
             let RunId { run_id } = args(body)?;

@@ -1,7 +1,9 @@
-//! Mini apps from a workflow (docs/MINI-APPS-PLAN.md, Phase 3).
-//! `flow-nodes` can't reach the store (it sits below it), so **Mini app
-//! submitted**, **Add to mini app** and **Event availability** go through
-//! [`MiniAppBook`], which the app implements on its mini apps and events.
+//! What nodes may read and add of mini apps (docs/MINI-APPS-PLAN.md,
+//! Phases 1c and 3): behind a trait, so this crate needn't know about the
+//! database. **Mini app summary**, **Mini app submitted**, **Add to mini
+//! app** and **Event availability** go through [`MiniAppData`], which the
+//! app answers from its store (`flow-app`'s `MiniApps`); tests and
+//! [`crate::NodeDeps::new`] have none.
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -54,7 +56,12 @@ pub struct RunRef {
 /// Mini apps and events, as workflow nodes see them. A mini app is named
 /// by its id, or by its URL slug (portable example files use slugs).
 #[async_trait]
-pub trait MiniAppBook: Send + Sync {
+pub trait MiniAppData: Send + Sync {
+    /// **Mini app summary**: the Overview's numbers for `app` (an id or a
+    /// name), or with `event` (an id or a name) for that event across every
+    /// mini app linked to it. What's wrong, in words, when neither is found.
+    async fn summary(&self, app: &str, event: &str) -> Result<Value, String>;
+
     /// Checks `values` against the app's current revision and adds a
     /// record with source `workflow`. Answers the record as **Mini app
     /// submitted** emits it ([`submission`] has the shape).
@@ -74,14 +81,18 @@ pub trait MiniAppBook: Send + Sync {
     async fn availability(&self, event: &str) -> Result<Value, String>;
 }
 
-/// No mini apps: tests and runs outside the app.
+/// No mini apps: outside the app (tests, plugins' own engines).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoMiniApps;
 
-const UNAVAILABLE: &str = "mini apps aren't available here";
+const UNAVAILABLE: &str = "mini apps need the app's database; run this workflow in MiniCoder";
 
 #[async_trait]
-impl MiniAppBook for NoMiniApps {
+impl MiniAppData for NoMiniApps {
+    async fn summary(&self, _app: &str, _event: &str) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
     async fn add(&self, _: &str, _: Map<String, Value>, _: RunRef) -> Result<Value, AddError> {
         Err(AddError::Failed(UNAVAILABLE.into()))
     }
