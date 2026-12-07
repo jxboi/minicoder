@@ -1,0 +1,156 @@
+// Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): the list, the open app and
+// its unsaved edits. Records are paged by the Records tab itself.
+import { create } from "zustand";
+import { api } from "../lib/ipc";
+import type { MiniApp, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
+import { toast } from "./toast";
+
+export type MiniAppTab = "fields" | "settings" | "records";
+
+/** A new app's settings, as the Rust side defaults them. */
+export const DEFAULT_SETTINGS: MiniAppSettings = {
+  description: "",
+  submitLabel: "Submit",
+  thanks: "Thanks, your answers were sent. Your confirmation number is {{confirmation}}.",
+  respond: "right away",
+  accessCode: "",
+  maxPerMinute: 0,
+  confirmation: { prefix: "", style: "random" },
+};
+
+/** A new app's starting fields. */
+const STARTER_FIELDS = [
+  { label: "Name", name: "name", type: "text", required: true },
+  { label: "Email", name: "email", type: "email", required: true },
+];
+
+const asDraft = (a: MiniApp): MiniAppDraft => ({ id: a.id, name: a.name, slug: a.slug, fields: a.fields, settings: a.settings });
+
+interface MiniAppsState {
+  list: MiniAppSummary[];
+  loaded: boolean;
+  currentId: string | null;
+  /** The open app as last loaded or saved. */
+  saved: MiniApp | null;
+  /** Its working copy, with unsaved edits. */
+  draft: MiniAppDraft | null;
+  tab: MiniAppTab;
+  saving: boolean;
+  /** Bumped whenever records change, so the Records tab reloads. */
+  recordsVersion: number;
+  refresh: () => Promise<void>;
+  open: (id: string) => Promise<void>;
+  create: () => Promise<void>;
+  edit: (patch: Partial<MiniAppDraft>) => void;
+  setTab: (tab: MiniAppTab) => void;
+  /** Saves unsaved edits; resolves with the saved app, or null on failure. */
+  save: () => Promise<MiniApp | null>;
+  remove: (id: string) => Promise<boolean>;
+  recordsChanged: () => void;
+}
+
+export const useMiniApps = create<MiniAppsState>()((set, get) => ({
+  list: [],
+  loaded: false,
+  currentId: null,
+  saved: null,
+  draft: null,
+  tab: "fields",
+  saving: false,
+  recordsVersion: 0,
+
+  refresh: async () => {
+    try {
+      const list = await api.listMiniApps();
+      set({ list, loaded: true });
+      const { currentId } = get();
+      if (currentId && !list.some((a) => a.id === currentId)) set({ currentId: null, saved: null, draft: null });
+      if (!get().currentId && list.length) await get().open(list[0].id);
+    } catch (e) {
+      set({ loaded: true });
+      toast(`Couldn't load mini apps: ${e}`);
+    }
+  },
+
+  open: async (id) => {
+    if (id === get().currentId && get().saved) return;
+    // Switching apps keeps what was typed: save it first, and stay if that fails.
+    if (isDirty(get().draft, get().saved) && !(await get().save())) return;
+    try {
+      const app = await api.getMiniApp(id);
+      set({ currentId: id, saved: app, draft: asDraft(app), tab: get().currentId === id ? get().tab : "fields" });
+    } catch (e) {
+      toast(`Couldn't open mini app: ${e}`);
+    }
+  },
+
+  create: async () => {
+    const taken = new Set(get().list.map((a) => a.name));
+    let name = "Untitled mini app";
+    for (let n = 2; taken.has(name); n++) name = `Untitled mini app ${n}`;
+    try {
+      const app = await api.saveMiniApp({ id: null, name, slug: "", fields: STARTER_FIELDS, settings: DEFAULT_SETTINGS });
+      set({ currentId: app.id, saved: app, draft: asDraft(app), tab: "fields" });
+      await get().refresh();
+    } catch (e) {
+      toast(`Couldn't create mini app: ${e}`);
+    }
+  },
+
+  edit: (patch) => {
+    const draft = get().draft;
+    if (draft) set({ draft: { ...draft, ...patch } });
+  },
+
+  setTab: (tab) => set({ tab }),
+
+  save: async () => {
+    const { draft, saved } = get();
+    if (!draft || !saved) return null;
+    if (!isDirty(draft, saved)) return saved;
+    set({ saving: true });
+    try {
+      const app = await api.saveMiniApp(draft);
+      // Keep edits typed while the save was in flight.
+      const now = get().draft;
+      set({ saved: app, draft: now && JSON.stringify(now) !== JSON.stringify(draft) ? { ...now, slug: app.slug } : asDraft(app) });
+      void api.listMiniApps().then((list) => set({ list }));
+      return app;
+    } catch (e) {
+      toast(`Couldn't save: ${e}`);
+      return null;
+    } finally {
+      set({ saving: false });
+    }
+  },
+
+  remove: async (id) => {
+    try {
+      const { records } = await api.deleteMiniApp(id);
+      const name = get().list.find((a) => a.id === id)?.name ?? "Mini app";
+      toast(`Deleted “${name}”${records ? ` and ${records === 1 ? "its record" : `its ${records} records`}` : ""}`);
+      if (get().currentId === id) set({ currentId: null, saved: null, draft: null });
+      await get().refresh();
+      return true;
+    } catch (e) {
+      toast(`Couldn't delete: ${e}`);
+      return false;
+    }
+  },
+
+  recordsChanged: () => {
+    set((s) => ({ recordsVersion: s.recordsVersion + 1 }));
+    const id = get().currentId;
+    void api.listMiniApps().then((list) => set({ list }));
+    if (id)
+      void api.getMiniApp(id).then((app) => {
+        if (get().currentId === id) set({ saved: { ...get().saved!, records: app.records } });
+      });
+  },
+}));
+
+/** Whether `draft` has edits `saved` doesn't. */
+export function isDirty(draft: MiniAppDraft | null, saved: MiniApp | null): boolean {
+  if (!draft || !saved) return false;
+  return JSON.stringify(draft) !== JSON.stringify(asDraft(saved));
+}

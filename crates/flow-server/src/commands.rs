@@ -661,6 +661,52 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         }
         "runner_status" => ok(s.routines.runner().await),
         "runner_repair" => ok(s.routines.repair().await),
+        // Mini apps (docs/MINI-APPS-PLAN.md, Phase 1)
+        "mini_app_list" => ok(s.mini_apps.list().await?),
+        "mini_app_get" => {
+            let Id { id } = args(body)?;
+            ok(s.mini_apps.get(&id).await?)
+        }
+        "mini_app_save" => {
+            #[derive(Deserialize)]
+            struct Save {
+                app: flow_app::mini_apps::MiniAppDraft,
+            }
+            let Save { app } = args(body)?;
+            ok(s.mini_apps.save(app).await?)
+        }
+        "mini_app_delete" => {
+            let Id { id } = args(body)?;
+            ok(s.mini_apps.delete(&id).await?)
+        }
+        "mini_app_submit" => {
+            #[derive(Deserialize)]
+            struct Submit {
+                id: String,
+                #[serde(default)]
+                values: serde_json::Map<String, Value>,
+            }
+            let Submit { id, values } = args(body)?;
+            ok(s.mini_apps.submit(&id, values).await?)
+        }
+        "mini_app_records" | "mini_app_records_csv" => {
+            #[derive(Deserialize)]
+            struct Records {
+                id: String,
+                #[serde(default)]
+                query: flow_app::mini_apps::RecordQuery,
+            }
+            let Records { id, query } = args(body)?;
+            if command == "mini_app_records" {
+                ok(s.mini_apps.records(&id, query).await?)
+            } else {
+                ok(s.mini_apps.records_csv(&id, query).await?)
+            }
+        }
+        "mini_app_record_delete" => {
+            let Id { id } = args(body)?;
+            ok(s.mini_apps.delete_record(&id).await?)
+        }
         // Saved workflow tests (Phase 6)
         "test_capture" => {
             let RunId { run_id } = args(body)?;

@@ -4,6 +4,7 @@ import { Canvas } from "./canvas/Canvas";
 import { ImportSummary, TemplateGallery } from "./components/Bundles";
 import { CommandPalette } from "./components/CommandPalette";
 import { Inbox, useInboxPoll } from "./components/Inbox";
+import { MiniApps } from "./components/MiniApps";
 import { Palette } from "./components/Palette";
 import { Preview } from "./preview/Preview";
 import { Settings } from "./components/Settings";
@@ -26,6 +27,7 @@ function Shell() {
   useInboxPoll();
   const mode = useApp((s) => s.mode);
   const inbox = useApp((s) => s.inbox);
+  const miniApps = useApp((s) => s.miniApps);
   const ready = useWorkflows((s) => s.ready);
 
   return (
@@ -34,6 +36,8 @@ function Shell() {
       <main className="flex min-w-0 flex-1 flex-col">
         {inbox ? (
           <Inbox />
+        ) : miniApps ? (
+          <MiniApps />
         ) : (
           <>
             <Topbar />

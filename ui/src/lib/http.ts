@@ -299,5 +299,17 @@ export function httpApi(base: string): Api {
     notionDataSources: (connection) => call("notion_data_sources", { connection }),
     notionProperties: (connection, dataSource) => call("notion_properties", { connection, dataSource }),
     runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
+    listMiniApps: () => call("mini_app_list"),
+    getMiniApp: (id) => call("mini_app_get", { id }),
+    saveMiniApp: (app) => call("mini_app_save", { app }),
+    deleteMiniApp: (id) => call("mini_app_delete", { id }),
+    submitMiniApp: (id, values) => call("mini_app_submit", { id, values }),
+    miniAppRecords: (id, query) => call("mini_app_records", { id, query }),
+    exportMiniAppRecords: async (id, name, query) => {
+      const file = `${fileStem(name)}.csv`;
+      download(file, await call<string>("mini_app_records_csv", { id, query }), "text/csv");
+      return file;
+    },
+    deleteMiniAppRecord: (id) => call("mini_app_record_delete", { id }),
   };
 }

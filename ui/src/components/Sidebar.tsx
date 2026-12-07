@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
+import { AppWindow, Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
@@ -48,12 +48,28 @@ function SidebarInbox() {
   );
 }
 
+/** Mini apps: saved forms with their own records. */
+function SidebarMiniApps() {
+  const active = useApp((s) => s.miniApps);
+  return (
+    <button
+      className="sidebar-inbox"
+      data-active={active || undefined}
+      onClick={() => useApp.getState().setMiniApps(true)}
+      title="Forms with their own records"
+    >
+      <AppWindow size={14} className="shrink-0 text-subtle" />
+      <span className="flex-1 text-left">Mini apps</span>
+    </button>
+  );
+}
+
 export function Sidebar() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
   const list = useWorkflows((s) => s.list);
   const currentId = useWorkflows((s) => s.currentId);
-  const inInbox = useApp((s) => s.inbox);
+  const inInbox = useApp((s) => s.inbox || s.miniApps);
   const { open, create, rename, remove } = useWorkflows.getState();
   const [confirming, setConfirming] = useState<string | null>(null);
 
@@ -70,6 +86,7 @@ export function Sidebar() {
       </div>
 
       <SidebarInbox />
+      <SidebarMiniApps />
 
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[11px] font-medium text-subtle">Workflows</span>

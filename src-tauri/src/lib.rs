@@ -16,8 +16,8 @@ use tauri::Manager;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
 use crate::commands::{
-    ai, bundle, connection, copilot, mail, mcp, notion, plugin, routine, run, trigger, waits,
-    workflow,
+    ai, bundle, connection, copilot, mail, mcp, mini_app, notion, plugin, routine, run, trigger,
+    waits, workflow,
 };
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
@@ -78,6 +78,7 @@ fn manage_services<R: tauri::Runtime>(
         routines,
         mail,
         notion,
+        mini_apps,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -92,6 +93,7 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(routines);
     app.manage(mail);
     app.manage(notion);
+    app.manage(mini_apps);
     (
         db,
         Triggers {
@@ -141,6 +143,15 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         notion::notion_connect,
         notion::notion_data_sources,
         notion::notion_properties,
+        mini_app::mini_app_list,
+        mini_app::mini_app_get,
+        mini_app::mini_app_save,
+        mini_app::mini_app_delete,
+        mini_app::mini_app_submit,
+        mini_app::mini_app_records,
+        mini_app::mini_app_records_csv,
+        mini_app::mini_app_records_csv_file,
+        mini_app::mini_app_record_delete,
         connection::connection_create,
         connection::connection_update,
         connection::connection_delete,

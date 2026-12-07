@@ -54,7 +54,15 @@ import type {
   RunSummary,
   Workflow,
   WorkflowSummary,
+  MiniApp,
+  MiniAppDeleted,
+  MiniAppDraft,
+  MiniAppRecord,
+  MiniAppSummary,
+  RecordPage,
+  RecordQuery,
 } from "./types";
+import { download, fileStem } from "./files";
 
 import { httpApi } from "./http";
 import { createTriggerHub, type TriggerHubSim } from "./simulate-triggers";
@@ -259,6 +267,22 @@ export interface Api {
   deleteTest(testId: string): Promise<void>;
   /** Runs saved tests against the saved draft; nothing goes to History. */
   runTests(workflowId: string, testIds?: string[]): Promise<TestReport>;
+  // Mini apps (docs/MINI-APPS-PLAN.md, Phase 1).
+  listMiniApps(): Promise<MiniAppSummary[]>;
+  getMiniApp(id: string): Promise<MiniApp>;
+  /** Creates the app (`id` null) or saves it; a new revision only when its
+   * fields or settings changed. */
+  saveMiniApp(app: MiniAppDraft): Promise<MiniApp>;
+  /** Deletes the app with its records; resolves with how many went. */
+  deleteMiniApp(id: string): Promise<MiniAppDeleted>;
+  /** **Try it**: adds a record with source `page`, or rejects with what's
+   * wrong, field by field (`Email: Enter an email address`). */
+  submitMiniApp(id: string, values: Record<string, JsonValue>): Promise<MiniAppRecord>;
+  miniAppRecords(id: string, query: RecordQuery): Promise<RecordPage>;
+  /** **Export CSV**: saves the records matching `query` (a dialog, or a
+   * download); resolves with where they went, or null if cancelled. */
+  exportMiniAppRecords(id: string, name: string, query: RecordQuery): Promise<string | null>;
+  deleteMiniAppRecord(id: string): Promise<void>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -392,6 +416,14 @@ const tauriApi: Api = {
   listTests: (workflowId) => invoke("test_list", { workflowId }),
   deleteTest: (testId) => invoke("test_delete", { testId }),
   runTests: (workflowId, testIds) => invoke("test_run", { workflowId, testIds: testIds ?? null }),
+  listMiniApps: () => invoke("mini_app_list"),
+  getMiniApp: (id) => invoke("mini_app_get", { id }),
+  saveMiniApp: (app) => invoke("mini_app_save", { app }),
+  deleteMiniApp: (id) => invoke("mini_app_delete", { id }),
+  submitMiniApp: (id, values) => invoke("mini_app_submit", { id, values }),
+  miniAppRecords: (id, query) => invoke("mini_app_records", { id, query }),
+  exportMiniAppRecords: (id, _name, query) => invoke("mini_app_records_csv_file", { id, query }),
+  deleteMiniAppRecord: (id) => invoke("mini_app_record_delete", { id }),
 };
 
 /** The simulators have no background runner: Live says so, and the
@@ -797,6 +829,36 @@ function browserApi(): Api {
     answerWait: async (runId, key, reply) => (await import("./simulate-waits")).answer(runId, key, reply),
     onRunsChanged: async (on) => (await import("./simulate-waits")).onChange(on),
     ...browserRoutines(),
+    ...browserMiniApps(),
+  };
+}
+
+/** Browser dev build: mini apps in localStorage (`minicoder.dev.miniApps`). */
+function browserMiniApps(): Pick<
+  Api,
+  | "listMiniApps"
+  | "getMiniApp"
+  | "saveMiniApp"
+  | "deleteMiniApp"
+  | "submitMiniApp"
+  | "miniAppRecords"
+  | "exportMiniAppRecords"
+  | "deleteMiniAppRecord"
+> {
+  const sim = () => import("./simulate-mini-apps");
+  return {
+    listMiniApps: async () => (await sim()).list(),
+    getMiniApp: async (id) => (await sim()).get(id),
+    saveMiniApp: async (app) => (await sim()).save(app),
+    deleteMiniApp: async (id) => (await sim()).remove(id),
+    submitMiniApp: async (id, values) => (await sim()).submit(id, values),
+    miniAppRecords: async (id, query) => (await sim()).records(id, query),
+    exportMiniAppRecords: async (id, name, query) => {
+      const file = `${fileStem(name)}.csv`;
+      download(file, await (await sim()).csv(id, query), "text/csv");
+      return file;
+    },
+    deleteMiniAppRecord: async (id) => (await sim()).removeRecord(id),
   };
 }
 
