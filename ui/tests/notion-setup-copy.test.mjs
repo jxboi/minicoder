@@ -2,10 +2,10 @@
 // Connect Notion access copy and subtitle reflect both default read-only and
 // opted-in approved Notion writes (#128).
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { uiServer } from "./support/vite.mjs";
 
 globalThis.window = new EventTarget();
 globalThis.window.setTimeout = setTimeout;
@@ -17,14 +17,7 @@ globalThis.localStorage = window.localStorage = {
   setItem: (key, value) => storage.set(key, value),
 };
 
-const server = await createServer({
-  root: "ui",
-  cacheDir: "../node_modules/.vite-notion-setup-tests",
-  configFile: false,
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await uiServer();
 
 const { NotionAccess, NotionCard, NotionConnect } = await server.ssrLoadModule("/src/components/Notion.tsx");
 await server.ssrLoadModule("/src/lib/simulate.ts");
