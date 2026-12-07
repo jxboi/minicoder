@@ -314,6 +314,7 @@ export function httpApi(base: string): Api {
     deleteMiniAppRecord: (id) => call("mini_app_record_delete", { id }),
     listEvents: () => call("event_list"),
     saveEvent: (event) => call("event_save", { event }),
+    setEventClosed: (id, closed) => call("event_set_closed", { id, closed }),
     deleteEvent: (id) => call("event_delete", { id }),
   };
 }

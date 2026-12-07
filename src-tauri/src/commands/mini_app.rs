@@ -114,6 +114,15 @@ pub async fn event_save(events: State<'_, Events>, event: EventDraft) -> CmdResu
 }
 
 #[tauri::command]
+pub async fn event_set_closed(
+    events: State<'_, Events>,
+    id: String,
+    closed: bool,
+) -> CmdResult<Event> {
+    events.set_closed(&id, closed).await
+}
+
+#[tauri::command]
 pub async fn event_delete(events: State<'_, Events>, id: String) -> CmdResult<()> {
     events.delete(&id).await
 }

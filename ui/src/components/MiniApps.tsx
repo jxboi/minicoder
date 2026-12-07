@@ -10,7 +10,7 @@ import { api } from "../lib/ipc";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
 import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
-import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordQuery, Submitted } from "../lib/types";
+import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { FormFieldsEditor } from "../inspector/FormFieldsEditor";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
@@ -373,7 +373,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState<string | null>(null);
   const request = useRef(0);
-  const fields = useMemo(() => formFields(app.fields), [app.fields]);
+  const [fields, setFields] = useState<RecordColumn[]>([]);
   const events = useEvents((s) => s.list);
   const linked = (app.settings.event?.mode ?? "none") !== "none" || records.some((r) => r.status);
   const oneEvent = app.settings.event?.mode === "one";
@@ -397,18 +397,22 @@ function RecordsPane({ app }: { app: MiniApp }) {
       .then((page) => {
         if (r !== request.current) return;
         setRecords(page.records);
+        setFields(page.columns);
         setNext(page.next);
         setTotal(page.total);
       })
       .catch((e) => toast(`Couldn't load records: ${e}`))
       .finally(() => r === request.current && setLoading(false));
-  }, [app.id, query, version]);
+  }, [app.id, app.revision, query, version]);
 
   const more = async () => {
     if (!next) return;
+    const r = request.current;
     try {
       const page = await api.miniAppRecords(app.id, { ...query, after: next });
+      if (r !== request.current) return;
       setRecords((rs) => [...rs, ...page.records]);
+      setFields(page.columns);
       setNext(page.next);
       setTotal(page.total);
     } catch (e) {
@@ -474,7 +478,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
           {total} {total === 1 ? "record" : "records"}
           {filtered ? (total === 1 ? " matches" : " match") : ""}
         </span>
-        <button className="btn h-7" onClick={() => void exportCsv()} disabled={total === 0}>
+        <button className="btn h-7" onClick={() => void exportCsv()} disabled={total === 0 || loading || typed.trim() !== search}>
           <Download size={12} /> Export CSV
         </button>
       </div>

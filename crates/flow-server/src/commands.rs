@@ -734,6 +734,15 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Save { event } = args(body)?;
             ok(s.events.save(event).await?)
         }
+        "event_set_closed" => {
+            #[derive(Deserialize)]
+            struct Registration {
+                id: String,
+                closed: bool,
+            }
+            let Registration { id, closed } = args(body)?;
+            ok(s.events.set_closed(&id, closed).await?)
+        }
         "event_delete" => {
             let Id { id } = args(body)?;
             ok(s.events.delete(&id).await?)

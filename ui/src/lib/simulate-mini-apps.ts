@@ -4,7 +4,7 @@
 // rules (`form-fields.ts`), which agree with the Rust check. An app linked
 // to events takes seats through `simulate-events.ts`.
 import { checkAnswer, formFields, initialValue, type FieldValue } from "./form-fields";
-import { recordsCsv } from "./csv";
+import { recordColumns, recordsCsv } from "./csv";
 import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
 import * as events from "./simulate-events";
 import type {
@@ -281,17 +281,27 @@ function matching(db: Db, id: string, q: RecordQuery): MiniAppRecord[] {
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
+function recordedFieldHistory(db: Db, app: StoredApp): JsonValue[] {
+  const recorded = new Set(db.records.filter((record) => record.appId === app.id).map((record) => record.revision));
+  return app.revisions.filter((rev) => rev.revision < app.revision && recorded.has(rev.revision))
+    .sort((a, b) => b.revision - a.revision).map((rev) => rev.fields);
+}
+
 export async function records(id: string, q: RecordQuery): Promise<RecordPage> {
-  const all = matching(load(), id, q);
+  const db = load();
+  const app = find(db, id);
+  const all = matching(db, id, q);
+  const columns = recordColumns(current(app).fields, recordedFieldHistory(db, app));
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 500);
   const start = q.after ? all.findIndex((r) => r.id === q.after) + 1 : 0;
   const page = all.slice(start, start + limit);
-  return { records: page, next: start + limit < all.length ? page[page.length - 1].id : null, total: all.length };
+  return { records: page, columns, next: start + limit < all.length ? page[page.length - 1].id : null, total: all.length };
 }
 
 export async function csv(id: string, q: RecordQuery): Promise<string> {
   const db = load();
-  return recordsCsv(current(find(db, id)).fields, matching(db, id, q));
+  const app = find(db, id);
+  return recordsCsv(current(app).fields, matching(db, id, q), recordedFieldHistory(db, app));
 }
 
 export async function removeRecord(id: string): Promise<void> {

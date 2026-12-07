@@ -158,6 +158,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::event_list,
         mini_app::event_get,
         mini_app::event_save,
+        mini_app::event_set_closed,
         mini_app::event_delete,
         connection::connection_create,
         connection::connection_update,
