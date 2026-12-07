@@ -53,6 +53,7 @@ import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 import { isActive, useRun } from "../store/run";
+import { runFromForm } from "../store/preview";
 import { useWorkflows } from "../store/workflows";
 
 function Item({
@@ -143,7 +144,7 @@ export function CommandPalette() {
                   Stop run
                 </Item>
               ) : (
-                <Item value="Run workflow" keywords={["execute", "start"]} icon={icon(Play)} shortcut="⌘↵" onSelect={run(() => void useRun.getState().start())}>
+                <Item value="Run workflow" keywords={["execute", "start"]} icon={icon(Play)} shortcut="⌘↵" onSelect={run(() => runFromForm())}>
                   Run workflow
                 </Item>
               )}

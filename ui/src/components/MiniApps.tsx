@@ -15,10 +15,64 @@ import { FormFieldsEditor } from "../inspector/FormFieldsEditor";
 import { MiniAppOverview } from "./MiniAppOverview";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
+import { ModalDialog } from "./ModalDialog";
 import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
 import { toast } from "../store/toast";
+
+export const tryActionLabel = (dirty: boolean) => (dirty ? "Save & try" : "Try it");
+
+/** Deduplicates paged records by id while preserving order (#156). */
+export function mergeRecordsPage(existing: MiniAppRecord[], incoming: MiniAppRecord[]): MiniAppRecord[] {
+  const seen = new Set(existing.map((r) => r.id));
+  const fresh = incoming.filter((r) => !seen.has(r.id));
+  return fresh.length ? [...existing, ...fresh] : existing;
+}
+
+/** First field with a validation message, in display order (#160). */
+export function firstInvalidField<T>(fields: T[], errors: (string | null)[]): T | null {
+  const i = errors.findIndex(Boolean);
+  return i === -1 ? null : fields[i] ?? null;
+}
+
+/** Guards concurrent "Show more" page loads for the same cursor (#156). */
+export function createPageLoader<T extends { next: string | null }>(
+  fetchPage: (cursor: string) => Promise<T>,
+  onPage: (page: T) => void,
+  onError: (err: unknown) => void,
+  onPendingChange?: (pending: boolean) => void,
+) {
+  let pendingCursor: string | null = null;
+  let token = 0;
+  return {
+    isPending: () => pendingCursor !== null,
+    reset() {
+      token += 1;
+      pendingCursor = null;
+      onPendingChange?.(false);
+    },
+    async loadMore(cursor: string | null) {
+      if (!cursor || pendingCursor !== null) return false;
+      const run = ++token;
+      pendingCursor = cursor;
+      onPendingChange?.(true);
+      try {
+        const page = await fetchPage(cursor);
+        if (run === token) onPage(page);
+        return run === token;
+      } catch (e) {
+        if (run === token) onError(e);
+        return false;
+      } finally {
+        if (run === token) {
+          pendingCursor = null;
+          onPendingChange?.(false);
+        }
+      }
+    },
+  };
+}
 
 const PAGE = 50;
 
@@ -101,7 +155,7 @@ export function MiniApps() {
             )}
           </div>
         ) : (
-          <section className="flex min-w-0 flex-1 flex-col" aria-label={saved.name}>
+          <section className="mini-app-main flex min-w-0 flex-1 flex-col" aria-label={saved.name}>
             <div className="mini-app-head">
               <input
                 className="mini-app-name"
@@ -110,16 +164,25 @@ export function MiniApps() {
                 value={draft.name}
                 onChange={(e) => useMiniApps.getState().edit({ name: e.target.value })}
               />
-              <span className="text-[11.5px] text-subtle" title="Its page, once published">
-                /apps/{saved.slug} · revision {saved.revision}
+              <span
+                className="mini-app-slug gap-1 text-[11.5px] text-subtle"
+                title={`/apps/${saved.slug} · revision ${saved.revision} — Its page, once published`}
+              >
+                <span className="min-w-0 truncate">/apps/{saved.slug}</span>
+                <span className="shrink-0 whitespace-nowrap">· revision {saved.revision}</span>
               </span>
               <span className="flex-1" />
-              {dirty && <span className="text-[11.5px] text-muted">Unsaved changes</span>}
-              <button className="btn" onClick={() => void openTry()} disabled={saving} title="Fill in the form and add a record">
-                <Play size={12} /> Try it
+              {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">Unsaved changes</span>}
+              <button
+                className="btn shrink-0 whitespace-nowrap"
+                onClick={() => void openTry()}
+                disabled={saving}
+                title={dirty ? "Save changes and try the form (submitting adds a real record)" : "Fill in the form and add a record"}
+              >
+                <Play size={12} /> {tryActionLabel(dirty)}
               </button>
               <button
-                className="btn-primary h-7"
+                className="btn-primary h-7 shrink-0 whitespace-nowrap"
                 onClick={() => void useMiniApps.getState().save()}
                 disabled={!dirty || saving}
                 title="Save (⌘S)"
@@ -127,7 +190,15 @@ export function MiniApps() {
                 <Save size={12} className="mr-1.5" />
                 {saving ? "Saving…" : "Save"}
               </button>
-              <button className="btn" onClick={() => setDeleting(true)} title="Delete this mini app and its records">
+              <button
+                className="btn shrink-0"
+                aria-label={`Delete ${saved.name}`}
+                onClick={(e) => {
+                  e.currentTarget.focus();
+                  setDeleting(true);
+                }}
+                title="Delete this mini app and its records"
+              >
                 <Trash2 size={12} />
               </button>
             </div>
@@ -160,7 +231,7 @@ export function MiniApps() {
                 {tab === "settings" && <SettingsPane />}
                 {tab === "records" && <RecordsPane app={saved} />}
               </div>
-              {trying && <TryIt app={saved} onClose={() => setTrying(false)} />}
+              {trying && <TryIt key={saved.id} app={saved} onClose={() => setTrying(false)} />}
             </div>
           </section>
         )}
@@ -277,10 +348,13 @@ const EVENT_FIELD = { label: "Event", name: "event", type: EVENT_FIELD_TYPE, req
 function EventSettings() {
   const draft = useMiniApps((s) => s.draft)!;
   const events = useEvents((s) => s.list);
+  const eventsLoaded = useEvents((s) => s.loaded);
   useEffect(() => {
     void useEvents.getState().refresh();
   }, []);
   const link = draft.settings.event ?? DEFAULT_SETTINGS.event;
+  const missingEvent = link.mode === "one" && !link.eventId?.trim();
+  const deletedEvent = link.mode === "one" && !!link.eventId?.trim() && eventsLoaded && !events.some((e) => e.id === link.eventId);
   const setLink = (patch: Partial<EventLink>) => {
     const next = { ...link, ...patch };
     let fields = Array.isArray(draft.fields) ? draft.fields : [];
@@ -313,24 +387,47 @@ function EventSettings() {
       </div>
       <p className="text-[11px] text-subtle">{MODES.find((m) => m.mode === link.mode)?.hint}</p>
       {link.mode !== "none" && events.length === 0 && (
-        <p className="text-[12px] text-muted">
-          No events yet.{" "}
-          <button className="text-accent underline" onClick={() => useApp.getState().setEvents(true)}>
-            Make one in Events
-          </button>
-          .
-        </p>
+        <div className="flex flex-col gap-1">
+          <p className="text-[12px] text-muted">
+            No events yet.{" "}
+            <button type="button" className="text-accent underline" onClick={() => useApp.getState().setEvents(true)}>
+              Make one in Events
+            </button>
+            .
+          </p>
+          {link.mode === "one" && (
+            <span className="text-[11.5px] text-[var(--danger)]" data-event-selection-error>
+              Create an event first, or switch Event to None before saving.
+            </span>
+          )}
+        </div>
       )}
       {link.mode === "one" && events.length > 0 && (
         <Labeled label="The event">
-          <select className="field w-[360px]" value={link.eventId ?? ""} onChange={(e) => setLink({ eventId: e.target.value || null })}>
+          <select
+            className={clsx("field w-[360px] max-w-full", (missingEvent || deletedEvent) && "is-invalid")}
+            aria-invalid={missingEvent || deletedEvent || undefined}
+            value={link.eventId ?? ""}
+            onChange={(e) => setLink({ eventId: e.target.value || null })}
+          >
             <option value="">Pick an event</option>
+            {deletedEvent && <option value={link.eventId!}>Deleted event</option>}
             {events.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name} · {eventWhen(e).split(" – ")[0]}
               </option>
             ))}
           </select>
+          {missingEvent && (
+            <span className="text-[11.5px] text-[var(--danger)]" data-event-selection-error>
+              Pick an event before saving, or switch Event to None.
+            </span>
+          )}
+          {deletedEvent && (
+            <span className="text-[11.5px] text-[var(--danger)]" data-event-selection-error>
+              This event was deleted; pick another.
+            </span>
+          )}
         </Labeled>
       )}
       {link.mode === "guest_picks" && events.length > 0 && (
@@ -404,6 +501,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const [next, setNext] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const request = useRef(0);
   const [fields, setFields] = useState<RecordColumn[]>([]);
@@ -416,6 +514,23 @@ function RecordsPane({ app }: { app: MiniApp }) {
     const end = dayStart(to);
     return { after: null, limit: PAGE, from: dayStart(from), to: end == null ? null : end + 86_400_000, search: search || null };
   }, [from, to, search]);
+  const queryRef = useRef({ appId: app.id, query });
+  queryRef.current = { appId: app.id, query };
+  const pageLoader = useMemo(
+    () =>
+      createPageLoader(
+        (cursor) => api.miniAppRecords(queryRef.current.appId, { ...queryRef.current.query, after: cursor }),
+        (page) => {
+          setRecords((rs) => mergeRecordsPage(rs, page.records));
+          setFields(page.columns);
+          setNext(page.next);
+          setTotal(page.total);
+        },
+        (e) => toast(`Couldn't load records: ${e}`),
+        setLoadingMore,
+      ),
+    [],
+  );
 
   // A record picked on Overview: search for it once.
   useEffect(() => {
@@ -432,6 +547,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
 
   useEffect(() => {
     const r = ++request.current;
+    pageLoader.reset();
     setLoading(true);
     api
       .miniAppRecords(app.id, query)
@@ -444,22 +560,9 @@ function RecordsPane({ app }: { app: MiniApp }) {
       })
       .catch((e) => toast(`Couldn't load records: ${e}`))
       .finally(() => r === request.current && setLoading(false));
-  }, [app.id, app.revision, query, version]);
+  }, [app.id, app.revision, pageLoader, query, version]);
 
-  const more = async () => {
-    if (!next) return;
-    const r = request.current;
-    try {
-      const page = await api.miniAppRecords(app.id, { ...query, after: next });
-      if (r !== request.current) return;
-      setRecords((rs) => [...rs, ...page.records]);
-      setFields(page.columns);
-      setNext(page.next);
-      setTotal(page.total);
-    } catch (e) {
-      toast(`Couldn't load records: ${e}`);
-    }
-  };
+  const more = () => pageLoader.loadMore(next);
 
   const exportCsv = async () => {
     try {
@@ -602,8 +705,8 @@ function RecordsPane({ app }: { app: MiniApp }) {
       )}
       {next && (
         <div className="flex justify-center">
-          <button className="routine-secondary" onClick={() => void more()}>
-            Show more ({total - records.length} more)
+          <button className="routine-secondary" disabled={loadingMore} onClick={() => void more()}>
+            {loadingMore ? "Loading…" : `Show more (${total - records.length} more)`}
           </button>
         </div>
       )}
@@ -619,18 +722,34 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const all = useMemo(() => formFields(app.fields), [app.fields]);
   const fields = all.filter((f) => f.type !== "hidden");
   const events = useEvents((s) => s.list);
+  const eventsLoaded = useEvents((s) => s.loaded);
   const link = app.settings.event ?? DEFAULT_SETTINGS.event;
   const pick = link.mode === "guest_picks" ? eventField(app.fields) : null;
   const options = useMemo(() => pickOptions(events, link, Date.now()), [events, link]);
   const one: Event | null = link.mode === "one" ? (events.find((e) => e.id === link.eventId) ?? null) : null;
+  const missingOneEvent = link.mode === "one" && eventsLoaded && !one;
   const [typed, setTyped] = useState<Record<string, FieldValue>>({});
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<Submitted | null>(null);
+  const [focusInvalid, setFocusInvalid] = useState<{ field: string; seq: number } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     void useEvents.getState().refresh();
   }, []);
+  useEffect(() => {
+    if (!focusInvalid || !formRef.current) return;
+    const box = [...formRef.current.querySelectorAll<HTMLElement>("[data-try-field]")].find(
+      (el) => el.dataset.tryField === focusInvalid.field,
+    );
+    if (!box) return;
+    box.scrollIntoView({ block: "center", behavior: "instant" });
+    const target = box.querySelector<HTMLElement>(
+      "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])",
+    );
+    target?.focus({ preventScroll: true });
+  }, [focusInvalid]);
   const value = (name: string) => {
     const f = all.find((x) => x.name === name)!;
     // Hidden fields carry their test value, as a link would set them.
@@ -645,7 +764,11 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const submit = async () => {
     setTried(true);
     setProblem(null);
-    if (errors.some(Boolean)) return;
+    const bad = firstInvalidField(fields, errors);
+    if (bad) {
+      setFocusInvalid((prev) => ({ field: bad.name, seq: (prev?.seq ?? 0) + 1 }));
+      return;
+    }
     const values: Record<string, JsonValue> = {};
     for (const f of all) values[f.name] = typedValue(f, value(f.name));
     setBusy(true);
@@ -689,6 +812,15 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
             {one.location && <p className="text-[12px] text-muted">{one.location}</p>}
           </div>
         )}
+        {missingOneEvent && !done && (
+          <div className="mini-app-full" data-try-event-missing>
+            <p>
+              {link.eventId?.trim()
+                ? "This form's event was deleted; pick another in its Settings."
+                : "No event is selected for this form; pick one in its Settings."}
+            </p>
+          </div>
+        )}
         {done ? (
           <div className={full ? "mini-app-full" : "mini-app-thanks"} data-try-thanks data-status={done.record.status ?? undefined}>
             <p className="whitespace-pre-wrap">{done.message}</p>
@@ -703,6 +835,7 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
           </div>
         ) : (
           <form
+            ref={formRef}
             className="mt-4 flex flex-col gap-3"
             noValidate
             onSubmit={(e) => {
@@ -711,29 +844,29 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
             }}
           >
             {fields.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet. Add some under Fields.</p>}
-            {fields.map((f, i) =>
-              pick && f.name === pick.name ? (
-                <EventPicker
-                  key={f.name}
-                  id={`try-${app.id.slice(0, 8)}-${f.name}`}
-                  label={f.label}
-                  required={f.required}
-                  options={options}
-                  value={String(value(f.name) ?? "")}
-                  error={tried ? errors[i] : null}
-                  onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
-                />
-              ) : (
-                <FieldInput
-                  key={f.name}
-                  idPrefix={`try-${app.id.slice(0, 8)}`}
-                  field={f}
-                  value={value(f.name)}
-                  error={tried ? errors[i] : null}
-                  onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
-                />
-              ),
-            )}
+            {fields.map((f, i) => (
+              <div key={f.name} data-try-field={f.name}>
+                {pick && f.name === pick.name ? (
+                  <EventPicker
+                    id={`try-${app.id.slice(0, 8)}-${f.name}`}
+                    label={f.label}
+                    required={f.required}
+                    options={options}
+                    value={String(value(f.name) ?? "")}
+                    error={tried ? errors[i] : null}
+                    onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+                  />
+                ) : (
+                  <FieldInput
+                    idPrefix={`try-${app.id.slice(0, 8)}`}
+                    field={f}
+                    value={value(f.name)}
+                    error={tried ? errors[i] : null}
+                    onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+                  />
+                )}
+              </div>
+            ))}
             {problem && (
               <p className="text-[12px] text-danger" role="alert">
                 {problem}
@@ -796,44 +929,48 @@ function EventPicker({
 
 function DeleteDialog({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  return (
+    <DeleteDialogView
+      app={app}
+      busy={busy}
+      onClose={onClose}
+      onConfirm={async () => {
+        setBusy(true);
+        if (await useMiniApps.getState().remove(app.id)) onClose();
+        setBusy(false);
+      }}
+    />
+  );
+}
+
+export function DeleteDialogView({
+  app,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  app: MiniApp;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: () => void | Promise<void>;
+}) {
   const n = app.records;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Delete ${app.name}`}
-        onMouseDown={(e) => e.stopPropagation()}
-        className="pop-in flex w-[420px] max-w-full flex-col gap-3 rounded-xl border border-line bg-surface p-5 shadow-pop"
-      >
-        <h2 className="text-[14px] font-semibold">Delete “{app.name}”?</h2>
-        <p className="text-[12.5px] text-muted">
-          {n === 0
-            ? "It has no records. Its fields and settings go with it."
-            : `Its ${n === 1 ? "record goes" : `${n} records go`} with it. Export them as CSV first if you need them. This can't be undone.`}
-        </p>
-        <div className="flex justify-end gap-2">
-          <button className="btn" onClick={onClose} autoFocus>
-            Cancel
-          </button>
-          <button
-            className="btn-danger"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              if (await useMiniApps.getState().remove(app.id)) onClose();
-              setBusy(false);
-            }}
-          >
-            {n === 0 ? "Delete" : `Delete with ${n} ${n === 1 ? "record" : "records"}`}
-          </button>
-        </div>
+    <ModalDialog label={`Delete ${app.name}`} width={420} className="gap-3 p-5" onClose={onClose}>
+      <h2 className="text-[14px] font-semibold">Delete “{app.name}”?</h2>
+      <p className="text-[12.5px] text-muted">
+        {n === 0
+          ? "It has no records. Its fields and settings go with it."
+          : `Its ${n === 1 ? "record goes" : `${n} records go`} with it. Export them as CSV first if you need them. This can't be undone.`}
+      </p>
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onClose} autoFocus data-modal-initial>
+          Cancel
+        </button>
+        <button type="button" className="btn-danger" disabled={busy} onClick={() => void onConfirm()}>
+          {n === 0 ? "Delete" : `Delete with ${n} ${n === 1 ? "record" : "records"}`}
+        </button>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

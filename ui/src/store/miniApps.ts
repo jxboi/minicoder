@@ -120,6 +120,12 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     const { draft, saved } = get();
     if (!draft || !saved) return null;
     if (!isDirty(draft, saved)) return saved;
+    const problem = validateMiniAppDraft(draft);
+    if (problem) {
+      set({ tab: "settings" });
+      toast(problem);
+      return null;
+    }
     set({ saving: true });
     try {
       const app = await api.saveMiniApp(draft);
@@ -178,6 +184,14 @@ async function flushDraft(get: () => MiniAppsState): Promise<boolean> {
     if (!(await get().save())) return false;
   }
   return true;
+}
+
+/** Checks settings before saving so an incomplete event link stays editable. */
+export function validateMiniAppDraft(draft: MiniAppDraft): string | null {
+  if (draft.settings.event?.mode === "one" && !draft.settings.event.eventId?.trim()) {
+    return "Pick an event in Settings, or set Event to None";
+  }
+  return null;
 }
 
 /** Whether `draft` has edits `saved` doesn't. */

@@ -294,6 +294,7 @@ function AutoTextarea({
       ref={ref}
       rows={long ? 3 : 1}
       placeholder={placeholder}
+      aria-invalid={invalid || undefined}
       className={clsx("field resize-none py-[5px]", invalid && "is-invalid")}
       value={value}
       onChange={(e) => onChange(e.target.value)}

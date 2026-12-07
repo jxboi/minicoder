@@ -136,6 +136,9 @@ export async function save(draft: MiniAppDraft): Promise<MiniApp> {
   const db = load();
   const name = draft.name.trim();
   if (!name) throw "Give the mini app a name";
+  if (draft.settings.event?.mode === "one" && !draft.settings.event.eventId?.trim()) {
+    throw "Pick an event in Settings, or set Event to None";
+  }
   const fields = Array.isArray(draft.fields) ? draft.fields : [];
   const now = Date.now();
   if (!draft.id) {
@@ -204,8 +207,10 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
   let event: Event | null = null;
   const link = rev.settings.event ?? DEFAULT_SETTINGS.event;
   if (link.mode === "one") {
+    const eventId = link.eventId?.trim();
+    if (!eventId) throw "No event is selected for this form; pick one in its Settings";
     try {
-      event = events.get(link.eventId ?? "");
+      event = events.get(eventId);
     } catch {
       throw "This form's event was deleted; pick another in its Settings";
     }

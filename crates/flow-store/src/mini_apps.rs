@@ -332,6 +332,23 @@ fn random_code() -> String {
         .collect()
 }
 
+fn validate_event_link(settings: &MiniAppSettings) -> Result<()> {
+    if settings.event.mode == EventMode::One
+        && settings
+            .event
+            .event_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .is_none()
+    {
+        return Err(StoreError::Invalid(
+            "Pick an event in Settings, or set Event to None".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
     /// Makes a mini app at revision 1. An empty `slug` comes from the name,
     /// with `-2`, `-3`… added if another app has it.
@@ -343,6 +360,7 @@ impl Store {
         settings: &MiniAppSettings,
     ) -> Result<MiniApp> {
         let name = clean_name(name)?;
+        validate_event_link(settings)?;
         let tx = self.conn.unchecked_transaction()?;
         let slug = match slugify(slug) {
             s if s.is_empty() => free_slug(&tx, &slugify(&name), None)?,
@@ -374,6 +392,7 @@ impl Store {
         settings: &MiniAppSettings,
     ) -> Result<MiniApp> {
         let name = clean_name(name)?;
+        validate_event_link(settings)?;
         let slug = match slugify(slug) {
             s if s.is_empty() => {
                 return Err(StoreError::Invalid("Give the mini app a URL slug".into()));
@@ -898,7 +917,16 @@ fn pick_event(
     match link.mode {
         EventMode::None => Ok(None),
         EventMode::One => {
-            let id = link.event_id.as_deref().unwrap_or("");
+            let id = link
+                .event_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    StoreError::Invalid(
+                        "No event is selected for this form; pick one in its Settings".into(),
+                    )
+                })?;
             match events::event_in(tx, id, now)? {
                 Some(e) => Ok(Some(e)),
                 None => Err(StoreError::Invalid(
@@ -1646,5 +1674,91 @@ mod tests {
         assert_eq!(users, ["adder", "by-id", "by-slug", "off", "published"]);
         assert_eq!(store.mini_app_id("gala-rsvp").unwrap(), app.id);
         assert_eq!(store.latest_record(&app.id).unwrap().unwrap().id, bo.id);
+    }
+
+    #[test]
+    fn one_event_requires_selection_and_distinguishes_unselected_from_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        let unselected = MiniAppSettings {
+            event: EventLink {
+                mode: EventMode::One,
+                event_id: None,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let err = store
+            .create_mini_app("Gala RSVP", "", &fields(), &unselected)
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Pick an event in Settings, or set Event to None"
+        );
+
+        let app = store
+            .create_mini_app("Gala RSVP", "", &fields(), &MiniAppSettings::default())
+            .unwrap();
+        let save_err = store
+            .save_mini_app(&app.id, &app.name, &app.slug, &fields(), &unselected)
+            .unwrap_err();
+        assert_eq!(
+            save_err.to_string(),
+            "Pick an event in Settings, or set Event to None"
+        );
+
+        let rev_with = |event_id: Option<&str>, revision: i64| {
+            let settings = MiniAppSettings {
+                event: EventLink {
+                    mode: EventMode::One,
+                    event_id: event_id.map(str::to_string),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let tx = store.conn.unchecked_transaction().unwrap();
+            insert_revision(&tx, &app.id, revision, &fields(), &settings, now_ms()).unwrap();
+            tx.commit().unwrap();
+        };
+
+        // Revision 2: One event with no event chosen.
+        rev_with(None, 2);
+        let values = json!({ "name": "Ada", "email": "ada@example.com" });
+        let missing_err = store
+            .add_record(
+                NewRecord {
+                    app_id: &app.id,
+                    revision: 2,
+                    values: values.as_object().unwrap(),
+                    source: RecordSource::Page,
+                    source_run: None,
+                    source_workflow: None,
+                },
+                &check,
+            )
+            .unwrap_err();
+        assert_eq!(
+            missing_err.to_string(),
+            "No event is selected for this form; pick one in its Settings"
+        );
+
+        // Revision 3: One event pointing to an event that no longer exists.
+        rev_with(Some("deleted-event-id"), 3);
+        let deleted_err = store
+            .add_record(
+                NewRecord {
+                    app_id: &app.id,
+                    revision: 3,
+                    values: values.as_object().unwrap(),
+                    source: RecordSource::Page,
+                    source_run: None,
+                    source_workflow: None,
+                },
+                &check,
+            )
+            .unwrap_err();
+        assert_eq!(
+            deleted_err.to_string(),
+            "This form's event was deleted; pick another in its Settings"
+        );
     }
 }

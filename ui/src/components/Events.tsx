@@ -6,56 +6,16 @@ import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
-import { eventPhase, eventWhen, localTimeZone, seatsText, type EventPhase } from "../lib/events";
+import { eventPhase, eventWhen, seatsText, type EventPhase } from "../lib/events";
 import { formFields } from "../lib/form-fields";
 import type { Event, EventAppCount, EventDraft } from "../lib/types";
-import { useEvents } from "../store/events";
-import { toast } from "../store/toast";
+import { draftOf, isEventDraftDirty, NEW_EVENT_KEY, useEvents } from "../store/events";
 
 const PHASES: { phase: EventPhase; label: string }[] = [
   { phase: "running", label: "Running" },
   { phase: "upcoming", label: "Upcoming" },
   { phase: "past", label: "Past" },
 ];
-
-const pad = (n: number) => String(n).padStart(2, "0");
-const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
-/** A new event: a week from now, 19:00 to 23:00, in this computer's zone. */
-function blank(): EventDraft {
-  const d = new Date(Date.now() + 7 * 86_400_000);
-  return {
-    id: null,
-    name: "",
-    description: "",
-    location: "",
-    starts: `${day(d)}T19:00`,
-    ends: `${day(d)}T23:00`,
-    timeZone: localTimeZone(),
-    allDay: false,
-    quota: 100,
-    seatsBy: null,
-    opens: null,
-    closes: null,
-    closed: false,
-  };
-}
-
-const draftOf = (e: Event): EventDraft => ({
-  id: e.id,
-  name: e.name,
-  description: e.description,
-  location: e.location,
-  starts: e.starts,
-  ends: e.ends,
-  timeZone: e.timeZone,
-  allDay: e.allDay,
-  quota: e.quota,
-  seatsBy: e.seatsBy,
-  opens: e.opens,
-  closes: e.closes,
-  closed: e.closed,
-});
 
 let zones: string[] | null = null;
 function timeZones(): string[] {
@@ -70,11 +30,7 @@ function timeZones(): string[] {
 }
 
 export function Events() {
-  const { list, loaded } = useEvents();
-  const [selected, setSelected] = useState<string | null>(null);
-  const [draft, setDraft] = useState<EventDraft | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [changingRegistration, setChangingRegistration] = useState(false);
+  const { list, loaded, selectedId, creatingNew, drafts, saving, changingRegistration } = useEvents();
   const [confirming, setConfirming] = useState(false);
   const now = Date.now();
 
@@ -82,68 +38,21 @@ export function Events() {
     void useEvents.getState().refresh();
   }, []);
 
-  const current = list.find((e) => e.id === selected) ?? null;
-  // Open the first event once the list loads, unless one is being made.
-  useEffect(() => {
-    if (!draft && list.length && !selected) {
-      setSelected(list[0].id);
-      setDraft(draftOf(list[0]));
-    }
-  }, [list, draft, selected]);
+  const current = creatingNew ? null : (list.find((e) => e.id === selectedId) ?? null);
+  const draft = creatingNew ? (drafts[NEW_EVENT_KEY] ?? null) : current ? (drafts[current.id] ?? draftOf(current)) : null;
+  const dirty = isEventDraftDirty(draft, current);
 
   const open = (e: Event) => {
-    setSelected(e.id);
-    setDraft(draftOf(e));
+    useEvents.getState().open(e.id);
     setConfirming(false);
-  };
-
-  const save = async () => {
-    if (!draft) return;
-    setSaving(true);
-    try {
-      const saved = await api.saveEvent(draft);
-      await useEvents.getState().refresh();
-      setSelected(saved.id);
-      setDraft(draftOf(saved));
-      toast(draft.id ? `Saved “${saved.name}”` : `Created “${saved.name}”`);
-    } catch (e) {
-      toast(`Couldn't save: ${e}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const setRegistration = async () => {
-    if (!current || saving || changingRegistration) return;
-    setChangingRegistration(true);
-    try {
-      const saved = await api.setEventClosed(current.id, !current.closed);
-      useEvents.setState((s) => ({ list: s.list.map((event) => event.id === saved.id ? saved : event) }));
-      setDraft((editing) => editing?.id === saved.id ? { ...editing, closed: saved.closed } : editing);
-      toast(saved.closed ? "Registration closed" : "Manual registration closure removed");
-    } catch (e) {
-      toast(`Couldn't change registration: ${e}`);
-    } finally {
-      setChangingRegistration(false);
-    }
   };
 
   const remove = async () => {
     if (!current) return;
-    try {
-      await api.deleteEvent(current.id);
-      setConfirming(false);
-      setSelected(null);
-      setDraft(null);
-      await useEvents.getState().refresh();
-      toast(`Deleted “${current.name}”`);
-    } catch (e) {
-      setConfirming(false);
-      toast(`Couldn't delete: ${e}`);
-    }
+    const ok = await useEvents.getState().remove(current.id);
+    setConfirming(false);
+    if (!ok) return;
   };
-
-  const dirty = !!draft && (!current || JSON.stringify(draftOf(current)) !== JSON.stringify(draft));
 
   return (
     <div className="inbox mini-apps flex min-h-0 min-w-0 flex-1 flex-col">
@@ -157,8 +66,8 @@ export function Events() {
           <button
             className="btn mb-2 w-full justify-center"
             onClick={() => {
-              setSelected(null);
-              setDraft(blank());
+              useEvents.getState().startNew();
+              setConfirming(false);
             }}
           >
             <Plus size={13} /> New event
@@ -170,11 +79,12 @@ export function Events() {
               <div key={phase} className="flex flex-col gap-px" data-phase={phase}>
                 <span className="event-group">{label}</span>
                 {group.map((e) => (
-                  <button key={e.id} className="event-item" data-active={e.id === selected || undefined} onClick={() => open(e)}>
-                    <span className="flex items-center gap-1.5">
-                      <span className="truncate font-medium text-text">{e.name}</span>
-                      {e.closed && <span className="event-tag">Closed</span>}
-                      {!e.closed && e.seatsLeft === 0 && <span className="event-tag" data-full>Full</span>}
+                  <button key={e.id} className="event-item" data-active={e.id === selectedId && !creatingNew || undefined} onClick={() => open(e)}>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 truncate font-medium text-text">{drafts[e.id]?.name || e.name}</span>
+                      {drafts[e.id] && <span className="event-tag shrink-0" data-unsaved>Unsaved</span>}
+                      {e.closed && <span className="event-tag shrink-0">Closed</span>}
+                      {!e.closed && e.seatsLeft === 0 && <span className="event-tag shrink-0" data-full>Full</span>}
                     </span>
                     <SeatsBar event={e} />
                   </button>
@@ -194,7 +104,7 @@ export function Events() {
                   An event has dates and a quota of seats. Link it to a mini app's form, and every sign-up takes a seat until
                   there are none left; later ones are kept as full, so you can tell them.
                 </p>
-                <button className="btn-primary mt-2" onClick={() => setDraft(blank())}>
+                <button className="btn-primary mt-2" onClick={() => useEvents.getState().startNew()}>
                   <Plus size={13} className="mr-1" /> New event
                 </button>
               </>
@@ -211,27 +121,37 @@ export function Events() {
                 placeholder="Event name"
                 size={Math.max(12, draft.name.length + 1)}
                 value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                onChange={(e) => useEvents.getState().edit({ name: e.target.value })}
               />
               <span className="flex-1" />
-              {dirty && <span className="text-[11.5px] text-muted">{draft.id ? "Unsaved changes" : "Not created yet"}</span>}
+              {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">{draft.id ? "Unsaved changes" : "Not created yet"}</span>}
+              {dirty && current && (
+                <button
+                  className="btn h-7 shrink-0 whitespace-nowrap"
+                  disabled={saving || changingRegistration}
+                  onClick={() => useEvents.getState().discard()}
+                  title="Discard unsaved changes"
+                >
+                  Discard
+                </button>
+              )}
               {current && (
                 <button
-                  className="btn"
+                  className="btn shrink-0 whitespace-nowrap"
                   disabled={saving || changingRegistration}
-                  onClick={() => void setRegistration()}
+                  onClick={() => void useEvents.getState().setRegistration(current.id, !current.closed)}
                   title={current.closed ? "Take sign-ups again" : "Take no more seats, whatever the dates"}
                 >
                   {current.closed ? "Reopen" : "Close registration"}
                 </button>
               )}
-              <button className="btn-primary h-7" onClick={() => void save()} disabled={!dirty || saving || changingRegistration}>
+              <button className="btn-primary h-7 shrink-0 whitespace-nowrap" onClick={() => void useEvents.getState().save()} disabled={!dirty || saving || changingRegistration}>
                 <Save size={12} className="mr-1.5" />
                 {saving ? "Saving…" : draft.id ? "Save" : "Create"}
               </button>
               {current &&
                 (confirming ? (
-                  <span className="flex items-center gap-1">
+                  <span className="flex shrink-0 items-center gap-1">
                     <button className="btn-danger h-7" onClick={() => void remove()}>
                       Delete
                     </button>
@@ -241,7 +161,7 @@ export function Events() {
                   </span>
                 ) : (
                   <button
-                    className="btn"
+                    className="btn shrink-0"
                     onClick={() => setConfirming(true)}
                     title={current.records ? "An event with records can't be deleted; close it instead" : "Delete this event"}
                     disabled={current.records > 0}
@@ -251,7 +171,7 @@ export function Events() {
                 ))}
             </div>
             {current && <EventSummary event={current} />}
-            <EventEditor draft={draft} onChange={setDraft} />
+            <EventEditor draft={draft} onChange={(next) => useEvents.getState().edit(next)} />
           </section>
         )}
       </div>

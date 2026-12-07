@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { ArrowRight, Check, CircleAlert, LayoutTemplate, Link2, Plug, Puzzle, Workflow, X } from "lucide-react";
 import { transport } from "../lib/ipc";
 import { nodeIcon } from "../lib/icons";
-import { focusableControls, handleDialogKey, modalOpen } from "../lib/modal";
+import { ModalDialog } from "./ModalDialog";
 import type { NeededConnection, NeededMcpServer, Template } from "../lib/types";
 import { useWorkflows } from "../store/workflows";
 import { useGraph } from "../store/graph";
@@ -11,50 +11,10 @@ import { useBundles } from "../store/bundles";
 import { describe } from "../store/catalog";
 
 function Dialog({ label, width, onClose, children }: { label: string; width: number; onClose: () => void; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    element.showModal();
-    const preferred = element.querySelector<HTMLElement>("[data-modal-initial]");
-    if (preferred && !preferred.matches(":disabled") && preferred.getClientRects().length > 0) {
-      preferred.focus();
-    } else if (!element.contains(document.activeElement) || document.activeElement === element) {
-      focusableControls(element)[0]?.focus();
-    }
-    return () => {
-      if (element.open) element.close();
-      if (!modalOpen()) {
-        if (previous?.isConnected && previous !== document.body) {
-          previous.focus({ preventScroll: true });
-        } else {
-          document.querySelector<HTMLElement>("[data-workflow-active] button, main button")?.focus({ preventScroll: true });
-        }
-      }
-    };
-  }, []);
-
   return (
-    <dialog
-      ref={dialog}
-      aria-label={label}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onKeyDown={handleDialogKey}
-      onMouseDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        e.preventDefault();
-        onClose();
-      }}
-      style={{ width }}
-      className="pop-in m-auto max-h-[calc(100vh-48px)] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-xl border border-line bg-surface text-text shadow-pop open:flex backdrop:bg-[var(--overlay)]"
-    >
+    <ModalDialog label={label} width={width} onClose={onClose}>
       {children}
-    </dialog>
+    </ModalDialog>
   );
 }
 
