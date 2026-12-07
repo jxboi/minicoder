@@ -34,4 +34,9 @@ maxPerMinute: number, confirmation: ConfirmationFormat,
 /**
  * The events its records are for (Phase 1b); none by default.
  */
-event: EventLink, };
+event: EventLink, 
+/**
+ * A number field the Overview sums, such as `guests` (Phase 1c).
+ * None: the linked event's **Counts seats by** field, if any.
+ */
+countBy: string | null, };

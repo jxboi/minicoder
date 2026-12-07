@@ -5,7 +5,7 @@ import { api } from "../lib/ipc";
 import type { MiniApp, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
 import { toast } from "./toast";
 
-export type MiniAppTab = "fields" | "settings" | "records";
+export type MiniAppTab = "overview" | "fields" | "settings" | "records";
 
 /** A new app's settings, as the Rust side defaults them. */
 export const DEFAULT_SETTINGS: MiniAppSettings = {
@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   maxPerMinute: 0,
   confirmation: { prefix: "", style: "random" },
   event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
+  countBy: null,
 };
 
 /** A new app's starting fields. */
@@ -39,6 +40,9 @@ interface MiniAppsState {
   saving: boolean;
   /** Bumped whenever records change, so the Records tab reloads. */
   recordsVersion: number;
+  /** What the Records tab searches for when it opens: a record picked
+   * on Overview. */
+  recordSearch: string | null;
   refresh: () => Promise<void>;
   open: (id: string) => Promise<boolean>;
   create: () => Promise<boolean>;
@@ -48,6 +52,8 @@ interface MiniAppsState {
   save: () => Promise<MiniApp | null>;
   remove: (id: string) => Promise<boolean>;
   recordsChanged: () => void;
+  /** Opens Records on one record, by its confirmation number. */
+  showRecord: (confirmation: string) => void;
 }
 
 export const useMiniApps = create<MiniAppsState>()((set, get) => ({
@@ -56,9 +62,10 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   currentId: null,
   saved: null,
   draft: null,
-  tab: "fields",
+  tab: "overview",
   saving: false,
   recordsVersion: 0,
+  recordSearch: null,
 
   refresh: async () => {
     try {
@@ -78,7 +85,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     if (!(await flushDraft(get))) return false;
     try {
       const app = await api.getMiniApp(id);
-      set({ currentId: id, saved: app, draft: asDraft(app), tab: get().currentId === id ? get().tab : "fields" });
+      set({ currentId: id, saved: app, draft: asDraft(app), tab: get().currentId === id ? get().tab : "overview" });
       return true;
     } catch (e) {
       toast(`Couldn't open mini app: ${e}`);
@@ -150,6 +157,8 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       return false;
     }
   },
+
+  showRecord: (confirmation) => set({ tab: "records", recordSearch: confirmation }),
 
   recordsChanged: () => {
     set((s) => ({ recordsVersion: s.recordsVersion + 1 }));

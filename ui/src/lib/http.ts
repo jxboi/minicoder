@@ -312,6 +312,14 @@ export function httpApi(base: string): Api {
       return file;
     },
     deleteMiniAppRecord: (id) => call("mini_app_record_delete", { id }),
+    miniAppSummary: (id, query) => call("mini_app_summary", { id, query }),
+    importMiniAppRecords: (id, records) => call("mini_app_import", { id, records }),
+    exportMiniAppOverview: async (name, csv) => {
+      const file = `${fileStem(name)} overview.csv`;
+      download(file, csv, "text/csv");
+      return file;
+    },
+    eventApps: (id) => call("event_apps", { id }),
     listEvents: () => call("event_list"),
     saveEvent: (event) => call("event_save", { event }),
     setEventClosed: (id, closed) => call("event_set_closed", { id, closed }),

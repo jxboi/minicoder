@@ -53,6 +53,8 @@ pub struct NodeDeps {
     pub notion_api: String,
     pub notion_writes: Option<Arc<dyn crate::nodes::notion::write::Journal>>,
     pub notion_reader: Option<crate::nodes::notion::ReadToken>,
+    /// What `data.mini_app_summary` reads; none by default.
+    pub mini_apps: Arc<dyn crate::MiniAppData>,
 }
 
 impl NodeDeps {
@@ -74,7 +76,13 @@ impl NodeDeps {
             notion_reader: None,
             notion_writes: None,
             notion_api: crate::nodes::notion::NOTION_API.into(),
+            mini_apps: Arc::new(crate::NoMiniApps),
         }
+    }
+
+    pub fn with_mini_apps(mut self, mini_apps: Arc<dyn crate::MiniAppData>) -> Self {
+        self.mini_apps = mini_apps;
+        self
     }
 
     pub fn with_kv(mut self, kv: Arc<dyn crate::KvStore>) -> Self {

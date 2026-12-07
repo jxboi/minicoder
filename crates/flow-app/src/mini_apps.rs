@@ -122,7 +122,7 @@ pub struct MiniAppDeleted {
 /// The mini apps service.
 #[derive(Clone)]
 pub struct MiniApps {
-    db: Db,
+    pub(crate) db: Db,
 }
 
 /// Checks `values` with the Form trigger's rules against a revision's

@@ -14,6 +14,7 @@ pub mod mail;
 pub mod mcp;
 pub mod mini_apps;
 pub mod notion;
+pub mod overview;
 pub mod plugins;
 pub mod routines;
 pub mod seed;
@@ -195,6 +196,7 @@ impl AppServices {
             .with_workflows(calls.clone())
             .with_vectors(Arc::new(db.clone()))
             .with_kv(Arc::new(db.clone()))
+            .with_mini_apps(Arc::new(mini_apps::MiniApps::new(db.clone())))
             .with_baselines(Arc::new(db.clone()))
             .with_mcp(Arc::new(mcp.clone()))
             .with_github_api(github_api.clone())
