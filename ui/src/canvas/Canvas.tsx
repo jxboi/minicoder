@@ -41,7 +41,7 @@ import { GRID, NODE_WIDTH, nodeHeight } from "./layout";
 import { QuickAdd } from "./QuickAdd";
 import { mergeDiffs } from "../store/graph";
 import { draggedKind } from "../components/Palette";
-import { CopilotComposer, CopilotLauncher, DiffReview, IssuesPill, SetupHint, TemplateHint } from "../components/Copilot";
+import { CopilotComposer, CopilotLauncher, DiffReview, DraftHint, IssuesPill } from "../components/Copilot";
 import { reviewGraph, useCopilot } from "../store/copilot";
 
 const nodeTypes = { flow: FlowNodeView, frame: FrameView };
@@ -430,8 +430,7 @@ export function Canvas() {
       <IssuesPill />
       <CopilotLauncher />
       <CopilotComposer />
-      <TemplateHint />
-      <SetupHint />
+      <DraftHint />
       <DiffReview />
     </div>
   );

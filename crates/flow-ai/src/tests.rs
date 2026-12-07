@@ -283,7 +283,7 @@ fn ollama_streams_text_and_tool_calls() {
 
 #[test]
 fn ollama_request_body() {
-    let body = ollama::body(&conversation());
+    let body = ollama::body(&conversation(), None);
     assert_eq!(body["format"], json!({ "type": "object" }));
     assert_eq!(body["options"]["temperature"], 0.2);
     assert_eq!(body["options"]["num_predict"], 512);
@@ -292,6 +292,52 @@ fn ollama_request_body() {
         json!({ "input": "Paris" }),
         "Ollama takes arguments as an object"
     );
+}
+
+/// #117: a copilot-sized request (~10k tokens) to a local model asks for a
+/// context window that holds it instead of Ollama's 2048, which silently
+/// cut the instructions off.
+#[test]
+fn ollama_sizes_the_context_to_the_request() {
+    let small = ChatRequest::new("qwen2.5-coder:7b", vec![Message::user("Hi")]);
+    assert_eq!(ollama::context_window(&small, None).unwrap(), None);
+    assert!(
+        ollama::body(&small, None)["options"]
+            .get("num_ctx")
+            .is_none()
+    );
+
+    let mut big = ChatRequest::new("qwen2.5-coder:7b", vec![Message::user("Greet the user")]);
+    big.system = Some("x".repeat(30_000));
+    big.max_tokens = 4096;
+    let prompt = ollama::prompt_tokens(&big);
+    assert!((10_000..10_100).contains(&prompt), "{prompt}");
+    let n = ollama::context_window(&big, Some(32_768)).unwrap();
+    assert_eq!(n, Some(16_384), "holds the prompt and the reply");
+    assert_eq!(ollama::body(&big, n)["options"]["num_ctx"], 16_384);
+    // Never more than the model reads…
+    assert_eq!(
+        ollama::context_window(&big, Some(12_000)).unwrap(),
+        Some(12_000)
+    );
+    // …and a prompt it can't read at all fails before anything is generated.
+    let err = ollama::context_window(&big, Some(8_192))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("reads at most 8192"), "{err}");
+    assert!(err.contains("Settings → AI providers"), "{err}");
+
+    // CJK text is about a token a character, three bytes each.
+    let cjk = ChatRequest::new("m", vec![Message::user("你好".repeat(3000))]);
+    assert!(ollama::prompt_tokens(&cjk) >= 6000);
+}
+
+#[test]
+fn ollama_reads_the_model_context_length() {
+    let show =
+        json!({ "model_info": { "general.architecture": "qwen2", "qwen2.context_length": 32768 } });
+    assert_eq!(ollama::context_length(&show), Some(32_768));
+    assert_eq!(ollama::context_length(&json!({})), None);
 }
 
 /// Serves one canned HTTP response on localhost and returns the raw request.
@@ -663,7 +709,7 @@ fn attachments_take_each_providers_shape() {
     );
     let mut images_only = req.clone();
     images_only.messages[0].parts.pop();
-    let l = crate::ollama::body(&images_only);
+    let l = crate::ollama::body(&images_only, None);
     assert_eq!(
         l["messages"][0],
         json!({ "role": "user", "content": "What's here?", "images": ["iVBO"] })

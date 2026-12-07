@@ -134,6 +134,8 @@ How workflows work:
 - trigger.webhook serves `/hooks/<path>`: set `path` to the path the user names (e.g. `orders`), without `/hooks/` or a host. Its output is the request, `{ method, path, headers, query, body, receivedAt }`: a JSON body's fields are `{{ input.body.<field> }}`.
 - output.display shows its whole input. To show one field or a sentence, put a data.transform (its `template`) before it that produces exactly that, e.g. `{{ input.body.orderId }}`.
 - Connections, databases, mail folders and labels are picked from the user's own accounts in the inspector, and you can't see them: leave those settings empty (\"\") unless the name is listed above, and never invent ids.
+- Built-in integrations are exactly the node types listed below. A service with no node type of its own (e.g. Xero, Salesforce, QuickBooks) has no built-in connector in Minicoder: that is not a missing setting or connection, so never say it \"isn't configured\" or \"isn't set up\". If the user asks for one and allows another way, build it with data.http and a connection for that service's API, and say so. If they rule out substitutes, or ask you not to connect, write, save or publish anything, return no nodes and set `question` to say plainly that Minicoder doesn't have a built-in connector for it, without proposing another tool, a file or any other write.
+- Respect what the user rules out (\"no AI\", \"don't write files\", \"no internet\", \"don't swap in another tool\"): never build or suggest it anyway.
 - Node ids are short snake_case identifiers (e.g. `fetch_stories`), unique in the workflow; templates use them.
 - Leave settings at their defaults unless the task needs something else. AI nodes: keep `provider` \"default\" and `model` \"\" unless asked.";
 
@@ -346,7 +348,7 @@ pub(crate) fn draft_schema(catalog: &Catalog) -> Value {
         })) },
         "edges": { "type": "array", "items": edge_object() },
         "template": { "type": ["string", "null"], "description": "The id of a listed template that already does what the user asks, or null" },
-        "question": { "type": ["string", "null"], "description": "Null, unless the description contradicts itself or can't be built without an answer only the user has: then one short question for them, with no nodes or edges" },
+        "question": { "type": ["string", "null"], "description": "Null, unless the description contradicts itself, can't be built without an answer only the user has, or asks for something Minicoder can't do in the way allowed (such as a built-in connector it doesn't have): then one or two short sentences for them (a question, or what isn't possible), with no nodes or edges" },
     }))
 }
 

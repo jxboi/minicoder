@@ -99,7 +99,9 @@ export function CopilotErrorView({ error, compact }: { error: CopilotError; comp
         <MessageCircleQuestionMark size={14} className="mt-px shrink-0" />
         <div className="min-w-0 flex-1">
           <div>{error.message}</div>
-          <div className="mt-1 text-[11.5px] text-muted">Add your answer to the prompt and send it again.</div>
+          <div className="mt-1 text-[11.5px] text-muted">
+            {/\?\s*$/.test(error.message) ? "Add your answer to the prompt and send it again." : "Change the request and send it again."}
+          </div>
         </div>
       </div>
     );
@@ -443,22 +445,69 @@ export function SparkButton({ onClick, children, busy, title }: { onClick: () =>
   );
 }
 
-/** After a draft or an accepted change: what the draft lost of what was
- * asked, and what it still needs the user to choose, such as a connection
- * or a database the copilot can't see. */
-export function SetupHint() {
-  const lines = useCopilot((s) => s.setupHint);
+/** The template the last draft's description matches, once loaded. */
+function useSuggestedTemplate() {
+  const id = useCopilot((s) => s.templateHint);
+  const templates = useBundles((s) => s.templates);
+  useEffect(() => {
+    if (id) void useBundles.getState().loadTemplates();
+  }, [id]);
+  return id ? templates?.find((x) => x.id === id) : undefined;
+}
+
+/** After a draft or an accepted change, at the bottom of the canvas. */
+export function DraftHint() {
+  const template = useSuggestedTemplate();
+  const setup = useCopilot((s) => s.setupHint);
   const warnings = useCopilot((s) => s.draftWarnings);
   const prompt = useCopilot((s) => s.draftPrompt);
-  const open = useCopilot((s) => s.open || !!s.review);
-  const template = useCopilot((s) => s.templateHint);
-  if ((!lines.length && !warnings.length) || open || template) return null;
+  const hidden = useCopilot((s) => s.open || !!s.review);
+  if (hidden) return null;
+  return <DraftHintView template={template} setup={setup} warnings={warnings} prompt={prompt} />;
+}
+
+/** A template that already does what was described; what the draft lost
+ * of what was asked; and what it still needs the user to choose, such as
+ * a connection or a database the copilot can't see. All in one card, so
+ * the template is a choice made knowing what the draft lost (#116). */
+export function DraftHintView({
+  template,
+  setup,
+  warnings,
+  prompt,
+}: {
+  template?: { id: string; name: string };
+  setup: string[];
+  warnings: string[];
+  prompt: string | null;
+}) {
+  if (!template && !setup.length && !warnings.length) return null;
   const dismiss = () => useCopilot.setState({ setupHint: [], draftWarnings: [] });
   return (
     <div className="copilot-dock">
       <div className="pop-up w-[520px] max-w-full rounded-lg border border-line bg-surface shadow-pop" data-setup-hint>
+        {template && (
+          <div className="flex items-center gap-3 px-3 py-2" data-template-hint={template.id}>
+            <LayoutTemplate size={14} className="shrink-0 text-[var(--cat-ai)]" />
+            <span className="min-w-0 flex-1 text-[12.5px]">
+              The <span className="font-medium">“{template.name}”</span> template already does this.
+            </span>
+            <button
+              className="btn h-7 text-[12px]"
+              onClick={() => {
+                useCopilot.setState({ templateHint: null, setupHint: [], draftWarnings: [] });
+                void useBundles.getState().useTemplate(template.id);
+              }}
+            >
+              Start from template
+            </button>
+            <button className="icon-btn" onClick={() => useCopilot.setState({ templateHint: null })} title="Keep this draft">
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {warnings.length > 0 && (
-          <div className="copilot-warn flex items-start gap-3 px-3 py-2" data-draft-warnings>
+          <div className={clsx("copilot-warn flex items-start gap-3 px-3 py-2", template && "border-t border-line")} data-draft-warnings>
             <TriangleAlert size={14} className="mt-0.5 shrink-0" />
             <div className="min-w-0 flex-1 text-[12.5px]">
               <div className="font-medium">Check this draft: it doesn't do everything you asked</div>
@@ -484,13 +533,13 @@ export function SetupHint() {
             </button>
           </div>
         )}
-        {lines.length > 0 && (
-          <div className={clsx("flex items-start gap-3 px-3 py-2", warnings.length > 0 && "border-t border-line")}>
+        {setup.length > 0 && (
+          <div className={clsx("flex items-start gap-3 px-3 py-2", (warnings.length > 0 || template) && "border-t border-line")} data-setup-lines>
             <Settings2 size={14} className="mt-0.5 shrink-0 text-[var(--cat-ai)]" />
             <div className="min-w-0 flex-1 text-[12.5px]">
               <div className="font-medium">Before it runs</div>
               <ul className="mt-0.5 flex flex-col gap-0.5 text-muted">
-                {lines.map((l) => (
+                {setup.map((l) => (
                   <li key={l}>{l}</li>
                 ))}
               </ul>
@@ -502,41 +551,6 @@ export function SetupHint() {
             )}
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-/** After "describe": the copilot found a template that already does this. */
-export function TemplateHint() {
-  const id = useCopilot((s) => s.templateHint);
-  const open = useCopilot((s) => s.open);
-  const templates = useBundles((s) => s.templates);
-  useEffect(() => {
-    if (id) void useBundles.getState().loadTemplates();
-  }, [id]);
-  const t = id ? templates?.find((x) => x.id === id) : undefined;
-  if (!t || open) return null;
-  const dismiss = () => useCopilot.setState({ templateHint: null });
-  return (
-    <div className="copilot-dock">
-      <div className="pop-up flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 shadow-pop" data-template-hint={t.id}>
-        <LayoutTemplate size={14} className="shrink-0 text-[var(--cat-ai)]" />
-        <span className="min-w-0 flex-1 text-[12.5px]">
-          The <span className="font-medium">“{t.name}”</span> template already does this.
-        </span>
-        <button
-          className="btn h-7 text-[12px]"
-          onClick={() => {
-            dismiss();
-            void useBundles.getState().useTemplate(t.id);
-          }}
-        >
-          Start from template
-        </button>
-        <button className="icon-btn" onClick={dismiss} title="Keep this draft">
-          <X size={14} />
-        </button>
       </div>
     </div>
   );
