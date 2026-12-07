@@ -8,6 +8,7 @@ Start with the control or result the user named.
 | **Inputs**, **Run**, **History**, **Save as test**, **Run tests** | [Preview and save a test](greet.md#driving-it-with-the-browser-and-script) | Browser with Rust backend |
 | **Publish**, **Live**, **History**, **Pause**, **Unpublish** | [Publish and stop a routine](published.md) | Browser with Rust backend and foreground CLI runner |
 | **Settings → Connections**, **Connect Notion**, **Refresh databases**, **Inbox** | [Connect and recover a read-only Notion workflow](notion.md) | Browser with Rust backend and loopback Notion stand-in |
+| **Allow approved Notion writes**, **Create Notion page**, **Approve**, **Reject** | [Write to Notion after approval](notion-writes.md) | Browser with Rust backend and loopback Notion and Outlook stand-ins |
 | `run --with`, `--set`, `--input`, `list` | [Run Greet and Shout](greet.md) | CLI |
 
 Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quoted text names a visible control, field label, or exact tooltip as indicated. For duplicate controls use the named section or tooltip. Record the Git revision, entry point, browser or OS, fixture, and actual outcome. Mark blocked and unrun paths explicitly. A browser run leaves native window, keyboard, Keychain and launchd behavior pending.

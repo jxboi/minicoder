@@ -108,6 +108,17 @@ pub struct Wait {
     pub deadline: Option<i64>,
 }
 
+impl Wait {
+    pub fn is_notion_write_key(key: &str) -> bool {
+        key.rsplit_once('/')
+            .is_some_and(|(_, suffix)| suffix.starts_with("notion-write:"))
+    }
+
+    pub fn is_notion_write(&self) -> bool {
+        self.kind == WaitKind::Approval && Self::is_notion_write_key(&self.key)
+    }
+}
+
 /// How a [`Wait`] was answered.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]

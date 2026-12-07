@@ -312,6 +312,9 @@ impl TriggerHub {
     /// The approval link for wait `key` of `run_id`, while the server is
     /// listening.
     pub async fn approval_url(&self, run_id: &str, key: &str) -> Option<String> {
+        if flow_core::run::Wait::is_notion_write_key(key) {
+            return None;
+        }
         let port = self.0.web.port().await?;
         Some(format!(
             "http://127.0.0.1:{port}{}",

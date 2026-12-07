@@ -84,6 +84,71 @@ impl Store {
     }
 }
 
+const NOTION_WRITES: &str = "notion-write-journal";
+
+impl Store {
+    pub fn claim_notion_write(
+        &self,
+        run_id: &str,
+        node_id: &str,
+        key: &str,
+        action: Value,
+    ) -> Result<Option<Value>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let run = self.load_run(run_id)?;
+        if run.trigger.is_some()
+            || run.from_node.is_some()
+            || !run
+                .workflow
+                .nodes
+                .iter()
+                .any(|node| node.kind == "trigger.manual")
+            || !run.workflow.nodes.iter().any(|node| {
+                node.id == node_id
+                    && matches!(
+                        node.kind.as_str(),
+                        "output.notion_create_page" | "output.notion_update_page"
+                    )
+            })
+            || self.is_routine_run(run_id)?
+        {
+            return Err(StoreError::Invalid(
+                "Start a full manual run in Preview to write to Notion".into(),
+            ));
+        }
+        if self.load(&run.workflow_id)? != run.workflow {
+            return Err(StoreError::Invalid(
+                "The workflow changed. Run again to review a fresh Notion proposal.".into(),
+            ));
+        }
+        if let Some(entry) = self.kv_get(NOTION_WRITES, key)?
+            && (entry["result"]["status"] != "failed" || entry["run"] == run_id)
+        {
+            return Ok(Some(entry["result"].clone()));
+        }
+        self.kv_set(
+            NOTION_WRITES,
+            key,
+            &serde_json::json!({
+                "run":run_id, "action":action, "result":{"status":"sending"}
+            }),
+        )?;
+        tx.commit()?;
+        Ok(None)
+    }
+
+    pub fn finish_notion_write(&self, key: &str, result: Value) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut entry = self
+            .kv_get(NOTION_WRITES, key)?
+            .ok_or_else(|| StoreError::Invalid("Notion write was never recorded".into()))?;
+        entry["result"] = result;
+        self.kv_set(NOTION_WRITES, key, &entry)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use flow_core::McpTransport;
@@ -130,5 +195,74 @@ mod tests {
         assert!(s.save_mcp_server(&server, None).is_err());
         s.delete_mcp_server("maps").unwrap();
         assert!(s.mcp_servers().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod notion_write_tests {
+    use super::*;
+    use flow_core::run::RunRecord;
+
+    #[test]
+    fn notion_write_claim_survives_reopen_and_checks_the_saved_draft() {
+        let dir = std::env::temp_dir().join(format!("notion-write-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("journal.db");
+        let store = Store::open(&path).unwrap();
+        let workflow: flow_core::Workflow = serde_json::from_value(serde_json::json!({
+            "id":"draft","name":"Draft","nodes":[
+                {"id":"start","kind":"trigger.manual","position":{"x":0,"y":0},"config":{}},
+                {"id":"write","kind":"output.notion_create_page","position":{"x":100,"y":0},"config":{}}
+            ]
+        })).unwrap();
+        store.import(&workflow).unwrap();
+        let record: RunRecord = serde_json::from_value(serde_json::json!({
+            "id":"run","workflowId":"draft","startedAt":1,"durationMs":0,
+            "status":"waiting","input":null,"workflow":workflow,"nodes":{}
+        }))
+        .unwrap();
+        store.save_run(&record).unwrap();
+        let action = serde_json::json!({"title":"Synthetic digest"});
+        assert_eq!(
+            store
+                .claim_notion_write("run", "write", "payload", action.clone())
+                .unwrap(),
+            None
+        );
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store
+                .claim_notion_write("run", "write", "payload", action.clone())
+                .unwrap()
+                .unwrap()["status"],
+            "sending"
+        );
+        store
+            .finish_notion_write(
+                "payload",
+                serde_json::json!({"status":"written","pageId":"fake"}),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .claim_notion_write("run", "write", "payload", action.clone())
+                .unwrap()
+                .unwrap()["pageId"],
+            "fake"
+        );
+        let mut edited = workflow;
+        edited.nodes[1].config = serde_json::json!({"title":"Changed"});
+        store.save(&edited).unwrap();
+        assert!(
+            store
+                .claim_notion_write("run", "write", "another", action)
+                .unwrap_err()
+                .to_string()
+                .contains("workflow changed")
+        );
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

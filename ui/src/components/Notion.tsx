@@ -36,15 +36,28 @@ export function NotionAccess() {
 
 /** **Connect Notion**: how to make an internal integration and share a
  * database with it, then a token check that names the workspace. */
+function WriteAccess({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2 text-[12.5px]">
+      <input type="checkbox" checked={enabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        Allow approved Notion writes
+        {enabled && <span className="block text-muted">Enable Insert content for creation or Update content for updates in Notion. Share only the targets this integration needs. Notion checks permissions when the approved action runs.</span>}
+      </span>
+    </label>
+  );
+}
+
 export function NotionConnect({ onDone }: { onDone: () => void }) {
   const [token, setToken] = useState("");
+  const [approvedWrites, setApprovedWrites] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connect = async () => {
     setChecking(true);
     setError(null);
     try {
-      const list = await api.notionConnect(token.trim(), null);
+      const list = await api.notionConnect(token.trim(), null, approvedWrites);
       useConnections.setState({ list, loaded: true });
       const added = list.find((c) => c.kind === "notion");
       toast(added?.account ? `Notion connected: ${added.account}` : "Notion connected");
@@ -80,12 +93,13 @@ export function NotionConnect({ onDone }: { onDone: () => void }) {
             </a>{" "}
             and choose <b className="font-medium">New connection → API token</b>.
           </li>
-          <li>Under content capabilities, leave only <b className="font-medium">Read content</b> enabled. Turn off <b className="font-medium">Insert content</b> and <b className="font-medium">Update content</b>, then copy the API token.</li>
+          <li hidden={approvedWrites}>Under content capabilities, leave only <b className="font-medium">Read content</b> enabled. Turn off <b className="font-medium">Insert content</b> and <b className="font-medium">Update content</b>, then copy the API token.</li>
           <li>
             Open the database to read, then <b className="font-medium">Actions → More → Connections</b> and add the integration.
           </li>
         </ol>
         <NotionAccess />
+        <WriteAccess enabled={approvedWrites} onChange={setApprovedWrites} />
         <label className="grid grid-cols-[112px_1fr] items-center gap-3">
           <span className="text-[12.5px] text-muted">Token</span>
           <input
@@ -131,12 +145,13 @@ export function NotionCard({ status }: { status: ConnectionStatus }) {
   const [confirming, setConfirming] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [token, setToken] = useState("");
+  const [approvedWrites, setApprovedWrites] = useState(false);
   const [checking, setChecking] = useState(false);
   const ready = status.hasValue;
   const replace = async () => {
     setChecking(true);
     try {
-      const list = await api.notionConnect(token.trim(), status.id);
+      const list = await api.notionConnect(token.trim(), status.id, approvedWrites);
       useConnections.setState({ list, loaded: true });
       toast(`New token saved for ${status.name}`);
       setReplacing(false);
@@ -174,6 +189,12 @@ export function NotionCard({ status }: { status: ConnectionStatus }) {
             <span className="font-mono">{status.hostAllowlist.join(", ")}</span>.
           </span>
         </div>
+        {status.notionWriteWorkspace ? (
+          <div className="text-[12px] text-muted">
+            Approved writes enabled · Workspace ID <code className="select-all">{status.notionWriteWorkspace}</code>
+          </div>
+        ) : ready && <div className="text-[12px] text-muted">Read only</div>}
+        {replacing && <WriteAccess enabled={approvedWrites} onChange={setApprovedWrites} />}
         {replacing && (
           <label className="grid grid-cols-[112px_1fr] items-center gap-3">
             <span className="text-[12.5px] text-muted">New token</span>

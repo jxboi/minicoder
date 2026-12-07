@@ -67,6 +67,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         outlook::builtins(),
         gmail::builtins(),
         notion::builtins(),
+        notion::write::builtins(),
         issue_summary::builtins(),
         issue_labels::builtins(),
         data::builtins(),

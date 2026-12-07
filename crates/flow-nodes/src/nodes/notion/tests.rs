@@ -80,6 +80,7 @@ fn token() -> Token {
         workspace_name: "Acme".into(),
         bot_id: "bot-1".into(),
         bot_name: "MiniCoder".into(),
+        write_grant: None,
     }
 }
 

@@ -32,6 +32,8 @@
 import http from "node:http";
 
 const PORT = Number(process.env.PORT ?? 8790);
+import { randomUUID } from "node:crypto";
+
 const TOKEN = process.env.NOTION_STANDIN_TOKEN ?? "ntn_demo_token";
 const WORKSPACE = { id: "6b1c5e7a-2d4f-4b8e-9c1a-7e3f5d2b9a10", name: "Acme" };
 const FEEDBACK = "2f1e9c4a-0b7d-4c1e-9a55-3d2b8e6f7a10";
@@ -150,11 +152,100 @@ function setProperty(p, name, value) {
   return true;
 }
 
+// One private parent for the write demonstrations.
+const parentPage = "5ce2251e-c831-4878-9df0-885c5888197c";
+const pageKey = (id) => id?.replaceAll("-", "");
+const created = new Map();
+const blocks = new Map();
+const writes = [];
+let allowWrites = true;
+let loseResponse = false;
+
+function readPage(id) {
+  if (pageKey(id) === pageKey(parentPage)) {
+    return {
+      object: "page", id: parentPage, last_edited_time: "2025-09-03T00:00:00.000Z",
+      parent: { type: "workspace", workspace: true },
+      properties: { title: { type: "title", title: text("Private digest archive") } },
+    };
+  }
+  const row = Object.entries(store).filter(([source]) => shared.has(source))
+    .flatMap(([, rows]) => rows).map(wire).find((row) => pageKey(row.id) === pageKey(id));
+  const entry = created.get(pageKey(id));
+  return row ?? (entry && (!entry.parent.data_source_id || shared.has(entry.parent.data_source_id)) ? entry : null);
+}
+
+function deliverWrite(req, res, path, body) {
+  const pageRoute = path.match(/^\/v1\/pages\/([0-9a-f-]+)$/);
+  const childrenRoute = path.match(/^\/v1\/blocks\/([0-9a-f-]+)\/children$/);
+  const creating = req.method === "POST" && path === "/v1/pages";
+  if (!creating && !(req.method === "PATCH" && (pageRoute || childrenRoute))) return false;
+  writes.push({ method: req.method, path, body });
+  if (!allowWrites) {
+    error(res, 403, "restricted_resource", "The synthetic token lacks write permission");
+    return true;
+  }
+  const target = creating ? body.parent?.page_id : (pageRoute ?? childrenRoute)[1];
+  const source = [...shared].find((id) => pageKey(id) === pageKey(body.parent?.data_source_id));
+  if (!(source || readPage(target))) {
+    error(res, 404, "object_not_found", "The synthetic target is not shared");
+    return true;
+  }
+  let result;
+  if (creating) {
+    const id = randomUUID();
+    result = { object: "page", id, last_edited_time: ago(0), properties: body.properties,
+      parent: source ? { type: "data_source_id", data_source_id: source } : { type: "page_id", page_id: target } };
+    created.set(pageKey(id), result);
+    blocks.set(pageKey(id), body.children ?? []);
+  } else if (childrenRoute) {
+    const items = [...(blocks.get(pageKey(target)) ?? []), ...body.children];
+    blocks.set(pageKey(target), items);
+    const row = Object.values(store).flat().find((p) => pageKey(wire(p).id) === pageKey(target));
+    if (row) touch(row);
+    else if (created.has(pageKey(target))) created.get(pageKey(target)).last_edited_time = ago(0);
+    result = { object: "list", results: body.children };
+  } else {
+    result = readPage(target);
+    const row = Object.values(store).flat().find((p) => pageKey(wire(p).id) === pageKey(target));
+    for (const [name, property] of Object.entries(body.properties)) {
+      const type = result.properties[name]?.type;
+      if (!type || !(type in property)) {
+        error(res, 400, "validation_error", "The synthetic property type does not match");
+        return true;
+      }
+      if (row) {
+        const value = type === "status" ? property.status.name : property[type].map((part) => part.text.content).join("");
+        setProperty(row, name, value);
+      } else {
+        result.properties[name][type] = property[type];
+        result.last_edited_time = ago(0);
+      }
+    }
+    result = readPage(target);
+  }
+  if (loseResponse) {
+    loseResponse = false;
+    req.socket.destroy();
+    return true;
+  }
+  send(res, 200, result);
+  return true;
+}
+
 /** The stand-in's test controls, under /_standin/. */
 function control(path, q) {
   const source = q.get("source") ?? FEEDBACK;
   const p = q.get("n") ? find(q.get("n")) : null;
   switch (path) {
+    case "/_standin/writes":
+      return { requests: writes, created: [...created.values()] };
+    case "/_standin/write-permission":
+      allowWrites = q.get("enabled") === "true";
+      return { allowWrites };
+    case "/_standin/drop-write-response":
+      loseResponse = true;
+      return { loseResponse };
     case "/_standin/unshare":
       shared.delete(q.get("id") ?? FEEDBACK);
       return { shared: [...shared] };
@@ -239,29 +330,51 @@ http
         }));
         return send(res, 200, { object: "list", results, has_more: false, next_cursor: null });
       }
-      const ds = path.match(/^\/v1\/data_sources\/([0-9a-f-]+)$/);
+      if (deliverWrite(req, res, path, b)) return;
+      const getPage = path.match(/^\/v1\/pages\/([0-9a-f-]+)$/);
+      if (req.method === "GET" && getPage) {
+        const p = readPage(getPage[1]);
+        return p ? send(res, 200, p) : error(res, 404, "object_not_found", "The synthetic page is not shared");
+      }
+      const getChildren = path.match(/^\/v1\/blocks\/([0-9a-f-]+)\/children$/);
+      if (req.method === "GET" && getChildren) {
+        const id = pageKey(getChildren[1]);
+        if (!readPage(id)) return error(res, 404, "object_not_found", "The synthetic page is not shared");
+        const own = (blocks.get(id) ?? []).map((block) => ({
+          ...block, paragraph: { rich_text: block.paragraph.rich_text.map((part) => ({ ...part, plain_text: part.text.content })) },
+        }));
+        const children = [...created.values()].filter((p) => pageKey(p.parent.page_id) === id)
+          .map((p) => ({ object: "block", type: "child_page", id: p.id }));
+        return send(res, 200, { object: "list", results: [...own, ...children].slice(0, Number(url.searchParams.get("page_size") ?? 100)) });
+      }
+      const dsId = (id) => Object.keys(sources).find((known) => pageKey(known) === pageKey(id));
+      const ds = dsId(path.match(/^\/v1\/data_sources\/([0-9a-f-]+)$/)?.[1]);
       if (req.method === "GET" && ds) {
-        if (!shared.has(ds[1])) return error(res, 404, "object_not_found", `Could not find data_source with ID: ${ds[1]}.`);
+        if (!shared.has(ds)) return error(res, 404, "object_not_found", `Could not find data_source with ID: ${ds}.`);
         const properties = Object.fromEntries(
-          schemas[ds[1]].map(([name, id, type]) => [
+          schemas[ds].map(([name, id, type]) => [
             name,
             { id, name, type, [type]: OPTIONS[id] ? { options: OPTIONS[id].map((o, i) => ({ id: `${id}-${i}`, name: o })) } : {} },
           ]),
         );
-        return send(res, 200, { object: "data_source", id: ds[1], title: text(sources[ds[1]].name), properties });
+        return send(res, 200, { object: "data_source", id: ds, title: text(sources[ds].name), properties });
       }
-      const m = path.match(/^\/v1\/data_sources\/([0-9a-f-]+)\/query$/);
+      const m = dsId(path.match(/^\/v1\/data_sources\/([0-9a-f-]+)\/query$/)?.[1]);
       if (req.method === "POST" && m) {
-        if (!shared.has(m[1]))
+        if (!shared.has(m))
           return error(
             res,
             404,
             "object_not_found",
-            `Could not find data_source with ID: ${m[1]}. Make sure the relevant pages and databases are shared with your integration.`,
+            `Could not find data_source with ID: ${m}. Make sure the relevant pages and databases are shared with your integration.`,
           );
         const since = b.filter?.last_edited_time?.on_or_after ?? "";
         // Notion's query leaves out archived and trashed pages.
-        const rows = store[m[1]]
+        if (b.sorts?.some((sort) => sort.timestamp === "created_time")) {
+          const entries = [...created.values()].reverse().filter((p) => p.parent.data_source_id === m);
+          return send(res, 200, { object: "list", results: entries.slice(0, b.page_size ?? 10) });
+        }
+        const rows = store[m]
           .filter((p) => !p.archived && !p.in_trash && p.last_edited_time >= since)
           .sort((x, y) => y.last_edited_time.localeCompare(x.last_edited_time))
           .map(wire);
