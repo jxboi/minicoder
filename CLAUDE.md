@@ -1,5 +1,7 @@
 # Minicoder
 
+Follow the workflow verification instructions in `AGENTS.md`.
+
 ## Issues
 
 Every issue carries one difficulty label (`difficulty:easy`, `difficulty:medium`, `difficulty:hard`) and one risk label (`risk:low`, `risk:medium`, `risk:high`). Add both when you file an issue, and when you pick up one that lacks them. Difficulty is how much work the fix takes; risk is how much breaks if the fix is wrong.
