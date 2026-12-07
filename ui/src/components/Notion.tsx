@@ -18,7 +18,7 @@ export function NotionMark({ size = 13 }: { size?: number }) {
 
 /** What a Notion integration lets MiniCoder do, said before the token is
  * saved. */
-export function NotionAccess() {
+export function NotionAccess({ approvedWrites = false }: { approvedWrites?: boolean }) {
   return (
     <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-relaxed text-muted" data-notion-access>
       <li>
@@ -26,8 +26,19 @@ export function NotionAccess() {
         each page's <b className="font-medium text-text">Actions → More → Connections</b> menu in Notion.
       </li>
       <li>
-        MiniCoder reads <b className="font-medium text-text">only the database each routine is bound to</b>: titles, properties, edit
-        times and links. Not page bodies, and it never writes to Notion.
+        Read-only by default. MiniCoder reads <b className="font-medium text-text">only the database each routine is bound to</b>: titles,
+        properties, edit times and links, not page bodies.{" "}
+        {approvedWrites ? (
+          <>
+            With approved writes enabled, an opted-in saved manual workflow writes{" "}
+            <b className="font-medium text-text">only after you approve the target and proposed change</b>.
+          </>
+        ) : (
+          <>
+            With approved writes off, it does not write; an opted-in saved manual workflow writes{" "}
+            <b className="font-medium text-text">only after you approve the target and proposed change</b>.
+          </>
+        )}
       </li>
       <li>The token is kept in your system keychain and sent only to Notion's API. Remove the integration any time in Notion.</li>
     </ul>
@@ -35,22 +46,27 @@ export function NotionAccess() {
 }
 
 /** **Connect Notion**: how to make an internal integration and share a
- * database with it, then a token check that names the workspace. */
+ * database or page with it, then a token check that names the workspace. */
 function WriteAccess({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
   return (
     <label className="flex items-start gap-2 text-[12.5px]">
-      <input type="checkbox" checked={enabled} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" checked={enabled} onChange={(e) => onChange(e.target.checked)} className="mt-[3px]" />
       <span>
         Allow approved Notion writes
-        {enabled && <span className="block text-muted">Enable Insert content for creation or Update content for updates in Notion. Share only the targets this integration needs. Notion checks permissions when the approved action runs.</span>}
+        {enabled && (
+          <span className="block text-muted">
+            Enable Insert content for creation or Update content for updates in Notion. Share only the targets this integration needs. Notion
+            checks permissions when the approved action runs.
+          </span>
+        )}
       </span>
     </label>
   );
 }
 
-export function NotionConnect({ onDone }: { onDone: () => void }) {
+export function NotionConnect({ onDone, initialApprovedWrites = false }: { onDone: () => void; initialApprovedWrites?: boolean }) {
   const [token, setToken] = useState("");
-  const [approvedWrites, setApprovedWrites] = useState(false);
+  const [approvedWrites, setApprovedWrites] = useState(initialApprovedWrites);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connect = async () => {
@@ -76,7 +92,11 @@ export function NotionConnect({ onDone }: { onDone: () => void }) {
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">Connect Notion</div>
-          <div className="text-[12px] text-muted">Read a database you share with a Notion integration.</div>
+          <div className="text-[12px] text-muted" data-notion-subtitle>
+            {approvedWrites
+              ? "Read shared pages and databases, or write in an opted-in saved manual workflow after you approve the target and proposed change."
+              : "Read a database you share with a Notion integration. Read-only by default; approved manual writes are opt-in."}
+          </div>
         </div>
       </div>
       <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
@@ -93,12 +113,24 @@ export function NotionConnect({ onDone }: { onDone: () => void }) {
             </a>{" "}
             and choose <b className="font-medium">New connection → API token</b>.
           </li>
-          <li hidden={approvedWrites}>Under content capabilities, leave only <b className="font-medium">Read content</b> enabled. Turn off <b className="font-medium">Insert content</b> and <b className="font-medium">Update content</b>, then copy the API token.</li>
+          {approvedWrites ? (
+            <li>
+              Under content capabilities, keep <b className="font-medium">Read content</b> enabled and turn on{" "}
+              <b className="font-medium">Insert content</b> for creation or <b className="font-medium">Update content</b> for updates, then
+              copy the API token.
+            </li>
+          ) : (
+            <li>
+              Under content capabilities, leave only <b className="font-medium">Read content</b> enabled. Turn off{" "}
+              <b className="font-medium">Insert content</b> and <b className="font-medium">Update content</b>, then copy the API token.
+            </li>
+          )}
           <li>
-            Open the database to read, then <b className="font-medium">Actions → More → Connections</b> and add the integration.
+            {approvedWrites ? "Open each page or database to share" : "Open the database to read"}, then{" "}
+            <b className="font-medium">Actions → More → Connections</b> and add the integration.
           </li>
         </ol>
-        <NotionAccess />
+        <NotionAccess approvedWrites={approvedWrites} />
         <WriteAccess enabled={approvedWrites} onChange={setApprovedWrites} />
         <label className="grid grid-cols-[112px_1fr] items-center gap-3">
           <span className="text-[12.5px] text-muted">Token</span>
@@ -185,8 +217,10 @@ export function NotionCard({ status }: { status: ConnectionStatus }) {
         <div className="grid grid-cols-[112px_1fr] items-start gap-3">
           <span className="text-[12.5px] text-muted">Access</span>
           <span className="text-[12px] leading-relaxed text-muted" data-notion-card-access>
-            Databases shared with the integration; each routine reads only the one it's bound to, never page bodies. Sent only to{" "}
-            <span className="font-mono">{status.hostAllowlist.join(", ")}</span>.
+            {status.notionWriteWorkspace
+              ? "Pages and databases shared with the integration; each routine reads only the database it's bound to (never page bodies), and an opted-in saved manual workflow writes only after you approve the target and proposed change."
+              : "Databases shared with the integration; each routine reads only the one it's bound to, never page bodies."}{" "}
+            Sent only to <span className="font-mono">{status.hostAllowlist.join(", ")}</span>.
           </span>
         </div>
         {status.notionWriteWorkspace ? (
