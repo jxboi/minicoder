@@ -109,14 +109,20 @@ export function Sidebar() {
         <span className="text-[11px] font-medium text-subtle">Workflows</span>
         <div className="flex items-center gap-0.5">
           <button
-            onClick={() => void useBundles.getState().importFile()}
+            onClick={(e) => {
+              e.currentTarget.focus();
+              void useBundles.getState().importFile();
+            }}
             className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
             title="Import a .minicoder file"
           >
             <FileUp size={13} />
           </button>
           <button
-            onClick={() => void useBundles.getState().openGallery()}
+            onClick={(e) => {
+              e.currentTarget.focus();
+              void useBundles.getState().openGallery();
+            }}
             className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
             title="New from template"
           >
@@ -136,6 +142,7 @@ export function Sidebar() {
         {list.map((w) => (
           <div
             key={w.id}
+            data-workflow-active={(w.id === currentId && !inInbox) || undefined}
             onClick={() => void open(w.id)}
             onMouseLeave={() => confirming === w.id && setConfirming(null)}
             className={clsx(
