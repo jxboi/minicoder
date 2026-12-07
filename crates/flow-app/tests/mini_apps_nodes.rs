@@ -325,7 +325,7 @@ fn each_listener_gets_each_record_once_and_a_run_never_restarts_itself() {
                     app_id: &app_id,
                     revision: rev.revision,
                     values: &values(json!({ "name": "Bo", "email": "bo@example.com" })),
-                    source: RecordSource::Import,
+                    source: RecordSource::Page,
                     source_run: None,
                     source_workflow: None,
                 },
