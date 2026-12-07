@@ -1,7 +1,7 @@
 {
   "id": "cli-rsvp-from-email",
   "name": "RSVP from email",
-  "description": "Every 30 minutes, reads the RSVP folder in Outlook (catching up since the last run), pulls each email's patron name, address and event out with AI extract, and adds them to Gala RSVP through the same checks as its page (docs/MINI-APPS-PLAN.md, Phase 3). Each new record starts Register patron. Needs an Outlook connection, a model key and the Gala RSVP mini app.",
+  "description": "Every 30 minutes, reads the RSVP folder in Outlook (catching up since the last run), pulls each email's patron name, address and event out with AI extract, and adds them to Gala RSVP through the same checks as its page. Each new record starts Register patron. Needs an Outlook connection, a model key and the Gala RSVP mini app.",
   "nodes": [
     {
       "id": "every",

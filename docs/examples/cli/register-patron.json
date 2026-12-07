@@ -1,7 +1,7 @@
 {
   "id": "cli-register-patron",
   "name": "Register patron",
-  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email (docs/MINI-APPS-PLAN.md, Phase 3). Turn triggers on, then add a record with Try it: a confirmed RSVP shows its confirmation, one that arrived when Gala Night was full says so. Needs the Gala RSVP mini app (docs/examples/cli/mini-apps/gala-rsvp.json).",
+  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email. Turn triggers on, then add a record with Try it: a confirmed RSVP shows its confirmation, one that arrived when Gala Night was full says so. Needs the Gala RSVP mini app and its Gala Night event.",
   "nodes": [
     {
       "id": "submitted",

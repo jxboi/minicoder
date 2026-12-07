@@ -446,6 +446,229 @@
     }
   },
   {
+    "kind": "trigger.mini_app",
+    "label": "Mini app submitted",
+    "category": "trigger",
+    "description": "Run for each new record of a mini app, from its page or a workflow",
+    "icon": "clipboard-check",
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "record",
+        "label": "Record",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "confirmation",
+        "label": "Confirmation",
+        "type": "text",
+        "multiple": false
+      },
+      {
+        "id": "source",
+        "label": "Source",
+        "type": "text",
+        "multiple": false
+      },
+      {
+        "id": "status",
+        "label": "Status",
+        "type": "text",
+        "multiple": false
+      },
+      {
+        "id": "reason",
+        "label": "Reason",
+        "type": "text",
+        "multiple": false
+      },
+      {
+        "id": "event",
+        "label": "Event",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputsFrom": {
+      "field": "fields",
+      "prefix": "",
+      "type": "any"
+    },
+    "configSchema": {
+      "properties": {
+        "fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array",
+          "x-hidden": true
+        },
+        "miniApp": {
+          "default": "",
+          "description": "Its records are checked against the app's current fields.",
+          "title": "Mini app",
+          "type": "string",
+          "x-widget": "mini_app"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "miniApp",
+        "fields"
+      ],
+      "x-summary": "miniApp"
+    }
+  },
+  {
+    "kind": "output.mini_app_add",
+    "label": "Add to mini app",
+    "category": "output",
+    "description": "Add a record, checked like the mini app's page",
+    "icon": "clipboard-plus",
+    "inputs": [
+      {
+        "id": "values",
+        "label": "Values",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "record",
+        "label": "Record",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "status",
+        "label": "Status",
+        "type": "text",
+        "multiple": false
+      },
+      {
+        "id": "errors",
+        "label": "Errors",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "inputsFrom": {
+      "field": "fields",
+      "prefix": "",
+      "type": "any"
+    },
+    "configSchema": {
+      "properties": {
+        "fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array",
+          "x-hidden": true
+        },
+        "miniApp": {
+          "default": "",
+          "description": "Its records are checked against the app's current fields.",
+          "title": "Mini app",
+          "type": "string",
+          "x-widget": "mini_app"
+        },
+        "onInvalid": {
+          "default": "fail",
+          "description": "fail: the step fails with the field messages. continue: they go to Errors, so the workflow can ask for what's missing.",
+          "enum": [
+            "fail",
+            "continue"
+          ],
+          "title": "On invalid",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "miniApp",
+        "fields",
+        "onInvalid"
+      ],
+      "x-summary": "miniApp"
+    }
+  },
+  {
+    "kind": "data.event_availability",
+    "label": "Event availability",
+    "category": "data",
+    "description": "Seats left at an event, without taking one",
+    "icon": "ticket",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "open",
+        "label": "Open",
+        "type": "boolean",
+        "multiple": false
+      },
+      {
+        "id": "quota",
+        "label": "Quota",
+        "type": "any",
+        "multiple": false
+      },
+      {
+        "id": "seats_taken",
+        "label": "Seats taken",
+        "type": "number",
+        "multiple": false
+      },
+      {
+        "id": "seats_left",
+        "label": "Seats left",
+        "type": "any",
+        "multiple": false
+      },
+      {
+        "id": "full",
+        "label": "Full",
+        "type": "boolean",
+        "multiple": false
+      },
+      {
+        "id": "event",
+        "label": "Event",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "event": {
+          "default": "",
+          "description": "Picked, or an id or name from an earlier step, e.g. {{ input.event }}.",
+          "title": "Event",
+          "type": "string",
+          "x-widget": "event"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "event"
+      ],
+      "x-summary": "event"
+    }
+  },
+  {
     "kind": "ai.prompt",
     "label": "Prompt",
     "category": "ai",

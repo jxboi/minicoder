@@ -24,6 +24,12 @@ icon: string, inputs: Array<PortSpec>, outputs: Array<PortSpec>,
  */
 outputsFrom?: PortsFrom, 
 /**
+ * More inputs derived from the node's config, listed after `inputs`;
+ * see [`NodeDescriptor::inputs_for`]. **Add to mini app** takes one
+ * per field of its mini app this way.
+ */
+inputsFrom?: PortsFrom, 
+/**
  * JSON Schema (an `object` schema) for the node's `config`.
  */
 configSchema: JsonValue, };
