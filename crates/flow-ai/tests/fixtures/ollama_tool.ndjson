@@ -1,2 +1,0 @@
-{"model":"llama3.2","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"fetch_weather","arguments":{"input":{"city":"Lima"}}}}]},"done":false}
-{"model":"llama3.2","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":80,"eval_count":19}
