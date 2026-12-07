@@ -1,7 +1,8 @@
-import { useEffect, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, Check, CircleAlert, LayoutTemplate, Link2, Plug, Puzzle, Workflow, X } from "lucide-react";
 import { transport } from "../lib/ipc";
 import { nodeIcon } from "../lib/icons";
+import { focusableControls, handleDialogKey, modalOpen } from "../lib/modal";
 import type { NeededConnection, NeededMcpServer, Template } from "../lib/types";
 import { useWorkflows } from "../store/workflows";
 import { useGraph } from "../store/graph";
@@ -9,35 +10,51 @@ import { MODEL_KINDS, nodeProvider, useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { describe } from "../store/catalog";
 
-/** Closes on Escape while `open`. */
-function useEscape(open: boolean, close: () => void) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close();
+function Dialog({ label, width, onClose, children }: { label: string; width: number; onClose: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    element.showModal();
+    const preferred = element.querySelector<HTMLElement>("[data-modal-initial]");
+    if (preferred && !preferred.matches(":disabled") && preferred.getClientRects().length > 0) {
+      preferred.focus();
+    } else if (!element.contains(document.activeElement) || document.activeElement === element) {
+      focusableControls(element)[0]?.focus();
+    }
+    return () => {
+      if (element.open) element.close();
+      if (!modalOpen()) {
+        if (previous?.isConnected && previous !== document.body) {
+          previous.focus({ preventScroll: true });
+        } else {
+          document.querySelector<HTMLElement>("[data-workflow-active] button, main button")?.focus({ preventScroll: true });
+        }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, close]);
-}
+  }, []);
 
-function Dialog({ label, width, onClose, children }: { label: string; width: number; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        onMouseDown={(e) => e.stopPropagation()}
-        style={{ width }}
-        className="pop-in flex max-h-[calc(100vh-48px)] max-w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
-      >
-        {children}
-      </div>
-    </div>
+    <dialog
+      ref={dialog}
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onKeyDown={handleDialogKey}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onClose();
+      }}
+      style={{ width }}
+      className="pop-in m-auto max-h-[calc(100vh-48px)] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-xl border border-line bg-surface text-text shadow-pop open:flex backdrop:bg-[var(--overlay)]"
+    >
+      {children}
+    </dialog>
   );
 }
 
@@ -126,11 +143,14 @@ export function TemplateGallery() {
   const open = useBundles((s) => s.galleryOpen);
   const templates = useBundles((s) => s.templates);
   const close = useBundles.getState().closeGallery;
-  useEscape(open, close);
   if (!open) return null;
+  return <TemplateGalleryView templates={templates} onClose={close} />;
+}
+
+export function TemplateGalleryView({ templates, onClose }: { templates: Template[] | null; onClose: () => void }) {
   return (
-    <Dialog label="New from template" width={760} onClose={close}>
-      <Header icon={<LayoutTemplate size={15} />} title="New from template" onClose={close} />
+    <Dialog label="New from template" width={760} onClose={onClose}>
+      <Header icon={<LayoutTemplate size={15} />} title="New from template" onClose={onClose} />
       <div className="min-h-0 overflow-y-auto px-5 py-4">
         <p className="mb-4 text-[12.5px] leading-relaxed text-muted">
           Each template becomes a new workflow you can change. The chips show the connections and MCP servers it uses; if you don't
@@ -141,7 +161,7 @@ export function TemplateGallery() {
         ) : templates.length === 0 ? (
           <div className="grid justify-items-center gap-3 py-10 text-[12.5px] text-subtle">
             {transport === "simulator" ? "Templates are available in the desktop app or when connected to the server." : "No templates available."}
-            <button className="btn" onClick={() => { close(); void useWorkflows.getState().create(); }}>Start from scratch</button>
+            <button className="btn" onClick={() => { onClose(); void useWorkflows.getState().create(); }}>Start from scratch</button>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
@@ -178,27 +198,49 @@ export function ImportSummary() {
   const report = useBundles((s) => s.report);
   const source = useBundles((s) => s.source);
   const close = useBundles.getState().closeReport;
-  useEscape(!!report, close);
   const nodes = useGraph((s) => s.nodes);
   const { settings: aiSettings, providers, loaded } = useAi();
   if (!report) return null;
-  const models = nodes.filter((n) => MODEL_KINDS.has(n.data.kind));
-  const needsProvider = models.some((n) => {
-    const provider = providers.find((p) => p.provider === nodeProvider(n.data.config, aiSettings));
-    return !provider || (provider.needsKey && !provider.hasKey);
-  });
+  return (
+    <ImportSummaryView
+      report={report}
+      source={source}
+      needsProvider={nodes.some((n) => {
+        if (!MODEL_KINDS.has(n.data.kind)) return false;
+        const provider = providers.find((p) => p.provider === nodeProvider(n.data.config, aiSettings));
+        return !provider || (provider.needsKey && !provider.hasKey);
+      })}
+      loaded={loaded}
+      onClose={close}
+    />
+  );
+}
+
+export function ImportSummaryView({
+  report,
+  source,
+  needsProvider,
+  loaded,
+  onClose,
+}: {
+  report: NonNullable<ReturnType<typeof useBundles.getState>["report"]>;
+  source: "file" | "template" | null;
+  needsProvider: boolean;
+  loaded: boolean;
+  onClose: () => void;
+}) {
   const settings = (section: "connections" | "mcp", name: string, kind?: NeededConnection["kind"]) => {
-    close();
+    onClose();
     useAi.getState().openSettings(section, { name, kind });
   };
   const missing = report.missingConnections.length + report.missingMcpServers.length + report.unknownKinds.length;
   const subs = report.imported.slice(1);
   return (
-    <Dialog label="Import summary" width={520} onClose={close}>
+    <Dialog label="Import summary" width={520} onClose={onClose}>
       <Header
         icon={missing || needsProvider ? <CircleAlert size={15} /> : <Check size={15} />}
         title={source === "template" ? "Created from template" : "Workflow imported"}
-        onClose={close}
+        onClose={onClose}
       />
       <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-4" data-import-report>
         <div>
@@ -215,7 +257,7 @@ export function ImportSummary() {
         {needsProvider && (
           <section>
             <p>{loaded ? "Configure an AI provider for the model steps before running." : "Check your AI provider settings before running."}</p>
-            <button className="btn mt-2" onClick={() => { close(); useAi.getState().openSettings("ai"); }}>Open AI settings</button>
+            <button className="btn mt-2" onClick={() => { onClose(); useAi.getState().openSettings("ai"); }}>Open AI settings</button>
           </section>
         )}
         {report.missingConnections.length > 0 && (
@@ -268,7 +310,7 @@ export function ImportSummary() {
         )}
       </div>
       <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
-        <button onClick={close} className="btn-primary">
+        <button onClick={onClose} className="btn-primary" autoFocus data-modal-initial>
           Open workflow
         </button>
       </footer>
