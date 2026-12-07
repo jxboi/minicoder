@@ -87,6 +87,13 @@ assert.equal((await settled(created[0])).nodes.notion.outputs.out.status, "writt
 const replay = await proposal();
 await answer(...replay, "Approve");
 assert.equal((await settled(replay[0])).nodes.notion.outputs.out.status, "written");
+const changedContent = structuredClone(fixture);
+changedContent.nodes.find((node) => node.id === "notion").config.content = "The digest was recomputed.";
+await save(changedContent);
+const recomputed = await proposal();
+assert.match(recomputed[1].message, /digest was recomputed/);
+await answer(...recomputed, "Approve");
+assert.equal((await settled(recomputed[0])).nodes.notion.outputs.out.duplicate, true);
 assert.equal((await writes()).created.length, 1);
 assert.equal((await writes()).requests.length, 1);
 

@@ -184,6 +184,7 @@ struct Mutation {
     path: String,
     body: Value,
     proposed: String,
+    create_title: Option<String>,
 }
 
 impl WritePage {
@@ -237,6 +238,7 @@ impl WritePage {
                 path: "/pages".into(),
                 body,
                 proposed: format!("Title: {title}\n\nContent (literal text):\n{content}"),
+                create_title: Some(title),
             });
         }
         if config.change == "append content" {
@@ -249,6 +251,7 @@ impl WritePage {
                 path: format!("/blocks/{}/children", target.id),
                 body: json!({"children": paragraphs(&content)}),
                 proposed: format!("Append literal text:\n{content}"),
+                create_title: None,
             });
         }
         let property = config.property.trim();
@@ -295,6 +298,7 @@ impl WritePage {
             proposed: format!(
                 "Property: {property}\nCurrent value: {old_value}\nNew value: {value}"
             ),
+            create_title: None,
         })
     }
 
@@ -385,12 +389,19 @@ impl NodeExecutor for WritePage {
         let mut mutation = self.mutation(&cfg, &target, ctx, &inputs)?;
         let mut action = json!({
             "workspace": token.workspace_id, "target": id, "targetType": target_kind,
-            "method": mutation.method.as_str(), "path": mutation.path, "body": mutation.body,
+            "method": mutation.method.as_str(), "path": mutation.path,
         });
-        let delivery = hash(&action);
+        // A retried digest may re-read its inputs. A title under a fixed
+        // parent identifies one creation intent even if its content changed.
+        let intent = mutation
+            .create_title
+            .as_ref()
+            .map_or_else(|| hash(&mutation.body), |title| hash(&json!(title)));
+        let delivery = hash(&json!([action, intent]));
         let marker = format!("MiniCoder action: {delivery}");
         let approval = hash(&json!([
             delivery,
+            mutation.body,
             connection.id,
             token.write_grant,
             target.revision(),
@@ -462,10 +473,6 @@ impl NodeExecutor for WritePage {
         }
         // The journal remembers the exact request's fingerprint without retaining
         // a second copy of private content beyond workflow History.
-        action
-            .as_object_mut()
-            .expect("action is an object")
-            .remove("body");
         action["payloadSha256"] = json!(hash(&mutation.body));
         if let Some(mut previous) = journal
             .claim(&ctx.run_id, &ctx.node_id, &delivery, action)
@@ -481,6 +488,7 @@ impl NodeExecutor for WritePage {
                         .finish(&delivery, result.clone())
                         .await
                         .map_err(NodeError)?;
+                    ctx.log("Recovered the previously created Notion page.");
                     return Ok(super::super::out("out", result));
                 }
                 return Err(NodeError::new(UNCERTAIN));
@@ -490,6 +498,7 @@ impl NodeExecutor for WritePage {
                     previous["message"].as_str().unwrap_or_default().to_string(),
                 ));
             }
+            ctx.log("This Notion action already completed. No new write was sent.");
             previous["duplicate"] = Value::Bool(true);
             return Ok(super::super::out("out", previous));
         }

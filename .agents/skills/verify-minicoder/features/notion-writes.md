@@ -42,7 +42,7 @@ env -i HOME="$profile" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
    node scripts/verify-notion-writes.mjs http://127.0.0.1:15717 http://127.0.0.1:15718 http://127.0.0.1:15719
    ```
 
-   The script seeds the [synthetic workflow](../../../../docs/examples/verification/notion-attention-digest.json) and uses the real Rust runtime. It asserts zero mutations for a read-only connection, rejection and stale approvals, one create across repeated approval and replay, handling of a 403 and a subsequent approved status change, and recovery of a database entry following a dropped create response. Every Graph request is a read.
+   The script seeds the [synthetic workflow](../../../../docs/examples/verification/notion-attention-digest.json) and uses the real Rust runtime. It asserts zero mutations for a read-only connection, rejection and stale approvals, one create across repeated approval and replay with recomputed content, handling of a 403 and a subsequent approved status change, and recovery of a database entry following a dropped create response. Every Graph request is a read.
 2. In the disposable browser context at `http://127.0.0.1:15717`, open **Outlook attention digest → Notion (synthetic)**. In **Editor**, select **Create Notion page**, change **Parent type** to `page`, **Target ID** to `5ce2251e-c831-4878-9df0-885c5888197c`, and **Title** to `Browser verification digest`. Open **Preview**, then use **Run with these inputs (⌘↵)** by tooltip.
 3. Expect **Attention digest**, “Release checklist needs a decision”, and **Waiting for your approval** naming **Acme**, **Private digest archive**, and the new title and content. Check `curl -fsS http://127.0.0.1:15718/_standin/writes` before and after **Approve**. Expect exactly one additional mutation and one additional page. Save the Preview screenshot and History outcome.
 4. Stop only these three foreground processes, close the browser context, and discard the temporary profile. Keep screenshots and test logs outside the profile.
@@ -51,5 +51,5 @@ env -i HOME="$profile" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
 
 - The synthetic Outlook service has no mail mutation routes. Set both Microsoft base URLs and the Notion base URL before starting the CLI.
 - Use an isolated on-disk profile so the approval and write journal can persist. The in-browser simulator does not exercise Notion writes.
-- Replaying the same workspace, target and payload reuses the stored answer. Change the title for a deliberate new digest. An unresolved create or update stays uncertain with no automatic resend.
+- One create is allowed per workspace, parent and title, including when replay recomputes the digest content. An identical update returns its stored result. Change the title for a deliberate new digest. An unresolved create or update stays uncertain with no automatic resend.
 - A remote edit observed before dispatch invalidates approval. The Notion API does not let MiniCoder make the timestamp check and write atomic.
