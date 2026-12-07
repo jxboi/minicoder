@@ -1,6 +1,8 @@
 // Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): a list of saved forms, and
 // for the open one its Fields, Settings and Records, **Try it** and
 // **Export CSV**. A mini app isn't a workflow: it has its own records.
+// Phase 2 makes Fields a drag-and-drop builder and **New mini app** a
+// gallery of templates.
 // Phase 1b links it to events: Settings picks them, Try it shows seats
 // left, and Records shows whether each sign-up got a seat.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,8 +13,10 @@ import { fieldError, formFields, initialValue, typedValue, type FieldValue } fro
 import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
 import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
-import { FormFieldsEditor } from "../inspector/FormFieldsEditor";
+import { MiniAppBuilder } from "./MiniAppBuilder";
+import { MiniAppGallery } from "./MiniAppGallery";
 import { MiniAppOverview } from "./MiniAppOverview";
+import { EventPicker } from "./MiniAppEventPicker";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
 import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
@@ -26,6 +30,7 @@ export function MiniApps() {
   const { list, loaded, currentId, draft, saved, tab, saving } = useMiniApps();
   const [trying, setTrying] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [gallery, setGallery] = useState(false);
   const dirty = isDirty(draft, saved);
 
   useEffect(() => {
@@ -61,7 +66,10 @@ export function MiniApps() {
           <button
             className="btn mb-2 w-full justify-center"
             disabled={saving}
-            onClick={() => void useMiniApps.getState().create().then((created) => created && setTrying(false))}
+            onClick={() => {
+              setTrying(false);
+              setGallery(true);
+            }}
           >
             <Plus size={13} /> New mini app
           </button>
@@ -92,7 +100,7 @@ export function MiniApps() {
                   A mini app is a form with its own records: an RSVP, a sign-up sheet, a feedback box. Build its fields, try it,
                   and export what people sent as CSV.
                 </p>
-                <button className="btn-primary mt-2" disabled={saving} onClick={() => void useMiniApps.getState().create()}>
+                <button className="btn-primary mt-2" disabled={saving} onClick={() => setGallery(true)}>
                   <Plus size={13} className="mr-1" /> New mini app
                 </button>
               </>
@@ -146,17 +154,9 @@ export function MiniApps() {
               ))}
             </div>
             <div className="flex min-h-0 flex-1">
-              <div className="min-w-0 flex-1 overflow-y-auto">
+              <div className={clsx("min-w-0 flex-1", tab === "fields" ? "flex min-h-0" : "overflow-y-auto")}>
                 {tab === "overview" && <MiniAppOverview app={saved} />}
-                {tab === "fields" && (
-                  <div className="mini-app-pane max-w-[560px]">
-                    <p className="mb-3 text-[12px] text-muted">
-                      The form people fill in. Each field's key names its answer in the records; changing a label keeps the key,
-                      so earlier records keep their answers.
-                    </p>
-                    <FormFieldsEditor value={draft.fields} onChange={(fields) => useMiniApps.getState().edit({ fields })} />
-                  </div>
-                )}
+                {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
                 {tab === "records" && <RecordsPane app={saved} />}
               </div>
@@ -166,6 +166,7 @@ export function MiniApps() {
         )}
       </div>
       {deleting && saved && <DeleteDialog app={saved} onClose={() => setDeleting(false)} />}
+      {gallery && <MiniAppGallery onClose={() => setGallery(false)} />}
     </div>
   );
 }
@@ -284,8 +285,8 @@ function EventSettings() {
   const setLink = (patch: Partial<EventLink>) => {
     const next = { ...link, ...patch };
     let fields = Array.isArray(draft.fields) ? draft.fields : [];
-    // Guest picks needs an Event field (until the builder offers one, Phase
-    // 2); the other modes don't use it.
+    // Guest picks needs an Event field (the builder adds one too); the
+    // other modes don't use it.
     const has = eventField(fields) != null;
     if (next.mode === "guest_picks" && !has) fields = [...fields, EVENT_FIELD];
     if (next.mode !== "guest_picks" && has) fields = fields.filter((f) => !(f && typeof f === "object" && !Array.isArray(f) && f.type === EVENT_FIELD_TYPE));
@@ -748,49 +749,6 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
         )}
       </div>
     </aside>
-  );
-}
-
-/** The **Event** field: the ticked events still open for registration,
- * with "N seats left" when few are; a full one stays listed as "Full" and
- * can't be picked. */
-function EventPicker({
-  id,
-  label,
-  required,
-  options,
-  value,
-  error,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  required: boolean;
-  options: ReturnType<typeof pickOptions>;
-  value: string;
-  error: string | null;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <label htmlFor={id} className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium">
-        {label}{" "}
-        {required && (
-          <span className="text-[var(--danger)]" aria-hidden>
-            *
-          </span>
-        )}
-      </span>
-      <select id={id} className="field" value={value} aria-invalid={!!error} onChange={(e) => onChange(e.target.value)} data-event-picker>
-        <option value="">{options.length ? "Pick an event" : "No events are taking sign-ups"}</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id} disabled={o.full}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      {error && <span className="text-[11.5px] text-[var(--danger)]">{error}</span>}
-    </label>
   );
 }
 

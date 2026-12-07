@@ -3,7 +3,7 @@
 // submission, so Preview and the shared page agree on what's valid.
 import type { JsonValue } from "./types";
 
-export const FIELD_TYPES = ["text", "long_text", "number", "email", "select", "checkbox", "date", "multiple", "rating", "url", "hidden"] as const;
+export const FIELD_TYPES = ["text", "long_text", "number", "email", "phone", "select", "checkbox", "date", "multiple", "rating", "url", "hidden"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number] | "file";
 
 export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
@@ -11,6 +11,7 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   long_text: "Long text",
   number: "Number",
   email: "Email",
+  phone: "Phone",
   select: "Choice",
   checkbox: "Checkbox",
   date: "Date",
@@ -138,6 +139,13 @@ function isUrl(s: string): boolean {
   if (rest == null || /\s/.test(s)) return false;
   return rest.split(/[/?#]/)[0] !== "";
 }
+/** Digits with the spaces, dots, dashes and brackets people type, an
+ * optional leading `+`, and 7 to 15 digits. */
+function isPhone(s: string): boolean {
+  const rest = s.startsWith("+") ? s.slice(1) : s;
+  const digits = rest.replace(/\D/g, "").length;
+  return /^[0-9 .()-]*$/.test(rest) && digits >= 7 && digits <= 15;
+}
 const URL_ERROR = "Enter a web address starting with http:// or https://";
 const RATING_ERROR = `Choose a rating from 1 to ${RATING_MAX}`;
 
@@ -163,6 +171,7 @@ export function fieldError(f: FormField, v: FieldValue): string | null {
   if (f.type === "rating" && !(/^[+-]?\d+$/.test(s) && Number(s) >= 1 && Number(s) <= RATING_MAX)) return RATING_ERROR;
   if (f.type === "url" && !isUrl(s)) return URL_ERROR;
   if (f.type === "email" && !isEmail(s)) return "Enter an email address";
+  if (f.type === "phone" && !isPhone(s)) return "Enter a phone number";
   if (f.type === "date" && !isDate(s)) return "Enter a date as YYYY-MM-DD";
   if (f.type === "select" && !f.options.includes(s)) return "Choose one of the options";
   return null;
