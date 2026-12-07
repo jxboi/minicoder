@@ -24,9 +24,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      # Every file in ui/tests/ ending in .test.mjs.
+      - name: UI tests
+        run: pnpm test:ui
       - name: Frontend typecheck and build
         run: |
-          node --test ui/tests/workflow-autosave.test.mjs ui/tests/modal-shortcuts.test.mjs ui/tests/copilot-workflow-switch.test.mjs ui/tests/copilot-stale-proposal.test.mjs ui/tests/form-fields.test.mjs ui/tests/copilot-draft-hints.test.mjs ui/tests/mini-app-csv.test.mjs ui/tests/notion-setup-copy.test.mjs
           pnpm typecheck
           pnpm build:ui
 
