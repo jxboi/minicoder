@@ -185,3 +185,29 @@ test("undo and redo of a generated draft restore its name", async () => {
   await new Promise((r) => setTimeout(r, 0));
   assert.equal((await names())[second], "Untitled workflow 2");
 });
+
+// Unsent prompt text belongs to the workflow it was written on (#118).
+test("a new workflow doesn't inherit the last workflow's unsent prompt", async () => {
+  const question = { kind: "question", message: "Who should it greet?" };
+  mock.method(api, "copilotDescribe", async () => Promise.reject(question));
+  copilot().openComposer("describe", "Record an invoice in Xero.");
+  assert.equal(await copilot().submit(), null);
+  assert.equal(copilot().error?.kind, "question");
+  copilot().close();
+
+  const third = await workflows().create("Untitled workflow 3");
+  assert.equal(workflows().currentId, third);
+  copilot().openComposer("describe");
+  assert.equal(copilot().text, "", "the new canvas starts with a blank prompt");
+  assert.equal(copilot().error, null);
+  copilot().setText("Greet Maya.");
+  copilot().close();
+
+  await workflows().open(second);
+  copilot().openComposer("describe");
+  assert.equal(copilot().text, "Record an invoice in Xero.", "the old prompt is kept for its own workflow");
+  await workflows().open(third);
+  assert.equal(copilot().text, "Greet Maya.");
+  await workflows().open(first);
+  assert.equal(copilot().text, "");
+});

@@ -26,7 +26,7 @@ jobs:
 
       - name: Frontend typecheck and build
         run: |
-          node --test ui/tests/workflow-autosave.test.mjs ui/tests/modal-shortcuts.test.mjs ui/tests/copilot-workflow-switch.test.mjs ui/tests/copilot-stale-proposal.test.mjs ui/tests/form-fields.test.mjs
+          node --test ui/tests/workflow-autosave.test.mjs ui/tests/modal-shortcuts.test.mjs ui/tests/copilot-workflow-switch.test.mjs ui/tests/copilot-stale-proposal.test.mjs ui/tests/form-fields.test.mjs ui/tests/copilot-draft-hints.test.mjs
           pnpm typecheck
           pnpm build:ui
 

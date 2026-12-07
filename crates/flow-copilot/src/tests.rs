@@ -1128,6 +1128,41 @@ async fn describe_can_ask_instead_of_guessing() {
     );
 }
 
+/// #119: a service with no node type is unsupported, not unconfigured, and
+/// a request that rules out substitutes gets no file or tool swapped in.
+#[tokio::test]
+async fn describe_says_an_unsupported_connector_is_not_built_in() {
+    let says = "Minicoder doesn't have a built-in Xero connector.";
+    let q = json!({ "name": "", "nodes": [], "edges": [], "template": null, "question": says });
+    let (c, scripted) = copilot(Scripted::new().text(&reply(q)));
+    let err = c
+        .describe(
+            "Record a new invoice in Xero with a built-in Xero connection. If Xero isn't available, say so and don't swap in another tool. Do not connect, write or publish anything.",
+            &quiet(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        CopilotError::Question {
+            message: says.into()
+        }
+    );
+    let system = scripted.requests()[0].system.clone().unwrap();
+    assert!(system.contains(
+        "has no built-in connector in Minicoder: that is not a missing setting or connection"
+    ));
+    assert!(system.contains("without proposing another tool, a file or any other write"));
+    assert!(system.contains("Respect what the user rules out"));
+    let schema = prompt::draft_schema(&Catalog::new(flow_nodes::catalog()));
+    assert!(
+        schema["properties"]["question"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("built-in connector it doesn't have")
+    );
+}
+
 /// A model that never answers, and notes when its request is dropped.
 struct Hanging(Arc<std::sync::atomic::AtomicBool>);
 

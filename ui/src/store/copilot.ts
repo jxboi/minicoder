@@ -104,6 +104,10 @@ const session = Math.random().toString(36).slice(2, 8);
  * workflow for itself, which is not the user switching away. */
 let applying = false;
 
+/** Unsent prompt text by workflow id, kept while the user looks at another
+ * workflow so it comes back on its own canvas only (#118). */
+const unsent = new Map<string, string>();
+
 /** Shown when switching workflows stops a request. */
 export const SWITCHED_AWAY = "Stopped because you switched workflows. Send it again to use this one.";
 
@@ -504,13 +508,24 @@ useWorkflows.subscribe((s, prev) => {
   if (s.currentId !== prev.currentId) {
     // A request in flight belongs to the workflow it was asked about, so
     // switching away stops it rather than letting its reply land here.
-    const stopped = !applying && useCopilot.getState().busy !== null;
-    if (stopped) useCopilot.getState().cancel();
+    const copilot = useCopilot.getState();
+    const stopped = !applying && copilot.busy !== null;
+    if (stopped) copilot.cancel();
+    // The prompt belongs to the workflow it was written on. A draft opening
+    // its own workflow has sent it, and a stopped request is offered again
+    // here (SWITCHED_AWAY), so those carry over; anything else waits for
+    // its own workflow.
+    const carry = applying || stopped;
+    if (!carry && prev.currentId && copilot.text.trim()) unsent.set(prev.currentId, copilot.text);
+    const text = carry ? copilot.text : (s.currentId && unsent.get(s.currentId)) || "";
+    if (s.currentId) unsent.delete(s.currentId);
     useCopilot.setState({
       review: null,
       hover: null,
       setupHint: [],
       draftWarnings: [],
+      templateHint: applying ? copilot.templateHint : null,
+      text,
       error: stopped ? { kind: "badRequest", message: SWITCHED_AWAY } : null,
     });
     useAssist.setState({ inputs: null, applied: null });
