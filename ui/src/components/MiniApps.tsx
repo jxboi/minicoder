@@ -57,7 +57,11 @@ export function MiniApps() {
       </header>
       <div className="flex min-h-0 flex-1">
         <nav className="mini-app-list" aria-label="Mini apps">
-          <button className="btn mb-2 w-full justify-center" onClick={() => void useMiniApps.getState().create()}>
+          <button
+            className="btn mb-2 w-full justify-center"
+            disabled={saving}
+            onClick={() => void useMiniApps.getState().create().then((created) => created && setTrying(false))}
+          >
             <Plus size={13} /> New mini app
           </button>
           {list.map((a) => (
@@ -66,8 +70,7 @@ export function MiniApps() {
               className="mini-app-item"
               data-active={a.id === currentId || undefined}
               onClick={() => {
-                setTrying(false);
-                void useMiniApps.getState().open(a.id);
+                void useMiniApps.getState().open(a.id).then((opened) => opened && setTrying(false));
               }}
             >
               <span className="truncate">{a.name}</span>
@@ -88,7 +91,7 @@ export function MiniApps() {
                   A mini app is a form with its own records: an RSVP, a sign-up sheet, a feedback box. Build its fields, try it,
                   and export what people sent as CSV.
                 </p>
-                <button className="btn-primary mt-2" onClick={() => void useMiniApps.getState().create()}>
+                <button className="btn-primary mt-2" disabled={saving} onClick={() => void useMiniApps.getState().create()}>
                   <Plus size={13} className="mr-1" /> New mini app
                 </button>
               </>
