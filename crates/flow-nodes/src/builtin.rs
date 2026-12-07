@@ -51,6 +51,7 @@ pub struct NodeDeps {
     /// Where `data.notion_query` reads Notion: its API, or a local
     /// stand-in (tests, demos).
     pub notion_api: String,
+    pub notion_writes: Option<Arc<dyn crate::nodes::notion::write::Journal>>,
     pub notion_reader: Option<crate::nodes::notion::ReadToken>,
 }
 
@@ -71,6 +72,7 @@ impl NodeDeps {
             microsoft: crate::oauth::Microsoft::default(),
             google: crate::oauth::Google::default(),
             notion_reader: None,
+            notion_writes: None,
             notion_api: crate::nodes::notion::NOTION_API.into(),
         }
     }

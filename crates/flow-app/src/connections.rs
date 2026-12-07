@@ -57,11 +57,21 @@ pub fn statuses(db: &Db, vault: &Vault) -> AppResult<Vec<ConnectionStatus>> {
                 }
                 _ => (None, None),
             };
+            let notion_write_workspace = (connection.kind == ConnectionKind::Notion)
+                .then(|| {
+                    value
+                        .as_deref()
+                        .and_then(flow_nodes::nodes::notion::Token::parse)
+                })
+                .flatten()
+                .filter(|token| token.write_grant.is_some())
+                .map(|token| token.workspace_id);
             Ok(ConnectionStatus {
                 connection,
                 has_value: value.is_some(),
                 account,
                 scope,
+                notion_write_workspace,
             })
         })
         .collect()

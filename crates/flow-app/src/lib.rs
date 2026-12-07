@@ -195,6 +195,9 @@ impl AppServices {
             .with_microsoft(microsoft.clone())
             .with_google(google.clone())
             .with_notion_api(notion_api.clone());
+        if data_dir.is_some() && reader.is_none() {
+            deps.notion_writes = Some(Arc::new(db.clone()));
+        }
         deps.notion_reader = reader;
         if let Some(home) = &home {
             deps = deps.with_fs(FsPolicy::home(home));

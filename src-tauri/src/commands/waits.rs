@@ -28,6 +28,10 @@ pub fn watch<R: tauri::Runtime>(
             return;
         };
         let (title, how) = match wait.kind {
+            WaitKind::Approval if wait.is_notion_write() => (
+                "needs your approval",
+                "Review the Notion write in Preview or Inbox.",
+            ),
             WaitKind::Approval => (
                 "needs your approval",
                 "Answer in Preview, or with the approval link there.",
@@ -43,7 +47,11 @@ pub fn watch<R: tauri::Runtime>(
             .map(|r| r.workflow.name)
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "A workflow".into());
-        let body: String = wait.message.chars().take(180).collect();
+        let body: String = if wait.is_notion_write() {
+            String::new()
+        } else {
+            wait.message.chars().take(180).collect()
+        };
         let _ = notifier.notify(&format!("{workflow} {title}"), &format!("{body}\n\n{how}"));
     });
 }

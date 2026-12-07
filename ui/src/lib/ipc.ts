@@ -153,7 +153,7 @@ export interface Api {
   gmailLabels(connection: string): Promise<MailFolders>;
   /** Connect Notion: checks an integration token with Notion and saves it,
    * as a new connection or (`reconnect`) as that connection's new token. */
-  notionConnect(token: string, reconnect: string | null): Promise<ConnectionStatus[]>;
+  notionConnect(token: string, reconnect: string | null, approvedWrites?: boolean): Promise<ConnectionStatus[]>;
   /** The data sources a Notion connection can reach, for the picker. */
   notionDataSources(connection: string): Promise<NotionDataSources>;
   /** A data source's status, select and date properties, with options,
@@ -328,7 +328,7 @@ const tauriApi: Api = {
   gmailSetup: () => invoke("gmail_setup"),
   gmailConnect: (clientId, clientSecret, reconnect, readText) => invoke("gmail_connect", { clientId, clientSecret, reconnect, readText }),
   gmailLabels: (connection) => invoke("gmail_labels", { connection }),
-  notionConnect: (token, reconnect) => invoke("notion_connect", { token, reconnect }),
+  notionConnect: (token, reconnect, approvedWrites) => invoke("notion_connect", { token, reconnect, approvedWrites }),
   notionDataSources: (connection) => invoke("notion_data_sources", { connection }),
   notionProperties: (connection, dataSource) => invoke("notion_properties", { connection, dataSource }),
   listMcpServers: () => invoke("mcp_list"),

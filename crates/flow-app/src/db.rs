@@ -442,6 +442,27 @@ impl flow_nodes::checkpoints::Checkpoints for Db {
     }
 }
 
+#[async_trait::async_trait]
+impl flow_nodes::nodes::notion::write::Journal for Db {
+    async fn claim(
+        &self,
+        run: &str,
+        node: &str,
+        key: &str,
+        action: serde_json::Value,
+    ) -> AppResult<Option<serde_json::Value>> {
+        let (run, node, key) = (run.to_string(), node.to_string(), key.to_string());
+        self.call(move |store| store.claim_notion_write(&run, &node, &key, action))
+            .await
+    }
+
+    async fn finish(&self, key: &str, result: serde_json::Value) -> AppResult<()> {
+        let key = key.to_string();
+        self.call(move |store| store.finish_notion_write(&key, result))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

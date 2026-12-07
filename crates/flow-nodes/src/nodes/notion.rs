@@ -40,6 +40,7 @@
 
 pub mod rules;
 pub mod sync;
+pub mod write;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -118,6 +119,7 @@ pub struct Token {
     pub workspace_name: String,
     pub bot_id: String,
     pub bot_name: String,
+    pub write_grant: Option<String>,
 }
 
 impl Token {
@@ -155,7 +157,7 @@ impl Token {
 
 /// The workspace and bot a stored value was saved for, for Settings.
 pub fn account_of(value: &str) -> Option<String> {
-    Token::parse(value).and_then(|t| t.account())
+    Token::parse(value).and_then(|token| token.account())
 }
 
 /// Why Notion couldn't be read.
@@ -442,6 +444,7 @@ pub async fn check_token(api: &str, token: &str) -> Result<Token, String> {
         workspace_name: text(&bot["workspace_name"]),
         bot_id: text(&me["id"]),
         bot_name: text(&me["name"]),
+        write_grant: None,
     })
 }
 

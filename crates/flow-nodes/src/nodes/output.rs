@@ -5,8 +5,7 @@ use serde_json::{Value, json};
 use super::{input, out, scope_with_input};
 use crate::{FsPolicy, NodeContext, NodeError, NodeExecutor, Notifier, Ports, template};
 
-/// Shows a value. It has no output ports; the `display` entry it returns is
-/// what the UI (and later the Preview page) renders.
+/// Shows a value in Preview and passes the display result to a downstream step.
 pub struct Display;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -214,7 +213,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         "monitor",
                     ),
                     vec![port("in", "Value", Any)],
-                    vec![],
+                    vec![port("display", "Displayed result", Object)],
                 ),
                 vec![
                     ("title", text("Title", "Result", None)),

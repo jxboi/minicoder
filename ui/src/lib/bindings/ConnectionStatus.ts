@@ -14,7 +14,11 @@ account?: string,
  * For a sign-in connection: the permissions it was granted,
  * space-separated.
  */
-scope?: string, id: string, 
+scope?: string, 
+/**
+ * The workspace ID for a Notion connection explicitly enabled for approved writes.
+ */
+notionWriteWorkspace?: string, id: string, 
 /**
  * What workflows reference: an HTTP node's `auth`, and
  * `{{ secrets.<name> }}` in templates.

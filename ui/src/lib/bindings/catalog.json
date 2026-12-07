@@ -2214,6 +2214,162 @@
     }
   },
   {
+    "kind": "output.notion_create_page",
+    "label": "Create Notion page",
+    "category": "output",
+    "description": "Write to one Notion target after approval",
+    "icon": "database",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Result",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "connection": {
+          "default": "",
+          "title": "Connection",
+          "type": "string",
+          "x-widget": "connection"
+        },
+        "content": {
+          "default": "{{ input }}",
+          "title": "Content",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "target": {
+          "default": "",
+          "description": "Fixed page ID or data source ID. Share only the intended private target with your integration.",
+          "title": "Target ID",
+          "type": "string"
+        },
+        "targetKind": {
+          "default": "page",
+          "enum": [
+            "page",
+            "data_source"
+          ],
+          "title": "Parent type",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "workspace": {
+          "default": "",
+          "description": "Copy the workspace ID from the write-enabled Notion connection in Settings.",
+          "title": "Workspace ID",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "workspace",
+        "connection",
+        "target",
+        "targetKind",
+        "title",
+        "content"
+      ]
+    }
+  },
+  {
+    "kind": "output.notion_update_page",
+    "label": "Update Notion page",
+    "category": "output",
+    "description": "Write to one Notion target after approval",
+    "icon": "database",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Result",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "change": {
+          "default": "append content",
+          "enum": [
+            "append content",
+            "set title",
+            "set text",
+            "set status"
+          ],
+          "title": "Change",
+          "type": "string"
+        },
+        "connection": {
+          "default": "",
+          "title": "Connection",
+          "type": "string",
+          "x-widget": "connection"
+        },
+        "content": {
+          "default": "",
+          "title": "Content",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "property": {
+          "default": "",
+          "title": "Property name",
+          "type": "string"
+        },
+        "target": {
+          "default": "",
+          "description": "Fixed page ID or data source ID. Share only the intended private target with your integration.",
+          "title": "Target ID",
+          "type": "string"
+        },
+        "value": {
+          "default": "",
+          "title": "New value",
+          "type": "string"
+        },
+        "workspace": {
+          "default": "",
+          "description": "Copy the workspace ID from the write-enabled Notion connection in Settings.",
+          "title": "Workspace ID",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "workspace",
+        "connection",
+        "target",
+        "change",
+        "property",
+        "value",
+        "content"
+      ]
+    }
+  },
+  {
     "kind": "ai.issue_summary",
     "label": "Summarize issues",
     "category": "ai",
@@ -3112,7 +3268,14 @@
         "multiple": false
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "id": "display",
+        "label": "Displayed result",
+        "type": "object",
+        "multiple": false
+      }
+    ],
     "configSchema": {
       "properties": {
         "format": {

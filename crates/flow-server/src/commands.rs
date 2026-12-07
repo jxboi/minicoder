@@ -110,6 +110,8 @@ struct GmailConnect {
 #[serde(rename_all = "camelCase")]
 struct NotionConnect {
     token: String,
+    #[serde(default, rename = "approvedWrites")]
+    approved_writes: bool,
     #[serde(default)]
     reconnect: Option<String>,
 }
@@ -487,7 +489,9 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         // Connect Notion and its database picker
         "notion_connect" => {
             let c: NotionConnect = args(body)?;
-            ok(s.notion.connect(&c.token, c.reconnect).await?)
+            ok(s.notion
+                .connect_with_writes(&c.token, c.reconnect, c.approved_writes)
+                .await?)
         }
         "notion_data_sources" => {
             let c: OutlookFolders = args(body)?;

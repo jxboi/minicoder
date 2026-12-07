@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/ipc";
 import type { JsonValue, OpenWait } from "../lib/types";
 import { toast } from "./toast";
+import { useWorkflows } from "./workflows";
 
 interface WaitsState {
   /** Every open wait, oldest first, across workflows. */
@@ -33,6 +34,8 @@ export const useWaits = create<WaitsState>()((set) => ({
     const id = waitId(w);
     set((s) => ({ busy: { ...s.busy, [id]: true } }));
     try {
+      if (choice === "Approve" && w.wait.key.split("/").at(-1)?.startsWith("notion-write:") && !(await useWorkflows.getState().flush()))
+        throw new Error("Save the draft before approving this Notion write.");
       await api.answerWait(w.runId, w.wait.key, { choice, comment });
     } catch (e) {
       toast(`Couldn't answer: ${e}`, 6000);

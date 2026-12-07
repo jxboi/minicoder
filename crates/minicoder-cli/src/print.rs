@@ -92,7 +92,12 @@ pub fn progress(
             format!("  ! {}: {message}", label(node))
         }),
         RunEvent::NodeWaiting { node, wait, .. } => {
-            Some(format!("  ⏸ {}  waiting: {}", label(node), wait.message))
+            let message = if wait.is_notion_write() {
+                "Review this Notion write in Preview or Inbox."
+            } else {
+                &wait.message
+            };
+            Some(format!("  ⏸ {}  waiting: {message}", label(node)))
         }
         RunEvent::NodeResumed { node, answer, .. } => Some(match answer {
             Some(a) => format!(

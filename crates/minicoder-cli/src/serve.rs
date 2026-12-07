@@ -295,6 +295,12 @@ fn watch_waits(services: &AppServices) {
                 .history_run(&run_id)
                 .map(|r| r.workflow.name)
                 .unwrap_or_else(|| "A workflow".into());
+            if wait.is_notion_write() {
+                eprintln!(
+                    "{name} needs approval for a Notion write. Review it in Preview or Inbox."
+                );
+                return;
+            }
             // The hub starts its server when a wait opens; give it a moment.
             let mut url = None;
             for _ in 0..20 {

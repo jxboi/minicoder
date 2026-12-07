@@ -75,8 +75,20 @@ mod tests {
             assert!(n.outputs.iter().all(|p| !p.multiple), "{}", n.kind);
             let is_trigger = n.category == NodeCategory::Trigger;
             assert_eq!(n.inputs.is_empty(), is_trigger, "{}: inputs", n.kind);
-            let is_sink = n.category == NodeCategory::Output;
-            assert_eq!(n.outputs.is_empty(), is_sink, "{}: outputs", n.kind);
+            let expected_output = match n.kind.as_str() {
+                crate::kinds::DISPLAY => Some("display"),
+                crate::nodes::notion::write::CREATE | crate::nodes::notion::write::UPDATE => {
+                    Some("out")
+                }
+                _ => None,
+            };
+            if let Some(port) = expected_output {
+                assert_eq!(n.outputs.len(), 1, "{}: outputs", n.kind);
+                assert_eq!(n.outputs[0].id, port, "{}: output port", n.kind);
+            } else {
+                let is_sink = n.category == NodeCategory::Output;
+                assert_eq!(n.outputs.is_empty(), is_sink, "{}: outputs", n.kind);
+            }
         }
     }
 

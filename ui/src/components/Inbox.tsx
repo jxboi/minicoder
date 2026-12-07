@@ -128,7 +128,7 @@ function ApprovalRow({ w }: { w: OpenWait }) {
       </div>
       <div className="label-proposal-ask">
         <UserCheck size={13} className="mt-0.5 shrink-0 text-subtle" />
-        <span className="min-w-0">{w.wait.message}</span>
+        <span className="min-w-0 whitespace-pre-wrap break-words">{w.wait.message}</span>
       </div>
       <div className="label-proposal-actions">
         <button className="inbox-run" onClick={() => void openRun(w.runId)} title="Open the run in Preview">

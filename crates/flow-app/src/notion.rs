@@ -89,7 +89,22 @@ impl Notion {
         token: &str,
         reconnect: Option<String>,
     ) -> AppResult<Vec<ConnectionStatus>> {
-        let checked = notion::check_token(&self.api, token).await?;
+        self.connect_with_writes(token, reconnect, false).await
+    }
+
+    pub async fn connect_with_writes(
+        &self,
+        token: &str,
+        reconnect: Option<String>,
+        approved_writes: bool,
+    ) -> AppResult<Vec<ConnectionStatus>> {
+        let mut checked = notion::check_token(&self.api, token).await?;
+        if approved_writes {
+            if checked.workspace_id.is_empty() || checked.bot_id.is_empty() {
+                return Err("Notion did not identify the workspace and integration".into());
+            }
+            checked.write_grant = Some(uuid::Uuid::new_v4().to_string());
+        }
         let hosts = vec![notion::api_host(&self.api)];
         let notion_connections = || -> Vec<Connection> {
             self.db

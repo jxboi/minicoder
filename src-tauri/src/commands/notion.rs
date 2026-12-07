@@ -16,8 +16,11 @@ pub async fn notion_connect(
     notion: State<'_, Notion>,
     token: String,
     reconnect: Option<String>,
+    approved_writes: Option<bool>,
 ) -> CmdResult<Vec<ConnectionStatus>> {
-    notion.connect(&token, reconnect).await
+    notion
+        .connect_with_writes(&token, reconnect, approved_writes.unwrap_or_default())
+        .await
 }
 
 /// The data sources a Notion connection can reach.

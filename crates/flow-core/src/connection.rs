@@ -98,6 +98,10 @@ pub struct ConnectionStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scope: Option<String>,
+    /// The workspace ID for a Notion connection explicitly enabled for approved writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notion_write_workspace: Option<String>,
 }
 
 /// Whether `name` can be written as `secrets.<name>` in a template.
