@@ -7,6 +7,8 @@ use flow_app::mini_apps::{
     MiniApp, MiniAppDeleted, MiniAppDraft, MiniAppSummary, MiniApps, RecordPage, RecordQuery,
     Submitted,
 };
+use flow_app::mini_app_templates::{MiniAppTemplate, TemplateList};
+use flow_app::mini_apps::MiniAppSettings;
 use flow_app::overview::{EventAppCount, ImportRow, MiniAppOverview, RecordImport, SummaryQuery};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Runtime, State};
@@ -177,4 +179,35 @@ pub async fn mini_app_overview_csv_file<R: Runtime>(
     };
     std::fs::write(&path, csv).map_err(|e| e.to_string())?;
     Ok(Some(path.display().to_string()))
+}
+
+/// **New mini app**'s gallery: the built-in templates and the user's own.
+#[tauri::command]
+pub async fn mini_app_template_list(apps: State<'_, MiniApps>) -> CmdResult<TemplateList> {
+    apps.templates().await
+}
+
+/// **Save as template**.
+#[tauri::command]
+pub async fn mini_app_template_save(
+    apps: State<'_, MiniApps>,
+    name: String,
+    fields: Value,
+    settings: MiniAppSettings,
+) -> CmdResult<MiniAppTemplate> {
+    apps.save_template(name, fields, settings).await
+}
+
+#[tauri::command]
+pub async fn mini_app_template_rename(
+    apps: State<'_, MiniApps>,
+    id: String,
+    name: String,
+) -> CmdResult<MiniAppTemplate> {
+    apps.rename_template(id, name).await
+}
+
+#[tauri::command]
+pub async fn mini_app_template_delete(apps: State<'_, MiniApps>, id: String) -> CmdResult<()> {
+    apps.delete_template(id).await
 }

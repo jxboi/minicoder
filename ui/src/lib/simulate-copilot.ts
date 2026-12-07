@@ -98,6 +98,21 @@ const CONFLICTS: [string[], string[], string][] = [
   [["don't use ai", "no ai", "without ai"], ["summar", "classify", "use ai", "ai to"], "Should it use AI? You asked it not to, but also to do something only AI does here."],
 ];
 
+/** The fields the simulated copilot drafts for a described form. */
+function formFieldsFor(text: string): JsonValue[] {
+  const fields: JsonValue[] = [
+    { label: "Name", name: "name", type: "text", required: true },
+    { label: "Email", name: "email", type: "email", required: true },
+  ];
+  if (has(text, "phone", "contact number", "call")) fields.push({ label: "Phone", name: "phone", type: "phone" });
+  if (has(text, "rsvp", "event", "guest")) fields.push({ label: "Guests", name: "guests", type: "number", help: "People coming with you" });
+  if (has(text, "dietary", "diet", "food", "allerg"))
+    fields.push({ label: "Dietary needs", name: "dietary_needs", type: "multiple", options: "Vegetarian\nVegan\nGluten-free\nNo nuts\nNone" });
+  if (has(text, "feedback", "rating", "review")) fields.push({ label: "How was it?", name: "rating", type: "rating", required: true });
+  fields.push({ label: "Anything else?", name: "notes", type: "long_text" });
+  return fields;
+}
+
 export async function describe(prompt: string, onProgress: (p: Progress) => void, request?: string): Promise<Draft> {
   const text = prompt.toLowerCase();
   await think(onProgress, 1500, 2400, request);
@@ -108,7 +123,10 @@ export async function describe(prompt: string, onProgress: (p: Progress) => void
   }
   let setup: string[] = [];
   let draft: Pick<Draft, "name" | "nodes" | "edges">;
-  if (has(text, "hacker news", "hn ", "hn,", "top stories", "news")) {
+  if (has(text, "trigger.form")) {
+    // The mini app builder's **Draft with copilot** asks for a form.
+    draft = { name: "Form", nodes: [node("form", "trigger.form", "Form", { fields: formFieldsFor(text) })], edges: [] };
+  } else if (has(text, "hacker news", "hn ", "hn,", "top stories", "news")) {
     draft = {
       name: "HN morning brief",
       nodes: [

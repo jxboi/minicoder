@@ -12,6 +12,7 @@ pub mod events;
 pub mod labels;
 pub mod mail;
 pub mod mcp;
+pub mod mini_app_templates;
 pub mod mini_apps;
 pub mod notion;
 pub mod overview;

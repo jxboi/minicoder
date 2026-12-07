@@ -20,6 +20,7 @@ pub mod events;
 pub mod failures;
 pub mod labels;
 mod memory;
+pub mod mini_app_templates;
 pub mod mini_apps;
 pub mod page_items;
 pub mod replies;
@@ -165,6 +166,7 @@ const MIGRATIONS: &[&str] = &[
     mini_apps::MIGRATION,
     events::MIGRATION,
     mini_apps::MIGRATION_STARTS,
+    mini_app_templates::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

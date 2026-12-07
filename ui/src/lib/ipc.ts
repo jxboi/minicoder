@@ -58,6 +58,9 @@ import type {
   MiniAppDeleted,
   MiniAppDraft,
   MiniAppSummary,
+  MiniAppTemplate,
+  MiniAppSettings,
+  TemplateList,
   MiniAppOverview,
   SummaryQuery,
   ImportRow,
@@ -309,6 +312,14 @@ export interface Api {
   /** Overview's **Export CSV**: saves `csv` (a dialog, or a download);
    * resolves with where it went, or null if cancelled. */
   exportMiniAppOverview(name: string, csv: string): Promise<string | null>;
+  // Templates (Phase 2).
+  /** The built-in templates and the user's own (**Yours**). */
+  listMiniAppTemplates(): Promise<TemplateList>;
+  /** **Save as template**: keeps the fields and settings, without the
+   * linked events. */
+  saveMiniAppTemplate(name: string, fields: JsonValue, settings: MiniAppSettings): Promise<MiniAppTemplate>;
+  renameMiniAppTemplate(id: string, name: string): Promise<MiniAppTemplate>;
+  deleteMiniAppTemplate(id: string): Promise<void>;
   /** An event's records per mini app, for its page in Events. */
   eventApps(eventId: string): Promise<EventAppCount[]>;
   // Events and quotas (Phase 1b).
@@ -464,6 +475,10 @@ const tauriApi: Api = {
   miniAppSummary: (id, query) => invoke("mini_app_summary", { id, query }),
   importMiniAppRecords: (id, records) => invoke("mini_app_import", { id, records }),
   exportMiniAppOverview: (name, csv) => invoke("mini_app_overview_csv_file", { name, csv }),
+  listMiniAppTemplates: () => invoke("mini_app_template_list"),
+  saveMiniAppTemplate: (name, fields, settings) => invoke("mini_app_template_save", { name, fields, settings }),
+  renameMiniAppTemplate: (id, name) => invoke("mini_app_template_rename", { id, name }),
+  deleteMiniAppTemplate: (id) => invoke("mini_app_template_delete", { id }),
   eventApps: (id) => invoke("event_apps", { id }),
   listEvents: () => invoke("event_list"),
   saveEvent: (event) => invoke("event_save", { event }),
@@ -894,6 +909,10 @@ function browserMiniApps(): Pick<
   | "miniAppSummary"
   | "importMiniAppRecords"
   | "exportMiniAppOverview"
+  | "listMiniAppTemplates"
+  | "saveMiniAppTemplate"
+  | "renameMiniAppTemplate"
+  | "deleteMiniAppTemplate"
   | "eventApps"
   | "listEvents"
   | "saveEvent"
@@ -902,6 +921,7 @@ function browserMiniApps(): Pick<
 > {
   const sim = () => import("./simulate-mini-apps");
   const events = () => import("./simulate-events");
+  const templates = () => import("./simulate-mini-app-templates");
   return {
     listMiniApps: async () => (await sim()).list(),
     getMiniApp: async (id) => (await sim()).get(id),
@@ -922,6 +942,10 @@ function browserMiniApps(): Pick<
       download(file, csv, "text/csv");
       return file;
     },
+    listMiniAppTemplates: async () => (await templates()).list(),
+    saveMiniAppTemplate: async (name, fields, settings) => (await templates()).save(name, fields, settings),
+    renameMiniAppTemplate: async (id, name) => (await templates()).rename(id, name),
+    deleteMiniAppTemplate: async (id) => (await templates()).remove(id),
     eventApps: async (id) => (await sim()).eventApps(id),
     listEvents: async () => (await events()).list(),
     saveEvent: async (event) => (await events()).save(event),

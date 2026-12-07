@@ -771,6 +771,33 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.mini_apps.event_apps(&id).await?)
         }
+        // Templates (docs/MINI-APPS-PLAN.md, Phase 2)
+        "mini_app_template_list" => ok(s.mini_apps.templates().await?),
+        "mini_app_template_save" => {
+            #[derive(Deserialize)]
+            struct Save {
+                name: String,
+                #[serde(default)]
+                fields: Value,
+                #[serde(default)]
+                settings: flow_app::mini_apps::MiniAppSettings,
+            }
+            let Save { name, fields, settings } = args(body)?;
+            ok(s.mini_apps.save_template(name, fields, settings).await?)
+        }
+        "mini_app_template_rename" => {
+            #[derive(Deserialize)]
+            struct Rename {
+                id: String,
+                name: String,
+            }
+            let Rename { id, name } = args(body)?;
+            ok(s.mini_apps.rename_template(id, name).await?)
+        }
+        "mini_app_template_delete" => {
+            let Id { id } = args(body)?;
+            ok(s.mini_apps.delete_template(id).await?)
+        }
         // Saved workflow tests (Phase 6)
         "test_capture" => {
             let RunId { run_id } = args(body)?;

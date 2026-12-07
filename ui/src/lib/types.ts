@@ -16,6 +16,8 @@ export type { MiniAppDeleted } from "./bindings/MiniAppDeleted";
 export type { MiniAppRecord } from "./bindings/MiniAppRecord";
 export type { MiniAppSettings } from "./bindings/MiniAppSettings";
 export type { MiniAppSummary } from "./bindings/MiniAppSummary";
+export type { MiniAppTemplate } from "./bindings/MiniAppTemplate";
+export type { TemplateList } from "./bindings/TemplateList";
 export type { ConfirmationStyle } from "./bindings/ConfirmationStyle";
 export type { RecordColumn } from "./bindings/RecordColumn";
 export type { RecordPage } from "./bindings/RecordPage";

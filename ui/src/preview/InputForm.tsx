@@ -248,9 +248,9 @@ export function FieldInput({
       ) : (
         <input
           id={id}
-          type={field.type === "date" ? "date" : field.type === "email" ? "email" : field.type === "url" ? "url" : "text"}
+          type={field.type === "date" ? "date" : field.type === "email" ? "email" : field.type === "url" ? "url" : field.type === "phone" ? "tel" : "text"}
           className={clsx("field", error && "is-invalid")}
-          inputMode={field.type === "number" ? "decimal" : undefined}
+          inputMode={field.type === "number" ? "decimal" : field.type === "phone" ? "tel" : undefined}
           placeholder={field.type === "hidden" ? "Set by the link, e.g. ?" + field.name + "=…" : field.placeholder}
           value={text}
           spellCheck={false}

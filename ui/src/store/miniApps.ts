@@ -2,23 +2,14 @@
 // its unsaved edits. Records are paged by the Records tab itself.
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { MiniApp, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
+import type { JsonValue, MiniApp, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
+import { asFields, emptyHistory, isEventField, record, redo, undo, type Field, type History } from "../lib/builder";
 import { toast } from "./toast";
+import { DEFAULT_SETTINGS } from "../lib/mini-app-templates";
 
 export type MiniAppTab = "overview" | "fields" | "settings" | "records";
 
-/** A new app's settings, as the Rust side defaults them. */
-export const DEFAULT_SETTINGS: MiniAppSettings = {
-  description: "",
-  submitLabel: "Submit",
-  thanks: "Thanks, your answers were sent. Your confirmation number is {{confirmation}}.",
-  respond: "right away",
-  accessCode: "",
-  maxPerMinute: 0,
-  confirmation: { prefix: "", style: "random" },
-  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
-  countBy: null,
-};
+export { DEFAULT_SETTINGS };
 
 /** A new app's starting fields. */
 const STARTER_FIELDS = [
@@ -45,7 +36,16 @@ interface MiniAppsState {
   recordSearch: string | null;
   refresh: () => Promise<void>;
   open: (id: string) => Promise<boolean>;
-  create: () => Promise<boolean>;
+  /** Makes a new app, blank or from a template's fields and settings, and
+   * opens it on Fields. */
+  create: (from?: { name: string; fields: JsonValue; settings: MiniAppSettings }) => Promise<boolean>;
+  /** The builder's undo history, per app, kept while the page is open. */
+  history: Record<string, History>;
+  /** A builder edit: new fields, undoable. `group` merges a run of typing
+   * into one step. */
+  editFields: (fields: Field[], group?: string | null) => void;
+  undoFields: () => boolean;
+  redoFields: () => boolean;
   edit: (patch: Partial<MiniAppDraft>) => void;
   setTab: (tab: MiniAppTab) => void;
   /** Saves unsaved edits; resolves with the saved app, or null on failure. */
@@ -66,6 +66,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   saving: false,
   recordsVersion: 0,
   recordSearch: null,
+  history: {},
 
   refresh: async () => {
     try {
@@ -93,13 +94,20 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     }
   },
 
-  create: async () => {
+  create: async (from) => {
     if (!(await flushDraft(get))) return false;
     const taken = new Set(get().list.map((a) => a.name));
-    let name = "Untitled mini app";
-    for (let n = 2; taken.has(name); n++) name = `Untitled mini app ${n}`;
+    const base = from?.name.trim() || "Untitled mini app";
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
     try {
-      const app = await api.saveMiniApp({ id: null, name, slug: "", fields: STARTER_FIELDS, settings: DEFAULT_SETTINGS });
+      const app = await api.saveMiniApp({
+        id: null,
+        name,
+        slug: "",
+        fields: from?.fields ?? STARTER_FIELDS,
+        settings: from?.settings ?? DEFAULT_SETTINGS,
+      });
       set({ currentId: app.id, saved: app, draft: asDraft(app), tab: "fields" });
       await get().refresh();
       return true;
@@ -113,6 +121,19 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     const draft = get().draft;
     if (draft) set({ draft: { ...draft, ...patch } });
   },
+
+  editFields: (fields, group = null) => {
+    const { draft, history } = get();
+    if (!draft) return;
+    const h = history[draft.id ?? ""] ?? emptyHistory();
+    set({
+      draft: withEventMode({ ...draft, fields: fields as JsonValue }),
+      history: { ...history, [draft.id ?? ""]: record(h, asFields(draft.fields), group) },
+    });
+  },
+
+  undoFields: () => step(get, set, undo),
+  redoFields: () => step(get, set, redo),
 
   setTab: (tab) => set({ tab }),
 
@@ -170,6 +191,31 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       });
   },
 }));
+
+/** Undo or redo one builder step. */
+function step(
+  get: () => MiniAppsState,
+  set: (patch: Partial<MiniAppsState>) => void,
+  op: typeof undo,
+): boolean {
+  const { draft, history } = get();
+  if (!draft) return false;
+  const key = draft.id ?? "";
+  const done = op(history[key] ?? emptyHistory(), asFields(draft.fields));
+  if (!done) return false;
+  set({ draft: withEventMode({ ...draft, fields: done.fields as JsonValue }), history: { ...history, [key]: done.history } });
+  return true;
+}
+
+/** Keeps **Event** in step with the fields: a form with an Event field
+ * lets the guest pick, and one without it can't. */
+export function withEventMode(draft: MiniAppDraft): MiniAppDraft {
+  const has = asFields(draft.fields).some(isEventField);
+  const mode = draft.settings.event?.mode ?? "none";
+  if (has && mode !== "guest_picks") return { ...draft, settings: { ...draft.settings, event: { ...draft.settings.event, mode: "guest_picks" } } };
+  if (!has && mode === "guest_picks") return { ...draft, settings: { ...draft.settings, event: { ...draft.settings.event, mode: "none" } } };
+  return draft;
+}
 
 /** Saves unsaved edits before replacing `draft` with another app; keeps
  * the open draft if saving fails. */

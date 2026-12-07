@@ -15,6 +15,7 @@ pub const FIELD_TYPES: &[&str] = &[
     "long_text",
     "number",
     "email",
+    "phone",
     "select",
     "checkbox",
     "date",
@@ -173,6 +174,17 @@ fn is_email(s: &str) -> bool {
         && !domain.ends_with('.')
 }
 
+/// A phone number: digits with the spaces, dots, dashes and brackets
+/// people type, an optional leading `+`, and 7 to 15 digits (the most a
+/// number has, with its country code).
+fn is_phone(s: &str) -> bool {
+    let rest = s.strip_prefix('+').unwrap_or(s);
+    let digits = rest.chars().filter(char::is_ascii_digit).count();
+    rest.chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '(' | ')'))
+        && (7..=15).contains(&digits)
+}
+
 /// An `http://` or `https://` address with a host and no spaces.
 fn is_url(s: &str) -> bool {
     let rest = s
@@ -242,6 +254,7 @@ pub fn check(field: &FormField, raw: Option<&Value>) -> Result<Value, String> {
     match field.ty.as_str() {
         "number" => number(&text).ok_or_else(|| "Enter a number".into()),
         "email" if !is_email(&text) => Err("Enter an email address".into()),
+        "phone" if !is_phone(&text) => Err("Enter a phone number".into()),
         "date" if !is_date(&text) => Err("Enter a date as YYYY-MM-DD".into()),
         "select" if !field.options.contains(&text) => Err("Choose one of the options".into()),
         "rating" => match text.parse::<i64>() {

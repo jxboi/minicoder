@@ -627,6 +627,7 @@ fn field_html(i: usize, f: &FormField, given: Option<&Value>, error: Option<&str
         ty => {
             let (input_type, extra) = match ty {
                 "email" => ("email", ""),
+                "phone" => ("tel", r#" autocomplete="tel""#),
                 "date" => ("date", ""),
                 "url" => ("url", ""),
                 "number" => ("text", r#" inputmode="decimal""#),

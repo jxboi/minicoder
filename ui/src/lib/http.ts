@@ -319,6 +319,10 @@ export function httpApi(base: string): Api {
       download(file, csv, "text/csv");
       return file;
     },
+    listMiniAppTemplates: () => call("mini_app_template_list"),
+    saveMiniAppTemplate: (name, fields, settings) => call("mini_app_template_save", { name, fields, settings }),
+    renameMiniAppTemplate: (id, name) => call("mini_app_template_rename", { id, name }),
+    deleteMiniAppTemplate: (id) => call("mini_app_template_delete", { id }),
     eventApps: (id) => call("event_apps", { id }),
     listEvents: () => call("event_list"),
     saveEvent: (event) => call("event_save", { event }),
