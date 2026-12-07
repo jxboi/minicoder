@@ -9,6 +9,8 @@ Start with the control or result the user named.
 | **Publish**, **Live**, **History**, **Pause**, **Unpublish** | [Publish and stop a routine](published.md) | Browser with Rust backend and foreground CLI runner |
 | **Settings → Connections**, **Connect Notion**, **Refresh databases**, **Inbox** | [Connect and recover a read-only Notion workflow](notion.md) | Browser with Rust backend and loopback Notion stand-in |
 | **Allow approved Notion writes**, **Create Notion page**, **Approve**, **Reject** | [Write to Notion after approval](notion-writes.md) | Browser with Rust backend and loopback Notion and Outlook stand-ins |
+| **Workshop sign-up**, **Copy the form link**, **Copy answer link** | [Submit a published form and resume a waiting run](forms.md) | Browser with Rust backend and foreground CLI runner |
+| **Mini apps**, **Try it**, **Records**, **Export CSV** | [Validate a Mini App submission and export records](mini-apps.md) | Browser with Rust backend |
 | `run --with`, `--set`, `--input`, `list` | [Run Greet and Shout](greet.md) | CLI |
 
 Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quoted text names a visible control, field label, or exact tooltip as indicated. For duplicate controls use the named section or tooltip. Record the Git revision, entry point, browser or OS, fixture, and actual outcome. Mark blocked and unrun paths explicitly. A browser run leaves native window, keyboard, Keychain and launchd behavior pending.
@@ -21,6 +23,8 @@ Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quot
 | Shout Preview, saved test, and History | `173dd4d`, Chrome on macOS, Rust backend with an in-memory store | `MAYA!`, blank test name disabled saving, one test passed, and the read-only History check still showed one run. Greet displayed `HELLO, MAYA!` and explained its saved-test restriction. [Saved-test evidence](../../../../docs/media/verification-map-shout.jpg) |
 | Greet and Shout CLI | `173dd4d`, debug CLI on macOS | Both input forms returned `HELLO, CI!`. A separate command found the saved child workflow. |
 | Publish and stop, Notion recovery | Source-checked recipes | Runtime steps pending. Native window, Keychain, and launchd coverage pending. |
+| Published form and wait for answers | `cefdf8a`, Chrome on macOS, Rust backend and foreground CLI runner | Workshop sign-up returned a booking for three and recorded one successful revision 1 run. The signed answer link resumed a separate run with `Studio 4`. [Published run](../../../../docs/media/verification-map-form-history.jpg), [resumed run](../../../../docs/media/verification-map-form-answer.jpg) |
+| Mini App validation and CSV export | `cefdf8a`, Chrome on macOS, Rust backend with a disposable SQLite profile | The invalid email left Records empty. The valid submission produced one record and one CSV data row. [Records evidence](../../../../docs/media/verification-map-mini-app-records.jpg) |
 
 ## Maintenance
 
