@@ -1,5 +1,13 @@
 # Minicoder
 
+## Issues
+
+Every issue carries one difficulty label (`difficulty:easy`, `difficulty:medium`, `difficulty:hard`) and one risk label (`risk:low`, `risk:medium`, `risk:high`). Add both when you file an issue, and when you pick up one that lacks them. Difficulty is how much work the fix takes; risk is how much breaks if the fix is wrong.
+
+- **`risk:low`**: adds something new, or stays in one area (mostly `ui/`, or one crate). Leaves the database schema, the saved-workflow format and the `POST /api/<command>` contract as they are. One commit reverts it.
+- **`risk:medium`**: changes behaviour users already rely on, or spans the UI and the Rust backend.
+- **`risk:high`**: touches the run engine, triggers, credentials or connectors, writes to external services, or migrations; or the cause is still unknown.
+
 ## Pull requests
 
 Every PR includes screenshots and a short video of what it changes, and has Auto-fix turned on.
