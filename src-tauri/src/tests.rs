@@ -339,10 +339,14 @@ fn copilot_commands_over_ipc() {
     )
     .unwrap();
     assert_eq!(text, "Shows the input.");
+
+    let mut terminal = workflow;
+    terminal["nodes"][1]["kind"] = json!("output.write_file");
+    terminal["nodes"][1]["config"] = json!({});
     let err = call(
         &online,
         "copilot_suggest",
-        json!({ "workflow": workflow, "nodeId": "b" }),
+        json!({ "workflow": terminal, "nodeId": "b" }),
     )
     .unwrap_err();
     assert_eq!(err["kind"], "badRequest");
