@@ -408,3 +408,38 @@ fn event_times_read_in_the_event_time_zone_across_a_change() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn manual_registration_override_preserves_persisted_event_fields() {
+    let dir = scratch("event-registration-override");
+    let path = dir.join("minicoder.db");
+    let host = Arc::new(Host::default());
+    let saved = session(async || {
+        let app = services(&path, host.clone());
+        let saved = app
+            .events
+            .save(event("QA Community Workshop", Some(17), None))
+            .await
+            .unwrap();
+        let closed = app.events.set_closed(&saved.id, true).await.unwrap();
+        assert!(closed.closed);
+        assert_eq!(closed.name, saved.name);
+        assert_eq!(closed.quota, saved.quota);
+        assert_eq!(closed.location, saved.location);
+        saved
+    });
+    session(async || {
+        let app = services(&path, host.clone());
+        assert!(app.events.get(&saved.id).await.unwrap().closed);
+        app.events.set_closed(&saved.id, false).await.unwrap();
+    });
+    session(async || {
+        let app = services(&path, host);
+        let reopened = app.events.get(&saved.id).await.unwrap();
+        assert!(!reopened.closed);
+        assert_eq!(reopened.name, saved.name);
+        assert_eq!(reopened.quota, saved.quota);
+        assert_eq!(reopened.location, saved.location);
+        assert_eq!(reopened.starts_at, saved.starts_at);
+    });
+}

@@ -300,6 +300,7 @@ export interface Api {
   listEvents(): Promise<SignUpEvent[]>;
   /** Creates (`id` null) or saves an event, including closing it by hand. */
   saveEvent(event: EventDraft): Promise<SignUpEvent>;
+  setEventClosed(id: string, closed: boolean): Promise<SignUpEvent>;
   /** Refused while it has records (close it instead) or a mini app links it. */
   deleteEvent(id: string): Promise<void>;
 }
@@ -446,6 +447,7 @@ const tauriApi: Api = {
   deleteMiniAppRecord: (id) => invoke("mini_app_record_delete", { id }),
   listEvents: () => invoke("event_list"),
   saveEvent: (event) => invoke("event_save", { event }),
+  setEventClosed: (id, closed) => invoke("event_set_closed", { id, closed }),
   deleteEvent: (id) => invoke("event_delete", { id }),
 };
 
@@ -871,6 +873,7 @@ function browserMiniApps(): Pick<
   | "deleteMiniAppRecord"
   | "listEvents"
   | "saveEvent"
+  | "setEventClosed"
   | "deleteEvent"
 > {
   const sim = () => import("./simulate-mini-apps");
@@ -890,6 +893,7 @@ function browserMiniApps(): Pick<
     deleteMiniAppRecord: async (id) => (await sim()).removeRecord(id),
     listEvents: async () => (await events()).list(),
     saveEvent: async (event) => (await events()).save(event),
+    setEventClosed: async (id, closed) => (await events()).setClosed(id, closed),
     deleteEvent: async (id) => (await events()).remove(id, (await sim()).linkedApp),
   };
 }

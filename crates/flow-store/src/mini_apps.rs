@@ -220,15 +220,12 @@ pub struct RecordQuery {
 }
 
 /// One page of records.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RecordPage {
     pub records: Vec<MiniAppRecord>,
     /// Pass as `after` for the next page; null on the last.
     pub next: Option<String>,
     /// How many records match the filters, across every page.
-    #[ts(type = "number")]
     pub total: i64,
 }
 
@@ -602,6 +599,18 @@ impl Store {
             next,
             total,
         })
+    }
+
+    /// Field definitions from earlier revisions that still have records.
+    pub fn record_field_history(&self, app_id: &str, current: i64) -> Result<Vec<Value>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT rev.fields FROM mini_app_revisions rev
+             WHERE rev.app_id = ?1 AND rev.revision < ?2
+               AND rev.revision IN (SELECT DISTINCT revision FROM mini_app_records WHERE app_id = ?1)
+             ORDER BY rev.revision DESC",
+        )?;
+        let rows = stmt.query_map(params![app_id, current], |row| row.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
     /// Every record matching `query`'s filters, newest first (its paging

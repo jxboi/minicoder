@@ -248,3 +248,89 @@ fn saving_refuses_a_taken_slug_and_a_missing_name() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn removed_fields_stay_in_paged_records_and_filtered_csv() {
+    let dir = scratch("retired-form-fields");
+    let host = Arc::new(Host::default());
+    session(async || {
+        let app = services(&dir.join("minicoder.db"), host);
+        let apps = &app.mini_apps;
+        let form = apps
+            .save(MiniAppDraft {
+                name: "Historical answers".into(),
+                fields: gala_fields(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let old = apps
+            .submit(
+                &form.id,
+                values(json!({
+                    "name": "QA Visitor",
+                    "email": "qa-visitor@example.test",
+                })),
+            )
+            .await
+            .unwrap()
+            .record;
+        apps.save(MiniAppDraft {
+            id: Some(form.id.clone()),
+            name: form.name,
+            slug: form.slug,
+            fields: json!([gala_fields()[0]]),
+            settings: form.settings,
+        })
+        .await
+        .unwrap();
+        let new = apps
+            .submit(&form.id, values(json!({ "name": "New visitor" })))
+            .await
+            .unwrap()
+            .record;
+        assert!(new.values.get("email").is_none());
+
+        let newest = apps
+            .records(
+                &form.id,
+                RecordQuery {
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(newest.records[0].id, new.id);
+        assert_eq!(newest.total, 2);
+        assert!(newest.next.is_some());
+        assert_eq!(
+            (&newest.columns[1].name[..], &newest.columns[1].label[..]),
+            ("email", "Email (retired)")
+        );
+
+        let query = RecordQuery {
+            search: Some("qa-visitor@example.test".into()),
+            ..Default::default()
+        };
+        let found = apps.records(&form.id, query.clone()).await.unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.records[0].id, old.id);
+        assert_eq!(found.records[0].values["email"], "qa-visitor@example.test");
+        let filtered = apps.records_csv(&form.id, query).await.unwrap();
+        assert!(
+            filtered
+                .lines()
+                .next()
+                .unwrap()
+                .contains("Name,Email (retired),")
+        );
+        assert!(filtered.contains("QA Visitor,qa-visitor@example.test,"));
+        assert!(!filtered.contains("New visitor"));
+        let all = apps
+            .records_csv(&form.id, RecordQuery::default())
+            .await
+            .unwrap();
+        assert!(all.contains("New visitor,,,page,"));
+    });
+}

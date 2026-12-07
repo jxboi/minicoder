@@ -7,10 +7,12 @@
 //! events (Phase 1b) gets each record's event, status and seats from the
 //! store, in the insert's own transaction.
 
+use std::collections::HashSet;
+
 use flow_nodes::nodes::form;
 use flow_store::mini_apps::NewRecord;
 pub use flow_store::mini_apps::{
-    MiniApp, MiniAppRecord, MiniAppSettings, MiniAppSummary, RecordPage, RecordQuery, RecordSource,
+    MiniApp, MiniAppRecord, MiniAppSettings, MiniAppSummary, RecordQuery, RecordSource,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -50,6 +52,49 @@ pub fn fill_thanks(template: &str, record: &MiniAppRecord, event: Option<&Event>
         out = out.replace(&format!("{{{{event.{key}}}}}"), &v);
     }
     out
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct RecordColumn {
+    pub name: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct RecordPage {
+    pub records: Vec<MiniAppRecord>,
+    /// Pass as `after` for the next page; null on the last.
+    pub next: Option<String>,
+    /// How many records match the filters, across every page.
+    #[ts(type = "number")]
+    pub total: i64,
+    /// Current fields followed by retired fields from recorded revisions.
+    pub columns: Vec<RecordColumn>,
+}
+
+fn record_columns(store: &flow_store::Store, id: &str) -> flow_store::Result<Vec<RecordColumn>> {
+    let current = store.mini_app_revision(id, None)?;
+    let history = store.record_field_history(id, current.revision)?;
+    let mut seen = HashSet::new();
+    let mut columns = Vec::new();
+    for (revision, fields) in std::iter::once(current.fields).chain(history).enumerate() {
+        for field in form::fields(&serde_json::json!({ "fields": fields })) {
+            if seen.insert(field.name.clone()) {
+                let label = if revision == 0 {
+                    field.label
+                } else {
+                    format!("{} (retired)", field.label)
+                };
+                columns.push(RecordColumn {
+                    name: field.name,
+                    label,
+                });
+            }
+        }
+    }
+    Ok(columns)
 }
 
 /// A mini app as the editor sends it: no id yet for a new one.
@@ -189,18 +234,33 @@ impl MiniApps {
 
     pub async fn records(&self, id: &str, query: RecordQuery) -> AppResult<RecordPage> {
         let id = id.to_string();
-        self.db.call(move |s| s.records(&id, &query)).await
+        self.db
+            .call(move |s| {
+                let columns = record_columns(s, &id)?;
+                let flow_store::mini_apps::RecordPage {
+                    records,
+                    next,
+                    total,
+                } = s.records(&id, &query)?;
+                Ok(RecordPage {
+                    records,
+                    next,
+                    total,
+                    columns,
+                })
+            })
+            .await
     }
 
-    /// The records matching `query`'s filters as CSV, one column per field
-    /// of the current revision.
+    /// The records matching `query`'s filters as CSV, using the same
+    /// columns as Records across every page and filter.
     pub async fn records_csv(&self, id: &str, query: RecordQuery) -> AppResult<String> {
         let id = id.to_string();
-        let (app, records) = self
+        let (columns, records) = self
             .db
-            .call(move |s| Ok((s.mini_app(&id)?, s.all_records(&id, &query)?)))
+            .call(move |s| Ok((record_columns(s, &id)?, s.all_records(&id, &query)?)))
             .await?;
-        Ok(records_csv(&app.fields, &records))
+        Ok(records_csv(&columns, &records))
     }
 
     pub async fn delete_record(&self, id: &str) -> AppResult<()> {
@@ -224,8 +284,7 @@ pub fn status_text(r: &MiniAppRecord) -> String {
 /// when any record names an event, Source and Received (UTC). Fields a
 /// record's revision didn't have are empty. Lines end in CRLF, as
 /// spreadsheet apps expect.
-pub fn records_csv(fields: &Value, records: &[MiniAppRecord]) -> String {
-    let fields = form::fields(&serde_json::json!({ "fields": fields }));
+fn records_csv(fields: &[RecordColumn], records: &[MiniAppRecord]) -> String {
     let status = records.iter().any(|r| r.status.is_some());
     let mut out = String::new();
     let mut header = vec!["Confirmation".to_string()];

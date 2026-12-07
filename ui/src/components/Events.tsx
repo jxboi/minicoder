@@ -74,6 +74,7 @@ export function Events() {
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<EventDraft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [changingRegistration, setChangingRegistration] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const now = Date.now();
 
@@ -96,11 +97,11 @@ export function Events() {
     setConfirming(false);
   };
 
-  const save = async (patch: Partial<EventDraft> = {}) => {
+  const save = async () => {
     if (!draft) return;
     setSaving(true);
     try {
-      const saved = await api.saveEvent({ ...draft, ...patch });
+      const saved = await api.saveEvent(draft);
       await useEvents.getState().refresh();
       setSelected(saved.id);
       setDraft(draftOf(saved));
@@ -109,6 +110,21 @@ export function Events() {
       toast(`Couldn't save: ${e}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const setRegistration = async () => {
+    if (!current || saving || changingRegistration) return;
+    setChangingRegistration(true);
+    try {
+      const saved = await api.setEventClosed(current.id, !current.closed);
+      useEvents.setState((s) => ({ list: s.list.map((event) => event.id === saved.id ? saved : event) }));
+      setDraft((editing) => editing?.id === saved.id ? { ...editing, closed: saved.closed } : editing);
+      toast(saved.closed ? "Registration closed" : "Manual registration closure removed");
+    } catch (e) {
+      toast(`Couldn't change registration: ${e}`);
+    } finally {
+      setChangingRegistration(false);
     }
   };
 
@@ -202,14 +218,14 @@ export function Events() {
               {current && (
                 <button
                   className="btn"
-                  disabled={saving}
-                  onClick={() => void save({ closed: !current.closed })}
+                  disabled={saving || changingRegistration}
+                  onClick={() => void setRegistration()}
                   title={current.closed ? "Take sign-ups again" : "Take no more seats, whatever the dates"}
                 >
                   {current.closed ? "Reopen" : "Close registration"}
                 </button>
               )}
-              <button className="btn-primary h-7" onClick={() => void save()} disabled={!dirty || saving}>
+              <button className="btn-primary h-7" onClick={() => void save()} disabled={!dirty || saving || changingRegistration}>
                 <Save size={12} className="mr-1.5" />
                 {saving ? "Saving…" : draft.id ? "Save" : "Create"}
               </button>

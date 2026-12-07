@@ -2,7 +2,7 @@
 // for the browser simulator's **Export CSV**. Quoted where a spreadsheet
 // app needs it, so commas, quotes and line breaks inside an answer survive.
 import { formFields } from "./form-fields";
-import type { JsonValue, MiniAppRecord } from "./types";
+import type { JsonValue, MiniAppRecord, RecordColumn } from "./types";
 
 /** One cell: quoted when it holds a comma, a quote or a line break (quotes
  * doubled). A cell a spreadsheet would run as a formula (`=…`, `@…`, or
@@ -39,11 +39,23 @@ export function statusText(r: Pick<MiniAppRecord, "status" | "reason">): string 
   return r.reason ? `full (${r.reason === "no_seats" ? "no seats" : "closed"})` : "full";
 }
 
+/** Active fields use the current label; retired fields use their latest recorded label. */
+export function recordColumns(fields: JsonValue, history: JsonValue[]): RecordColumn[] {
+  const columns = new Map<string, RecordColumn>();
+  for (const { name, label } of formFields(fields)) columns.set(name, { name, label });
+  for (const revision of history) {
+    for (const { name, label } of formFields(revision)) {
+      if (!columns.has(name)) columns.set(name, { name, label: `${label} (retired)` });
+    }
+  }
+  return [...columns.values()];
+}
+
 /** Records as CSV: Confirmation, one column per field (by label), Status
  * when any record names an event, Source and Received (UTC). Fields a
  * record's revision didn't have are empty. */
-export function recordsCsv(fields: JsonValue, records: MiniAppRecord[]): string {
-  const list = formFields(fields);
+export function recordsCsv(fields: JsonValue, records: MiniAppRecord[], history: JsonValue[] = []): string {
+  const list = recordColumns(fields, history);
   const status = records.some((r) => r.status);
   let out = row(["Confirmation", ...list.map((f) => f.label), ...(status ? ["Status"] : []), "Source", "Received (UTC)"]);
   for (const r of records) {

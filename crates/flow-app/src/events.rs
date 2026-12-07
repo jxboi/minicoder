@@ -242,6 +242,12 @@ impl Events {
         self.db.call(move |s| s.save_event(&row)).await
     }
 
+    /// Sets the manual registration override without writing the event draft.
+    pub async fn set_closed(&self, id: &str, closed: bool) -> AppResult<Event> {
+        let id = id.to_string();
+        self.db.call(move |s| s.set_event_closed(&id, closed)).await
+    }
+
     /// Deletes an event with no records that no mini app links.
     pub async fn delete(&self, id: &str) -> AppResult<()> {
         let id = id.to_string();

@@ -119,6 +119,16 @@ export async function save(d: EventDraft): Promise<Event> {
   return view(saved, recordCounts());
 }
 
+export function setClosed(id: string, closed: boolean): Event {
+  const all = load();
+  const event = all.find((item) => item.id === id);
+  if (!event) throw `event \`${id}\` not found`;
+  event.closed = closed;
+  event.updatedAt = Date.now();
+  store(all);
+  return view(event, recordCounts());
+}
+
 export async function remove(id: string, linkedApp: (id: string) => string | null): Promise<void> {
   const e = get(id);
   if (e.records > 0) throw `“${e.name}” has ${e.records} ${e.records === 1 ? "record" : "records"}, so it can't be deleted. Close it instead.`;
