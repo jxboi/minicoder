@@ -502,7 +502,11 @@ async fn suggestions_get_ports_that_fit_and_full_configs() {
         { "kind": "logic.loop", "label": null, "config": "{}", "sourcePort": "out", "targetPort": "in", "reason": "object can't feed a list" },
         { "kind": "logic.if", "label": "OK?", "config": "{\"condition\": 5}", "sourcePort": "out", "targetPort": "x", "reason": "Check the status" }
     ]});
-    let (c, scripted) = copilot(Scripted::new().text(&reply(s)));
+    let next = reply(json!({ "suggestions": [{
+        "kind": "output.notion_create_page", "label": null, "config": "{}",
+        "sourcePort": "display", "targetPort": "in", "reason": "Archive the result after review"
+    }] }));
+    let (c, scripted) = copilot(Scripted::new().text(&reply(s)).text(&next));
     let list = c.suggest(&fetch_flow(), "fetch").await.unwrap();
     assert_eq!(scripted.requests()[0].model, "anthropic/claude-haiku-5.5");
     assert_eq!(list.len(), 2);
@@ -513,8 +517,18 @@ async fn suggestions_get_ports_that_fit_and_full_configs() {
     assert_eq!(list[1].target_port, "in");
     assert_eq!(list[1].config["condition"], "5");
 
-    let err = c.suggest(&fetch_flow(), "show").await.unwrap_err();
-    assert_eq!(err.to_string(), "“Display” has no outputs to connect to.");
+    let after_display = c.suggest(&fetch_flow(), "show").await.unwrap();
+    assert_eq!(after_display[0].kind, "output.notion_create_page");
+    assert_eq!(after_display[0].source_port, "display");
+
+    let mut terminal = fetch_flow();
+    terminal.nodes[2].kind = "output.write_file".into();
+    terminal.nodes[2].label = Some("Write file".into());
+    let err = c.suggest(&terminal, "show").await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "“Write file” has no outputs to connect to."
+    );
 }
 
 #[tokio::test]
