@@ -533,3 +533,75 @@ export function NotionRulesEditor({
     </div>
   );
 }
+
+type WriteTargetProps = PickerProps & { allowDatabase: boolean };
+
+export function NotionWriteTarget(props: WriteTargetProps) {
+  const connection = typeof props.siblings.connection === "string" ? props.siblings.connection : "";
+  const entry = useConnections((s) => s.list.find((c) => c.name === connection && c.kind === "notion"));
+  if (!entry?.notionWriteWorkspace) {
+    return <p className="text-[12px] text-muted">Choose a connection with approved Notion writes enabled.</p>;
+  }
+  return <WriteTarget key={`${props.id}:${entry.id}:${entry.notionWriteWorkspace}`} {...props} connection={connection} workspace={entry.notionWriteWorkspace} account={entry.account ?? connection} />;
+}
+
+function WriteTarget({ id, value, siblings, onPatch, allowDatabase, connection, workspace, account }: WriteTargetProps & {
+  connection: string;
+  workspace: string;
+  account: string;
+}) {
+  const [link, setLink] = useState("");
+  const [resolved, setResolved] = useState<Awaited<ReturnType<typeof api.notionResolveWriteTarget>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const normalize = (id: string) => id.replaceAll("-", "").toLowerCase();
+  const matches = typeof siblings.workspace === "string" && normalize(siblings.workspace) === normalize(workspace);
+  const targetName = typeof siblings.targetName === "string" ? siblings.targetName : "";
+  const find = async (input: string) => {
+    setError(null);
+    setResolved(null);
+    setBusy(true);
+    try {
+      const target = await api.notionResolveWriteTarget(connection, input.trim(), allowDatabase);
+      if (normalize(target.workspace) !== normalize(workspace)) throw new Error("The connection’s workspace changed.");
+      setResolved(target);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[12px] text-muted">Workspace · {account}</span>
+      {value && (
+        <p className="break-words text-[12px]">
+          {matches ? (targetName || `Saved target · ${value}`) : "The saved target belongs to another workspace. Choose a target below."}
+        </p>
+      )}
+      <div className="flex gap-1.5">
+        <input id={id} className="field min-w-0 flex-1" type="text" value={link} disabled={busy}
+          placeholder={allowDatabase ? "Paste a Notion page or database link" : "Paste a Notion page link"}
+          onChange={(e) => { setLink(e.target.value); setResolved(null); setError(null); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && link.trim()) { e.preventDefault(); void find(link); } }}
+        />
+        <button type="button" className="btn" disabled={busy || !link.trim()} onClick={() => void find(link)}>Resolve</button>
+      </div>
+      {value && matches && !targetName && (
+        <button type="button" className="btn self-start" disabled={busy} onClick={() => void find(value)}>Resolve saved target</button>
+      )}
+      {error && <p role="alert" className="break-words text-[12px] text-[var(--danger)]">{error}</p>}
+      {resolved && (
+        <div className="flex flex-col gap-1.5 rounded border border-line p-2 text-[12px]">
+          <p role="status">{resolved.name} · {resolved.targetKind === "page" ? "Page" : "Database"} · {resolved.workspaceName}</p>
+          <button type="button" className="btn self-start" onClick={() => {
+            onPatch({ target: resolved.id, targetName: resolved.name, workspace: resolved.workspace, targetKind: resolved.targetKind });
+            setResolved(null);
+            setLink("");
+          }}>Use this target</button>
+        </div>
+      )}
+    </div>
+  );
+}

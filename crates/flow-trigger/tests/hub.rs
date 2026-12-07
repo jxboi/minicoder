@@ -637,7 +637,7 @@ async fn form_pages_check_answers_and_start_runs() {
     // Another workflow can't take the same path.
     let mut other = wf.clone();
     other.id = "wf-form-2".into();
-    let clash = hub.enable(other, &[]).await.unwrap();
+    let clash = hub.enable(other.clone(), &[]).await.unwrap();
     assert_eq!(clash.triggers[0].state, TriggerState::Error);
     assert!(
         clash.triggers[0]
@@ -652,6 +652,15 @@ async fn form_pages_check_answers_and_start_runs() {
     // Turned off, the page goes with it (and so does the server, with
     // nothing left to serve).
     hub.disable("wf-form").await;
+    assert_eq!(hub.webhook_port().await, None);
+    assert!(hub.status("wf-form-2").triggers[0].url.is_none());
+
+    // Releasing the route doesn't make the blocked workflow take it.
+    // A new explicit enable request does.
+    let retried = hub.enable(other, &[]).await.unwrap();
+    assert_eq!(retried.triggers[0].state, TriggerState::Active);
+    let port = hub.webhook_port().await.unwrap();
+    assert_eq!(raw(port, get("/forms/feedback")).await.0, 200);
     hub.disable("wf-form-2").await;
     assert_eq!(hub.webhook_port().await, None);
     hub.shutdown().await;

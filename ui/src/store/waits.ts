@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { FieldValue } from "../lib/form-fields";
 import { api } from "../lib/ipc";
 import type { JsonValue, OpenWait } from "../lib/types";
 import { toast } from "./toast";
@@ -9,6 +10,8 @@ interface WaitsState {
   list: OpenWait[];
   /** Waits being answered, by `run\nkey`. */
   busy: Record<string, boolean>;
+  drafts: Record<string, Record<string, FieldValue>>;
+  editDraft: (id: string, field: string, value: FieldValue) => void;
   refresh: () => Promise<void>;
   answer: (w: OpenWait, choice: string, comment?: string) => Promise<void>;
   /** Sends a Wait for answers node its answers; false (with a toast) if
@@ -18,13 +21,21 @@ interface WaitsState {
 
 export const waitId = (w: OpenWait) => `${w.runId}\n${w.wait.key}`;
 
+let refreshTicket = 0;
+
 export const useWaits = create<WaitsState>()((set) => ({
   list: [],
   busy: {},
+  drafts: {},
+  editDraft: (id, field, value) => set((s) => ({ drafts: { ...s.drafts, [id]: { ...s.drafts[id], [field]: value } } })),
 
   refresh: async () => {
     try {
-      set({ list: await api.listWaits() });
+      const ticket = ++refreshTicket;
+      const list = await api.listWaits();
+      if (ticket !== refreshTicket) return;
+      const open = new Set(list.map(waitId));
+      set((s) => ({ list, drafts: Object.fromEntries(Object.entries(s.drafts).filter(([id]) => open.has(id))) }));
     } catch {
       // The run list still shows paused runs; this only adds the answers.
     }
@@ -53,6 +64,10 @@ export const useWaits = create<WaitsState>()((set) => ({
     set((s) => ({ busy: { ...s.busy, [id]: true } }));
     try {
       await api.answerWait(w.runId, w.wait.key, { data });
+      set((s) => {
+        const { [id]: _, ...drafts } = s.drafts;
+        return { drafts };
+      });
       return true;
     } catch (e) {
       toast(`Couldn't send the answers: ${e}`, 6000);

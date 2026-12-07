@@ -1,7 +1,7 @@
 import { ChevronRight, Command as CommandIcon, Download, Play, Redo2, Square, Undo2 } from "lucide-react";
 import { useBundles } from "../store/bundles";
 import { formatDuration } from "../canvas/FlowNode";
-import { isActive, useRun } from "../store/run";
+import { isActive, useRun, useStaleResult } from "../store/run";
 import { runFromForm, usePreview } from "../store/preview";
 import clsx from "clsx";
 import { useApp, type Mode } from "../store/app";
@@ -119,6 +119,7 @@ function RunControl() {
   const error = useRun((s) => s.error);
   const nodeCount = useGraph((s) => s.nodes.length);
   const running = isActive(status);
+  const stale = useStaleResult();
 
   const showFailure = () => {
     const failed = Object.entries(useRun.getState().nodes).find(([, n]) => n.status === "failed");
@@ -132,7 +133,8 @@ function RunControl() {
 
   return (
     <div className="flex items-center gap-2">
-      {status in RESULT_LABEL && (
+      {stale && <span role="status" className="text-[12px] text-muted" title="Run the edited workflow to refresh its results">Draft changed since last run</span>}
+      {!stale && status in RESULT_LABEL && (
         <button
           onClick={showFailure}
           title={error ?? undefined}

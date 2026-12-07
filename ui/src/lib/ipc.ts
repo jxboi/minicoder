@@ -88,6 +88,14 @@ export const transport: "tauri" | "server" | "simulator" = inTauri
 export const realBackend = transport !== "simulator";
 
 /** A new connection, before it has an id. */
+export interface ResolvedNotionTarget {
+  id: string;
+  name: string;
+  workspace: string;
+  workspaceName: string;
+  targetKind: "page" | "data_source";
+}
+
 export interface ConnectionDraft {
   name: string;
   kind: ConnectionKind;
@@ -166,6 +174,7 @@ export interface Api {
   notionDataSources(connection: string): Promise<NotionDataSources>;
   /** A data source's status, select and date properties, with options,
    * for the **Flag when…** rules editor. */
+  notionResolveWriteTarget(connection: string, input: string, allowDatabase: boolean): Promise<ResolvedNotionTarget>;
   notionProperties(connection: string, dataSource: string): Promise<NotionProperty[]>;
   // MCP servers. The app starts each on first use and stops it on exit.
   listMcpServers(): Promise<McpServerStatus[]>;
@@ -354,6 +363,7 @@ const tauriApi: Api = {
   gmailLabels: (connection) => invoke("gmail_labels", { connection }),
   notionConnect: (token, reconnect, approvedWrites) => invoke("notion_connect", { token, reconnect, approvedWrites }),
   notionDataSources: (connection) => invoke("notion_data_sources", { connection }),
+  notionResolveWriteTarget: (connection, input, allowDatabase) => invoke("notion_resolve_write_target", { connection, input, allowDatabase }),
   notionProperties: (connection, dataSource) => invoke("notion_properties", { connection, dataSource }),
   listMcpServers: () => invoke("mcp_list"),
   saveMcpServer: (server, previous) => invoke("mcp_save", { server, previous }),
@@ -804,6 +814,7 @@ function browserApi(): Api {
     notionDataSources: async () => {
       throw "Notion databases need the real backend: run `pnpm dev:ui`, or the desktop app.";
     },
+    notionResolveWriteTarget: async () => { throw new Error("Connect to the real backend to resolve a Notion target"); },
     notionProperties: async () => {
       throw "Notion properties need the real backend: run `pnpm dev:ui`, or the desktop app.";
     },

@@ -163,6 +163,16 @@ impl Server {
         Ok(())
     }
 
+    pub(crate) fn remove_form(&self, path: &str, workflow: &str, node: &str) {
+        let mut forms = self.forms.write().expect("forms lock");
+        if forms
+            .get(path)
+            .is_some_and(|route| route.workflow == workflow && route.node == node)
+        {
+            forms.remove(path);
+        }
+    }
+
     pub(crate) fn form(&self, path: &str) -> Option<crate::FormRoute> {
         self.forms.read().expect("forms lock").get(path).cloned()
     }

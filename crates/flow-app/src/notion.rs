@@ -172,6 +172,16 @@ impl Notion {
         connections::statuses(&self.db, &vault)
     }
 
+    pub async fn resolve_write_target(
+        &self,
+        connection: &str,
+        input: &str,
+        allow_database: bool,
+    ) -> AppResult<notion::write::ResolvedTarget> {
+        let secrets = connections::secrets(&self.db, &Vault(self.vault.clone()));
+        notion::write::resolve_target(&self.api, &secrets, connection, input, allow_database).await
+    }
+
     /// The data sources the Notion connection `connection` can reach, for
     /// the picker.
     pub async fn data_sources(&self, connection: &str) -> AppResult<DataSources> {

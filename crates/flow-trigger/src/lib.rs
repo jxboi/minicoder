@@ -758,7 +758,7 @@ impl Inner {
                                 Ok(())
                             }
                             Err(e) => {
-                                s.url = Some(form::url(port, &path));
+                                self.web.remove_form(&path, &workflow.id, &n.id);
                                 Err(e)
                             }
                         },

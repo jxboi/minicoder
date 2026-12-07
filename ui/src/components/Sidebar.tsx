@@ -119,6 +119,7 @@ export function Sidebar() {
         {list.map((w) => (
           <div
             key={w.id}
+            data-workflow-id={w.id}
             onClick={() => void open(w.id)}
             onMouseLeave={() => confirming === w.id && setConfirming(null)}
             className={clsx(

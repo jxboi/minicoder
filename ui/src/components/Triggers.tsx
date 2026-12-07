@@ -65,6 +65,7 @@ export function TriggerToggle() {
   if (!id || published || (!triggerCount && !status)) return null;
   const on = !!status?.enabled;
   const health = healthOf(status);
+  const formFailed = status?.triggers.some(formRegistrationFailed) ?? false;
   return (
     <div ref={root} className="relative">
       <div className="trigger-toggle" data-health={health}>
@@ -76,7 +77,7 @@ export function TriggerToggle() {
         />
         <button className="trigger-toggle-label" onClick={() => setOpen((v) => !v)} title="Trigger status">
           <span className="trigger-dot" data-health={health} key={pulse} data-pulse={pulse ? true : undefined} />
-          {on ? (health === "running" ? "Running" : health === "error" ? "Needs attention" : "Live") : "Triggers off"}
+          {on ? (health === "running" ? "Running" : health === "error" ? (formFailed ? "Form failed to start" : "Needs attention") : "Live") : "Triggers off"}
           <ChevronDown size={12} className={clsx("text-subtle transition-transform", open && "rotate-180")} />
         </button>
       </div>
@@ -89,7 +90,7 @@ export function TriggerToggle() {
           {on && status ? (
             <div className="flex flex-col gap-1 px-1.5 pb-1.5">
               {status.triggers.map((t) => (
-                <TriggerRow key={t.node} t={t} onSelect={() => useGraph.getState().setSelection([t.node])} />
+                <TriggerRow key={t.node} t={t} retry={formRegistrationFailed(t) ? () => void useTriggers.getState().retry(id) : undefined} busy={busy} onSelect={() => useGraph.getState().setSelection([t.node])} />
               ))}
             </div>
           ) : (
@@ -104,7 +105,10 @@ export function TriggerToggle() {
   );
 }
 
-function TriggerRow({ t, onSelect }: { t: TriggerStatus; onSelect: () => void }) {
+const formRegistrationFailed = (t: TriggerStatus) => t.kind === "trigger.form" && t.state === "error" && !t.url;
+const FORM_FAILED = "The form did not register. Retry to check the route again.";
+
+function TriggerRow({ t, onSelect, retry, busy }: { t: TriggerStatus; onSelect: () => void; retry?: () => void; busy: boolean }) {
   const now = useNow();
   const Icon = KIND_ICON[t.kind] ?? Zap;
   return (
@@ -119,7 +123,7 @@ function TriggerRow({ t, onSelect }: { t: TriggerStatus; onSelect: () => void })
             <span className="text-[11px] text-subtle">{triggerKindLabel(t.kind)}</span>
           </span>
           {t.state === "error" || t.error ? (
-            <span className="block text-[11.5px] text-[var(--danger)]">{t.error}</span>
+            <span className="block text-[11.5px] text-[var(--danger)]">{retry ? FORM_FAILED : t.error}</span>
           ) : t.kind === "trigger.schedule" && t.nextRuns[0] ? (
             <span className="block text-[11.5px] text-muted">
               Next {whenText(t.nextRuns[0])} · {untilText(t.nextRuns[0], now)}
@@ -132,6 +136,7 @@ function TriggerRow({ t, onSelect }: { t: TriggerStatus; onSelect: () => void })
           <LastFired t={t} />
         </span>
       </button>
+      {retry && <button className="btn" disabled={busy} onClick={retry}>Retry</button>}
       {t.url && <CopyButton text={t.url} title={t.kind === "trigger.form" ? "Copy the form link" : "Copy the webhook URL"} />}
     </div>
   );
@@ -172,9 +177,11 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
   }, [workflowId, kind, key]);
 
   const on = !!status?.enabled;
+  const failedForm = live ? formRegistrationFailed(live) : false;
+  const busy = useTriggers((s) => !!(workflowId && s.busy[workflowId]));
   const error = live?.state === "error" ? live.error : (preview?.error ?? live?.error);
   const nextRuns = live?.nextRuns.length ? live.nextRuns : (preview?.nextRuns ?? []);
-  const url = live?.url ?? preview?.url;
+  const url = failedForm ? undefined : live?.url ?? preview?.url;
   const folder = live?.folder ?? preview?.folder;
   const secret = typeof config.secret === "string" ? config.secret : "";
   const method = typeof config.method === "string" && config.method !== "ANY" ? config.method : "POST";
@@ -188,7 +195,7 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
         <h4 className="section-title !mb-0">Trigger</h4>
         {workflowId && (
           <span className="flex items-center gap-2 text-[11.5px] text-muted">
-            {on ? "Live" : "Off"}
+            {failedForm ? "Failed to start" : on ? "Live" : "Off"}
             <Switch
               on={on}
               busy={useTriggers.getState().busy[workflowId]}
@@ -199,7 +206,8 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
         )}
       </div>
 
-      {error && <p className="trigger-error">{error}</p>}
+      {error && <p className="trigger-error">{failedForm ? FORM_FAILED : error}</p>}
+      {failedForm && workflowId && <button className="btn" disabled={busy} onClick={() => void useTriggers.getState().retry(workflowId)}>Retry</button>}
 
       {kind === "trigger.schedule" && nextRuns.length > 0 && (
         <div className="flex flex-col gap-0.5">

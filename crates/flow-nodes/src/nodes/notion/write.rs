@@ -179,6 +179,128 @@ fn is_allowed_api(api: &str) -> bool {
         })
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedTarget {
+    pub id: String,
+    pub name: String,
+    pub workspace: String,
+    pub workspace_name: String,
+    pub target_kind: String,
+}
+
+fn target_id(input: &str) -> Result<String, String> {
+    let input = input.trim();
+    if valid_id(input) {
+        return Ok(input.replace('-', "").to_ascii_lowercase());
+    }
+    let url = Url::parse(input).map_err(|_| "Paste a Notion link or an ID".to_string())?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !url.host_str().is_some_and(|host| {
+            matches!(host, "notion.so" | "www.notion.so" | "notion.site")
+                || host.ends_with(".notion.site")
+        })
+    {
+        return Err("Paste a Notion HTTPS link or an ID".into());
+    }
+    let last = url
+        .path()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    [36, 32]
+        .into_iter()
+        .filter_map(|len| {
+            last.len()
+                .checked_sub(len)
+                .and_then(|start| last.get(start..))
+        })
+        .find(|id| valid_id(id))
+        .map(|id| id.replace('-', "").to_ascii_lowercase())
+        .ok_or_else(|| "The Notion link does not contain a page or database ID".into())
+}
+
+pub async fn resolve_target(
+    api: &str,
+    secrets: &Secrets,
+    connection: &str,
+    input: &str,
+    allow_database: bool,
+) -> Result<ResolvedTarget, String> {
+    if !is_allowed_api(api) {
+        return Err("Notion writes require Notion’s API or a loopback stand-in".into());
+    }
+    let id = target_id(input)?;
+    let (connection, token) = sign_in(secrets, connection, api, &crate::Redactor::default(), None)
+        .map_err(|error| error.to_string())?;
+    if token.write_grant.is_none() || !valid_id(&token.workspace_id) {
+        return Err("Choose a connection with approved Notion writes enabled".into());
+    }
+    let client = Client::new(
+        &connection,
+        &token.token,
+        api,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .map_err(|error| error.to_string())?;
+    let page = Target::fetch(&client, "page", &id).await;
+    let (target, kind) = match page {
+        Ok(page) => (page, "page"),
+        Err(error) if !allow_database => return Err(error.0),
+        Err(_) => match Target::fetch(&client, "data_source", &id).await {
+            Ok(source) => (source, "data_source"),
+            Err(_) => {
+                let answer = client
+                    .send(Method::GET, &format!("/databases/{id}"), None)
+                    .await?;
+                if !answer.status.is_success() {
+                    return Err("Couldn't find a shared page or database for that link".into());
+                }
+                let database: Value = serde_json::from_str(&answer.text)
+                    .map_err(|_| "Notion returned an invalid database")?;
+                if database["object"] != "database"
+                    || !database["id"]
+                        .as_str()
+                        .is_some_and(|actual| same_id(actual, &id))
+                {
+                    return Err("Notion returned the wrong database".into());
+                }
+                let sources = database["data_sources"]
+                    .as_array()
+                    .ok_or("The database has no readable data sources")?;
+                let [source] = sources.as_slice() else {
+                    return Err("This database has multiple data sources. Paste the ID of the specific data source.".into());
+                };
+                let source = source["id"]
+                    .as_str()
+                    .filter(|id| valid_id(id))
+                    .ok_or("Notion did not return a valid data source ID")?;
+                (
+                    Target::fetch(&client, "data_source", source)
+                        .await
+                        .map_err(|e| e.0)?,
+                    "data_source",
+                )
+            }
+        },
+    };
+    let name = target.title();
+    Ok(ResolvedTarget {
+        id: target.id,
+        name: if name.trim().is_empty() {
+            "Untitled".into()
+        } else {
+            name
+        },
+        workspace: token.workspace_id,
+        workspace_name: token.workspace_name,
+        target_kind: kind.into(),
+    })
+}
+
 struct Mutation {
     method: Method,
     path: String,
@@ -622,27 +744,100 @@ fn executor(deps: &crate::NodeDeps, create: bool) -> Arc<dyn NodeExecutor> {
 }
 pub(in crate::nodes) fn builtins() -> Vec<Builtin> {
     use flow_core::{NodeCategory::Output, PortType::*};
-    [(CREATE, "Create Notion page", true), (UPDATE, "Update Notion page", false)]
-        .into_iter()
-        .map(|(kind, label, create)| {
-            let mut fields = vec![
-                ("workspace", about(text("Workspace ID", "", None), "Copy the workspace ID from the write-enabled Notion connection in Settings.")),
-                ("connection", text("Connection", "", Some("connection"))),
-                ("target", about(text("Target ID", "", None), "Fixed page ID or data source ID. Share only the intended private target with your integration.")),
-            ];
+    [
+        (CREATE, "Create Notion page", true),
+        (UPDATE, "Update Notion page", false),
+    ]
+    .into_iter()
+    .map(|(kind, label, create)| {
+        let mut fields = vec![
+            ("workspace", hidden(text("Workspace ID", "", None))),
+            ("connection", text("Connection", "", Some("connection"))),
+            (
+                "target",
+                text(
+                    "Notion target",
+                    "",
+                    Some(if create {
+                        "notion_create_target"
+                    } else {
+                        "notion_update_target"
+                    }),
+                ),
+            ),
+        ];
+        fields.push(("targetName", hidden(text("Target name", "", None))));
+        if create {
+            fields.push(("targetKind", hidden(text("Parent type", "page", None))));
+            fields.push(("title", text("Title", "", None)));
+        } else {
+            fields.push((
+                "change",
+                choice(
+                    "Change",
+                    &["append content", "set title", "set text", "set status"],
+                    "append content",
+                ),
+            ));
+            fields.push(("property", text("Property name", "", None)));
+            fields.push(("value", text("New value", "", None)));
+        }
+        fields.push((
+            "content",
+            text(
+                "Content",
+                if create { "{{ input }}" } else { "" },
+                Some("textarea"),
+            ),
+        ));
+        let spec = cfg(
+            io(
+                def(
+                    kind,
+                    label,
+                    Output,
+                    "Write to one Notion target after approval",
+                    "database",
+                ),
+                vec![port("in", "Input", Any)],
+                vec![port("out", "Result", Object)],
+            ),
+            fields,
+        );
+        Builtin::runs(
+            spec,
             if create {
-                fields.push(("targetKind", choice("Parent type", &["page", "data_source"], "page")));
-                fields.push(("title", text("Title", "", None)));
+                |deps| executor(deps, true)
             } else {
-                fields.push(("change", choice("Change", &["append content", "set title", "set text", "set status"], "append content")));
-                fields.push(("property", text("Property name", "", None)));
-                fields.push(("value", text("New value", "", None)));
-            }
-            fields.push(("content", text("Content", if create { "{{ input }}" } else { "" }, Some("textarea"))));
-            let spec = cfg(io(
-                def(kind, label, Output, "Write to one Notion target after approval", "database"),
-                vec![port("in", "Input", Any)], vec![port("out", "Result", Object)],
-            ), fields);
-            Builtin::runs(spec, if create { |deps| executor(deps, true) } else { |deps| executor(deps, false) })
-        }).collect()
+                |deps| executor(deps, false)
+            },
+        )
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::target_id;
+
+    #[test]
+    fn resolves_only_ids_and_notion_https_links() {
+        let id = "5ce2251ec83148789df0885c5888197c";
+        assert_eq!(target_id(id).unwrap(), id);
+        assert_eq!(
+            target_id(&format!(
+                "https://www.notion.so/workspace/Private-Digest-{id}?v=ignored#block"
+            ))
+            .unwrap(),
+            id
+        );
+        assert_eq!(
+            target_id("https://sample.notion.site/Private-5ce2251e-c831-4878-9df0-885c5888197c")
+                .unwrap(),
+            id
+        );
+        assert!(target_id(&format!("https://notion.so.example.test/{id}")).is_err());
+        assert!(target_id(&format!("http://notion.so/{id}")).is_err());
+        assert!(target_id("https://www.notion.so/no-id").is_err());
+    }
 }

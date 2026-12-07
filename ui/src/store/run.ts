@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { executableDraft } from "../lib/draft-result";
 import { api } from "../lib/ipc";
 import type { JsonValue, NodeTrace, Origin, RunEvent, RunOptions, RunStatus, TokenUsage, Wait } from "../lib/types";
 import { useGraph } from "./graph";
@@ -65,6 +66,7 @@ export type EdgeRun = "flowing" | "done";
 
 interface RunState {
   runId: string | null;
+  draft: string | null;
   status: "idle" | "starting" | "running" | RunStatus;
   startedAt: number;
   durationMs: number;
@@ -100,6 +102,7 @@ export const isActive = (s: RunState["status"]) => s === "starting" || s === "ru
 
 export const useRun = create<RunState>()((set, get) => ({
   runId: null,
+  draft: null,
   status: "idle",
   startedAt: 0,
   durationMs: 0,
@@ -124,6 +127,7 @@ export const useRun = create<RunState>()((set, get) => ({
     set({
       runId: null,
       status: "starting",
+      draft: executableDraft(graph),
       startedAt: performance.now(),
       durationMs: 0,
       error: null,
@@ -166,7 +170,7 @@ export const useRun = create<RunState>()((set, get) => ({
     current++;
     starting = null;
     queue.length = 0;
-    set({ runId: null, status: "idle", error: null, nodes: {}, edges: {}, waits: [] });
+    set({ runId: null, draft: null, status: "idle", error: null, nodes: {}, edges: {}, waits: [] });
   },
 }));
 
@@ -303,3 +307,9 @@ useWorkflows.subscribe((s, prev) => {
     useRun.getState().clear();
   }
 });
+
+/** The latest editor result belongs to a different executable draft. */
+export function useStaleResult(): boolean {
+  const draft = useRun((s) => isActive(s.status) || s.status === "idle" ? null : s.draft);
+  return useGraph((s) => draft !== null && draft !== executableDraft(s.toWire()));
+}
