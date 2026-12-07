@@ -42,14 +42,14 @@
       "id": "text",
       "kind": "data.transform",
       "label": "Email text",
-      "position": { "x": 1200, "y": 0 },
+      "position": { "x": 300, "y": 260 },
       "config": { "template": "From: {{ input.from.name }} <{{ input.from.address }}>\nSubject: {{ input.subject }}" }
     },
     {
       "id": "extract",
       "kind": "ai.extract",
       "label": "AI extract",
-      "position": { "x": 1500, "y": 0 },
+      "position": { "x": 600, "y": 260 },
       "config": {
         "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"patron_name\": { \"type\": \"string\" },\n    \"email\": { \"type\": \"string\" },\n    \"contact_number\": { \"type\": \"string\" },\n    \"event\": { \"type\": \"string\", \"description\": \"The event's name as written, or empty if none is named\" },\n    \"guests\": { \"type\": \"number\" }\n  },\n  \"required\": [\"patron_name\", \"email\", \"event\"]\n}",
         "instructions": "An RSVP email for Gala RSVP. Use the sender as the patron unless the email names someone else. Leave event empty unless the email names one.",
@@ -61,7 +61,7 @@
       "id": "add",
       "kind": "output.mini_app_add",
       "label": "Add to Gala RSVP",
-      "position": { "x": 1800, "y": 0 },
+      "position": { "x": 900, "y": 260 },
       "config": {
         "miniApp": "gala-rsvp",
         "fields": ["patron_name", "email", "contact_number", "event", "guests"],
