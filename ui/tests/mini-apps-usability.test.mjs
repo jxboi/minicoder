@@ -190,7 +190,10 @@ test("One event requires an event before saving and distinguishes unselected vs 
 test("DeleteDialogView renders a native modal dialog with Cancel initially focused (#158)", () => {
   const html = renderToStaticMarkup(
     h(DeleteDialogView, {
-      app: makeApp({ records: 3 }),
+      name: "Workshop RSVP",
+      records: 3,
+      conflicts: 0,
+      failed: false,
       busy: false,
       onClose: () => {},
       onConfirm: () => {},

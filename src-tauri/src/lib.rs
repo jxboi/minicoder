@@ -149,6 +149,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::mini_app_list,
         mini_app::mini_app_get,
         mini_app::mini_app_save,
+        mini_app::mini_app_delete_state,
         mini_app::mini_app_delete,
         mini_app::mini_app_submit,
         mini_app::mini_app_records,

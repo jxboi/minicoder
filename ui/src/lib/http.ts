@@ -303,7 +303,8 @@ export function httpApi(base: string): Api {
     listMiniApps: () => call("mini_app_list"),
     getMiniApp: (id) => call("mini_app_get", { id }),
     saveMiniApp: (app) => call("mini_app_save", { app }),
-    deleteMiniApp: (id) => call("mini_app_delete", { id }),
+    miniAppDeleteState: (id) => call("mini_app_delete_state", { id }),
+    deleteMiniApp: (id, confirmed) => call("mini_app_delete", { id, confirmed }),
     submitMiniApp: (id, values) => call("mini_app_submit", { id, values }),
     miniAppRecords: (id, query) => call("mini_app_records", { id, query }),
     exportMiniAppRecords: async (id, name, query) => {

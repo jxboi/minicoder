@@ -23,6 +23,23 @@ use crate::events::{
 };
 use crate::{Result, Store, StoreError, now_ms};
 
+fn delete_state(conn: &rusqlite::Connection, id: &str) -> Result<MiniAppDeleteState> {
+    conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM mini_app_records WHERE app_id = ?1),
+                (SELECT COUNT(*) FROM mini_app_numbers WHERE app_id = ?1)
+         FROM mini_apps WHERE id = ?1",
+        [id],
+        |row| {
+            Ok(MiniAppDeleteState {
+                records: row.get(0)?,
+                issued: row.get(1)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| not_found(id))
+}
+
 /// A mini app's settings, kept in each revision with its fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -202,6 +219,31 @@ pub struct MiniAppRecord {
     pub seats: i64,
     #[ts(type = "number")]
     pub created_at: i64,
+}
+
+/// The record set a user reviewed before deleting an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MiniAppDeleteState {
+    #[ts(type = "number")]
+    pub records: i64,
+    /// The count of confirmation numbers ever issued. They are never reused,
+    /// so replacing a record also changes the state when the live count is equal.
+    #[ts(type = "number")]
+    pub issued: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "status", rename_all = "snake_case")]
+#[ts(export)]
+pub enum MiniAppDeleteResult {
+    Deleted {
+        #[ts(type = "number")]
+        records: i64,
+    },
+    Changed {
+        current: MiniAppDeleteState,
+    },
 }
 
 /// Which records to list: newest first, `limit` at a time from `after`
@@ -486,15 +528,22 @@ impl Store {
         revision_in(&tx, id, revision)
     }
 
-    /// Deletes a mini app with its revisions and records. Answers how many
-    /// records went with it.
-    pub fn delete_mini_app(&self, id: &str) -> Result<i64> {
+    pub fn mini_app_delete_state(&self, id: &str) -> Result<MiniAppDeleteState> {
+        delete_state(&self.conn, id)
+    }
+
+    /// Deletes the app and its records only if the confirmed record set still
+    /// matches. Checking inside the write transaction excludes concurrent adds.
+    pub fn delete_mini_app(
+        &self,
+        id: &str,
+        confirmed: MiniAppDeleteState,
+    ) -> Result<MiniAppDeleteResult> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let records: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM mini_app_records WHERE app_id = ?1",
-            [id],
-            |r| r.get(0),
-        )?;
+        let current = delete_state(&tx, id)?;
+        if current != confirmed {
+            return Ok(MiniAppDeleteResult::Changed { current });
+        }
         // Its confirmed records' seats go back to their events.
         tx.execute(
             "UPDATE events SET seats_taken = MAX(0, seats_taken - (
@@ -511,7 +560,9 @@ impl Store {
         tx.execute("DELETE FROM mini_app_numbers WHERE app_id = ?1", [id])?;
         tx.execute("DELETE FROM mini_app_starts WHERE app_id = ?1", [id])?;
         tx.commit()?;
-        Ok(records)
+        Ok(MiniAppDeleteResult::Deleted {
+            records: current.records,
+        })
     }
 
     /// Checks `record.values` against its revision with `check` and, if
@@ -1538,9 +1589,13 @@ mod tests {
         add(&store, &app, json!({ "name": "A", "email": "a@b.co" })).unwrap();
         add(&store, &app, json!({ "name": "B", "email": "b@b.co" })).unwrap();
         add(&store, &other, json!({ "name": "C", "email": "c@b.co" })).unwrap();
-        assert_eq!(store.delete_mini_app(&app.id).unwrap(), 2);
+        let confirmed = store.mini_app_delete_state(&app.id).unwrap();
+        assert_eq!(
+            store.delete_mini_app(&app.id, confirmed).unwrap(),
+            MiniAppDeleteResult::Deleted { records: 2 }
+        );
         assert!(store.mini_app(&app.id).is_err());
-        assert!(store.delete_mini_app(&app.id).is_err());
+        assert!(store.delete_mini_app(&app.id, confirmed).is_err());
         assert_eq!(
             store
                 .records(&app.id, &RecordQuery::default())

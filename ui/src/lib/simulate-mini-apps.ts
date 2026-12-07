@@ -11,7 +11,8 @@ import * as events from "./simulate-events";
 import type {
   JsonValue,
   MiniApp,
-  MiniAppDeleted,
+  MiniAppDeleteResult,
+  MiniAppDeleteState,
   MiniAppDraft,
   MiniAppRecord,
   MiniAppSettings,
@@ -178,13 +179,21 @@ export async function save(draft: MiniAppDraft): Promise<MiniApp> {
   return view(db, app);
 }
 
-export async function remove(id: string): Promise<MiniAppDeleted> {
+function deletionState(db: Db, id: string): MiniAppDeleteState {
+  return { issued: find(db, id).numbers.length, records: db.records.filter((r) => r.appId === id).length };
+}
+
+export function deleteState(id: string): MiniAppDeleteState {
+  return deletionState(load(), id);
+}
+
+export async function remove(id: string, confirmed: MiniAppDeleteState): Promise<MiniAppDeleteResult> {
   const db = load();
-  find(db, id);
+  const current = deletionState(db, id);
+  if (current.records !== confirmed.records || current.issued !== confirmed.issued) return { status: "changed", current };
   for (const r of db.records) if (r.appId === id && r.eventId && r.seats > 0) events.takeSeats(r.eventId, -r.seats);
-  const records = db.records.filter((r) => r.appId === id).length;
   store({ apps: db.apps.filter((a) => a.id !== id), records: db.records.filter((r) => r.appId !== id) });
-  return { records };
+  return { status: "deleted", records: current.records };
 }
 
 export async function submit(id: string, values: Record<string, JsonValue>, source: RecordSource = "page", at = Date.now()): Promise<Submitted> {

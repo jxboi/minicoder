@@ -55,7 +55,8 @@ import type {
   Workflow,
   WorkflowSummary,
   MiniApp,
-  MiniAppDeleted,
+  MiniAppDeleteResult,
+  MiniAppDeleteState,
   MiniAppDraft,
   MiniAppSummary,
   MiniAppTemplate,
@@ -293,7 +294,8 @@ export interface Api {
    * fields or settings changed. */
   saveMiniApp(app: MiniAppDraft): Promise<MiniApp>;
   /** Deletes the app with its records; resolves with how many went. */
-  deleteMiniApp(id: string): Promise<MiniAppDeleted>;
+  miniAppDeleteState(id: string): Promise<MiniAppDeleteState>;
+  deleteMiniApp(id: string, confirmed: MiniAppDeleteState): Promise<MiniAppDeleteResult>;
   /** **Try it**: adds a record with source `page` and resolves with what
    * the guest sees next, or rejects with what's wrong, field by field
    * (`Email: Enter an email address`). */
@@ -467,7 +469,8 @@ const tauriApi: Api = {
   listMiniApps: () => invoke("mini_app_list"),
   getMiniApp: (id) => invoke("mini_app_get", { id }),
   saveMiniApp: (app) => invoke("mini_app_save", { app }),
-  deleteMiniApp: (id) => invoke("mini_app_delete", { id }),
+  miniAppDeleteState: (id) => invoke("mini_app_delete_state", { id }),
+  deleteMiniApp: (id, confirmed) => invoke("mini_app_delete", { id, confirmed }),
   submitMiniApp: (id, values) => invoke("mini_app_submit", { id, values }),
   miniAppRecords: (id, query) => invoke("mini_app_records", { id, query }),
   exportMiniAppRecords: (id, _name, query) => invoke("mini_app_records_csv_file", { id, query }),
@@ -901,6 +904,7 @@ function browserMiniApps(): Pick<
   | "listMiniApps"
   | "getMiniApp"
   | "saveMiniApp"
+  | "miniAppDeleteState"
   | "deleteMiniApp"
   | "submitMiniApp"
   | "miniAppRecords"
@@ -926,7 +930,8 @@ function browserMiniApps(): Pick<
     listMiniApps: async () => (await sim()).list(),
     getMiniApp: async (id) => (await sim()).get(id),
     saveMiniApp: async (app) => (await sim()).save(app),
-    deleteMiniApp: async (id) => (await sim()).remove(id),
+    miniAppDeleteState: async (id) => (await sim()).deleteState(id),
+    deleteMiniApp: async (id, confirmed) => (await sim()).remove(id, confirmed),
     submitMiniApp: async (id, values) => (await sim()).submit(id, values),
     miniAppRecords: async (id, query) => (await sim()).records(id, query),
     exportMiniAppRecords: async (id, name, query) => {

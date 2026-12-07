@@ -2,7 +2,7 @@
 // its unsaved edits. Records are paged by the Records tab itself.
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { JsonValue, MiniApp, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
+import type { JsonValue, MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
 import { asFields, emptyHistory, isEventField, record, redo, undo, type Field, type History } from "../lib/builder";
 import { toast } from "./toast";
 import { DEFAULT_SETTINGS } from "../lib/mini-app-templates";
@@ -50,7 +50,7 @@ interface MiniAppsState {
   setTab: (tab: MiniAppTab) => void;
   /** Saves unsaved edits; resolves with the saved app, or null on failure. */
   save: () => Promise<MiniApp | null>;
-  remove: (id: string) => Promise<boolean>;
+  remove: (id: string, confirmed: MiniAppDeleteState) => Promise<MiniAppDeleteResult | null>;
   recordsChanged: () => void;
   /** Opens Records on one record, by its confirmation number. */
   showRecord: (confirmation: string) => void;
@@ -171,17 +171,22 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     }
   },
 
-  remove: async (id) => {
+  remove: async (id, confirmed) => {
     try {
-      const { records } = await api.deleteMiniApp(id);
+      const result = await api.deleteMiniApp(id, confirmed);
+      if (result.status === "changed") {
+        get().recordsChanged();
+        return result;
+      }
+      const { records } = result;
       const name = get().list.find((a) => a.id === id)?.name ?? "Mini app";
       toast(`Deleted “${name}”${records ? ` and ${records === 1 ? "its record" : `its ${records} records`}` : ""}`);
       if (get().currentId === id) set({ currentId: null, saved: null, draft: null });
       await get().refresh();
-      return true;
+      return result;
     } catch (e) {
       toast(`Couldn't delete: ${e}`);
-      return false;
+      return null;
     }
   },
 
