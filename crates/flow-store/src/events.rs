@@ -984,4 +984,120 @@ mod tests {
         drop(store);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Eight writers, each with its own connection to one database file
+    /// (as the app, the runner and the server each hold theirs), submit at
+    /// once behind a barrier against a quota of 5 counted by guests (1 or
+    /// 2 each, so 12 asked). Half are page submissions and half come from
+    /// a workflow. Repeated for Tell and Refuse, 10 rounds each.
+    ///
+    /// SQLITE_BUSY: `Store::open` sets a 5 s busy timeout, and `add_record`
+    /// begins `IMMEDIATE`, so each writer takes the write lock before it
+    /// reads the seats and the others wait in SQLite's busy handler rather
+    /// than failing. The test doesn't retry: any error other than a Refuse
+    /// mode "Sorry, … is full" fails it, so a BUSY surfacing would too.
+    #[test]
+    fn many_writers_at_once_never_overbook_a_small_quota() {
+        const QUOTA: i64 = 5;
+        const WRITERS: usize = 8;
+        for when_full in [WhenFull::Tell, WhenFull::Refuse] {
+            let dir =
+                std::env::temp_dir().join(format!("minicoder-quota-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("minicoder.db");
+            let store = Store::open(&path).unwrap();
+            for round in 0..10 {
+                let gala = event(
+                    &store,
+                    &format!("Gala {round}"),
+                    Some(QUOTA),
+                    Some("guests"),
+                );
+                let app = app(
+                    &store,
+                    EventLink {
+                        when_full,
+                        ..picks(&[&gala])
+                    },
+                );
+                let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+                let writers: Vec<_> = (0..WRITERS)
+                    .map(|i| {
+                        let (path, app, barrier, name) = (
+                            path.clone(),
+                            app.clone(),
+                            barrier.clone(),
+                            gala.name.clone(),
+                        );
+                        std::thread::spawn(move || {
+                            let mine = Store::open(&path).unwrap();
+                            let source = if i % 2 == 0 {
+                                RecordSource::Page
+                            } else {
+                                RecordSource::Workflow
+                            };
+                            let guests = 1 + (i as i64 % 3).min(1);
+                            barrier.wait();
+                            (source, guests, rsvp(&mine, &app, source, guests, &name))
+                        })
+                    })
+                    .collect();
+
+                let (mut confirmed_seats, mut confirmed, mut full, mut refused) = (0, 0, 0, 0);
+                for w in writers {
+                    let (source, guests, got) = w.join().unwrap();
+                    match got {
+                        Ok(r) => match r.status {
+                            Some(RecordStatus::Confirmed) => {
+                                assert_eq!(r.seats, guests);
+                                confirmed_seats += r.seats;
+                                confirmed += 1;
+                            }
+                            Some(RecordStatus::Full) => {
+                                assert_eq!(r.reason, Some(FullReason::NoSeats));
+                                // Refuse keeps only a workflow's full record.
+                                if when_full == WhenFull::Refuse {
+                                    assert_eq!(source, RecordSource::Workflow);
+                                }
+                                full += 1;
+                            }
+                            None => panic!("round {round}: a record without a status"),
+                        },
+                        Err(e) => {
+                            assert_eq!(when_full, WhenFull::Refuse, "round {round}: {e}");
+                            assert_eq!(source, RecordSource::Page, "round {round}");
+                            assert_eq!(e.to_string(), format!("Sorry, {} is full", gala.name));
+                            refused += 1;
+                        }
+                    }
+                }
+                assert_eq!(confirmed + full + refused, WRITERS, "round {round}");
+                assert!(
+                    confirmed_seats <= QUOTA,
+                    "round {round}: {confirmed_seats} seats"
+                );
+                // 12 seats asked of 5: someone always misses out, and the
+                // quota is never left with room a 1-seat ask would fit.
+                assert!(
+                    full + refused > 0 && confirmed_seats >= QUOTA - 1,
+                    "round {round}"
+                );
+                let e = store.event(&gala.id).unwrap();
+                assert_eq!(e.seats_taken, confirmed_seats, "round {round}");
+                assert!(e.seats_taken <= QUOTA, "round {round}");
+                let saved: i64 = store
+                    .conn
+                    .query_row(
+                        "SELECT COALESCE(SUM(seats), 0) FROM mini_app_records
+                         WHERE event_id = ?1 AND status = 'confirmed'",
+                        [&gala.id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(saved, confirmed_seats, "round {round}");
+            }
+            drop(store);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
