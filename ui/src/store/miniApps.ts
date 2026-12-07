@@ -40,8 +40,8 @@ interface MiniAppsState {
   /** Bumped whenever records change, so the Records tab reloads. */
   recordsVersion: number;
   refresh: () => Promise<void>;
-  open: (id: string) => Promise<void>;
-  create: () => Promise<void>;
+  open: (id: string) => Promise<boolean>;
+  create: () => Promise<boolean>;
   edit: (patch: Partial<MiniAppDraft>) => void;
   setTab: (tab: MiniAppTab) => void;
   /** Saves unsaved edits; resolves with the saved app, or null on failure. */
@@ -74,18 +74,20 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   },
 
   open: async (id) => {
-    if (id === get().currentId && get().saved) return;
-    // Switching apps keeps what was typed: save it first, and stay if that fails.
-    if (isDirty(get().draft, get().saved) && !(await get().save())) return;
+    if (id === get().currentId && get().saved) return true;
+    if (!(await flushDraft(get))) return false;
     try {
       const app = await api.getMiniApp(id);
       set({ currentId: id, saved: app, draft: asDraft(app), tab: get().currentId === id ? get().tab : "fields" });
+      return true;
     } catch (e) {
       toast(`Couldn't open mini app: ${e}`);
+      return false;
     }
   },
 
   create: async () => {
+    if (!(await flushDraft(get))) return false;
     const taken = new Set(get().list.map((a) => a.name));
     let name = "Untitled mini app";
     for (let n = 2; taken.has(name); n++) name = `Untitled mini app ${n}`;
@@ -93,8 +95,10 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       const app = await api.saveMiniApp({ id: null, name, slug: "", fields: STARTER_FIELDS, settings: DEFAULT_SETTINGS });
       set({ currentId: app.id, saved: app, draft: asDraft(app), tab: "fields" });
       await get().refresh();
+      return true;
     } catch (e) {
       toast(`Couldn't create mini app: ${e}`);
+      return false;
     }
   },
 
@@ -114,7 +118,15 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       const app = await api.saveMiniApp(draft);
       // Keep edits typed while the save was in flight.
       const now = get().draft;
-      set({ saved: app, draft: now && JSON.stringify(now) !== JSON.stringify(draft) ? { ...now, slug: app.slug } : asDraft(app) });
+      set((s) => ({
+        saved: app,
+        draft: now && JSON.stringify(now) !== JSON.stringify(draft) ? { ...now, slug: app.slug } : asDraft(app),
+        list: s.list.map((a) =>
+          a.id === app.id
+            ? { ...a, name: app.name, slug: app.slug, revision: app.revision, records: app.records, updatedAt: app.updatedAt }
+            : a,
+        ),
+      }));
       void api.listMiniApps().then((list) => set({ list }));
       return app;
     } catch (e) {
@@ -149,6 +161,15 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       });
   },
 }));
+
+/** Saves unsaved edits before replacing `draft` with another app; keeps
+ * the open draft if saving fails. */
+async function flushDraft(get: () => MiniAppsState): Promise<boolean> {
+  while (isDirty(get().draft, get().saved)) {
+    if (!(await get().save())) return false;
+  }
+  return true;
+}
 
 /** Whether `draft` has edits `saved` doesn't. */
 export function isDirty(draft: MiniAppDraft | null, saved: MiniApp | null): boolean {
