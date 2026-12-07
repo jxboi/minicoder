@@ -5,6 +5,7 @@ import { ImportSummary, TemplateGallery } from "./components/Bundles";
 import { CommandPalette } from "./components/CommandPalette";
 import { Inbox, useInboxPoll } from "./components/Inbox";
 import { MiniApps } from "./components/MiniApps";
+import { Events } from "./components/Events";
 import { Palette } from "./components/Palette";
 import { Preview } from "./preview/Preview";
 import { Settings } from "./components/Settings";
@@ -28,6 +29,7 @@ function Shell() {
   const mode = useApp((s) => s.mode);
   const inbox = useApp((s) => s.inbox);
   const miniApps = useApp((s) => s.miniApps);
+  const events = useApp((s) => s.events);
   const ready = useWorkflows((s) => s.ready);
 
   return (
@@ -38,6 +40,8 @@ function Shell() {
           <Inbox />
         ) : miniApps ? (
           <MiniApps />
+        ) : events ? (
+          <Events />
         ) : (
           <>
             <Topbar />

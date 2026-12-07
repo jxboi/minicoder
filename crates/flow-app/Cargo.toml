@@ -19,6 +19,7 @@ flow-mcp.workspace = true
 flow-plugins.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
+chrono-tz = "0.10"
 tokio-util.workspace = true
 uuid.workspace = true
 serde.workspace = true

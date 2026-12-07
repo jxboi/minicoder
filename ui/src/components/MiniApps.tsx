@@ -1,17 +1,22 @@
 // Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): a list of saved forms, and
 // for the open one its Fields, Settings and Records, **Try it** and
 // **Export CSV**. A mini app isn't a workflow: it has its own records.
+// Phase 1b links it to events: Settings picks them, Try it shows seats
+// left, and Records shows whether each sign-up got a seat.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
-import { cellText } from "../lib/csv";
-import type { JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordQuery } from "../lib/types";
+import { cellText, statusText } from "../lib/csv";
+import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
+import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordQuery, Submitted } from "../lib/types";
 import { FormFieldsEditor } from "../inspector/FormFieldsEditor";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
-import { isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
+import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
+import { useEvents } from "../store/events";
+import { useApp } from "../store/app";
 import { toast } from "../store/toast";
 
 const PAGE = 50;
@@ -187,9 +192,13 @@ function SettingsPane() {
       <Labeled label="Button">
         <input className="field" value={s.submitLabel} onChange={(e) => set({ submitLabel: e.target.value })} />
       </Labeled>
-      <Labeled label="After submitting" hint="{{confirmation}} is the record's confirmation number.">
+      <Labeled
+        label="After submitting"
+        hint="{{confirmation}} is the record's confirmation number. With an event: {{status}}, {{event.name}}, {{event.starts}}, {{event.ends}}, {{event.location}}, {{event.seats_left}}."
+      >
         <textarea className="field py-1.5" rows={2} value={s.thanks} onChange={(e) => set({ thanks: e.target.value })} />
       </Labeled>
+      <EventSettings />
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">Confirmation numbers</legend>
         <div className="flex gap-3">
@@ -244,6 +253,105 @@ function SettingsPane() {
   );
 }
 
+const MODES: { mode: EventMode; label: string; hint: string }[] = [
+  { mode: "none", label: "None", hint: "A plain form, with no seats or status." },
+  { mode: "one", label: "One event", hint: "Every record is for this event. The form shows its name and dates above the fields." },
+  {
+    mode: "guest_picks",
+    label: "Guest picks",
+    hint: "The form gets an Event field. Guests pick from the events ticked here that are still open, with seats left when few are.",
+  },
+];
+
+/** The Event field **Guest picks** adds to the form. */
+const EVENT_FIELD = { label: "Event", name: "event", type: EVENT_FIELD_TYPE, required: true };
+
+/** **Event**: which events this form's records are for, and what the page
+ * does once one is full. */
+function EventSettings() {
+  const draft = useMiniApps((s) => s.draft)!;
+  const events = useEvents((s) => s.list);
+  useEffect(() => {
+    void useEvents.getState().refresh();
+  }, []);
+  const link = draft.settings.event ?? DEFAULT_SETTINGS.event;
+  const setLink = (patch: Partial<EventLink>) => {
+    const next = { ...link, ...patch };
+    let fields = Array.isArray(draft.fields) ? draft.fields : [];
+    // Guest picks needs an Event field (until the builder offers one, Phase
+    // 2); the other modes don't use it.
+    const has = eventField(fields) != null;
+    if (next.mode === "guest_picks" && !has) fields = [...fields, EVENT_FIELD];
+    if (next.mode !== "guest_picks" && has) fields = fields.filter((f) => !(f && typeof f === "object" && !Array.isArray(f) && f.type === EVENT_FIELD_TYPE));
+    useMiniApps.getState().edit({ fields, settings: { ...draft.settings, event: next } });
+  };
+  const tick = (id: string, on: boolean) =>
+    setLink({ eventIds: on ? [...link.eventIds.filter((x) => x !== id), id] : link.eventIds.filter((x) => x !== id) });
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-event-settings>
+      <legend className="px-1 text-[11.5px] font-medium text-muted">Event</legend>
+      <div className="flex gap-1" role="radiogroup" aria-label="Event">
+        {MODES.map((m) => (
+          <button
+            key={m.mode}
+            type="button"
+            role="radio"
+            aria-checked={link.mode === m.mode}
+            className={clsx("chip", link.mode === m.mode && "is-on")}
+            style={link.mode === m.mode ? { borderColor: "var(--accent)", color: "var(--text)", background: "color-mix(in srgb, var(--accent) 10%, transparent)" } : undefined}
+            onClick={() => setLink({ mode: m.mode })}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] text-subtle">{MODES.find((m) => m.mode === link.mode)?.hint}</p>
+      {link.mode !== "none" && events.length === 0 && (
+        <p className="text-[12px] text-muted">
+          No events yet.{" "}
+          <button className="text-accent underline" onClick={() => useApp.getState().setEvents(true)}>
+            Make one in Events
+          </button>
+          .
+        </p>
+      )}
+      {link.mode === "one" && events.length > 0 && (
+        <Labeled label="The event">
+          <select className="field w-[360px]" value={link.eventId ?? ""} onChange={(e) => setLink({ eventId: e.target.value || null })}>
+            <option value="">Pick an event</option>
+            {events.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} · {eventWhen(e).split(" – ")[0]}
+              </option>
+            ))}
+          </select>
+        </Labeled>
+      )}
+      {link.mode === "guest_picks" && events.length > 0 && (
+        <div className="flex flex-col gap-1" role="group" aria-label="Events guests may pick">
+          {events.map((e) => (
+            <label key={e.id} className="flex items-center gap-2 text-[12.5px]">
+              <input type="checkbox" checked={link.eventIds.includes(e.id)} onChange={(x) => tick(e.id, x.target.checked)} />
+              <span className="font-medium">{e.name}</span>
+              <span className="text-subtle">{eventWhen(e).split(" – ")[0]}</span>
+              <span className="ml-auto tabular-nums text-subtle">{seatsText(e)}</span>
+              {!e.open && <span className="event-tag">{e.closed ? "Closed" : "Not open"}</span>}
+            </label>
+          ))}
+        </div>
+      )}
+      {link.mode !== "none" && (
+        <Labeled label="When it's full" hint="Either way, a record from a workflow is kept as full, so it can tell the patron.">
+          <select className="field w-[360px]" value={link.whenFull} onChange={(e) => setLink({ whenFull: e.target.value as EventLink["whenFull"] })}>
+            <option value="tell">Full: tell the guest on the page (the record is saved as full)</option>
+            <option value="refuse">Full: refuse before submitting (nothing is saved)</option>
+          </select>
+        </Labeled>
+      )}
+    </fieldset>
+  );
+}
+
 /** `Gala RSVP` → `GALA`, as the Rust side picks a prefix. */
 function defaultPrefix(name: string): string {
   const p = (name.trim().split(/\s+/)[0] ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
@@ -266,6 +374,9 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const request = useRef(0);
   const fields = useMemo(() => formFields(app.fields), [app.fields]);
+  const events = useEvents((s) => s.list);
+  const linked = (app.settings.event?.mode ?? "none") !== "none" || records.some((r) => r.status);
+  const oneEvent = app.settings.event?.mode === "one";
 
   // `to` is the last day shown, so the range ends at the next midnight.
   const query = useMemo<RecordQuery>(() => {
@@ -378,11 +489,13 @@ function RecordsPane({ app }: { app: MiniApp }) {
             <thead>
               <tr>
                 <th>Confirmation</th>
+                {oneEvent && <th>Event</th>}
                 {fields.map((f) => (
                   <th key={f.name} title={f.name}>
                     {f.label}
                   </th>
                 ))}
+                {linked && <th>Status</th>}
                 <th>Source</th>
                 <th>Received</th>
                 <th aria-label="Actions" />
@@ -394,11 +507,21 @@ function RecordsPane({ app }: { app: MiniApp }) {
                 return (
                   <tr key={r.id}>
                     <td className="font-mono text-[11.5px]">{r.confirmation}</td>
+                    {oneEvent && <td>{events.find((e) => e.id === r.eventId)?.name ?? ""}</td>}
                     {fields.map((f) => (
                       <td key={f.name} className="mini-app-cell">
                         {cellText(values[f.name])}
                       </td>
                     ))}
+                    {linked && (
+                      <td className="whitespace-nowrap">
+                        {r.status && (
+                          <span className="mini-app-status" data-status={r.status} title={r.status === "confirmed" ? `${r.seats} ${r.seats === 1 ? "seat" : "seats"}` : undefined}>
+                            {statusText(r)}
+                          </span>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <span className="mini-app-source">{r.source}</span>
                     </td>
@@ -444,15 +567,25 @@ function RecordsPane({ app }: { app: MiniApp }) {
 }
 
 /** **Try it**: the form as people will see it. A valid submission adds a
- * record with source `page`. */
+ * record with source `page`. With events linked it shows the event (**One
+ * event**) or lets the guest pick one (**Guest picks**), with seats left
+ * when few are, and says so when one is full. */
 function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const all = useMemo(() => formFields(app.fields), [app.fields]);
   const fields = all.filter((f) => f.type !== "hidden");
+  const events = useEvents((s) => s.list);
+  const link = app.settings.event ?? DEFAULT_SETTINGS.event;
+  const pick = link.mode === "guest_picks" ? eventField(app.fields) : null;
+  const options = useMemo(() => pickOptions(events, link, Date.now()), [events, link]);
+  const one: Event | null = link.mode === "one" ? (events.find((e) => e.id === link.eventId) ?? null) : null;
   const [typed, setTyped] = useState<Record<string, FieldValue>>({});
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [done, setDone] = useState<MiniAppRecord | null>(null);
+  const [done, setDone] = useState<Submitted | null>(null);
+  useEffect(() => {
+    void useEvents.getState().refresh();
+  }, []);
   const value = (name: string) => {
     const f = all.find((x) => x.name === name)!;
     // Hidden fields carry their test value, as a link would set them.
@@ -460,6 +593,9 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
     return initialValue(f, Object.hasOwn(typed, name) ? typed[name] : start);
   };
   const errors = fields.map((f) => fieldError(f, value(f.name)));
+  // **Refuse before submitting**: a full or closed event replaces the form.
+  const refused =
+    link.whenFull === "refuse" && one && (!one.open || one.seatsLeft === 0) ? fullMessage(one.name, one.open ? "no_seats" : "closed") : null;
 
   const submit = async () => {
     setTried(true);
@@ -469,13 +605,13 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
     for (const f of all) values[f.name] = typedValue(f, value(f.name));
     setBusy(true);
     try {
-      const record = await api.submitMiniApp(app.id, values);
-      setDone(record);
+      setDone(await api.submitMiniApp(app.id, values));
       useMiniApps.getState().recordsChanged();
     } catch (e) {
       setProblem(String(e));
     } finally {
       setBusy(false);
+      void useEvents.getState().refresh();
     }
   };
 
@@ -486,6 +622,7 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
     setProblem(null);
   };
 
+  const full = done?.record.status === "full";
   return (
     <aside className="mini-app-try" aria-label="Try it">
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
@@ -500,13 +637,24 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <h2 className="text-[15px] font-semibold">{app.name}</h2>
         {app.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{app.settings.description}</p>}
+        {one && (
+          <div className="mini-app-event" data-try-event>
+            <p className="font-medium">{one.name}</p>
+            <p className="text-[12px] text-muted">{eventWhen(one)}</p>
+            {one.location && <p className="text-[12px] text-muted">{one.location}</p>}
+          </div>
+        )}
         {done ? (
-          <div className="mini-app-thanks" data-try-thanks>
-            <p className="whitespace-pre-wrap">{app.settings.thanks.replaceAll("{{confirmation}}", done.confirmation)}</p>
-            <p className="mt-2 font-mono text-[12px] text-muted">{done.confirmation}</p>
+          <div className={full ? "mini-app-full" : "mini-app-thanks"} data-try-thanks data-status={done.record.status ?? undefined}>
+            <p className="whitespace-pre-wrap">{done.message}</p>
+            <p className="mt-2 font-mono text-[12px] text-muted">{done.record.confirmation}</p>
             <button className="btn mt-3" onClick={again}>
               Submit another
             </button>
+          </div>
+        ) : refused ? (
+          <div className="mini-app-full" data-try-refused>
+            <p>{refused}</p>
           </div>
         ) : (
           <form
@@ -518,16 +666,29 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
             }}
           >
             {fields.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet. Add some under Fields.</p>}
-            {fields.map((f, i) => (
-              <FieldInput
-                key={f.name}
-                idPrefix={`try-${app.id.slice(0, 8)}`}
-                field={f}
-                value={value(f.name)}
-                error={tried ? errors[i] : null}
-                onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
-              />
-            ))}
+            {fields.map((f, i) =>
+              pick && f.name === pick.name ? (
+                <EventPicker
+                  key={f.name}
+                  id={`try-${app.id.slice(0, 8)}-${f.name}`}
+                  label={f.label}
+                  required={f.required}
+                  options={options}
+                  value={String(value(f.name) ?? "")}
+                  error={tried ? errors[i] : null}
+                  onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+                />
+              ) : (
+                <FieldInput
+                  key={f.name}
+                  idPrefix={`try-${app.id.slice(0, 8)}`}
+                  field={f}
+                  value={value(f.name)}
+                  error={tried ? errors[i] : null}
+                  onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+                />
+              ),
+            )}
             {problem && (
               <p className="text-[12px] text-danger" role="alert">
                 {problem}
@@ -542,6 +703,49 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
         )}
       </div>
     </aside>
+  );
+}
+
+/** The **Event** field: the ticked events still open for registration,
+ * with "N seats left" when few are; a full one stays listed as "Full" and
+ * can't be picked. */
+function EventPicker({
+  id,
+  label,
+  required,
+  options,
+  value,
+  error,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  required: boolean;
+  options: ReturnType<typeof pickOptions>;
+  value: string;
+  error: string | null;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <label htmlFor={id} className="flex flex-col gap-1">
+      <span className="text-[12px] font-medium">
+        {label}{" "}
+        {required && (
+          <span className="text-[var(--danger)]" aria-hidden>
+            *
+          </span>
+        )}
+      </span>
+      <select id={id} className="field" value={value} aria-invalid={!!error} onChange={(e) => onChange(e.target.value)} data-event-picker>
+        <option value="">{options.length ? "Pick an event" : "No events are taking sign-ups"}</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id} disabled={o.full}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {error && <span className="text-[11.5px] text-[var(--danger)]">{error}</span>}
+    </label>
   );
 }
 

@@ -20,6 +20,14 @@ export type { ConfirmationStyle } from "./bindings/ConfirmationStyle";
 export type { RecordPage } from "./bindings/RecordPage";
 export type { RecordQuery } from "./bindings/RecordQuery";
 export type { RecordSource } from "./bindings/RecordSource";
+export type { Submitted } from "./bindings/Submitted";
+export type { Event } from "./bindings/Event";
+export type { EventDraft } from "./bindings/EventDraft";
+export type { EventLink } from "./bindings/EventLink";
+export type { EventMode } from "./bindings/EventMode";
+export type { FullReason } from "./bindings/FullReason";
+export type { RecordStatus } from "./bindings/RecordStatus";
+export type { WhenFull } from "./bindings/WhenFull";
 
 /** A mail folder, as the folder picker lists it. */
 export interface MailFolder {

@@ -1,9 +1,12 @@
 // The browser simulator's mini apps (docs/MINI-APPS-PLAN.md, Phase 1):
 // the same commands as `flow-app`'s `MiniApps`, kept in localStorage under
 // `minicoder.dev.miniApps`. Submissions are checked with the shared field
-// rules (`form-fields.ts`), which agree with the Rust check.
+// rules (`form-fields.ts`), which agree with the Rust check. An app linked
+// to events takes seats through `simulate-events.ts`.
 import { checkAnswer, formFields, initialValue, type FieldValue } from "./form-fields";
 import { recordsCsv } from "./csv";
+import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
+import * as events from "./simulate-events";
 import type {
   JsonValue,
   MiniApp,
@@ -14,6 +17,10 @@ import type {
   MiniAppSummary,
   RecordPage,
   RecordQuery,
+  Submitted,
+  Event,
+  RecordStatus,
+  FullReason,
 } from "./types";
 
 export const MINI_APPS_KEY = "minicoder.dev.miniApps";
@@ -43,6 +50,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   accessCode: "",
   maxPerMinute: 0,
   confirmation: { prefix: "", style: "random" },
+  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
 };
 
 function load(): Db {
@@ -162,12 +170,13 @@ export async function save(draft: MiniAppDraft): Promise<MiniApp> {
 export async function remove(id: string): Promise<MiniAppDeleted> {
   const db = load();
   find(db, id);
+  for (const r of db.records) if (r.appId === id && r.eventId && r.seats > 0) events.takeSeats(r.eventId, -r.seats);
   const records = db.records.filter((r) => r.appId === id).length;
   store({ apps: db.apps.filter((a) => a.id !== id), records: db.records.filter((r) => r.appId !== id) });
   return { records };
 }
 
-export async function submit(id: string, values: Record<string, JsonValue>): Promise<MiniAppRecord> {
+export async function submit(id: string, values: Record<string, JsonValue>): Promise<Submitted> {
   const db = load();
   const app = find(db, id);
   const rev = current(app);
@@ -182,6 +191,41 @@ export async function submit(id: string, values: Record<string, JsonValue>): Pro
     else typed[f.name] = got.ok;
   }
   if (wrong.length) throw wrong.join("; ");
+
+  // Seats, as `add_record` takes them in its transaction.
+  let event: Event | null = null;
+  const link = rev.settings.event ?? DEFAULT_SETTINGS.event;
+  if (link.mode === "one") {
+    try {
+      event = events.get(link.eventId ?? "");
+    } catch {
+      throw "This form's event was deleted; pick another in its Settings";
+    }
+  } else if (link.mode === "guest_picks") {
+    const field = eventField(rev.fields);
+    if (!field) throw "This form lets guests pick an event but has no event field; add one in its Settings";
+    const answer = String(typed[field.name] ?? "").trim();
+    if (answer) {
+      const allowed = (await events.list()).filter((e) => link.eventIds.includes(e.id));
+      try {
+        event = matchEvent(answer, allowed);
+      } catch (e) {
+        throw `${field.label}: ${e}`;
+      }
+      typed[field.name] = event.name;
+    }
+  }
+  let status: RecordStatus | null = null;
+  let reason: FullReason | null = null;
+  let seats = 0;
+  if (event) {
+    const want = seatsFor(event.seatsBy, typed);
+    if (!event.open) [status, reason] = ["full", "closed"];
+    else if (event.quota != null && event.seatsTaken + want > event.quota) [status, reason] = ["full", "no_seats"];
+    else [status, seats] = ["confirmed", want];
+    if (status === "full" && link.whenFull === "refuse") throw fullMessage(event.name, reason);
+  }
+
   const { prefix, style } = rev.settings.confirmation;
   const p = prefix.trim() || defaultPrefix(app.name);
   let confirmation = "";
@@ -197,13 +241,28 @@ export async function submit(id: string, values: Record<string, JsonValue>): Pro
     source: "page",
     sourceRun: null,
     confirmation,
-    eventId: null,
-    status: null,
+    eventId: event?.id ?? null,
+    status,
+    reason,
+    seats,
     createdAt: Date.now(),
   };
   db.records.push(record);
   store(db);
-  return record;
+  if (event && seats) events.takeSeats(event.id, seats);
+  const after = event ? events.get(event.id) : null;
+  const message = status === "full" && after ? fullMessage(after.name, reason) : fillThanks(rev.settings.thanks, record, after);
+  return { record, event: after, message };
+}
+
+/** The name of a mini app whose current revision links `eventId`. */
+export function linkedApp(eventId: string): string | null {
+  const db = load();
+  for (const a of db.apps) {
+    const link = current(a).settings.event;
+    if (link && (link.eventId === eventId || link.eventIds.includes(eventId))) return a.name;
+  }
+  return null;
 }
 
 function matching(db: Db, id: string, q: RecordQuery): MiniAppRecord[] {
@@ -237,6 +296,8 @@ export async function csv(id: string, q: RecordQuery): Promise<string> {
 
 export async function removeRecord(id: string): Promise<void> {
   const db = load();
-  if (!db.records.some((r) => r.id === id)) throw `record \`${id}\` not found`;
+  const r = db.records.find((x) => x.id === id);
+  if (!r) throw `record \`${id}\` not found`;
+  if (r.eventId && r.seats > 0) events.takeSeats(r.eventId, -r.seats);
   store({ ...db, records: db.records.filter((r) => r.id !== id) });
 }

@@ -32,14 +32,23 @@ export function utcStamp(ms: number): string {
   return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 }
 
-/** Records as CSV: Confirmation, one column per field (by label), Source
- * and Received (UTC). Fields a record's revision didn't have are empty. */
+/** `confirmed`, `full (no seats)` or `full (closed)`; empty with no event. */
+export function statusText(r: Pick<MiniAppRecord, "status" | "reason">): string {
+  if (!r.status) return "";
+  if (r.status === "confirmed") return "confirmed";
+  return r.reason ? `full (${r.reason === "no_seats" ? "no seats" : "closed"})` : "full";
+}
+
+/** Records as CSV: Confirmation, one column per field (by label), Status
+ * when any record names an event, Source and Received (UTC). Fields a
+ * record's revision didn't have are empty. */
 export function recordsCsv(fields: JsonValue, records: MiniAppRecord[]): string {
   const list = formFields(fields);
-  let out = row(["Confirmation", ...list.map((f) => f.label), "Source", "Received (UTC)"]);
+  const status = records.some((r) => r.status);
+  let out = row(["Confirmation", ...list.map((f) => f.label), ...(status ? ["Status"] : []), "Source", "Received (UTC)"]);
   for (const r of records) {
     const values = (r.values ?? {}) as Record<string, JsonValue>;
-    out += row([r.confirmation, ...list.map((f) => cellText(values[f.name])), r.source, utcStamp(r.createdAt)]);
+    out += row([r.confirmation, ...list.map((f) => cellText(values[f.name])), ...(status ? [statusText(r)] : []), r.source, utcStamp(r.createdAt)]);
   }
   return out;
 }

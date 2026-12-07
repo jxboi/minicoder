@@ -3,7 +3,9 @@
 //!
 //! Records are checked with the Form trigger's own rules
 //! ([`flow_nodes::nodes::form::validate`]), so a mini app refuses exactly
-//! what a Form trigger's page refuses, in the same words.
+//! what a Form trigger's page refuses, in the same words. An app linked to
+//! events (Phase 1b) gets each record's event, status and seats from the
+//! store, in the insert's own transaction.
 
 use flow_nodes::nodes::form;
 use flow_store::mini_apps::NewRecord;
@@ -15,6 +17,40 @@ use serde_json::{Map, Value};
 use ts_rs::TS;
 
 use crate::db::{AppResult, Db};
+use crate::events::{self, Event, RecordStatus};
+
+/// What **Try it** (and later the page) shows after a submission.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Submitted {
+    pub record: MiniAppRecord,
+    /// The event it's for, as it stands after this record.
+    pub event: Option<Event>,
+    /// The thank-you message with its `{{…}}` filled in, or "Sorry,
+    /// *Gala Night* is full" when the record got no seat.
+    pub message: String,
+}
+
+/// Fills `{{confirmation}}`, `{{status}}`, `{{event.name}}`,
+/// `{{event.starts}}`, `{{event.ends}}`, `{{event.location}}` and
+/// `{{event.seats_left}}` in a thank-you message. Without an event the
+/// event ones are empty.
+pub fn fill_thanks(template: &str, record: &MiniAppRecord, event: Option<&Event>) -> String {
+    let status = record.status.map(RecordStatus::as_str).unwrap_or("");
+    let mut out = template
+        .replace("{{confirmation}}", &record.confirmation)
+        .replace("{{status}}", status);
+    let values = event.map(events::template_values);
+    for key in ["name", "starts", "ends", "location", "seats_left"] {
+        let v = values.as_ref().map_or(String::new(), |v| match &v[key] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        });
+        out = out.replace(&format!("{{{{event.{key}}}}}"), &v);
+    }
+    out
+}
 
 /// A mini app as the editor sends it: no id yet for a new one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -90,9 +126,34 @@ impl MiniApps {
     }
 
     /// Adds a record from the app's page or **Try it**, checked against the
-    /// current revision.
-    pub async fn submit(&self, id: &str, values: Map<String, Value>) -> AppResult<MiniAppRecord> {
-        self.add(id, None, values, RecordSource::Page, None).await
+    /// current revision, and says what the guest sees next.
+    pub async fn submit(&self, id: &str, values: Map<String, Value>) -> AppResult<Submitted> {
+        let record = self.add(id, None, values, RecordSource::Page, None).await?;
+        let rec = record.clone();
+        let (settings, event) = self
+            .db
+            .call(move |s| {
+                let settings = s
+                    .mini_app_revision(&rec.app_id, Some(rec.revision))?
+                    .settings;
+                let event = match &rec.event_id {
+                    Some(e) => Some(s.event(e)?),
+                    None => None,
+                };
+                Ok((settings, event))
+            })
+            .await?;
+        let message = match (record.status, &event) {
+            (Some(RecordStatus::Full), Some(e)) => {
+                flow_store::mini_apps::full_message(&e.name, record.reason)
+            }
+            _ => fill_thanks(&settings.thanks, &record, event.as_ref()),
+        };
+        Ok(Submitted {
+            record,
+            event,
+            message,
+        })
     }
 
     /// Adds a record checked against `revision` (the current one if
@@ -148,19 +209,38 @@ impl MiniApps {
     }
 }
 
-/// Records as CSV: Confirmation, one column per field (by label), Source
-/// and Received (UTC). Fields a record's revision didn't have are empty.
-/// Lines end in CRLF, as spreadsheet apps expect.
+/// `confirmed`, `full (no seats)` or `full (closed)`; empty with no event.
+pub fn status_text(r: &MiniAppRecord) -> String {
+    match (r.status, r.reason) {
+        (None, _) => String::new(),
+        (Some(RecordStatus::Confirmed), _) => "confirmed".into(),
+        (Some(RecordStatus::Full), Some(events::FullReason::NoSeats)) => "full (no seats)".into(),
+        (Some(RecordStatus::Full), Some(events::FullReason::Closed)) => "full (closed)".into(),
+        (Some(RecordStatus::Full), None) => "full".into(),
+    }
+}
+
+/// Records as CSV: Confirmation, one column per field (by label), Status
+/// when any record names an event, Source and Received (UTC). Fields a
+/// record's revision didn't have are empty. Lines end in CRLF, as
+/// spreadsheet apps expect.
 pub fn records_csv(fields: &Value, records: &[MiniAppRecord]) -> String {
     let fields = form::fields(&serde_json::json!({ "fields": fields }));
+    let status = records.iter().any(|r| r.status.is_some());
     let mut out = String::new();
     let mut header = vec!["Confirmation".to_string()];
     header.extend(fields.iter().map(|f| f.label.clone()));
+    if status {
+        header.push("Status".into());
+    }
     header.extend(["Source".into(), "Received (UTC)".into()]);
     push_row(&mut out, &header);
     for r in records {
         let mut row = vec![r.confirmation.clone()];
         row.extend(fields.iter().map(|f| cell_text(r.values.get(&f.name))));
+        if status {
+            row.push(status_text(r));
+        }
         row.push(
             serde_json::to_value(r.source)
                 .ok()

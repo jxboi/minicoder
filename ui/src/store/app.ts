@@ -13,6 +13,9 @@ interface AppState {
   /** Mini apps fill the main area in place of the open workflow. */
   miniApps: boolean;
   setMiniApps: (miniApps: boolean) => void;
+  /** Events fill the main area in place of the open workflow. */
+  events: boolean;
+  setEvents: (events: boolean) => void;
   theme: ThemePref;
   setTheme: (theme: ThemePref) => void;
 }
@@ -23,9 +26,11 @@ export const useApp = create<AppState>()(
       mode: "editor",
       setMode: (mode) => set({ mode }),
       inbox: false,
-      setInbox: (inbox) => set({ inbox, miniApps: false }),
+      setInbox: (inbox) => set({ inbox, miniApps: false, events: false }),
       miniApps: false,
-      setMiniApps: (miniApps) => set({ miniApps, inbox: false }),
+      setMiniApps: (miniApps) => set({ miniApps, inbox: false, events: false }),
+      events: false,
+      setEvents: (events) => set({ events, inbox: false, miniApps: false }),
       theme: "system",
       setTheme: (theme) => set({ theme }),
     }),

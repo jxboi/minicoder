@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   accessCode: "",
   maxPerMinute: 0,
   confirmation: { prefix: "", style: "random" },
+  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
 };
 
 /** A new app's starting fields. */

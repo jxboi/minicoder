@@ -12,7 +12,7 @@ A mini app is a named, saved form that lives outside any workflow. It has fields
 - the store's numbered migrations (`MIGRATIONS` in `crates/flow-store/src/lib.rs`)
 - the templates gallery from bundles ([PHASE-7-BUNDLES.md](PHASE-7-BUNDLES.md))
 
-**Where it stands.** Phase 1 is built: the store tables and their migration (`crates/flow-store/src/mini_apps.rs`), the commands on the desktop app and `flow-server` (`crates/flow-app/src/mini_apps.rs`, plus `mini_app_submit` for **Try it** and `mini_app_records_csv_file` for the desktop save dialog), the browser simulator (`ui/src/lib/simulate-mini-apps.ts`) and the **Mini apps** page (`ui/src/components/MiniApps.tsx`). Phases 1b onwards are not started.
+**Where it stands.** Phase 1 is built: the store tables and their migration (`crates/flow-store/src/mini_apps.rs`), the commands on the desktop app and `flow-server` (`crates/flow-app/src/mini_apps.rs`, plus `mini_app_submit` for **Try it** and `mini_app_records_csv_file` for the desktop save dialog), the browser simulator (`ui/src/lib/simulate-mini-apps.ts`) and the **Mini apps** page (`ui/src/components/MiniApps.tsx`). Phase 1b is built: events and the seats records take (`crates/flow-store/src/events.rs`, counted in `add_record`'s `IMMEDIATE` transaction), times in an event's time zone and the `event_*` commands (`crates/flow-app/src/events.rs`), the **Events** section (`ui/src/components/Events.tsx`), a mini app's **Event** setting with the Event field added from Settings, `minicoder.dev.events` in the simulator (`ui/src/lib/simulate-events.ts`), and a Status column in Records and the CSV. Phases 1c onwards are not started.
 
 ## Words
 
@@ -71,7 +71,7 @@ An organiser creates *Gala Night* once, with its dates and 150 seats, and links 
 - **Registration opens** (default now) and **closes** (default when the event starts).
 - **Status**: Open, or Closed by hand. A closed event takes no more seats whatever its dates.
 
-Store: an `events` table (id, name, description, location, starts, ends, time zone, quota, seats-by, opens, closes, closed, created and updated times) and an `event_seats` count per event, kept in the same transaction as each record insert or delete. Commands `event_list`, `event_get`, `event_save`, `event_delete` on the desktop app and `flow-server`, and `minicoder.dev.events` in the browser simulator. An event with records can't be deleted, only closed. Lowering the quota below seats taken is allowed, and the event then shows as over quota and takes no more.
+Store: an `events` table (id, name, description, location, starts, ends, time zone, quota, seats-by, opens, closes, closed, created and updated times) and a `seats_taken` count on each event, kept in the same transaction as each record insert or delete. Commands `event_list`, `event_get`, `event_save`, `event_delete` on the desktop app and `flow-server`, and `minicoder.dev.events` in the browser simulator. An event with records can't be deleted, only closed. Lowering the quota below seats taken is allowed, and the event then shows as over quota and takes no more.
 
 **Linking a form to events.** A mini app's Settings have **Event**:
 
