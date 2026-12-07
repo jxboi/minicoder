@@ -497,6 +497,19 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let c: OutlookFolders = args(body)?;
             ok(s.notion.data_sources(&c.connection).await?)
         }
+        "notion_resolve_write_target" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Resolve {
+                connection: String,
+                input: String,
+                allow_database: bool,
+            }
+            let resolve: Resolve = args(body)?;
+            ok(s.notion
+                .resolve_write_target(&resolve.connection, &resolve.input, resolve.allow_database)
+                .await?)
+        }
         "notion_properties" => {
             let c: NotionProperties = args(body)?;
             ok(s.notion.properties(&c.connection, &c.data_source).await?)

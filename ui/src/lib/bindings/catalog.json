@@ -2251,18 +2251,21 @@
         },
         "target": {
           "default": "",
-          "description": "Fixed page ID or data source ID. Share only the intended private target with your integration.",
-          "title": "Target ID",
-          "type": "string"
+          "title": "Notion target",
+          "type": "string",
+          "x-widget": "notion_create_target"
         },
         "targetKind": {
           "default": "page",
-          "enum": [
-            "page",
-            "data_source"
-          ],
           "title": "Parent type",
-          "type": "string"
+          "type": "string",
+          "x-hidden": true
+        },
+        "targetName": {
+          "default": "",
+          "title": "Target name",
+          "type": "string",
+          "x-hidden": true
         },
         "title": {
           "default": "",
@@ -2271,9 +2274,9 @@
         },
         "workspace": {
           "default": "",
-          "description": "Copy the workspace ID from the write-enabled Notion connection in Settings.",
           "title": "Workspace ID",
-          "type": "string"
+          "type": "string",
+          "x-hidden": true
         }
       },
       "type": "object",
@@ -2281,6 +2284,7 @@
         "workspace",
         "connection",
         "target",
+        "targetName",
         "targetKind",
         "title",
         "content"
@@ -2341,9 +2345,15 @@
         },
         "target": {
           "default": "",
-          "description": "Fixed page ID or data source ID. Share only the intended private target with your integration.",
-          "title": "Target ID",
-          "type": "string"
+          "title": "Notion target",
+          "type": "string",
+          "x-widget": "notion_update_target"
+        },
+        "targetName": {
+          "default": "",
+          "title": "Target name",
+          "type": "string",
+          "x-hidden": true
         },
         "value": {
           "default": "",
@@ -2352,9 +2362,9 @@
         },
         "workspace": {
           "default": "",
-          "description": "Copy the workspace ID from the write-enabled Notion connection in Settings.",
           "title": "Workspace ID",
-          "type": "string"
+          "type": "string",
+          "x-hidden": true
         }
       },
       "type": "object",
@@ -2362,6 +2372,7 @@
         "workspace",
         "connection",
         "target",
+        "targetName",
         "change",
         "property",
         "value",

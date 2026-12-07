@@ -297,6 +297,7 @@ export function httpApi(base: string): Api {
     gmailLabels: (connection) => call("gmail_labels", { connection }),
     notionConnect: (token, reconnect, approvedWrites) => call("notion_connect", { token, reconnect, approvedWrites }),
     notionDataSources: (connection) => call("notion_data_sources", { connection }),
+    notionResolveWriteTarget: (connection, input, allowDatabase) => call("notion_resolve_write_target", { connection, input, allowDatabase }),
     notionProperties: (connection, dataSource) => call("notion_properties", { connection, dataSource }),
     runTests: (workflowId, testIds) => call("test_run", { workflowId, testIds: testIds ?? null }),
     listMiniApps: () => call("mini_app_list"),

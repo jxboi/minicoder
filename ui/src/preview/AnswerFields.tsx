@@ -3,7 +3,7 @@
 // (`form-fields.ts`); errors show once Send has been pressed.
 import { useMemo, useState } from "react";
 import { Link2, Send } from "lucide-react";
-import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
+import { fieldError, formFields, initialValue, typedValue } from "../lib/form-fields";
 import type { JsonValue, OpenWait } from "../lib/types";
 import { toast } from "../store/toast";
 import { useWaits, waitId } from "../store/waits";
@@ -11,12 +11,13 @@ import { FieldInput } from "./InputForm";
 
 export function AnswerFields({ w, idPrefix }: { w: OpenWait; idPrefix: string }) {
   const fields = useMemo(() => formFields(w.wait.fields ?? []).filter((f) => f.type !== "hidden"), [w.wait.fields]);
-  const [typed, setTyped] = useState<Record<string, FieldValue>>({});
+  const id = waitId(w);
+  const typed = useWaits((s) => s.drafts[id]);
   const [tried, setTried] = useState(false);
   const busy = useWaits((s) => !!s.busy[waitId(w)]);
   const value = (name: string) => {
     const f = fields.find((x) => x.name === name)!;
-    return initialValue(f, Object.hasOwn(typed, name) ? typed[name] : f.type === "checkbox" ? false : "");
+    return initialValue(f, typed && Object.hasOwn(typed, name) ? typed[name] : f.type === "checkbox" ? false : "");
   };
   const errors = fields.map((f) => fieldError(f, value(f.name)));
   const send = async () => {
@@ -42,7 +43,7 @@ export function AnswerFields({ w, idPrefix }: { w: OpenWait; idPrefix: string })
           field={f}
           value={value(f.name)}
           error={tried ? errors[i] : null}
-          onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+          onChange={(v) => useWaits.getState().editDraft(id, f.name, v)}
         />
       ))}
       <div className="flex flex-wrap items-center gap-1.5">

@@ -57,7 +57,13 @@ const readValues = () => {
 const isFinished = (s: RunRecord["status"]) => s !== "running" && s !== "waiting";
 
 function openedFrom(record: RunRecord): OpenedRun {
-  const nodes = Object.fromEntries(Object.entries(record.nodes).map(([id, t]) => [id, fromTrace(t)]));
+  const nodes = Object.fromEntries(Object.entries(record.nodes).map(([id, trace]) => {
+    const node = fromTrace(trace);
+    if (!isFinished(record.status) && trace.status === "skipped" && trace.durationMs === undefined) {
+      node.status = trace.startedMs === undefined ? "queued" : "running";
+    }
+    return [id, node];
+  }));
   const edges: Record<string, EdgeRun> = {};
   for (const e of record.workflow.edges) {
     const src = nodes[e.source];

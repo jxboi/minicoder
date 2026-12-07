@@ -15,6 +15,7 @@ interface TriggersState {
   pulse: Record<string, number>;
 
   init: () => Promise<void>;
+  retry: (workflowId: string) => Promise<void>;
   toggle: (workflowId: string) => Promise<void>;
 }
 
@@ -46,22 +47,25 @@ export const useTriggers = create<TriggersState>()((set, get) => ({
     await api.onTriggers({ status: applyStatus, run: onRun });
   },
 
-  toggle: async (id) => {
-    if (get().busy[id]) return;
-    const on = !!get().byWorkflow[id]?.enabled;
-    set((s) => ({ busy: { ...s.busy, [id]: true } }));
-    try {
-      // Triggers run the saved graph: write pending edits first.
-      const workflows = useWorkflows.getState();
-      if (!on && workflows.currentId === id && !(await workflows.flush())) return;
-      applyStatus(on ? await api.disableTriggers(id) : await api.enableTriggers(id));
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), 6000);
-    } finally {
-      set((s) => ({ busy: { ...s.busy, [id]: false } }));
-    }
-  },
+  retry: (id) => setEnabled(id, true),
+  toggle: (id) => setEnabled(id, !get().byWorkflow[id]?.enabled),
 }));
+
+async function setEnabled(id: string, enable: boolean) {
+  const { setState: set, getState: get } = useTriggers;
+  if (get().busy[id]) return;
+  set((s) => ({ busy: { ...s.busy, [id]: true } }));
+  try {
+    // Triggers run the saved graph: write pending edits first.
+    const workflows = useWorkflows.getState();
+    if (enable && workflows.currentId === id && !(await workflows.flush())) return;
+    applyStatus(enable ? await api.enableTriggers(id) : await api.disableTriggers(id));
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 6000);
+  } finally {
+    set((s) => ({ busy: { ...s.busy, [id]: false } }));
+  }
+}
 
 function applyStatus(status: WorkflowTriggers) {
   useTriggers.setState((s) => {

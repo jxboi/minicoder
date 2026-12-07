@@ -42,3 +42,15 @@ pub async fn notion_properties(
 ) -> CmdResult<Vec<PropertyInfo>> {
     notion.properties(&connection, &data_source).await
 }
+
+#[tauri::command]
+pub async fn notion_resolve_write_target(
+    notion: State<'_, Notion>,
+    connection: String,
+    input: String,
+    allow_database: bool,
+) -> CmdResult<flow_nodes::nodes::notion::write::ResolvedTarget> {
+    notion
+        .resolve_write_target(&connection, &input, allow_database)
+        .await
+}

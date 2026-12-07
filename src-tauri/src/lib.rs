@@ -143,6 +143,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         notion::notion_connect,
         notion::notion_data_sources,
         notion::notion_properties,
+        notion::notion_resolve_write_target,
         mini_app::mini_app_list,
         mini_app::mini_app_get,
         mini_app::mini_app_save,

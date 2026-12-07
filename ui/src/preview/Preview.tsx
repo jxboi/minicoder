@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useStaleResult } from "../store/run";
 import { ArrowLeft, CornerLeftUp, Play } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { openRun, replay, usePreview } from "../store/preview";
@@ -72,6 +73,7 @@ const RESULT = {
 /** What's on screen: the latest run, or a past one opened from history. */
 function RunBar() {
   const opened = usePreview((s) => s.opened);
+  const stale = useStaleResult() && !opened;
   const runs = usePreview((s) => s.runs);
   const summary = useViewSummary();
   const graph = useViewGraph();
@@ -95,9 +97,9 @@ function RunBar() {
           <ArrowLeft size={13} />
         </button>
       )}
-      <span className="run-mark" data-status={status === "idle" ? "queued" : mark} />
+      <span className="run-mark" data-status={status === "idle" || stale ? "queued" : mark} />
       <span className="font-medium">
-        {opened
+        {stale ? "From a previous draft" : opened
           ? `Run #${number ?? "?"}`
           : status === "idle"
             ? hasNodes

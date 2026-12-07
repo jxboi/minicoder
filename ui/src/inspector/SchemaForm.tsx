@@ -8,7 +8,7 @@ import type { JsonValue } from "../lib/types";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
 import { MailFolderPicker } from "../components/Outlook";
-import { NotionDataSourcePicker, NotionRulesEditor } from "../components/Notion";
+import { NotionDataSourcePicker, NotionRulesEditor, NotionWriteTarget } from "../components/Notion";
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 import { FormFieldsEditor } from "./FormFieldsEditor";
@@ -37,6 +37,8 @@ export interface FieldSchema {
     | "mail_label"
     | "notion_data_source"
     | "notion_rules"
+    | "notion_create_target"
+    | "notion_update_target"
     | "form_fields";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
@@ -212,6 +214,8 @@ function Control({
             service="gmail"
           />
         );
+      if ((widget === "notion_create_target" || widget === "notion_update_target") && onPatch)
+        return <NotionWriteTarget id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch} allowDatabase={widget === "notion_create_target"} />;
       if (widget === "notion_data_source")
         return (
           <NotionDataSourcePicker
