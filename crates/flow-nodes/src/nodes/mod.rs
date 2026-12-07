@@ -77,7 +77,6 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
         dir::builtins(),
         web::builtins(),
         memory::builtins(),
-        mini_app::builtins(),
         parse::builtins(),
         retrieval::builtins(),
         output::builtins(),

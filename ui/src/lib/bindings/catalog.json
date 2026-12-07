@@ -669,6 +669,53 @@
     }
   },
   {
+    "kind": "data.mini_app_summary",
+    "label": "Mini app summary",
+    "category": "data",
+    "description": "How many have signed up: a mini app's totals and seats left",
+    "icon": "chart-column",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "out",
+        "label": "Summary",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "app": {
+          "default": "",
+          "description": "Its name or id, as in Mini apps. Can be empty when an event is picked.",
+          "title": "Mini app",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "event": {
+          "default": "",
+          "description": "An event's name or id: report it across every mini app linked to it. Empty: the mini app's own numbers.",
+          "title": "Event",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "app",
+        "event"
+      ],
+      "x-summary": "app"
+    }
+  },
+  {
     "kind": "ai.prompt",
     "label": "Prompt",
     "category": "ai",
@@ -3220,53 +3267,6 @@
         "value"
       ],
       "x-summary": "key"
-    }
-  },
-  {
-    "kind": "data.mini_app_summary",
-    "label": "Mini app summary",
-    "category": "data",
-    "description": "How many have signed up: a mini app's totals and seats left",
-    "icon": "chart-column",
-    "inputs": [
-      {
-        "id": "in",
-        "label": "Input",
-        "type": "any",
-        "multiple": false
-      }
-    ],
-    "outputs": [
-      {
-        "id": "out",
-        "label": "Summary",
-        "type": "object",
-        "multiple": false
-      }
-    ],
-    "configSchema": {
-      "properties": {
-        "app": {
-          "default": "",
-          "description": "Its name or id, as in Mini apps. Can be empty when an event is picked.",
-          "title": "Mini app",
-          "type": "string",
-          "x-widget": "template"
-        },
-        "event": {
-          "default": "",
-          "description": "An event's name or id: report it across every mini app linked to it. Empty: the mini app's own numbers.",
-          "title": "Event",
-          "type": "string",
-          "x-widget": "template"
-        }
-      },
-      "type": "object",
-      "x-order": [
-        "app",
-        "event"
-      ],
-      "x-summary": "app"
     }
   },
   {
