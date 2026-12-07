@@ -19,6 +19,7 @@ pub mod digest;
 pub mod failures;
 pub mod labels;
 mod memory;
+pub mod mini_apps;
 pub mod page_items;
 pub mod replies;
 pub mod routines;
@@ -159,6 +160,7 @@ const MIGRATIONS: &[&str] = &[
     replies::MIGRATION,
     replies::MIGRATION_DRAFTS,
     page_items::MIGRATION,
+    mini_apps::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

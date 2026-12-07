@@ -1,0 +1,242 @@
+// The browser simulator's mini apps (docs/MINI-APPS-PLAN.md, Phase 1):
+// the same commands as `flow-app`'s `MiniApps`, kept in localStorage under
+// `minicoder.dev.miniApps`. Submissions are checked with the shared field
+// rules (`form-fields.ts`), which agree with the Rust check.
+import { checkAnswer, formFields, initialValue, type FieldValue } from "./form-fields";
+import { recordsCsv } from "./csv";
+import type {
+  JsonValue,
+  MiniApp,
+  MiniAppDeleted,
+  MiniAppDraft,
+  MiniAppRecord,
+  MiniAppSettings,
+  MiniAppSummary,
+  RecordPage,
+  RecordQuery,
+} from "./types";
+
+export const MINI_APPS_KEY = "minicoder.dev.miniApps";
+
+interface StoredApp {
+  id: string;
+  name: string;
+  slug: string;
+  revision: number;
+  revisions: { revision: number; fields: JsonValue; settings: MiniAppSettings }[];
+  nextNumber: number;
+  numbers: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface Db {
+  apps: StoredApp[];
+  records: MiniAppRecord[];
+}
+
+export const DEFAULT_SETTINGS: MiniAppSettings = {
+  description: "",
+  submitLabel: "Submit",
+  thanks: "Thanks, your answers were sent. Your confirmation number is {{confirmation}}.",
+  respond: "right away",
+  accessCode: "",
+  maxPerMinute: 0,
+  confirmation: { prefix: "", style: "random" },
+};
+
+function load(): Db {
+  try {
+    const db = JSON.parse(localStorage.getItem(MINI_APPS_KEY) ?? "null");
+    if (db && Array.isArray(db.apps) && Array.isArray(db.records)) return db;
+  } catch {
+    // A broken entry starts over.
+  }
+  return { apps: [], records: [] };
+}
+const store = (db: Db) => localStorage.setItem(MINI_APPS_KEY, JSON.stringify(db));
+const newId = () => crypto.randomUUID();
+
+export function slugify(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function defaultPrefix(name: string): string {
+  const p = (name.trim().split(/\s+/)[0] ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
+  return p || "APP";
+}
+
+const RANDOM = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const randomCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (b) => RANDOM[b % RANDOM.length]).join("");
+
+function current(a: StoredApp) {
+  return a.revisions.find((r) => r.revision === a.revision)!;
+}
+
+function view(db: Db, a: StoredApp): MiniApp {
+  const rev = current(a);
+  return {
+    id: a.id,
+    name: a.name,
+    slug: a.slug,
+    revision: a.revision,
+    fields: rev.fields,
+    settings: rev.settings,
+    records: db.records.filter((r) => r.appId === a.id).length,
+    createdAt: a.createdAt,
+    updatedAt: a.updatedAt,
+  };
+}
+
+function find(db: Db, id: string): StoredApp {
+  const a = db.apps.find((x) => x.id === id);
+  if (!a) throw `mini app \`${id}\` not found`;
+  return a;
+}
+
+function slugTaken(db: Db, slug: string, except: string | null) {
+  const other = db.apps.find((a) => a.slug === slug && a.id !== except);
+  if (other) throw `The URL slug \`${slug}\` is taken by “${other.name}”`;
+}
+
+export async function list(): Promise<MiniAppSummary[]> {
+  const db = load();
+  return db.apps
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((a) => ({ id: a.id, name: a.name, slug: a.slug, revision: a.revision, records: view(db, a).records, updatedAt: a.updatedAt }));
+}
+
+export async function get(id: string): Promise<MiniApp> {
+  const db = load();
+  return view(db, find(db, id));
+}
+
+export async function save(draft: MiniAppDraft): Promise<MiniApp> {
+  const db = load();
+  const name = draft.name.trim();
+  if (!name) throw "Give the mini app a name";
+  const fields = Array.isArray(draft.fields) ? draft.fields : [];
+  const now = Date.now();
+  if (!draft.id) {
+    let slug = slugify(draft.slug);
+    if (slug) slugTaken(db, slug, null);
+    else {
+      const base = slugify(name) || "app";
+      slug = base;
+      for (let n = 2; db.apps.some((a) => a.slug === slug); n++) slug = `${base}-${n}`;
+    }
+    const app: StoredApp = {
+      id: newId(),
+      name,
+      slug,
+      revision: 1,
+      revisions: [{ revision: 1, fields, settings: draft.settings }],
+      nextNumber: 1,
+      numbers: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.apps.push(app);
+    store(db);
+    return view(db, app);
+  }
+  const app = find(db, draft.id);
+  const slug = slugify(draft.slug);
+  if (!slug) throw "Give the mini app a URL slug";
+  slugTaken(db, slug, app.id);
+  const rev = current(app);
+  if (JSON.stringify(rev.fields) !== JSON.stringify(fields) || JSON.stringify(rev.settings) !== JSON.stringify(draft.settings)) {
+    app.revision += 1;
+    app.revisions.push({ revision: app.revision, fields, settings: draft.settings });
+  }
+  Object.assign(app, { name, slug, updatedAt: now });
+  store(db);
+  return view(db, app);
+}
+
+export async function remove(id: string): Promise<MiniAppDeleted> {
+  const db = load();
+  find(db, id);
+  const records = db.records.filter((r) => r.appId === id).length;
+  store({ apps: db.apps.filter((a) => a.id !== id), records: db.records.filter((r) => r.appId !== id) });
+  return { records };
+}
+
+export async function submit(id: string, values: Record<string, JsonValue>): Promise<MiniAppRecord> {
+  const db = load();
+  const app = find(db, id);
+  const rev = current(app);
+  const fields = formFields(rev.fields);
+  const typed: Record<string, JsonValue> = {};
+  const wrong: string[] = [];
+  for (const f of fields) {
+    const raw = values[f.name];
+    const given: FieldValue = raw == null ? (f.type === "checkbox" ? false : "") : Array.isArray(raw) ? raw.map(String) : typeof raw === "boolean" ? raw : String(raw);
+    const got = checkAnswer(f, initialValue(f, given));
+    if ("error" in got) wrong.push(`${f.label}: ${got.error}`);
+    else typed[f.name] = got.ok;
+  }
+  if (wrong.length) throw wrong.join("; ");
+  const { prefix, style } = rev.settings.confirmation;
+  const p = prefix.trim() || defaultPrefix(app.name);
+  let confirmation = "";
+  do {
+    confirmation = style === "in_order" ? `${p}-${String(app.nextNumber++).padStart(4, "0")}` : `${p}-${randomCode()}`;
+  } while (app.numbers.includes(confirmation));
+  app.numbers.push(confirmation);
+  const record: MiniAppRecord = {
+    id: newId(),
+    appId: id,
+    revision: app.revision,
+    values: typed,
+    source: "page",
+    sourceRun: null,
+    confirmation,
+    eventId: null,
+    status: null,
+    createdAt: Date.now(),
+  };
+  db.records.push(record);
+  store(db);
+  return record;
+}
+
+function matching(db: Db, id: string, q: RecordQuery): MiniAppRecord[] {
+  const search = q.search?.trim().toLowerCase();
+  const texts = (v: JsonValue): string[] =>
+    typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(texts) : v && typeof v === "object" ? Object.values(v).flatMap(texts) : [];
+  return db.records
+    .filter(
+      (r) =>
+        r.appId === id &&
+        (q.from == null || r.createdAt >= q.from) &&
+        (q.to == null || r.createdAt < q.to) &&
+        (!search || r.confirmation.toLowerCase().includes(search) || texts(r.values).some((t) => t.toLowerCase().includes(search))),
+    )
+    .reverse()
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function records(id: string, q: RecordQuery): Promise<RecordPage> {
+  const all = matching(load(), id, q);
+  const limit = Math.min(Math.max(q.limit ?? 50, 1), 500);
+  const start = q.after ? all.findIndex((r) => r.id === q.after) + 1 : 0;
+  const page = all.slice(start, start + limit);
+  return { records: page, next: start + limit < all.length ? page[page.length - 1].id : null, total: all.length };
+}
+
+export async function csv(id: string, q: RecordQuery): Promise<string> {
+  const db = load();
+  return recordsCsv(current(find(db, id)).fields, matching(db, id, q));
+}
+
+export async function removeRecord(id: string): Promise<void> {
+  const db = load();
+  if (!db.records.some((r) => r.id === id)) throw `record \`${id}\` not found`;
+  store({ ...db, records: db.records.filter((r) => r.id !== id) });
+}

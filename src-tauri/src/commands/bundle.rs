@@ -92,7 +92,7 @@ pub async fn bundle_import_file<R: Runtime>(
 }
 
 /// Runs a blocking dialog off the async workers.
-async fn pick(
+pub(crate) async fn pick(
     dialog: impl FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send + 'static,
 ) -> CmdResult<Option<PathBuf>> {
     let picked = tauri::async_runtime::spawn_blocking(dialog)
@@ -104,7 +104,7 @@ async fn pick(
 }
 
 /// A workflow name as a file name: no path separators or reserved marks.
-fn file_stem(name: &str) -> String {
+pub(crate) fn file_stem(name: &str) -> String {
     let stem: String = name
         .chars()
         .map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c })

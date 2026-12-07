@@ -11,6 +11,7 @@ mod db;
 pub mod labels;
 pub mod mail;
 pub mod mcp;
+pub mod mini_apps;
 pub mod notion;
 pub mod plugins;
 pub mod routines;
@@ -135,6 +136,8 @@ pub struct AppServices {
     pub mail: mail::Mail,
     /// **Connect Notion** and the database picker.
     pub notion: notion::Notion,
+    /// Mini apps and their records.
+    pub mini_apps: mini_apps::MiniApps,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
 }
@@ -221,6 +224,7 @@ impl AppServices {
         let mail =
             mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
         let notion = notion::Notion::new(db.clone(), &vault, notion_api);
+        let mini_apps = mini_apps::MiniApps::new(db.clone());
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(
             runtime.clone(),
@@ -290,6 +294,7 @@ impl AppServices {
             routines,
             mail,
             notion,
+            mini_apps,
             trigger_settings_path,
         }
     }

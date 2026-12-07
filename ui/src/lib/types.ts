@@ -10,6 +10,16 @@ export type { ConnectionStatus } from "./bindings/ConnectionStatus";
 export type { OutlookSetup } from "./bindings/OutlookSetup";
 export type { GmailSetup } from "./bindings/GmailSetup";
 export type { SignIn } from "./bindings/SignIn";
+export type { MiniApp } from "./bindings/MiniApp";
+export type { MiniAppDraft } from "./bindings/MiniAppDraft";
+export type { MiniAppDeleted } from "./bindings/MiniAppDeleted";
+export type { MiniAppRecord } from "./bindings/MiniAppRecord";
+export type { MiniAppSettings } from "./bindings/MiniAppSettings";
+export type { MiniAppSummary } from "./bindings/MiniAppSummary";
+export type { ConfirmationStyle } from "./bindings/ConfirmationStyle";
+export type { RecordPage } from "./bindings/RecordPage";
+export type { RecordQuery } from "./bindings/RecordQuery";
+export type { RecordSource } from "./bindings/RecordSource";
 
 /** A mail folder, as the folder picker lists it. */
 export interface MailFolder {

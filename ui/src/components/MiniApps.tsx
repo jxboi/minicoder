@@ -1,0 +1,590 @@
+// Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): a list of saved forms, and
+// for the open one its Fields, Settings and Records, **Try it** and
+// **Export CSV**. A mini app isn't a workflow: it has its own records.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AppWindow, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
+import clsx from "clsx";
+import { api } from "../lib/ipc";
+import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
+import { cellText } from "../lib/csv";
+import type { JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordQuery } from "../lib/types";
+import { FormFieldsEditor } from "../inspector/FormFieldsEditor";
+import { FieldInput } from "../preview/InputForm";
+import { relativeTime } from "../preview/History";
+import { isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
+import { toast } from "../store/toast";
+
+const PAGE = 50;
+
+export function MiniApps() {
+  const { list, loaded, currentId, draft, saved, tab, saving } = useMiniApps();
+  const [trying, setTrying] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const dirty = isDirty(draft, saved);
+
+  useEffect(() => {
+    void useMiniApps.getState().refresh();
+  }, []);
+
+  // ⌘S saves the open app.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void useMiniApps.getState().save();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const openTry = async () => {
+    // Try it submits to the saved app, so save what's typed first.
+    if (await useMiniApps.getState().save()) setTrying(true);
+  };
+
+  return (
+    <div className="inbox mini-apps flex min-w-0 flex-1 flex-col">
+      <header data-tauri-drag-region className="inbox-head">
+        <AppWindow size={15} className="text-subtle" />
+        <h1>Mini apps</h1>
+        <span className="text-muted">Forms with their own records</span>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <nav className="mini-app-list" aria-label="Mini apps">
+          <button className="btn mb-2 w-full justify-center" onClick={() => void useMiniApps.getState().create()}>
+            <Plus size={13} /> New mini app
+          </button>
+          {list.map((a) => (
+            <button
+              key={a.id}
+              className="mini-app-item"
+              data-active={a.id === currentId || undefined}
+              onClick={() => {
+                setTrying(false);
+                void useMiniApps.getState().open(a.id);
+              }}
+            >
+              <span className="truncate">{a.name}</span>
+              <span className="tabular-nums text-subtle" title={`${a.records} records`}>
+                {a.records}
+              </span>
+            </button>
+          ))}
+        </nav>
+
+        {!draft || !saved ? (
+          <div className="inbox-empty flex-1">
+            <AppWindow size={22} className="text-subtle" />
+            {loaded && list.length === 0 ? (
+              <>
+                <p className="font-medium">No mini apps yet.</p>
+                <p className="max-w-[420px] text-muted">
+                  A mini app is a form with its own records: an RSVP, a sign-up sheet, a feedback box. Build its fields, try it,
+                  and export what people sent as CSV.
+                </p>
+                <button className="btn-primary mt-2" onClick={() => void useMiniApps.getState().create()}>
+                  <Plus size={13} className="mr-1" /> New mini app
+                </button>
+              </>
+            ) : (
+              <p className="text-muted">{loaded ? "Pick a mini app." : "Loading…"}</p>
+            )}
+          </div>
+        ) : (
+          <section className="flex min-w-0 flex-1 flex-col" aria-label={saved.name}>
+            <div className="mini-app-head">
+              <input
+                className="mini-app-name"
+                aria-label="Name"
+                size={Math.max(8, draft.name.length + 1)}
+                value={draft.name}
+                onChange={(e) => useMiniApps.getState().edit({ name: e.target.value })}
+              />
+              <span className="text-[11.5px] text-subtle" title="Its page, once published">
+                /apps/{saved.slug} · revision {saved.revision}
+              </span>
+              <span className="flex-1" />
+              {dirty && <span className="text-[11.5px] text-muted">Unsaved changes</span>}
+              <button className="btn" onClick={() => void openTry()} disabled={saving} title="Fill in the form and add a record">
+                <Play size={12} /> Try it
+              </button>
+              <button
+                className="btn-primary h-7"
+                onClick={() => void useMiniApps.getState().save()}
+                disabled={!dirty || saving}
+                title="Save (⌘S)"
+              >
+                <Save size={12} className="mr-1.5" />
+                {saving ? "Saving…" : "Save"}
+              </button>
+              <button className="btn" onClick={() => setDeleting(true)} title="Delete this mini app and its records">
+                <Trash2 size={12} />
+              </button>
+            </div>
+            <div className="mini-app-tabs" role="tablist">
+              {(["fields", "settings", "records"] as MiniAppTab[]).map((t) => (
+                <button
+                  key={t}
+                  role="tab"
+                  aria-selected={tab === t}
+                  className="mini-app-tab"
+                  onClick={() => useMiniApps.getState().setTab(t)}
+                >
+                  {t === "fields" ? "Fields" : t === "settings" ? "Settings" : "Records"}
+                  {t === "records" && <span className="ml-1.5 tabular-nums text-subtle">{saved.records}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="flex min-h-0 flex-1">
+              <div className="min-w-0 flex-1 overflow-y-auto">
+                {tab === "fields" && (
+                  <div className="mini-app-pane max-w-[560px]">
+                    <p className="mb-3 text-[12px] text-muted">
+                      The form people fill in. Each field's key names its answer in the records; changing a label keeps the key,
+                      so earlier records keep their answers.
+                    </p>
+                    <FormFieldsEditor value={draft.fields} onChange={(fields) => useMiniApps.getState().edit({ fields })} />
+                  </div>
+                )}
+                {tab === "settings" && <SettingsPane />}
+                {tab === "records" && <RecordsPane app={saved} />}
+              </div>
+              {trying && <TryIt app={saved} onClose={() => setTrying(false)} />}
+            </div>
+          </section>
+        )}
+      </div>
+      {deleting && saved && <DeleteDialog app={saved} onClose={() => setDeleting(false)} />}
+    </div>
+  );
+}
+
+function Labeled({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-[11.5px] font-medium text-muted">{label}</span>
+      {children}
+      {hint && <span className="text-[11px] text-subtle">{hint}</span>}
+    </label>
+  );
+}
+
+function SettingsPane() {
+  const draft = useMiniApps((s) => s.draft)!;
+  const s = draft.settings;
+  const set = (patch: Partial<MiniAppSettings>) => useMiniApps.getState().edit({ settings: { ...s, ...patch } });
+  const prefix = s.confirmation.prefix.trim() || defaultPrefix(draft.name);
+  const example = s.confirmation.style === "in_order" ? `${prefix}-0042` : `${prefix}-7K3QX`;
+  return (
+    <div className="mini-app-pane flex max-w-[560px] flex-col gap-4">
+      <Labeled label="URL slug" hint="Letters, digits, - and _. Its page will be /apps/<slug>.">
+        <input className="field" value={draft.slug} onChange={(e) => useMiniApps.getState().edit({ slug: e.target.value })} />
+      </Labeled>
+      <Labeled label="Description" hint="Shown above the fields.">
+        <textarea className="field py-1.5" rows={2} value={s.description} onChange={(e) => set({ description: e.target.value })} />
+      </Labeled>
+      <Labeled label="Button">
+        <input className="field" value={s.submitLabel} onChange={(e) => set({ submitLabel: e.target.value })} />
+      </Labeled>
+      <Labeled label="After submitting" hint="{{confirmation}} is the record's confirmation number.">
+        <textarea className="field py-1.5" rows={2} value={s.thanks} onChange={(e) => set({ thanks: e.target.value })} />
+      </Labeled>
+      <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
+        <legend className="px-1 text-[11.5px] font-medium text-muted">Confirmation numbers</legend>
+        <div className="flex gap-3">
+          <Labeled label="Prefix">
+            <input
+              className="field w-32"
+              placeholder={defaultPrefix(draft.name)}
+              value={s.confirmation.prefix}
+              onChange={(e) => set({ confirmation: { ...s.confirmation, prefix: e.target.value } })}
+            />
+          </Labeled>
+          <Labeled label="Numbers">
+            <select
+              className="field w-40"
+              value={s.confirmation.style}
+              onChange={(e) => set({ confirmation: { ...s.confirmation, style: e.target.value as "random" | "in_order" } })}
+            >
+              <option value="random">Random</option>
+              <option value="in_order">In order</option>
+            </select>
+          </Labeled>
+          <Labeled label="Looks like">
+            <code className="field grid place-items-start content-center font-mono text-[12px]" data-confirmation-example>
+              {example}
+            </code>
+          </Labeled>
+        </div>
+        <p className="text-[11px] text-subtle">
+          Random numbers don't tell a guest how many others signed up or let them guess someone else's. A number is never given
+          out twice, even after its record is deleted.
+        </p>
+      </fieldset>
+      <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
+        <legend className="px-1 text-[11.5px] font-medium text-muted">When the page is published</legend>
+        <div className="flex gap-3">
+          <Labeled label="Access code">
+            <input className="field w-40" placeholder="None" value={s.accessCode} onChange={(e) => set({ accessCode: e.target.value })} />
+          </Labeled>
+          <Labeled label="Submissions a minute">
+            <input
+              className="field w-32"
+              type="number"
+              min={0}
+              value={s.maxPerMinute}
+              onChange={(e) => set({ maxPerMinute: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+            />
+          </Labeled>
+        </div>
+        <p className="text-[11px] text-subtle">Publishing a mini app's page comes in a later version; Try it works now.</p>
+      </fieldset>
+    </div>
+  );
+}
+
+/** `Gala RSVP` → `GALA`, as the Rust side picks a prefix. */
+function defaultPrefix(name: string): string {
+  const p = (name.trim().split(/\s+/)[0] ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
+  return p || "APP";
+}
+
+/** A `YYYY-MM-DD` day as local midnight, in ms. */
+const dayStart = (day: string) => (day ? new Date(`${day}T00:00:00`).getTime() : null);
+
+function RecordsPane({ app }: { app: MiniApp }) {
+  const version = useMiniApps((s) => s.recordsVersion);
+  const [search, setSearch] = useState("");
+  const [typed, setTyped] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [records, setRecords] = useState<MiniAppRecord[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const request = useRef(0);
+  const fields = useMemo(() => formFields(app.fields), [app.fields]);
+
+  // `to` is the last day shown, so the range ends at the next midnight.
+  const query = useMemo<RecordQuery>(() => {
+    const end = dayStart(to);
+    return { after: null, limit: PAGE, from: dayStart(from), to: end == null ? null : end + 86_400_000, search: search || null };
+  }, [from, to, search]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(typed.trim()), 200);
+    return () => clearTimeout(t);
+  }, [typed]);
+
+  useEffect(() => {
+    const r = ++request.current;
+    setLoading(true);
+    api
+      .miniAppRecords(app.id, query)
+      .then((page) => {
+        if (r !== request.current) return;
+        setRecords(page.records);
+        setNext(page.next);
+        setTotal(page.total);
+      })
+      .catch((e) => toast(`Couldn't load records: ${e}`))
+      .finally(() => r === request.current && setLoading(false));
+  }, [app.id, query, version]);
+
+  const more = async () => {
+    if (!next) return;
+    try {
+      const page = await api.miniAppRecords(app.id, { ...query, after: next });
+      setRecords((rs) => [...rs, ...page.records]);
+      setNext(page.next);
+      setTotal(page.total);
+    } catch (e) {
+      toast(`Couldn't load records: ${e}`);
+    }
+  };
+
+  const exportCsv = async () => {
+    try {
+      const where = await api.exportMiniAppRecords(app.id, app.name, { ...query, after: null, limit: null });
+      if (where) toast(`Exported ${total} records to ${where}`);
+    } catch (e) {
+      toast(`Couldn't export: ${e}`);
+    }
+  };
+
+  const remove = async (id: string) => {
+    try {
+      await api.deleteMiniAppRecord(id);
+      setConfirming(null);
+      useMiniApps.getState().recordsChanged();
+    } catch (e) {
+      toast(`Couldn't delete the record: ${e}`);
+    }
+  };
+
+  const filtered = !!(search || from || to);
+  return (
+    <div className="mini-app-pane flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="mini-app-search">
+          <Search size={13} className="text-subtle" />
+          <input
+            aria-label="Search records"
+            placeholder="Confirmation number or any answer"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </label>
+        <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+          From
+          <input className="field h-7 w-[136px]" type="date" aria-label="From" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+          To
+          <input className="field h-7 w-[136px]" type="date" aria-label="To" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        {filtered && (
+          <button
+            className="btn h-7 text-[11.5px]"
+            onClick={() => {
+              setTyped("");
+              setSearch("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            <X size={11} /> Clear
+          </button>
+        )}
+        <span className="flex-1" />
+        <span className="text-[11.5px] text-muted tabular-nums" data-records-total>
+          {total} {total === 1 ? "record" : "records"}
+          {filtered ? (total === 1 ? " matches" : " match") : ""}
+        </span>
+        <button className="btn h-7" onClick={() => void exportCsv()} disabled={total === 0}>
+          <Download size={12} /> Export CSV
+        </button>
+      </div>
+
+      {records.length === 0 ? (
+        <div className="mini-app-records-empty text-muted">
+          {loading ? "Loading…" : filtered ? "No records match." : "No records yet. Use Try it to add one."}
+        </div>
+      ) : (
+        <div className="mini-app-table-wrap">
+          <table className="mini-app-table" aria-label="Records">
+            <thead>
+              <tr>
+                <th>Confirmation</th>
+                {fields.map((f) => (
+                  <th key={f.name} title={f.name}>
+                    {f.label}
+                  </th>
+                ))}
+                <th>Source</th>
+                <th>Received</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {records.map((r) => {
+                const values = (r.values ?? {}) as Record<string, JsonValue>;
+                return (
+                  <tr key={r.id}>
+                    <td className="font-mono text-[11.5px]">{r.confirmation}</td>
+                    {fields.map((f) => (
+                      <td key={f.name} className="mini-app-cell">
+                        {cellText(values[f.name])}
+                      </td>
+                    ))}
+                    <td>
+                      <span className="mini-app-source">{r.source}</span>
+                    </td>
+                    <td className="whitespace-nowrap text-muted" title={new Date(r.createdAt).toLocaleString()}>
+                      {relativeTime(r.createdAt)}
+                    </td>
+                    <td className="w-0 whitespace-nowrap">
+                      {confirming === r.id ? (
+                        <span className="flex items-center gap-1">
+                          <button className="rounded bg-[var(--danger)] px-1.5 text-[11px] font-medium text-white" onClick={() => void remove(r.id)}>
+                            Delete
+                          </button>
+                          <button className="text-[11px] text-muted hover:text-text" onClick={() => setConfirming(null)}>
+                            Keep
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text"
+                          title="Delete this record"
+                          onClick={() => setConfirming(r.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {next && (
+        <div className="flex justify-center">
+          <button className="routine-secondary" onClick={() => void more()}>
+            Show more ({total - records.length} more)
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** **Try it**: the form as people will see it. A valid submission adds a
+ * record with source `page`. */
+function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
+  const all = useMemo(() => formFields(app.fields), [app.fields]);
+  const fields = all.filter((f) => f.type !== "hidden");
+  const [typed, setTyped] = useState<Record<string, FieldValue>>({});
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [done, setDone] = useState<MiniAppRecord | null>(null);
+  const value = (name: string) => {
+    const f = all.find((x) => x.name === name)!;
+    // Hidden fields carry their test value, as a link would set them.
+    const start = f.type === "hidden" ? f.value : f.type === "checkbox" ? false : "";
+    return initialValue(f, Object.hasOwn(typed, name) ? typed[name] : start);
+  };
+  const errors = fields.map((f) => fieldError(f, value(f.name)));
+
+  const submit = async () => {
+    setTried(true);
+    setProblem(null);
+    if (errors.some(Boolean)) return;
+    const values: Record<string, JsonValue> = {};
+    for (const f of all) values[f.name] = typedValue(f, value(f.name));
+    setBusy(true);
+    try {
+      const record = await api.submitMiniApp(app.id, values);
+      setDone(record);
+      useMiniApps.getState().recordsChanged();
+    } catch (e) {
+      setProblem(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const again = () => {
+    setTyped({});
+    setTried(false);
+    setDone(null);
+    setProblem(null);
+  };
+
+  return (
+    <aside className="mini-app-try" aria-label="Try it">
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
+        <Play size={12} className="text-subtle" />
+        <span className="text-[12.5px] font-medium">Try it</span>
+        <span className="text-[11px] text-subtle">adds a real record</span>
+        <span className="flex-1" />
+        <button className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text" onClick={onClose} title="Close">
+          <X size={13} />
+        </button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <h2 className="text-[15px] font-semibold">{app.name}</h2>
+        {app.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{app.settings.description}</p>}
+        {done ? (
+          <div className="mini-app-thanks" data-try-thanks>
+            <p className="whitespace-pre-wrap">{app.settings.thanks.replaceAll("{{confirmation}}", done.confirmation)}</p>
+            <p className="mt-2 font-mono text-[12px] text-muted">{done.confirmation}</p>
+            <button className="btn mt-3" onClick={again}>
+              Submit another
+            </button>
+          </div>
+        ) : (
+          <form
+            className="mt-4 flex flex-col gap-3"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            {fields.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet. Add some under Fields.</p>}
+            {fields.map((f, i) => (
+              <FieldInput
+                key={f.name}
+                idPrefix={`try-${app.id.slice(0, 8)}`}
+                field={f}
+                value={value(f.name)}
+                error={tried ? errors[i] : null}
+                onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+              />
+            ))}
+            {problem && (
+              <p className="text-[12px] text-danger" role="alert">
+                {problem}
+              </p>
+            )}
+            <div>
+              <button type="submit" className={clsx("btn-primary")} disabled={busy}>
+                {busy ? "Sending…" : app.settings.submitLabel || "Submit"}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function DeleteDialog({ app, onClose }: { app: MiniApp; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const n = app.records;
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Delete ${app.name}`}
+        onMouseDown={(e) => e.stopPropagation()}
+        className="pop-in flex w-[420px] max-w-full flex-col gap-3 rounded-xl border border-line bg-surface p-5 shadow-pop"
+      >
+        <h2 className="text-[14px] font-semibold">Delete “{app.name}”?</h2>
+        <p className="text-[12.5px] text-muted">
+          {n === 0
+            ? "It has no records. Its fields and settings go with it."
+            : `Its ${n === 1 ? "record goes" : `${n} records go`} with it. Export them as CSV first if you need them. This can't be undone.`}
+        </p>
+        <div className="flex justify-end gap-2">
+          <button className="btn" onClick={onClose} autoFocus>
+            Cancel
+          </button>
+          <button
+            className="btn-danger"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              if (await useMiniApps.getState().remove(app.id)) onClose();
+              setBusy(false);
+            }}
+          >
+            {n === 0 ? "Delete" : `Delete with ${n} ${n === 1 ? "record" : "records"}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
