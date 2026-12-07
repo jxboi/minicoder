@@ -1,0 +1,64 @@
+{
+  "id": "verify-form-answer",
+  "name": "Verify form answer",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger.manual",
+      "label": "Start",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {}
+    },
+    {
+      "id": "ask",
+      "kind": "logic.ask",
+      "label": "Wait for answers",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "message": "Choose a room",
+        "fields": [
+          {
+            "label": "Room",
+            "name": "room",
+            "type": "text",
+            "required": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "show",
+      "kind": "output.display",
+      "label": "Result",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "title": "Submitted answers"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "start",
+      "sourcePort": "out",
+      "target": "ask",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "ask",
+      "sourcePort": "answers",
+      "target": "show",
+      "targetPort": "in"
+    }
+  ]
+}
