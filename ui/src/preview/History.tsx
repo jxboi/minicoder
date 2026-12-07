@@ -1,7 +1,8 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { Columns2, FlaskConical, History as HistoryIcon, Play, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
+import { modalOpen } from "../lib/modal";
 import { formatTokens } from "../lib/pricing";
 import type { JsonValue, RunSummary } from "../lib/types";
 import { replay, usePreview } from "../store/preview";
@@ -38,6 +39,24 @@ export function History() {
   const runs = usePreview((s) => s.runs);
   const loaded = usePreview((s) => s.loaded);
   const picked = usePreview((s) => s.picked);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const cancelConfirm = useCallback(() => setConfirming(null), []);
+
+  useEffect(() => {
+    if (confirming && !runs.some((r) => r.id === confirming)) setConfirming(null);
+  }, [runs, confirming]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setConfirming(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [confirming]);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col border-t border-line">
@@ -74,24 +93,95 @@ export function History() {
           </div>
         )}
         {runs.map((r, i) => (
-          <HistoryRow key={r.id} run={r} number={runs.length - i} />
+          <HistoryRow
+            key={r.id}
+            run={r}
+            number={runs.length - i}
+            confirming={confirming === r.id}
+            onStartConfirm={setConfirming}
+            onCancelConfirm={cancelConfirm}
+          />
         ))}
       </div>
     </section>
   );
 }
 
-const HistoryRow = memo(function HistoryRow({ run, number }: { run: RunSummary; number: number }) {
+const HistoryRow = memo(function HistoryRow({
+  run,
+  number,
+  confirming,
+  onStartConfirm,
+  onCancelConfirm,
+}: {
+  run: RunSummary;
+  number: number;
+  confirming: boolean;
+  onStartConfirm: (id: string) => void;
+  onCancelConfirm: () => void;
+}) {
   const opened = usePreview((s) => s.opened?.record.id === run.id);
   const picked = usePreview((s) => s.picked.includes(run.id));
   const when = useRelativeTime(run.startedAt);
+  return (
+    <HistoryRowView
+      run={run}
+      number={number}
+      when={when}
+      opened={opened}
+      picked={picked}
+      confirming={confirming}
+      onOpen={() => {
+        onCancelConfirm();
+        void usePreview.getState().open(run.id);
+      }}
+      onTogglePick={() => usePreview.getState().togglePick(run.id)}
+      onReplay={() => void replay(run.id)}
+      onStartConfirm={() => onStartConfirm(run.id)}
+      onCancelConfirm={onCancelConfirm}
+      onDelete={() => {
+        onCancelConfirm();
+        void usePreview.getState().remove(run.id);
+      }}
+    />
+  );
+});
+
+export function HistoryRowView({
+  run,
+  number,
+  when,
+  opened,
+  picked,
+  confirming,
+  onOpen,
+  onTogglePick,
+  onReplay,
+  onStartConfirm,
+  onCancelConfirm,
+  onDelete,
+}: {
+  run: RunSummary;
+  number: number;
+  when: string;
+  opened: boolean;
+  picked: boolean;
+  confirming: boolean;
+  onOpen: () => void;
+  onTogglePick: () => void;
+  onReplay: () => void;
+  onStartConfirm: () => void;
+  onCancelConfirm: () => void;
+  onDelete: () => void;
+}) {
   const mark = run.status === "succeeded" ? "done" : run.status;
   return (
     <div
       className={clsx("history-row", opened && "is-open", picked && "is-picked")}
+      data-confirming={confirming || undefined}
       onClick={(e) => {
-        if (e.metaKey || e.shiftKey) usePreview.getState().togglePick(run.id);
-        else void usePreview.getState().open(run.id);
+        if (e.metaKey || e.shiftKey) onTogglePick();
+        else onOpen();
       }}
       title={run.error ?? undefined}
     >
@@ -102,7 +192,7 @@ const HistoryRow = memo(function HistoryRow({ run, number }: { run: RunSummary; 
         title="Pick for comparison"
         onClick={(e) => {
           e.stopPropagation();
-          usePreview.getState().togglePick(run.id);
+          onTogglePick();
         }}
       >
         <span className="run-mark" data-status={mark} />
@@ -126,33 +216,67 @@ const HistoryRow = memo(function HistoryRow({ run, number }: { run: RunSummary; 
         </div>
       </div>
       <div className="history-tools">
-        {run.status === "succeeded" && !run.fromNode && (
-          <button title="Review run for a saved test" onClick={(e) => {
-            e.stopPropagation();
-            void usePreview.getState().open(run.id);
-          }}>
-            <FlaskConical size={11} />
-          </button>
+        {confirming ? (
+          <>
+            <button
+              type="button"
+              className="history-confirm-delete"
+              title={`Confirm deleting run #${number}`}
+              aria-label={`Confirm delete run #${number}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete();
+              }}
+            >
+              Delete #{number}
+            </button>
+            <button
+              type="button"
+              className="history-confirm-keep"
+              title={`Keep run #${number}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancelConfirm();
+              }}
+            >
+              Keep
+            </button>
+          </>
+        ) : (
+          <>
+            {run.status === "succeeded" && !run.fromNode && (
+              <button
+                title="Review run for a saved test"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpen();
+                }}
+              >
+                <FlaskConical size={11} />
+              </button>
+            )}
+            <button
+              title="Replay with the same input"
+              onClick={(e) => {
+                e.stopPropagation();
+                onReplay();
+              }}
+            >
+              <Play size={11} />
+            </button>
+            <button
+              title="Delete this run"
+              aria-label={`Delete run #${number}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStartConfirm();
+              }}
+            >
+              <Trash2 size={11} />
+            </button>
+          </>
         )}
-        <button
-          title="Replay with the same input"
-          onClick={(e) => {
-            e.stopPropagation();
-            void replay(run.id);
-          }}
-        >
-          <Play size={11} />
-        </button>
-        <button
-          title="Delete this run"
-          onClick={(e) => {
-            e.stopPropagation();
-            void usePreview.getState().remove(run.id);
-          }}
-        >
-          <Trash2 size={11} />
-        </button>
       </div>
     </div>
   );
-});
+}

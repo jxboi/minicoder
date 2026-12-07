@@ -1,6 +1,8 @@
-import { ChevronRight, Command as CommandIcon, Download, Play, Redo2, Square, Undo2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronRight, Command as CommandIcon, Download, MoreHorizontal, Play, Redo2, Square, Undo2 } from "lucide-react";
 import { useBundles } from "../store/bundles";
 import { formatDuration } from "../canvas/FlowNode";
+import { modalOpen } from "../lib/modal";
 import { isActive, useRun, useStaleResult } from "../store/run";
 import { runFromForm, usePreview } from "../store/preview";
 import clsx from "clsx";
@@ -35,13 +37,14 @@ export function Topbar() {
   const renaming = useEditor((s) => s.renaming);
 
   return (
-    <header
-      data-tauri-drag-region
-      className="grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-line bg-bg px-3"
-    >
-      <div data-tauri-drag-region className="flex min-w-0 items-center gap-1 text-muted">
-        <span>Workflows</span>
-        <ChevronRight size={13} className="shrink-0 text-subtle" />
+    <div className="topbar-shell shrink-0">
+      <header
+        data-tauri-drag-region
+        className="topbar grid h-11 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-line bg-bg px-3"
+      >
+      <div data-tauri-drag-region className="topbar-left flex min-w-0 items-center gap-1 text-muted">
+        <span className="topbar-crumb shrink-0">Workflows</span>
+        <ChevronRight size={13} className="topbar-crumb shrink-0 text-subtle" />
         <InlineName
           value={name}
           editing={renaming}
@@ -51,25 +54,26 @@ export function Topbar() {
         />
         <span
           className={clsx(
-            "ml-2 flex shrink-0 items-center gap-1.5 text-[11.5px] transition-opacity",
+            "ml-1.5 flex shrink-0 items-center gap-1.5 text-[11.5px] transition-opacity",
             saveState === "error" ? "text-[var(--danger)]" : "text-subtle",
           )}
+          title={SAVE_LABEL[saveState]}
         >
-          <span className="save-dot" data-state={saveState} />
-          {SAVE_LABEL[saveState]}
+          <span className="save-dot" data-state={saveState} aria-label={SAVE_LABEL[saveState]} />
+          <span className="topbar-save-label whitespace-nowrap">{SAVE_LABEL[saveState]}</span>
           {saveState === "error" && (
-            <button className="underline" onClick={() => void useWorkflows.getState().flush()}>Retry save</button>
+            <button className="whitespace-nowrap underline" onClick={() => void useWorkflows.getState().flush()}>Retry save</button>
           )}
         </span>
       </div>
 
-      <div className="flex rounded-md bg-hover p-0.5">
+      <div className="topbar-modes flex shrink-0 rounded-md bg-hover p-0.5">
         {MODES.map(({ value, label }) => (
           <button
             key={value}
             onClick={() => setMode(value)}
             className={clsx(
-              "h-6 rounded-[5px] px-3 font-medium transition-colors",
+              "topbar-mode-btn h-6 whitespace-nowrap rounded-[5px] px-3 font-medium transition-colors",
               mode === value
                 ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]"
                 : "text-muted hover:text-text",
@@ -80,33 +84,134 @@ export function Topbar() {
         ))}
       </div>
 
-      <div data-tauri-drag-region className="flex items-center justify-end gap-1">
-        <IconButton title="Undo (⌘Z)" disabled={!canUndo} onClick={() => useGraph.getState().undo()}>
-          <Undo2 size={14} />
-        </IconButton>
-        <IconButton title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={() => useGraph.getState().redo()}>
-          <Redo2 size={14} />
-        </IconButton>
-        <IconButton
-          title="Export as a .minicoder file (saved tests stay on this machine)"
-          disabled={!currentId}
-          onClick={() => currentId && void useBundles.getState().exportWorkflow(currentId)}
-        >
-          <Download size={14} />
-        </IconButton>
+      <div data-tauri-drag-region className="topbar-right flex shrink-0 items-center justify-end gap-1">
+        <span className="topbar-inline-actions flex items-center gap-1">
+          <IconButton title="Undo (⌘Z)" disabled={!canUndo} onClick={() => useGraph.getState().undo()}>
+            <Undo2 size={14} />
+          </IconButton>
+          <IconButton title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={() => useGraph.getState().redo()}>
+            <Redo2 size={14} />
+          </IconButton>
+          <IconButton
+            title="Export as a .minicoder file (saved tests stay on this machine)"
+            disabled={!currentId}
+            onClick={() => currentId && void useBundles.getState().exportWorkflow(currentId)}
+          >
+            <Download size={14} />
+          </IconButton>
+        </span>
+        <OverflowActions currentId={currentId} canUndo={canUndo} canRedo={canRedo} />
         <button
           onClick={() => useEditor.getState().setPaletteOpen(true)}
-          className="mx-1 flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-muted transition-colors hover:bg-hover hover:text-text"
-          title="Command menu"
+          className="topbar-cmd mx-0.5 flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-line px-2 text-muted transition-colors hover:bg-hover hover:text-text"
+          title="Command menu (⌘K)"
+          aria-label="Command menu"
         >
           <CommandIcon size={12} />
-          <span className="text-[12px]">K</span>
+          <span className="topbar-wide-label text-[12px]">K</span>
         </button>
         <TriggerToggle />
         <RoutineButton />
         <RunControl />
       </div>
-    </header>
+      </header>
+    </div>
+  );
+}
+
+/** Compact overflow menu for lower-priority editing/export actions when
+ * the top bar is narrow (e.g. at the 960 px minimum window width). */
+function OverflowActions({
+  currentId,
+  canUndo,
+  canRedo,
+}: {
+  currentId: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="topbar-overflow relative">
+      <button
+        ref={trigger}
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="More workflow actions"
+        title="More workflow actions"
+        onClick={() => setOpen((v) => !v)}
+        className="grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text"
+      >
+        <MoreHorizontal size={14} />
+      </button>
+      {open && (
+        <div role="menu" aria-label="Workflow actions" className="trigger-popover topbar-overflow-menu pop-in flex flex-col gap-0.5 p-1">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canUndo}
+            onClick={() => {
+              setOpen(false);
+              useGraph.getState().undo();
+            }}
+            className="topbar-menu-item"
+          >
+            <Undo2 size={13} />
+            <span className="flex-1 text-left">Undo</span>
+            <kbd className="kbd">⌘Z</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canRedo}
+            onClick={() => {
+              setOpen(false);
+              useGraph.getState().redo();
+            }}
+            className="topbar-menu-item"
+          >
+            <Redo2 size={13} />
+            <span className="flex-1 text-left">Redo</span>
+            <kbd className="kbd">⇧⌘Z</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!currentId}
+            onClick={() => {
+              setOpen(false);
+              if (currentId) void useBundles.getState().exportWorkflow(currentId);
+            }}
+            className="topbar-menu-item"
+          >
+            <Download size={13} />
+            <span className="flex-1 text-left">Export .minicoder…</span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -132,18 +237,22 @@ function RunControl() {
   };
 
   return (
-    <div className="flex items-center gap-2">
-      {stale && <span role="status" className="text-[12px] text-muted" title="Run the edited workflow to refresh its results">Draft changed since last run</span>}
+    <div className="topbar-run flex shrink-0 items-center gap-2">
+      {stale && (
+        <span role="status" className="whitespace-nowrap text-[12px] text-muted" title="Run the edited workflow to refresh its results">
+          Draft changed<span className="topbar-wide-label"> since last run</span>
+        </span>
+      )}
       {!stale && status in RESULT_LABEL && (
         <button
           onClick={showFailure}
           title={error ?? undefined}
-          className="run-result pop-in flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-hover"
+          className="run-result pop-in flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] text-muted hover:bg-hover"
           data-status={status}
         >
           <span className="run-mark" data-status={status === "succeeded" ? "done" : status} />
           {RESULT_LABEL[status as keyof typeof RESULT_LABEL]}
-          <span className="text-subtle tabular-nums">{formatDuration(durationMs)}</span>
+          <span className="topbar-wide-label text-subtle tabular-nums">{formatDuration(durationMs)}</span>
         </button>
       )}
       {status === "waiting" && (
@@ -153,7 +262,7 @@ function RunControl() {
             usePreview.setState({ opened: null, comparing: null });
           }}
           title="The run is paused on an approval or a webhook; answer it in Preview"
-          className="run-result pop-in flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-hover"
+          className="run-result pop-in flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] text-muted hover:bg-hover"
         >
           <span className="run-mark" data-status="waiting" />
           Waiting
@@ -163,7 +272,7 @@ function RunControl() {
         <button
           onClick={() => void useRun.getState().cancel()}
           title="Stop the run (⌘.)"
-          className="flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 font-medium transition-colors hover:bg-hover"
+          className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 font-medium transition-colors hover:bg-hover"
         >
           <span className="run-mark" data-status="running" />
           Stop
@@ -174,11 +283,11 @@ function RunControl() {
           onClick={runFromForm}
           disabled={nodeCount === 0}
           title="Run the workflow (⌘↵)"
-          className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
+          className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
         >
           <Play size={12} fill="currentColor" />
           Run
-          <kbd className="ml-0.5 text-[11px] font-normal opacity-70">⌘↵</kbd>
+          <kbd className="topbar-wide-label ml-0.5 text-[11px] font-normal opacity-70">⌘↵</kbd>
         </button>
       )}
     </div>

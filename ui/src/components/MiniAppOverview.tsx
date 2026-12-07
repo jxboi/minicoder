@@ -100,6 +100,12 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
   }, [version]);
 
   const filtered = !!(from || to);
+  const hasFilters = filtered || (data?.groupValue != null);
+  const clearFilters = () => {
+    setFrom("");
+    setTo("");
+    setGroupValue(null);
+  };
   const filterText = [from && `from ${from}`, to && `to ${to}`, data?.groupBy && data.groupValue != null && `${data.groupBy.label}: ${data.groups.find((g) => g.value === data.groupValue)?.label ?? data.groupValue}`]
     .filter(Boolean)
     .join(", ") || "all records";
@@ -225,7 +231,17 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
               </div>
             </section>
           )}
-          <Latest app={app} records={data.latest} />
+          <LatestView
+            app={app}
+            records={data.latest}
+            filtered={hasFilters}
+            onClearFilters={clearFilters}
+            onOpenRecord={(confirmation) => useMiniApps.getState().showRecord(confirmation)}
+            onOpenRun={(runId) => {
+              useApp.getState().setMiniApps(false);
+              void openRun(runId);
+            }}
+          />
         </>
       )}
     </div>
@@ -390,13 +406,45 @@ function EventCard({ seats: s, countLabel }: { seats: EventSeats; countLabel: st
 
 /** The 10 newest: each opens its row in Records, and a workflow's record
  * its run. */
-function Latest({ app, records }: { app: MiniApp; records: MiniAppRecord[] }) {
+export function LatestView({
+  app,
+  records,
+  filtered,
+  onClearFilters,
+  onOpenRecord,
+  onOpenRun,
+}: {
+  app: MiniApp;
+  records: MiniAppRecord[];
+  filtered: boolean;
+  onClearFilters: () => void;
+  onOpenRecord: (confirmation: string) => void;
+  onOpenRun: (runId: string) => void;
+}) {
   const fields = useMemo(() => formFields(app.fields).filter((f) => f.type !== "hidden").slice(0, 2), [app.fields]);
   return (
     <section className="flex flex-col gap-2" aria-label="Latest records">
       <h3 className="overview-h">Latest records</h3>
       {records.length === 0 ? (
-        <p className="text-[12px] text-muted">No records yet. Use Try it to add one.</p>
+        filtered || app.records > 0 ? (
+          <p className="text-[12px] text-muted" data-latest-empty="filtered">
+            No records match these filters.{" "}
+            {filtered ? (
+              <>
+                <button type="button" className="text-accent underline" onClick={onClearFilters}>
+                  Clear
+                </button>{" "}
+                or adjust the date range.
+              </>
+            ) : (
+              "Adjust the date range to see existing records."
+            )}
+          </p>
+        ) : (
+          <p className="text-[12px] text-muted" data-latest-empty="empty">
+            No records yet. Use Try it to add one.
+          </p>
+        )
       ) : (
         <div className="mini-app-table-wrap">
           <table className="mini-app-table" aria-label="Latest records">
@@ -404,8 +452,21 @@ function Latest({ app, records }: { app: MiniApp; records: MiniAppRecord[] }) {
               {records.map((r) => {
                 const values = (r.values ?? {}) as Record<string, JsonValue>;
                 return (
-                  <tr key={r.id} className="overview-row" onClick={() => useMiniApps.getState().showRecord(r.confirmation)} title="Open in Records">
-                    <td className="font-mono text-[11.5px]">{r.confirmation}</td>
+                  <tr key={r.id} className="overview-row" onClick={() => onOpenRecord(r.confirmation)} title="Open in Records">
+                    <td className="font-mono text-[11.5px]">
+                      <button
+                        type="button"
+                        className="overview-open"
+                        aria-label={`Open ${r.confirmation} in Records`}
+                        title="Open in Records"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenRecord(r.confirmation);
+                        }}
+                      >
+                        {r.confirmation}
+                      </button>
+                    </td>
                     {fields.map((f) => (
                       <td key={f.name} className="mini-app-cell">
                         {cellText(values[f.name])}
@@ -431,8 +492,7 @@ function Latest({ app, records }: { app: MiniApp; records: MiniAppRecord[] }) {
                           title="Open the run that added it"
                           onClick={(e) => {
                             e.stopPropagation();
-                            useApp.getState().setMiniApps(false);
-                            void openRun(r.sourceRun!);
+                            onOpenRun(r.sourceRun!);
                           }}
                         >
                           <ExternalLink size={11} /> Run

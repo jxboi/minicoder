@@ -35,6 +35,7 @@ export function InlineName({
       return (
         <button
           type="button"
+          title={value}
           className={clsx("truncate rounded text-left focus-visible:ring-2 focus-visible:ring-accent", className)}
           onClick={(e) => {
             e.stopPropagation();
@@ -47,7 +48,7 @@ export function InlineName({
       );
     }
     return (
-      <span className={clsx("truncate", className)} onDoubleClick={() => setEditing(true)}>
+      <span title={value} className={clsx("truncate", className)} onDoubleClick={() => setEditing(true)}>
         {value}
       </span>
     );
