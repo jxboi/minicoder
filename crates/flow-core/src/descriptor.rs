@@ -315,7 +315,11 @@ mod tests {
         };
         let config = json!({ "fields": ["email", "values", "name"] });
         let ids: Vec<_> = d.inputs_for(&config).into_iter().map(|p| p.id).collect();
-        assert_eq!(ids, ["values", "email", "name"], "a field can't hide a fixed input");
+        assert_eq!(
+            ids,
+            ["values", "email", "name"],
+            "a field can't hide a fixed input"
+        );
         assert_eq!(d.input_for(&config, "email").unwrap().ty, PortType::Any);
         assert!(d.input_for(&config, "phone").is_none());
         assert!(d.input_for(&json!({}), "values").is_some());

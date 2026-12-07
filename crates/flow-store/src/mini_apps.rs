@@ -568,7 +568,8 @@ impl Store {
             [record.app_id],
             |r| r.get(0),
         )?;
-        for (workflow_id, node_id) in listeners(&tx, record.app_id, &slug, record.source_workflow)? {
+        for (workflow_id, node_id) in listeners(&tx, record.app_id, &slug, record.source_workflow)?
+        {
             tx.execute(
                 "INSERT OR IGNORE INTO mini_app_starts
                    (record_id, app_id, workflow_id, node_id, state, created_at)
@@ -598,7 +599,9 @@ impl Store {
     pub fn mini_app_users(&self, app_id: &str) -> Result<Vec<String>> {
         let slug: String = self
             .conn
-            .query_row("SELECT slug FROM mini_apps WHERE id = ?1", [app_id], |r| r.get(0))
+            .query_row("SELECT slug FROM mini_apps WHERE id = ?1", [app_id], |r| {
+                r.get(0)
+            })
             .optional()?
             .ok_or_else(|| not_found(app_id))?;
         let mut stmt = self.conn.prepare_cached(
@@ -930,9 +933,10 @@ fn listeners(
            AND json_extract(n.value, '$.config.miniApp') IN (?2, ?3)
          ORDER BY w.id, n.key",
     )?;
-    let rows = stmt.query_map(params![SUBMITTED_KIND, app_id, slug, source_workflow], |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })?;
+    let rows = stmt.query_map(
+        params![SUBMITTED_KIND, app_id, slug, source_workflow],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1530,7 +1534,12 @@ mod tests {
         let published = listening(&store, "published", SUBMITTED_KIND, &app.id, true);
         store.publish(&published, &[], now_ms()).unwrap();
 
-        let ada = add(&store, &app, json!({ "name": "Ada", "email": "ada@example.com" })).unwrap();
+        let ada = add(
+            &store,
+            &app,
+            json!({ "name": "Ada", "email": "ada@example.com" }),
+        )
+        .unwrap();
         let owed: Vec<_> = store
             .record_starts(&ada.id)
             .unwrap()
@@ -1539,7 +1548,10 @@ mod tests {
             .collect();
         assert_eq!(
             owed,
-            [("by-id".into(), "pending".into()), ("by-slug".into(), "pending".into())],
+            [
+                ("by-id".into(), "pending".into()),
+                ("by-slug".into(), "pending".into())
+            ],
             "triggers that are off, other kinds and published workflows aren't owed one"
         );
 
@@ -1548,9 +1560,16 @@ mod tests {
         assert_eq!(claimed.len(), 2);
         assert!(store.claim_starts().unwrap().is_empty());
         store
-            .settle_start(&claimed[0], &StartOutcome::Started { run_id: "r1".into() })
+            .settle_start(
+                &claimed[0],
+                &StartOutcome::Started {
+                    run_id: "r1".into(),
+                },
+            )
             .unwrap();
-        store.settle_start(&claimed[1], &StartOutcome::Retry).unwrap();
+        store
+            .settle_start(&claimed[1], &StartOutcome::Retry)
+            .unwrap();
         assert_eq!(store.claim_starts().unwrap(), [claimed[1].clone()]);
         // A process that stopped holding a claim gives it back on restart.
         assert_eq!(store.recover_starts().unwrap(), 1);
@@ -1573,7 +1592,12 @@ mod tests {
                 &check,
             )
             .unwrap();
-        let owed: Vec<_> = store.record_starts(&bo.id).unwrap().into_iter().map(|s| s.workflow_id).collect();
+        let owed: Vec<_> = store
+            .record_starts(&bo.id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.workflow_id)
+            .collect();
         assert_eq!(owed, ["by-slug"]);
 
         // A refused record owes nothing.

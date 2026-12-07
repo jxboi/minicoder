@@ -49,7 +49,10 @@ async fn runs_of(app: &AppServices, workflow: &str, n: usize) -> Vec<RunRecord> 
     let workflow = workflow.to_string();
     until(|| {
         let runs = db.with(|s| s.list_runs(&workflow)).unwrap();
-        let done = runs.iter().filter(|r| r.status != RunStatus::Running).count();
+        let done = runs
+            .iter()
+            .filter(|r| r.status != RunStatus::Running)
+            .count();
         (runs.len() >= n && done == runs.len()).then(|| {
             runs.iter()
                 .map(|r| db.with(|s| s.load_run(&r.id)).unwrap())
@@ -267,18 +270,35 @@ fn each_listener_gets_each_record_once_and_a_run_never_restarts_itself() {
                 .unwrap();
         }
         app.mini_apps
-            .submit(&id, values(json!({ "name": "Ada", "email": "ada@example.com" })))
+            .submit(
+                &id,
+                values(json!({ "name": "Ada", "email": "ada@example.com" })),
+            )
             .await
             .unwrap();
         // Echo runs once and adds its copy; Count gets both records.
         let echoes = runs_of(&app, "echo", 1).await;
-        assert_eq!(echoes[0].status, RunStatus::Succeeded, "{:?}", echoes[0].error);
+        assert_eq!(
+            echoes[0].status,
+            RunStatus::Succeeded,
+            "{:?}",
+            echoes[0].error
+        );
         runs_of(&app, "count", 2).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(app.db.with(|s| s.list_runs("echo")).unwrap().len(), 1, "the loop guard held");
+        assert_eq!(
+            app.db.with(|s| s.list_runs("echo")).unwrap().len(),
+            1,
+            "the loop guard held"
+        );
         assert_eq!(app.db.with(|s| s.list_runs("count")).unwrap().len(), 2);
 
-        let records = app.mini_apps.records(&id, RecordQuery::default()).await.unwrap().records;
+        let records = app
+            .mini_apps
+            .records(&id, RecordQuery::default())
+            .await
+            .unwrap()
+            .records;
         let copy = &records[0];
         assert_eq!(copy.source, RecordSource::Workflow);
         assert_eq!(copy.source_run.as_deref(), Some(echoes[0].id.as_str()));
@@ -337,7 +357,10 @@ fn add_to_mini_app_checks_like_the_page_and_bindings_are_checked() {
         let id = guestbook(&app).await;
         let page_says = app
             .mini_apps
-            .submit(&id, values(json!({ "name": "Bo", "email": "bo-at-example" })))
+            .submit(
+                &id,
+                values(json!({ "name": "Bo", "email": "bo-at-example" })),
+            )
             .await
             .unwrap_err();
 
@@ -364,16 +387,29 @@ fn add_to_mini_app_checks_like_the_page_and_bindings_are_checked() {
         };
         let failed = run_by_hand(&app, adder("fail"), "start").await;
         assert_eq!(failed.status, RunStatus::Failed);
-        assert_eq!(failed.nodes["add"].error.as_deref(), Some(page_says.as_str()));
+        assert_eq!(
+            failed.nodes["add"].error.as_deref(),
+            Some(page_says.as_str())
+        );
 
         let carried_on = run_by_hand(&app, adder("continue"), "start").await;
-        assert_eq!(carried_on.status, RunStatus::Succeeded, "{:?}", carried_on.error);
+        assert_eq!(
+            carried_on.status,
+            RunStatus::Succeeded,
+            "{:?}",
+            carried_on.error
+        );
         let errors = &flow_runtime::shown(&carried_on)[0].value;
         assert_eq!(
             errors,
             &json!([{ "field": "email", "label": "Email", "message": "Enter an email address" }])
         );
-        let total = app.mini_apps.records(&id, RecordQuery::default()).await.unwrap().total;
+        let total = app
+            .mini_apps
+            .records(&id, RecordQuery::default())
+            .await
+            .unwrap()
+            .total;
         assert_eq!(total, 0, "nothing was added");
 
         // Turning triggers on checks field bindings against the app's

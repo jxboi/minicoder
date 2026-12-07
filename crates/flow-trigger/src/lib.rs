@@ -155,7 +155,9 @@ impl Default for TriggerSettings {
 pub enum TriggerError {
     #[error("{0}")]
     Invalid(String),
-    #[error("This workflow has no Schedule, Webhook, Form, File watcher or Mini app submitted trigger to turn on")]
+    #[error(
+        "This workflow has no Schedule, Webhook, Form, File watcher or Mini app submitted trigger to turn on"
+    )]
     NoTriggers,
 }
 

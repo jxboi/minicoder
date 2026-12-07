@@ -25,11 +25,11 @@ use flow_nodes::mini_apps::{AddError, FieldError, MiniAppBook, RunRef, submissio
 use flow_nodes::nodes::form;
 use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
 use flow_store::Store;
-use flow_store::mini_apps::{NewRecord, PendingStart, StartOutcome};
-use flow_trigger::{FireError, TriggerHub};
 pub use flow_store::mini_apps::{
     MiniApp, MiniAppRecord, MiniAppSettings, MiniAppSummary, RecordQuery, RecordSource,
 };
+use flow_store::mini_apps::{NewRecord, PendingStart, StartOutcome};
+use flow_trigger::{FireError, TriggerHub};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
@@ -395,16 +395,18 @@ pub async fn dispatch(db: &Db, hub: &TriggerHub) {
             .await;
         let outcome = match input {
             Err(reason) => StartOutcome::Dropped { reason },
-            Ok((input, detail)) => match hub.fire(&start.workflow_id, &start.node_id, input, detail) {
-                Ok(run_id) => StartOutcome::Started { run_id },
-                Err(FireError::Busy) => {
-                    retry = true;
-                    StartOutcome::Retry
+            Ok((input, detail)) => {
+                match hub.fire(&start.workflow_id, &start.node_id, input, detail) {
+                    Ok(run_id) => StartOutcome::Started { run_id },
+                    Err(FireError::Busy) => {
+                        retry = true;
+                        StartOutcome::Retry
+                    }
+                    Err(e) => StartOutcome::Dropped {
+                        reason: e.to_string(),
+                    },
                 }
-                Err(e) => StartOutcome::Dropped {
-                    reason: e.to_string(),
-                },
-            },
+            }
         };
         settle(db, start, outcome).await;
     }
@@ -564,7 +566,8 @@ impl MiniAppBook for MiniApps {
 
     async fn availability(&self, event: &str) -> Result<Value, String> {
         let all = self.db.call(|s| s.events()).await?;
-        let e = events::match_event(event, &all).map_err(|e| e.replace("No open event", "No event"))?;
+        let e =
+            events::match_event(event, &all).map_err(|e| e.replace("No open event", "No event"))?;
         Ok(serde_json::json!({
             "open": e.open,
             "quota": e.quota,

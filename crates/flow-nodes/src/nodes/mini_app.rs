@@ -19,7 +19,14 @@ use crate::mini_apps::{AddError, MiniAppBook, RunRef};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports, template};
 
 /// The trigger's outputs besides one per field.
-pub const SUBMITTED_PORTS: &[&str] = &["record", "confirmation", "source", "status", "reason", "event"];
+pub const SUBMITTED_PORTS: &[&str] = &[
+    "record",
+    "confirmation",
+    "source",
+    "status",
+    "reason",
+    "event",
+];
 
 /// `output.mini_app_add`'s `onInvalid`: fail the step (default), or send
 /// the field messages to `errors`.
@@ -154,7 +161,14 @@ impl NodeExecutor for EventAvailability {
         }
         let found = self.0.availability(event).await.map_err(NodeError)?;
         let mut ports = Ports::new();
-        for port in ["open", "quota", "seats_taken", "seats_left", "full", "event"] {
+        for port in [
+            "open",
+            "quota",
+            "seats_taken",
+            "seats_left",
+            "full",
+            "event",
+        ] {
             ports.insert(port.into(), found[port].clone());
         }
         Ok(ports)
@@ -279,10 +293,13 @@ mod tests {
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
+    /// One `add` call: the app, its values and the run that added them.
+    type Added = (String, Map<String, Value>, RunRef);
+
     /// Remembers what was added; refuses an empty email.
     #[derive(Default)]
     struct Book {
-        added: Mutex<Vec<(String, Map<String, Value>, RunRef)>>,
+        added: Mutex<Vec<Added>>,
     }
 
     #[async_trait]
@@ -293,27 +310,47 @@ mod tests {
             values: Map<String, Value>,
             run: RunRef,
         ) -> Result<Value, AddError> {
-            if values.get("email").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if values
+                .get("email")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
                 return Err(AddError::Invalid(vec![crate::mini_apps::FieldError {
                     field: "email".into(),
                     label: "Email".into(),
                     message: "Required".into(),
                 }]));
             }
-            self.added.lock().unwrap().push((app.into(), values.clone(), run));
+            self.added
+                .lock()
+                .unwrap()
+                .push((app.into(), values.clone(), run));
             let record = json!({ "values": values, "confirmation": "GALA-0001", "source": "workflow", "status": "confirmed" });
-            Ok(crate::mini_apps::submission(&record, json!({ "name": "Gala Night" })))
+            Ok(crate::mini_apps::submission(
+                &record,
+                json!({ "name": "Gala Night" }),
+            ))
         }
         async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
             Ok(None)
         }
         async fn availability(&self, event: &str) -> Result<Value, String> {
-            Ok(json!({ "open": true, "quota": 3, "seats_taken": 1, "seats_left": 2, "full": false, "event": { "name": event } }))
+            Ok(
+                json!({ "open": true, "quota": 3, "seats_taken": 1, "seats_left": 2, "full": false, "event": { "name": event } }),
+            )
         }
     }
 
     fn ctx(input: Value) -> NodeContext {
-        let mut ctx = NodeContext::new("run-1", "n", input, json!({}), CancellationToken::new(), Arc::new(|_| {}));
+        let mut ctx = NodeContext::new(
+            "run-1",
+            "n",
+            input,
+            json!({}),
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        );
         ctx.workflow_id = "wf".into();
         ctx
     }
@@ -322,16 +359,32 @@ mod tests {
     async fn add_merges_values_with_field_inputs_and_names_the_run() {
         let book = Arc::new(Book::default());
         let node = MiniAppAdd(book.clone());
-        let config = json!({ "miniApp": "gala-rsvp", "fields": ["name", "email"], "onInvalid": "fail" });
+        let config =
+            json!({ "miniApp": "gala-rsvp", "fields": ["name", "email"], "onInvalid": "fail" });
         let mut inputs = Ports::new();
-        inputs.insert("values".into(), json!({ "name": "Ada", "email": "old@example.com" }));
+        inputs.insert(
+            "values".into(),
+            json!({ "name": "Ada", "email": "old@example.com" }),
+        );
         inputs.insert("email".into(), json!("ada@example.com"));
-        let out = node.execute(inputs, &config, &ctx(json!({}))).await.unwrap();
+        let out = node
+            .execute(inputs, &config, &ctx(json!({})))
+            .await
+            .unwrap();
         assert_eq!(out["status"], "confirmed");
         assert_eq!(out["record"]["confirmation"], "GALA-0001");
         let added = book.added.lock().unwrap();
-        assert_eq!(added[0].1["email"], "ada@example.com", "a field's own input wins");
-        assert_eq!(added[0].2, RunRef { run_id: "run-1".into(), workflow_id: "wf".into() });
+        assert_eq!(
+            added[0].1["email"], "ada@example.com",
+            "a field's own input wins"
+        );
+        assert_eq!(
+            added[0].2,
+            RunRef {
+                run_id: "run-1".into(),
+                workflow_id: "wf".into()
+            }
+        );
     }
 
     #[tokio::test]
@@ -340,12 +393,24 @@ mod tests {
         let mut inputs = Ports::new();
         inputs.insert("values".into(), json!({ "name": "Ada" }));
         let fail = json!({ "miniApp": "gala-rsvp", "onInvalid": "fail" });
-        let e = node.execute(inputs.clone(), &fail, &ctx(json!({}))).await.unwrap_err();
+        let e = node
+            .execute(inputs.clone(), &fail, &ctx(json!({})))
+            .await
+            .unwrap_err();
         assert_eq!(e.0, "Email: Required");
         let carry_on = json!({ "miniApp": "gala-rsvp", "onInvalid": "continue" });
-        let out = node.execute(inputs, &carry_on, &ctx(json!({}))).await.unwrap();
-        assert_eq!(out["errors"], json!([{ "field": "email", "label": "Email", "message": "Required" }]));
-        assert!(!out.contains_key("record"), "nothing downstream of record runs");
+        let out = node
+            .execute(inputs, &carry_on, &ctx(json!({})))
+            .await
+            .unwrap();
+        assert_eq!(
+            out["errors"],
+            json!([{ "field": "email", "label": "Email", "message": "Required" }])
+        );
+        assert!(
+            !out.contains_key("record"),
+            "nothing downstream of record runs"
+        );
     }
 
     #[tokio::test]
@@ -354,13 +419,23 @@ mod tests {
         let record = json!({ "values": { "patron_name": "Ada" }, "confirmation": "GALA-7K3QX", "source": "page", "status": "full", "reason": "no_seats" });
         let input = crate::mini_apps::submission(&record, json!({ "name": "Gala Night" }));
         let config = json!({ "miniApp": "gala-rsvp", "fields": ["patron_name", "email"] });
-        let out = node.execute(Ports::new(), &config, &ctx(input)).await.unwrap();
+        let out = node
+            .execute(Ports::new(), &config, &ctx(input))
+            .await
+            .unwrap();
         assert_eq!(out["patron_name"], "Ada");
-        assert_eq!(out["email"], Value::Null, "a field the record lacks is empty");
+        assert_eq!(
+            out["email"],
+            Value::Null,
+            "a field the record lacks is empty"
+        );
         assert_eq!(out["status"], "full");
         assert_eq!(out["event"]["name"], "Gala Night");
         assert_eq!(out["record"]["event"]["name"], "Gala Night");
-        let none = node.execute(Ports::new(), &config, &ctx(json!({}))).await.unwrap_err();
+        let none = node
+            .execute(Ports::new(), &config, &ctx(json!({})))
+            .await
+            .unwrap_err();
         assert!(none.0.contains("no records yet"), "{}", none.0);
     }
 
@@ -370,10 +445,17 @@ mod tests {
         let mut inputs = Ports::new();
         inputs.insert("in".into(), json!({ "event": "Gala Night" }));
         let out = node
-            .execute(inputs, &json!({ "event": "{{ input.event }}" }), &ctx(json!({})))
+            .execute(
+                inputs,
+                &json!({ "event": "{{ input.event }}" }),
+                &ctx(json!({})),
+            )
             .await
             .unwrap();
-        assert_eq!((out["seats_left"].clone(), out["full"].clone()), (json!(2), json!(false)));
+        assert_eq!(
+            (out["seats_left"].clone(), out["full"].clone()),
+            (json!(2), json!(false))
+        );
         assert_eq!(out["event"]["name"], "Gala Night");
     }
 }
