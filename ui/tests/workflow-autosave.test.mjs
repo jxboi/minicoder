@@ -1,7 +1,7 @@
 // Run with node --test ui/tests/workflow-autosave.test.mjs
 import assert from "node:assert/strict";
-import { after, beforeEach, mock, test } from "node:test";
-import { createServer } from "vite";
+import { beforeEach, mock, test } from "node:test";
+import { uiServer } from "./support/vite.mjs";
 
 globalThis.window = new EventTarget();
 globalThis.document = new EventTarget();
@@ -10,10 +10,7 @@ globalThis.localStorage = window.localStorage = {
   getItem: (key) => storage.get(key) ?? null,
   setItem: (key, value) => storage.set(key, value),
 };
-const server = await createServer({
-  root: "ui", cacheDir: "../node_modules/.vite-autosave-tests", configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
-});
-after(() => server.close());
+const server = await uiServer();
 const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");
 const { useGraph } = await server.ssrLoadModule("/src/store/graph.ts");
 const { useWorkflows } = await server.ssrLoadModule("/src/store/workflows.ts");

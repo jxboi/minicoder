@@ -3,10 +3,10 @@
 // not hidden behind it (#116), and a reply that isn't a question isn't
 // presented as one (#117, #119).
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { uiServer } from "./support/vite.mjs";
 
 globalThis.window = new EventTarget();
 globalThis.window.setTimeout = setTimeout;
@@ -17,14 +17,7 @@ globalThis.localStorage = window.localStorage = {
   getItem: (key) => storage.get(key) ?? null,
   setItem: (key, value) => storage.set(key, value),
 };
-const server = await createServer({
-  root: "ui",
-  cacheDir: "../node_modules/.vite-copilot-hint-tests",
-  configFile: false,
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await uiServer();
 const { DraftHintView, CopilotErrorView } = await server.ssrLoadModule("/src/components/Copilot.tsx");
 
 const h = React.createElement;

@@ -1,8 +1,8 @@
 // Run with node --test ui/tests/copilot-workflow-switch.test.mjs
 // A copilot reply belongs to the workflow it was asked about (issue #101).
 import assert from "node:assert/strict";
-import { after, beforeEach, mock, test } from "node:test";
-import { createServer } from "vite";
+import { beforeEach, mock, test } from "node:test";
+import { uiServer } from "./support/vite.mjs";
 
 globalThis.window = new EventTarget();
 globalThis.window.setTimeout = setTimeout;
@@ -13,15 +13,7 @@ globalThis.localStorage = window.localStorage = {
   getItem: (key) => storage.get(key) ?? null,
   setItem: (key, value) => storage.set(key, value),
 };
-const server = await createServer({
-  root: "ui",
-  cacheDir: "../node_modules/.vite-copilot-tests",
-  configFile: false,
-  // No websocket or dependency scan, so this can run beside the other test files.
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await uiServer();
 const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");
 const { useGraph } = await server.ssrLoadModule("/src/store/graph.ts");
 const { useWorkflows } = await server.ssrLoadModule("/src/store/workflows.ts");
