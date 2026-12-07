@@ -3,12 +3,12 @@
 //! (Phase 1b).
 
 use flow_app::events::{Event, EventDraft, Events};
+use flow_app::mini_app_templates::{MiniAppTemplate, TemplateList};
+use flow_app::mini_apps::MiniAppSettings;
 use flow_app::mini_apps::{
     MiniApp, MiniAppDeleted, MiniAppDraft, MiniAppSummary, MiniApps, RecordPage, RecordQuery,
     Submitted,
 };
-use flow_app::mini_app_templates::{MiniAppTemplate, TemplateList};
-use flow_app::mini_apps::MiniAppSettings;
 use flow_app::overview::{EventAppCount, ImportRow, MiniAppOverview, RecordImport, SummaryQuery};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Runtime, State};

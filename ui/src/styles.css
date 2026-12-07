@@ -2527,7 +2527,7 @@ select.field {
 .builder-type:disabled { opacity: 0.45; cursor: not-allowed; }
 .builder-form { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .builder-toolbar { display: flex; height: 40px; flex-shrink: 0; align-items: center; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); }
-.builder-tool { display: inline-flex; height: 26px; min-width: 26px; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted); font-size: 12px; }
+.builder-tool { display: inline-flex; white-space: nowrap; height: 26px; min-width: 26px; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted); font-size: 12px; }
 .builder-tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .builder-tool:disabled { opacity: 0.4; }
 .builder-tool.is-on { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }

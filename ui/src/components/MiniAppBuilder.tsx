@@ -108,7 +108,9 @@ function parsed(f: Field): FormField | null {
   return formFields([f])[0] ?? null;
 }
 
-export function MiniAppBuilder() {
+/** `compact` drops the settings column, for when **Try it** takes the
+ * right side. */
+export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
   const draft = useMiniApps((st) => st.draft)!;
   const history = useMiniApps((st) => st.history[st.draft?.id ?? ""]);
   const fields = useMemo(() => asFields(draft.fields), [draft.fields]);
@@ -127,6 +129,15 @@ export function MiniAppBuilder() {
   }, []);
 
   const sel = selected != null && selected < fields.length ? selected : null;
+  // A field's menu closes on a click anywhere else.
+  useEffect(() => {
+    if (menu == null) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest(".builder-menu, .builder-menu-button")) setMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [menu]);
   const edit = (next: Field[], group?: string) => useMiniApps.getState().editFields(next, group);
   const focusField = (i: number | null) =>
     requestAnimationFrame(() => {
@@ -278,11 +289,11 @@ export function MiniAppBuilder() {
             <Eye size={13} /> Preview as guest
           </button>
           <span className="flex-1" />
-          <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setDrafting(true)} title="Describe the form and let the copilot suggest its fields">
-            <Sparkles size={13} /> Draft with copilot
+          <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setDrafting(true)} title="Describe the form and let the copilot suggest its fields" aria-label="Draft with copilot">
+            <Sparkles size={13} /> {!compact && "Draft with copilot"}
           </button>
-          <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setSaveAs(true)} title="Keep these fields and settings as a template for new mini apps">
-            <BookmarkPlus size={13} /> Save as template
+          <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setSaveAs(true)} title="Keep these fields and settings as a template for new mini apps" aria-label="Save as template">
+            <BookmarkPlus size={13} /> {!compact && "Save as template"}
           </button>
         </div>
         <div className="builder-canvas">
@@ -379,8 +390,9 @@ export function MiniAppBuilder() {
         </div>
       </section>
 
-      <aside className="builder-settings" aria-label="Field settings">
-        {sel == null ? (
+      {!compact && (
+        <aside className="builder-settings" aria-label="Field settings">
+          {sel == null ? (
           <div className="p-4 text-[12px] text-muted">
             <p className="font-medium text-text">No field selected</p>
             <p className="mt-1">Pick a field on the form to edit its label, key and rules.</p>
@@ -401,7 +413,8 @@ export function MiniAppBuilder() {
             }}
           />
         )}
-      </aside>
+        </aside>
+      )}
       {saveAs && <SaveAsTemplate onClose={() => setSaveAs(false)} />}
     </div>
   );
@@ -602,7 +615,7 @@ function FieldSettings({
         row(
           "Choices",
           <textarea
-            className="field resize-y py-1.5"
+            className="field h-auto resize-y py-1.5"
             rows={5}
             value={Array.isArray(f.options) ? optionList(f.options).join("\n") : s(f.options)}
             placeholder={"One per line"}
@@ -785,7 +798,7 @@ function CopilotDraft({ onClose, onSuggest }: { onClose: () => void; onSuggest: 
       </div>
       <textarea
         autoFocus
-        className="field mt-2 w-full resize-y py-1.5"
+        className="field mt-2 h-auto w-full resize-y py-1.5"
         rows={2}
         placeholder="An RSVP form with dietary needs"
         value={text}

@@ -41,7 +41,14 @@ fn clean_name(name: &str) -> Result<String> {
 }
 
 fn template_row(r: &rusqlite::Row) -> rusqlite::Result<(String, String, String, String, i64, i64)> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+    ))
 }
 
 fn parse(row: (String, String, String, String, i64, i64)) -> Result<MiniAppTemplate> {
@@ -156,11 +163,24 @@ mod tests {
             submit_label: "RSVP".into(),
             ..MiniAppSettings::default()
         };
-        assert!(store.create_mini_app_template("  ", &fields, &settings).is_err());
-        let b = store.create_mini_app_template("b list", &fields, &settings).unwrap();
-        let a = store.create_mini_app_template(" A list ", &fields, &settings).unwrap();
+        assert!(
+            store
+                .create_mini_app_template("  ", &fields, &settings)
+                .is_err()
+        );
+        let b = store
+            .create_mini_app_template("b list", &fields, &settings)
+            .unwrap();
+        let a = store
+            .create_mini_app_template(" A list ", &fields, &settings)
+            .unwrap();
         assert_eq!(a.name, "A list");
-        let names: Vec<_> = store.mini_app_templates().unwrap().into_iter().map(|t| t.name).collect();
+        let names: Vec<_> = store
+            .mini_app_templates()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         assert_eq!(names, ["A list", "b list"], "by name, case ignored");
 
         let renamed = store.rename_mini_app_template(&b.id, "Gala RSVP").unwrap();

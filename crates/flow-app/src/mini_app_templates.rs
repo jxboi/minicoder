@@ -95,11 +95,19 @@ mod tests {
     fn builtin_templates_are_the_ones_the_plan_names_and_each_is_a_valid_form() {
         let list = builtin();
         let names: Vec<_> = list.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["RSVP", "Contact", "Event sign-up", "Bug report", "Feedback"]);
+        assert_eq!(
+            names,
+            ["RSVP", "Contact", "Event sign-up", "Bug report", "Feedback"]
+        );
         for t in &list {
             let raw = t.fields.as_array().unwrap();
             let fields = form::fields(&serde_json::json!({ "fields": t.fields }));
-            assert_eq!(fields.len(), raw.len(), "{}: every field has its own key", t.name);
+            assert_eq!(
+                fields.len(),
+                raw.len(),
+                "{}: every field has its own key",
+                t.name
+            );
             for f in raw {
                 let ty = f["type"].as_str().unwrap();
                 assert!(
@@ -110,8 +118,20 @@ mod tests {
             }
         }
         let rsvp = &list[0];
-        let keys: Vec<_> = rsvp.fields.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
-        assert_eq!(keys, ["patron_name", "email", "contact_number", "event", "guests"]);
-        assert_eq!(rsvp.settings.event.mode, flow_store::events::EventMode::GuestPicks);
+        let keys: Vec<_> = rsvp
+            .fields
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            ["patron_name", "email", "contact_number", "event", "guests"]
+        );
+        assert_eq!(
+            rsvp.settings.event.mode,
+            flow_store::events::EventMode::GuestPicks
+        );
     }
 }

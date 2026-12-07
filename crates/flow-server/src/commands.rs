@@ -782,7 +782,11 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
                 #[serde(default)]
                 settings: flow_app::mini_apps::MiniAppSettings,
             }
-            let Save { name, fields, settings } = args(body)?;
+            let Save {
+                name,
+                fields,
+                settings,
+            } = args(body)?;
             ok(s.mini_apps.save_template(name, fields, settings).await?)
         }
         "mini_app_template_rename" => {

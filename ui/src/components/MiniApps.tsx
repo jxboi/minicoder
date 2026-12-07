@@ -156,7 +156,7 @@ export function MiniApps() {
             <div className="flex min-h-0 flex-1">
               <div className={clsx("min-w-0 flex-1", tab === "fields" ? "flex min-h-0" : "overflow-y-auto")}>
                 {tab === "overview" && <MiniAppOverview app={saved} />}
-                {tab === "fields" && <MiniAppBuilder key={draft.id} />}
+                {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
                 {tab === "records" && <RecordsPane app={saved} />}
               </div>
