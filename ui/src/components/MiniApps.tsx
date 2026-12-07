@@ -12,7 +12,7 @@ import { api } from "../lib/ipc";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
 import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
-import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
+import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { MiniAppBuilder } from "./MiniAppBuilder";
 import { MiniAppGallery } from "./MiniAppGallery";
 import { MiniAppOverview } from "./MiniAppOverview";
@@ -20,6 +20,7 @@ import { EventPicker } from "./MiniAppEventPicker";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
 import { ModalDialog } from "./ModalDialog";
+import { localDateRange } from "../lib/local-date-range";
 import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
@@ -236,7 +237,7 @@ export function MiniApps() {
           </section>
         )}
       </div>
-      {deleting && saved && <DeleteDialog app={saved} onClose={() => setDeleting(false)} />}
+      {deleting && saved && <DeleteDialog key={saved.id} app={saved} onClose={() => setDeleting(false)} />}
       {gallery && <MiniAppGallery onClose={() => setGallery(false)} />}
     </div>
   );
@@ -488,9 +489,6 @@ function defaultPrefix(name: string): string {
   return p || "APP";
 }
 
-/** A `YYYY-MM-DD` day as local midnight, in ms. */
-const dayStart = (day: string) => (day ? new Date(`${day}T00:00:00`).getTime() : null);
-
 function RecordsPane({ app }: { app: MiniApp }) {
   const version = useMiniApps((s) => s.recordsVersion);
   const asked = useMiniApps((s) => s.recordSearch);
@@ -510,11 +508,9 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const linked = (app.settings.event?.mode ?? "none") !== "none" || records.some((r) => r.status);
   const oneEvent = app.settings.event?.mode === "one";
 
-  // `to` is the last day shown, so the range ends at the next midnight.
-  const query = useMemo<RecordQuery>(() => {
-    const end = dayStart(to);
-    return { after: null, limit: PAGE, from: dayStart(from), to: end == null ? null : end + 86_400_000, search: search || null };
-  }, [from, to, search]);
+  const query = useMemo<RecordQuery>(() => ({
+    after: null, limit: PAGE, ...localDateRange(from, to), search: search || null,
+  }), [from, to, search]);
   const queryRef = useRef({ appId: app.id, query });
   queryRef.current = { appId: app.id, query };
   const pageLoader = useMemo(
@@ -548,19 +544,43 @@ function RecordsPane({ app }: { app: MiniApp }) {
 
   useEffect(() => {
     const r = ++request.current;
+    let pending = false;
+    let firstPage = "";
     pageLoader.reset();
     setLoading(true);
-    api
-      .miniAppRecords(app.id, query)
-      .then((page) => {
+
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const page = await api.miniAppRecords(app.id, query);
         if (r !== request.current) return;
+        const received = JSON.stringify(page);
+        if (received === firstPage) return; // Keep any extra pages the user opened.
+        firstPage = received;
+        pageLoader.reset();
         setRecords(page.records);
         setFields(page.columns);
         setNext(page.next);
         setTotal(page.total);
-      })
-      .catch((e) => toast(`Couldn't load records: ${e}`))
-      .finally(() => r === request.current && setLoading(false));
+      } catch (e) {
+        if (r === request.current && !firstPage) toast(`Couldn't load records: ${e}`);
+      } finally {
+        pending = false;
+        if (r === request.current) setLoading(false);
+      }
+    };
+    const visible = () => { if (document.visibilityState === "visible") void refresh(); };
+    void refresh();
+    const timer = setInterval(visible, 15_000);
+    window.addEventListener("focus", visible);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      request.current++;
+      clearInterval(timer);
+      window.removeEventListener("focus", visible);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [app.id, app.revision, pageLoader, query, version]);
 
   const more = () => pageLoader.loadMore(next);
@@ -886,15 +906,36 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
 }
 
 function DeleteDialog({ app, onClose }: { app: MiniApp; onClose: () => void }) {
+  const [confirmed, setConfirmed] = useState<MiniAppDeleteState | null>(null);
+  const [conflicts, setConflicts] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let current = true;
+    api.miniAppDeleteState(app.id).then((state) => {
+      if (current) setConfirmed(state);
+    }).catch(() => {
+      if (current) setFailed(true);
+    });
+    return () => { current = false; };
+  }, [app.id]);
   return (
     <DeleteDialogView
-      app={app}
+      name={app.name}
+      records={confirmed?.records ?? null}
+      conflicts={conflicts}
+      failed={failed}
       busy={busy}
       onClose={onClose}
       onConfirm={async () => {
+        if (!confirmed || busy) return;
         setBusy(true);
-        if (await useMiniApps.getState().remove(app.id)) onClose();
+        const result = await useMiniApps.getState().remove(app.id, confirmed);
+        if (result?.status === "deleted") onClose();
+        if (result?.status === "changed") {
+          setConfirmed(result.current);
+          setConflicts((n) => n + 1);
+        }
         setBusy(false);
       }}
     />
@@ -902,31 +943,39 @@ function DeleteDialog({ app, onClose }: { app: MiniApp; onClose: () => void }) {
 }
 
 export function DeleteDialogView({
-  app,
+  name,
+  records: n,
+  conflicts,
+  failed,
   busy,
   onClose,
   onConfirm,
 }: {
-  app: MiniApp;
+  name: string;
+  records: number | null;
+  conflicts: number;
+  failed: boolean;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void | Promise<void>;
 }) {
-  const n = app.records;
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (conflicts) cancel.current?.focus(); }, [conflicts]);
   return (
-    <ModalDialog label={`Delete ${app.name}`} width={420} className="gap-3 p-5" onClose={onClose}>
-      <h2 className="text-[14px] font-semibold">Delete “{app.name}”?</h2>
+    <ModalDialog label={`Delete ${name}`} width={420} className="gap-3 p-5" onClose={onClose}>
+      <h2 className="text-[14px] font-semibold">Delete “{name}”?</h2>
+      {conflicts > 0 && <p role="alert" className="text-[12.5px] text-danger">Records changed. Review the updated count and confirm again.</p>}
       <p className="text-[12.5px] text-muted">
-        {n === 0
+        {failed ? "Couldn't check the records. Close this dialog and try again." : n === null ? "Checking records…" : n === 0
           ? "It has no records. Its fields and settings go with it."
           : `Its ${n === 1 ? "record goes" : `${n} records go`} with it. Export them as CSV first if you need them. This can't be undone.`}
       </p>
       <div className="flex justify-end gap-2">
-        <button type="button" className="btn" onClick={onClose} autoFocus data-modal-initial>
+        <button type="button" className="btn" ref={cancel} onClick={onClose} autoFocus data-modal-initial>
           Cancel
         </button>
-        <button type="button" className="btn-danger" disabled={busy} onClick={() => void onConfirm()}>
-          {n === 0 ? "Delete" : `Delete with ${n} ${n === 1 ? "record" : "records"}`}
+        <button type="button" className="btn-danger" disabled={busy || n === null} onClick={() => void onConfirm()}>
+          {!n ? "Delete" : `Delete with ${n} ${n === 1 ? "record" : "records"}`}
         </button>
       </div>
     </ModalDialog>

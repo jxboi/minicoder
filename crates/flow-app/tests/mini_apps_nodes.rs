@@ -189,7 +189,8 @@ fn rsvp_example_release_check() {
         }
 
         // Gala RSVP can't be deleted while both workflows use it.
-        let refused = app.mini_apps.delete(&gala).await.unwrap_err();
+        let confirmed = app.mini_apps.delete_state(&gala).await.unwrap();
+        let refused = app.mini_apps.delete(&gala, confirmed).await.unwrap_err();
         assert_eq!(
             refused,
             "“Gala RSVP” is used by “RSVP from email” and “Register patron”. Remove its Mini app nodes there first, or delete those workflows."
@@ -200,7 +201,7 @@ fn rsvp_example_release_check() {
         flow_app::triggers::delete_workflow(&app.db, &app.triggers, EMAIL)
             .await
             .unwrap();
-        assert_eq!(app.mini_apps.delete(&gala).await.unwrap().records, 3);
+        assert_eq!(app.mini_apps.delete(&gala, confirmed).await.unwrap(), flow_app::mini_apps::MiniAppDeleteResult::Deleted { records: 3 });
     });
 }
 

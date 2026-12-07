@@ -875,7 +875,8 @@ mod tests {
         assert_eq!(wf.status, Some(RecordStatus::Full));
 
         // Deleting the app gives its seats back.
-        store.delete_mini_app(&app.id).unwrap();
+        let confirmed = store.mini_app_delete_state(&app.id).unwrap();
+        store.delete_mini_app(&app.id, confirmed).unwrap();
         assert_eq!(store.event(&gala.id).unwrap().seats_taken, 0);
     }
 

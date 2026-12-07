@@ -3,6 +3,7 @@
 // answer, seats per linked event and the newest records, all counted by
 // the store (`mini_app_summary`) for the date range and group picked here.
 // It only reads: nothing on this tab changes a record.
+import { localDateRange } from "../lib/local-date-range";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, X } from "lucide-react";
 import clsx from "clsx";
@@ -25,7 +26,6 @@ const FAST_MS = 4_000;
 const FAST_FOR_MS = 60_000;
 
 /** A `YYYY-MM-DD` day as local midnight, in ms. */
-const dayStart = (day: string) => (day ? new Date(`${day}T00:00:00`).getTime() : null);
 
 const SOURCES = [
   { key: "page", label: "Page" },
@@ -40,21 +40,27 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
   // null: the default grouping; "": none.
   const [groupBy, setGroupBy] = useState<string | null>(null);
   const [groupValue, setGroupValue] = useState<string | null>(null);
-  const [data, setData] = useState<Overview | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [summary, setSummary] = useState<{
+    appId: string;
+    query: SummaryQuery;
+    data: Overview | null;
+    failed: string | null;
+  } | null>(null);
   const request = useRef(0);
   const fastUntil = useRef(0);
 
   useEffect(() => {
     setGroupBy(null);
     setGroupValue(null);
-    setData(null);
   }, [app.id]);
 
-  const query = useMemo<SummaryQuery>(() => {
-    const end = dayStart(to);
-    return { from: dayStart(from), to: end == null ? null : end + 86_400_000, groupBy, groupValue, timeZone: localTimeZone() };
-  }, [from, to, groupBy, groupValue]);
+  const query = useMemo<SummaryQuery>(() => ({
+    ...localDateRange(from, to), groupBy, groupValue, timeZone: localTimeZone(),
+  }), [from, to, groupBy, groupValue]);
+  const matching = summary?.appId === app.id && summary.query === query ? summary : null;
+  const data = matching?.data ?? null;
+  const failed = matching?.failed ?? null;
+  const grouping = summary?.appId === app.id ? summary.data : null;
 
   // Refresh on opening, when the query changes, every 15 s while visible
   // (4 s for a minute after a submission), and when the window comes back.
@@ -65,10 +71,15 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
         .miniAppSummary(app.id, query)
         .then((o) => {
           if (r !== request.current) return;
-          setData(o);
-          setFailed(null);
+          setSummary({ appId: app.id, query, data: o, failed: null });
         })
-        .catch((e) => r === request.current && setFailed(String(e)));
+        .catch((e) => {
+          if (r !== request.current) return;
+          setSummary((prev) => {
+            if (prev?.appId === app.id && prev.query === query && prev.data) return prev;
+            return { appId: app.id, query, data: null, failed: String(e) };
+          });
+        });
     };
     load();
     let timer: ReturnType<typeof setTimeout>;
@@ -86,6 +97,7 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", load);
     return () => {
+      request.current++;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", load);
@@ -142,20 +154,20 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
             <X size={11} /> Clear
           </button>
         )}
-        {data && data.groupOptions.length > 0 && (
+        {grouping && grouping.groupOptions.length > 0 && (
           <label className="ml-2 flex items-center gap-1.5 text-[11.5px] text-muted">
             Group by
             <select
               className="field h-7 w-[170px]"
               aria-label="Group by"
-              value={groupBy ?? data.groupBy?.key ?? ""}
+              value={groupBy ?? grouping.groupBy?.key ?? ""}
               onChange={(e) => {
                 setGroupBy(e.target.value);
                 setGroupValue(null);
               }}
             >
               <option value="">Nothing</option>
-              {data.groupOptions.map((o) => (
+              {grouping.groupOptions.map((o) => (
                 <option key={o.key} value={o.key}>
                   {o.label}
                 </option>

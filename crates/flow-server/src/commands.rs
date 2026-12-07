@@ -688,9 +688,18 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Save { app } = args(body)?;
             ok(s.mini_apps.save(app).await?)
         }
-        "mini_app_delete" => {
+        "mini_app_delete_state" => {
             let Id { id } = args(body)?;
-            ok(s.mini_apps.delete(&id).await?)
+            ok(s.mini_apps.delete_state(&id).await?)
+        }
+        "mini_app_delete" => {
+            #[derive(Deserialize)]
+            struct DeleteApp {
+                id: String,
+                confirmed: flow_app::mini_apps::MiniAppDeleteState,
+            }
+            let DeleteApp { id, confirmed } = args(body)?;
+            ok(s.mini_apps.delete(&id, confirmed).await?)
         }
         "mini_app_submit" => {
             #[derive(Deserialize)]

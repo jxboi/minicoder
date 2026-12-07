@@ -180,7 +180,11 @@ fn gala_rsvp_release_check() {
         apps.delete_record(&rest.records[0].id).await.unwrap();
         assert!(apps.delete_record(&rest.records[0].id).await.is_err());
         assert_eq!(apps.get(&id).await.unwrap().records, 2);
-        assert_eq!(apps.delete(&id).await.unwrap().records, 2);
+        let confirmed = apps.delete_state(&id).await.unwrap();
+        assert_eq!(
+            apps.delete(&id, confirmed).await.unwrap(),
+            flow_app::mini_apps::MiniAppDeleteResult::Deleted { records: 2 }
+        );
         assert!(apps.get(&id).await.is_err());
         assert!(apps.list().await.unwrap().is_empty());
     });
@@ -332,5 +336,73 @@ fn removed_fields_stay_in_paged_records_and_filtered_csv() {
             .await
             .unwrap();
         assert!(all.contains("New visitor,,,page,"));
+    });
+}
+
+#[test]
+fn stale_delete_confirmation_preserves_new_and_replacement_records() {
+    use flow_app::mini_apps::MiniAppDeleteResult::{Changed, Deleted};
+
+    let dir = scratch("guarded-mini-app-delete");
+    let path = dir.join("minicoder.db");
+    let host = Arc::new(Host::default());
+    session(async || {
+        let main = services(&path, host.clone());
+        let other = services(&path, host);
+        let apps = &main.mini_apps;
+        let form = apps
+            .save(MiniAppDraft {
+                name: "Disposable deletion form".into(),
+                fields: gala_fields(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let empty = apps.delete_state(&form.id).await.unwrap();
+        let first = other
+            .mini_apps
+            .submit(
+                &form.id,
+                values(json!({
+                    "name": "First", "email": "first@example.test"
+                })),
+            )
+            .await
+            .unwrap()
+            .record;
+        let Changed { current: one } = apps.delete(&form.id, empty).await.unwrap() else {
+            panic!("new record must require another confirmation");
+        };
+        assert_eq!(one.records, 1);
+
+        other.mini_apps.delete_record(&first.id).await.unwrap();
+        let replacement = other
+            .mini_apps
+            .submit(
+                &form.id,
+                values(json!({
+                    "name": "Replacement", "email": "replacement@example.test"
+                })),
+            )
+            .await
+            .unwrap()
+            .record;
+        let Changed { current: fresh } = apps.delete(&form.id, one).await.unwrap() else {
+            panic!("a replacement at the same count must require another confirmation");
+        };
+        assert_eq!(fresh.records, 1);
+        assert_eq!(
+            apps.records(&form.id, RecordQuery::default())
+                .await
+                .unwrap()
+                .records[0]
+                .id,
+            replacement.id
+        );
+        assert_eq!(
+            apps.delete(&form.id, fresh).await.unwrap(),
+            Deleted { records: 1 }
+        );
+        assert!(apps.get(&form.id).await.is_err());
     });
 }

@@ -26,7 +26,8 @@ use flow_nodes::nodes::form;
 use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
 use flow_store::Store;
 pub use flow_store::mini_apps::{
-    MiniApp, MiniAppRecord, MiniAppSettings, MiniAppSummary, RecordQuery, RecordSource,
+    MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppRecord, MiniAppSettings,
+    MiniAppSummary, RecordQuery, RecordSource,
 };
 use flow_store::mini_apps::{NewRecord, PendingStart, StartOutcome};
 use flow_trigger::{FireError, TriggerHub};
@@ -126,15 +127,6 @@ pub struct MiniAppDraft {
     pub settings: MiniAppSettings,
 }
 
-/// What deleting a mini app took with it.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct MiniAppDeleted {
-    #[ts(type = "number")]
-    pub records: i64,
-}
-
 /// The mini apps service.
 #[derive(Clone)]
 pub struct MiniApps {
@@ -191,22 +183,28 @@ impl MiniApps {
             .await
     }
 
-    /// Deletes an app with its records. Refused while a workflow has a
-    /// node bound to it.
-    pub async fn delete(&self, id: &str) -> AppResult<MiniAppDeleted> {
+    pub async fn delete_state(&self, id: &str) -> AppResult<MiniAppDeleteState> {
         let id = id.to_string();
-        let records = self
-            .db
+        self.db.call(move |s| s.mini_app_delete_state(&id)).await
+    }
+
+    /// Deletes the confirmed records and app, unless a workflow uses it.
+    pub async fn delete(
+        &self,
+        id: &str,
+        confirmed: MiniAppDeleteState,
+    ) -> AppResult<MiniAppDeleteResult> {
+        let id = id.to_string();
+        self.db
             .call(move |s| {
                 let users = s.mini_app_users(&id)?;
                 if !users.is_empty() {
                     let name = s.mini_app(&id)?.name;
                     return Err(flow_store::StoreError::Invalid(in_use(&name, &users)));
                 }
-                s.delete_mini_app(&id)
+                s.delete_mini_app(&id, confirmed)
             })
-            .await?;
-        Ok(MiniAppDeleted { records })
+            .await
     }
 
     /// Adds a record from the app's page or **Try it**, checked against the

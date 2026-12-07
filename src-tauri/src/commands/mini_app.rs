@@ -6,8 +6,8 @@ use flow_app::events::{Event, EventDraft, Events};
 use flow_app::mini_app_templates::{MiniAppTemplate, TemplateList};
 use flow_app::mini_apps::MiniAppSettings;
 use flow_app::mini_apps::{
-    MiniApp, MiniAppDeleted, MiniAppDraft, MiniAppSummary, MiniApps, RecordPage, RecordQuery,
-    Submitted,
+    MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppDraft, MiniAppSummary, MiniApps,
+    RecordPage, RecordQuery, Submitted,
 };
 use flow_app::overview::{EventAppCount, ImportRow, MiniAppOverview, RecordImport, SummaryQuery};
 use serde_json::{Map, Value};
@@ -35,11 +35,22 @@ pub async fn mini_app_save(apps: State<'_, MiniApps>, app: MiniAppDraft) -> CmdR
 }
 
 #[tauri::command]
-pub async fn mini_app_delete(apps: State<'_, MiniApps>, id: String) -> CmdResult<MiniAppDeleted> {
-    apps.delete(&id).await
+pub async fn mini_app_delete_state(
+    apps: State<'_, MiniApps>,
+    id: String,
+) -> CmdResult<MiniAppDeleteState> {
+    apps.delete_state(&id).await
 }
 
-/// **Try it**: adds a record with source `page`.
+#[tauri::command]
+pub async fn mini_app_delete(
+    apps: State<'_, MiniApps>,
+    id: String,
+    confirmed: MiniAppDeleteState,
+) -> CmdResult<MiniAppDeleteResult> {
+    apps.delete(&id, confirmed).await
+}
+
 #[tauri::command]
 pub async fn mini_app_submit(
     apps: State<'_, MiniApps>,
