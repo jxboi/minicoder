@@ -288,7 +288,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
               setGuest((g) => !g);
               setMenu(null);
             }}
-            title="See the page exactly as a guest does"
+            title="Check the draft's fields and answers"
           >
             <Eye size={13} /> Preview as guest
           </button>
@@ -326,7 +326,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
             <h2 className="text-[15px] font-semibold">{draft.name || "Untitled"}</h2>
             {draft.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{draft.settings.description}</p>}
             {guest ? (
-              <GuestPreview fields={fields} options={options} submitLabel={draft.settings.submitLabel} />
+              <GuestPreview fields={fields} options={options} />
             ) : (
               <>
                 <div
@@ -353,6 +353,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
                         field={f}
                         index={i}
                         count={fields.length}
+                        duplicateKey={fields.some((other, j) => j !== i && fieldKey(other) === fieldKey(f))}
                         selected={sel === i}
                         focusable={sel === i || (sel == null && i === 0)}
                         menu={menu === i}
@@ -430,6 +431,7 @@ function FieldCard({
   field,
   index,
   count,
+  duplicateKey,
   selected,
   focusable,
   menu,
@@ -444,6 +446,7 @@ function FieldCard({
   field: Field;
   index: number;
   count: number;
+  duplicateKey: boolean;
   selected: boolean;
   focusable: boolean;
   menu: boolean;
@@ -475,7 +478,7 @@ function FieldCard({
     <div
       role="option"
       aria-selected={selected}
-      aria-label={`${f?.label || key || "Field"}, ${typeLabel(type)}, ${index + 1} of ${count}`}
+      aria-label={`${f?.label || key || "Field"}, ${typeLabel(type)}, ${index + 1} of ${count}${duplicateKey ? ", duplicate key" : ""}`}
       tabIndex={focusable ? 0 : -1}
       data-index={index}
       data-field={key}
@@ -492,6 +495,7 @@ function FieldCard({
       </span>
       <div className="min-w-0 flex-1" inert>
         {body}
+        {duplicateKey && <p className="mt-1 text-[11.5px] text-danger">Duplicate key “{key}”</p>}
       </div>
       <div className="relative">
         <button
@@ -698,9 +702,8 @@ function EventChoices() {
   );
 }
 
-/** **Preview as guest**: the page exactly as a guest fills it in, checked
- * the way a submission is. Nothing is saved. */
-function GuestPreview({ fields, options, submitLabel }: { fields: Field[]; options: ReturnType<typeof pickOptions>; submitLabel: string }) {
+/** Field validation for the unsaved draft. */
+function GuestPreview({ fields, options }: { fields: Field[]; options: ReturnType<typeof pickOptions> }) {
   const all = useMemo(() => formFields(fields as JsonValue), [fields]);
   const shown = all.filter((f) => f.type !== "hidden");
   const events = new Set(fields.filter(isEventField).map(fieldKey));
@@ -720,6 +723,7 @@ function GuestPreview({ fields, options, submitLabel }: { fields: Field[]; optio
         setChecked(!errors.some(Boolean));
       }}
     >
+      <p className="text-[12px] text-muted">Checks field answers only. Event availability is checked in Try it.</p>
       {shown.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet.</p>}
       {shown.map((f, i) =>
         events.has(f.name) ? (
@@ -731,7 +735,10 @@ function GuestPreview({ fields, options, submitLabel }: { fields: Field[]; optio
             options={options}
             value={String(value(f) ?? "")}
             error={tried ? errors[i] : null}
-            onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+            onChange={(v) => {
+              setChecked(false);
+              setTyped((t) => ({ ...t, [f.name]: v }));
+            }}
           />
         ) : (
           <FieldInput
@@ -749,12 +756,12 @@ function GuestPreview({ fields, options, submitLabel }: { fields: Field[]; optio
       )}
       {checked && (
         <p className="mini-app-thanks mt-0 text-[12.5px]" role="status">
-          These answers pass. On the page they'd add a record: {shown.map((f) => `${f.label} ${JSON.stringify(typedValue(f, value(f)))}`).join(", ")}.
+          Field answers pass validation: {shown.map((f) => `${f.label} ${JSON.stringify(typedValue(f, value(f)))}`).join(", ")}.
         </p>
       )}
       <div className="flex items-center gap-2">
         <button type="submit" className="btn-primary">
-          {submitLabel || "Submit"}
+          Check answers
         </button>
         <span className="text-[11px] text-subtle">Preview: nothing is saved.</span>
       </div>

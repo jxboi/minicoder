@@ -4,7 +4,7 @@
 // removing, and the undo history. A field list is the Form trigger's
 // format, unchanged, so a saved revision is exactly what the page checks.
 import type { JsonValue } from "./types";
-import { FIELD_TYPE_LABELS, nameFromLabel, optionList, type FieldType } from "./form-fields";
+import { FIELD_TYPE_LABELS, RESERVED_PREFIX, nameFromLabel, optionList, type FieldType } from "./form-fields";
 import { EVENT_FIELD_TYPE } from "./events";
 
 export type Field = Record<string, JsonValue>;
@@ -57,7 +57,13 @@ export function fieldChoiceError(f: Field): string | null {
 
 /** Validates builder fields before saving a Mini App revision (#172). */
 export function validateMiniAppFields(raw: JsonValue | undefined): string | null {
+  const seen = new Set<string>();
   for (const f of asFields(raw)) {
+    const key = fieldKey(f);
+    if (key && !key.startsWith(RESERVED_PREFIX)) {
+      if (seen.has(key)) return `Use a unique key for each field. “${key}” appears more than once.`;
+      seen.add(key);
+    }
     if (fieldChoiceError(f)) {
       const label = text(f.label).trim() || text(f.name).trim() || typeLabel(text(f.type) || "select");
       return `Add at least one choice for required field “${label}”`;

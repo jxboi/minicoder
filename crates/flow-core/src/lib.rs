@@ -4,6 +4,7 @@ pub mod bundle;
 pub mod check;
 pub mod connection;
 mod descriptor;
+pub mod form;
 mod graph;
 pub mod mcp;
 pub mod run;

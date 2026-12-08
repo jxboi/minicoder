@@ -4,6 +4,8 @@
 //! wherever it was typed.
 
 use async_trait::async_trait;
+use flow_core::form::field_key;
+pub use flow_core::form::{RESERVED_PREFIX, name_from_label};
 use serde_json::{Map, Value};
 
 use super::out;
@@ -24,10 +26,6 @@ pub const FIELD_TYPES: &[&str] = &[
     "url",
     "hidden",
 ];
-
-/// Keys the served page uses for itself (the access code, the honeypot);
-/// a field can't take a name that starts with this.
-pub const RESERVED_PREFIX: &str = "_mc_";
 
 /// The highest rating a rating field takes (the lowest is 1).
 pub const RATING_MAX: i64 = 5;
@@ -88,19 +86,6 @@ pub fn describe(fields: &[FormField], wrong: &[(String, String)]) -> String {
         .join("; ")
 }
 
-/// `Your name` → `your_name`: a field's key when only its label is set.
-pub fn name_from_label(label: &str) -> String {
-    let mut name = String::new();
-    for c in label.trim().chars() {
-        if c.is_alphanumeric() {
-            name.extend(c.to_lowercase());
-        } else if !name.ends_with('_') && !name.is_empty() {
-            name.push('_');
-        }
-    }
-    name.trim_end_matches('_').to_string()
-}
-
 fn humanize(name: &str) -> String {
     let spaced = name.replace(['_', '-'], " ");
     let mut chars = spaced.trim().chars();
@@ -118,11 +103,8 @@ pub fn fields(config: &Value) -> Vec<FormField> {
     for f in config["fields"].as_array().into_iter().flatten() {
         let s = |k: &str| f[k].as_str().unwrap_or("").trim().to_string();
         let label = s("label");
-        let name = match s("name") {
-            n if n.is_empty() => name_from_label(&label),
-            n => n,
-        };
-        if name.is_empty() || name.starts_with(RESERVED_PREFIX) || !seen.insert(name.clone()) {
+        let Some(name) = field_key(f) else { continue };
+        if !seen.insert(name.clone()) {
             continue;
         }
         let ty = match s("type") {

@@ -81,10 +81,12 @@ export function createPageLoader<T extends { next: string | null }>(
 }
 
 const PAGE = 50;
+const MINI_APP_TABS: MiniAppTab[] = ["overview", "fields", "settings", "records"];
 
 export function MiniApps() {
-  const { list, loaded, currentId, draft, saved, tab, saving } = useMiniApps();
-  const [trying, setTrying] = useState(false);
+  const { list, loaded, listError, currentId, draft, saved, tab, saving } = useMiniApps();
+  const [tryId, setTryId] = useState<string | null>(null);
+  const trying = !!currentId && tryId === currentId;
   const [deleting, setDeleting] = useState(false);
   const [gallery, setGallery] = useState(false);
   const dirty = isDirty(draft, saved);
@@ -107,7 +109,9 @@ export function MiniApps() {
 
   const openTry = async () => {
     // Try it submits to the saved app, so save what's typed first.
-    if (await useMiniApps.getState().save()) setTrying(true);
+    const app = await useMiniApps.getState().save();
+    const state = useMiniApps.getState();
+    if (app && state.currentId === app.id && !isDirty(state.draft, state.saved)) setTryId(app.id);
   };
 
   return (
@@ -123,19 +127,25 @@ export function MiniApps() {
             className="btn mb-2 w-full justify-center"
             disabled={saving}
             onClick={() => {
-              setTrying(false);
+              setTryId(null);
               setGallery(true);
             }}
           >
             <Plus size={13} /> New mini app
           </button>
+          {listError && (
+            <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
+              <p>Couldn't load mini apps.</p>
+              <button className="btn self-start" onClick={() => void useMiniApps.getState().refresh()}>Retry</button>
+            </div>
+          )}
           {list.map((a) => (
             <button
               key={a.id}
               className="mini-app-item"
               data-active={a.id === currentId || undefined}
               onClick={() => {
-                void useMiniApps.getState().open(a.id).then((opened) => opened && setTrying(false));
+                void useMiniApps.getState().open(a.id).then((opened) => opened && setTryId(null));
               }}
             >
               <span className="truncate">{a.name}</span>
@@ -149,7 +159,7 @@ export function MiniApps() {
         {!draft || !saved ? (
           <div className="inbox-empty flex-1">
             <AppWindow size={22} className="text-subtle" />
-            {loaded && list.length === 0 ? (
+            {listError ? null : loaded && list.length === 0 ? (
               <>
                 <p className="font-medium">No mini apps yet.</p>
                 <p className="max-w-[420px] text-muted">
@@ -203,6 +213,7 @@ export function MiniApps() {
               <button
                 className="btn shrink-0"
                 aria-label={`Delete ${saved.name}`}
+                disabled={saving}
                 onClick={(e) => {
                   e.currentTarget.focus();
                   setDeleting(true);
@@ -212,12 +223,29 @@ export function MiniApps() {
                 <Trash2 size={12} />
               </button>
             </div>
-            <div className="mini-app-tabs" role="tablist">
-              {(["overview", "fields", "settings", "records"] as MiniAppTab[]).map((t) => (
+            <div className="mini-app-tabs" role="tablist" aria-label="Mini app"
+              onKeyDown={(e) => {
+                const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+                const index = tabs.findIndex((button) => button === e.target);
+                if (index < 0) return;
+                const last = tabs.length - 1;
+                const next = e.key === "ArrowRight" ? (index + 1) % tabs.length
+                  : e.key === "ArrowLeft" ? (index + last) % tabs.length
+                  : e.key === "Home" ? 0 : e.key === "End" ? last : null;
+                if (next === null) return;
+                e.preventDefault();
+                useMiniApps.getState().setTab(MINI_APP_TABS[next]);
+                tabs[next]?.focus();
+              }}
+            >
+              {MINI_APP_TABS.map((t) => (
                 <button
                   key={t}
                   role="tab"
+                  id={`mini-app-tab-${t}`}
+                  aria-controls={`mini-app-panel-${t}`}
                   aria-selected={tab === t}
+                  tabIndex={tab === t ? 0 : -1}
                   className="mini-app-tab"
                   onClick={() => useMiniApps.getState().setTab(t)}
                 >
@@ -227,13 +255,14 @@ export function MiniApps() {
               ))}
             </div>
             <div className="flex min-h-0 flex-1">
-              <div className={clsx("min-w-0 flex-1", tab === "fields" ? "flex min-h-0" : "overflow-y-auto")}>
+              <div role="tabpanel" id={`mini-app-panel-${tab}`} aria-labelledby={`mini-app-tab-${tab}`}
+                className={clsx("min-w-0 flex-1", tab === "fields" ? "flex min-h-0" : "overflow-y-auto")}>
                 {tab === "overview" && <MiniAppOverview app={saved} />}
                 {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
                 {tab === "records" && <RecordsPane key={saved.id} app={saved} />}
               </div>
-              {trying && <TryIt key={saved.id} app={saved} onClose={() => setTrying(false)} />}
+              {trying && <TryIt key={saved.id} app={saved} onClose={() => setTryId(null)} />}
             </div>
           </section>
         )}
