@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
 import { errorMessage } from "../lib/errors";
-import type { FailureGroup, InboxLabel, LabelProposal, PageItem, ReplyItem } from "../lib/types";
+import type { FailureGroup, InboxLabel, LabelProposal, OutboxEmail, PageItem, ReplyItem } from "../lib/types";
 import { useRoutines } from "./routines";
 import { toast } from "./toast";
 
@@ -18,6 +18,10 @@ interface InboxState {
   /** Notion pages a rule flagged (Phase 3 of docs/NOTION-CONNECTOR-PLAN.md):
    * one per routine and page. */
   pages: PageItem[];
+  /** Email in the outbox (Phase 5 of docs/EMAIL-CONNECTOR-PLAN.md): replies
+   * waiting for approval, failed or uncertain sends, and those on their
+   * way. */
+  emails: OutboxEmail[];
   items: InboxLabel[];
   /** Waiting across every page, failures included: the sidebar's count. */
   total: number;
@@ -45,6 +49,8 @@ interface InboxState {
   /** Opens (or closes) **Draft reply** on an item. Closing keeps it. */
   openDraft: (id: string) => void;
   closeDraft: () => void;
+  /** Puts an email that changed (approved, rejected, sent) into the list. */
+  putEmail: (email: OutboxEmail) => void;
 }
 
 export const INBOX_PAGE = 25;
@@ -91,6 +97,7 @@ export const useInbox = create<InboxState>()((set, get) => ({
   failures: [],
   replies: [],
   pages: [],
+  emails: [],
   items: [],
   total: 0,
   loaded: false,
@@ -109,6 +116,7 @@ export const useInbox = create<InboxState>()((set, get) => ({
         failures: page.failures,
         replies: page.replies,
         pages: page.pages,
+        emails: page.emails,
         items: page.items,
         total: page.total,
         next: page.next,
@@ -207,4 +215,12 @@ export const useInbox = create<InboxState>()((set, get) => ({
 
   openDraft: (id) => set((s) => ({ drafting: s.drafting === id ? null : id })),
   closeDraft: () => set({ drafting: null }),
+  putEmail: (email) =>
+    set((s) => {
+      const listed = ["proposed", "queued", "sending", "failed", "uncertain"].includes(email.state);
+      const rest = s.emails.filter((e) => e.id !== email.id);
+      // Keep the replies' badges in step without waiting for a poll.
+      const replies = s.replies.map((r) => (r.id === email.sourceId ? { ...r, emailState: email.state } : r));
+      return { emails: listed ? [email, ...rest] : rest, replies };
+    }),
 }));

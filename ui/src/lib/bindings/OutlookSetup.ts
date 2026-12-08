@@ -21,4 +21,9 @@ scopes: string,
  * The permissions a sign-in asks for when it may also read message
  * text (for **What needs a reply?**).
  */
-textScopes: string, };
+textScopes: string, 
+/**
+ * The permission a sign-in adds when it may also send mail (Phase 5:
+ * **Also send mail**).
+ */
+sendScope: string, };

@@ -10,8 +10,9 @@ import { useConnections } from "../store/connections";
 import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
+import { EmailCard } from "./EmailCard";
 import { AnswerFields } from "../preview/AnswerFields";
-import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, PageItem, ReplyItem } from "../lib/types";
+import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, OutboxEmail, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
 /** How often Inbox refreshes: often while it's open, now and then for the
@@ -47,13 +48,14 @@ export function useInboxPoll() {
  * flagged, to review; then label suggestions to approve or skip. Each still
  * belongs to its run, which is a click away. */
 export function Inbox() {
-  const { failures, replies, pages, items, total: inboxTotal, next, loaded, error, retrying, loadingMore } = useInbox();
+  const { failures, replies, pages, emails, items, total: inboxTotal, next, loaded, error, retrying, loadingMore } = useInbox();
   const approvals = useApprovals();
   return (
     <InboxView
       failures={failures}
       replies={replies}
       pages={pages}
+      emails={emails}
       items={items}
       approvals={approvals}
       inboxTotal={inboxTotal}
@@ -72,6 +74,7 @@ export function InboxView({
   failures,
   replies,
   pages,
+  emails = [],
   items,
   approvals,
   inboxTotal,
@@ -86,6 +89,9 @@ export function InboxView({
   failures: FailureGroup[];
   replies: ReplyItem[];
   pages: PageItem[];
+  /** Email in the outbox (Phase 5 of the email plan). A reply's email
+   * shows on its item; one whose item has left the list shows alone. */
+  emails?: OutboxEmail[];
   items: InboxLabel[];
   approvals: OpenWait[];
   inboxTotal: number;
@@ -98,10 +104,12 @@ export function InboxView({
   onLoadMore: () => void;
 }) {
   const total = inboxTotal + approvals.length;
-  const hasInboxItems = items.length > 0 || failures.length > 0 || replies.length > 0 || pages.length > 0;
+  const onItem = new Set(replies.map((r) => r.id));
+  const alone = emails.filter((e) => !e.sourceId || !onItem.has(e.sourceId));
+  const hasInboxItems = items.length > 0 || failures.length > 0 || replies.length > 0 || pages.length > 0 || alone.length > 0;
   const unavailable = error !== null && !hasInboxItems && approvals.length === 0;
   return (
-    <div className="inbox flex min-w-0 flex-1 flex-col">
+    <div className="inbox flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
         <InboxIcon size={15} className="text-subtle" />
         <h1>Inbox</h1>
@@ -147,8 +155,11 @@ export function InboxView({
             {failures.map((group) => (
               <FailureRow key={group.id} group={group} />
             ))}
+            {alone.map((email) => (
+              <EmailRow key={email.id} email={email} />
+            ))}
             {replies.map((item) => (
-              <ReplyRow key={item.id} item={item} />
+              <ReplyRow key={item.id} item={item} email={emails.find((e) => e.sourceId === item.id)} />
             ))}
             {pages.map((item) => (
               <PageRow key={item.id} item={item} />
@@ -303,7 +314,7 @@ function InboxRow({ item }: { item: InboxLabel }) {
  * (or the thread in Gmail).
  * **Reviewed** records the question shown; a later one reopens it.
  * **Draft reply** opens the item's local draft below it. */
-function ReplyRow({ item }: { item: ReplyItem }) {
+function ReplyRow({ item, email }: { item: ReplyItem; email?: OutboxEmail }) {
   const deciding = useInbox((s) => !!s.deciding[item.id]);
   const drafting = useInbox((s) => s.drafting === item.id);
   const { review, openDraft } = useInbox.getState();
@@ -316,7 +327,8 @@ function ReplyRow({ item }: { item: ReplyItem }) {
         <span>·</span>
         <span title={item.fromAddress}>{from}</span>
         {item.reopened > 0 && <span className="inbox-reply-new">New question</span>}
-        {item.draftSavedAt != null && !drafting && <span className="inbox-reply-drafted">Draft saved</span>}
+        {item.draftSavedAt != null && !drafting && !item.emailState && <span className="inbox-reply-drafted">Draft saved</span>}
+        {item.emailState && <EmailBadge state={item.emailState} />}
         <span className="flex-1" />
         {!Number.isNaN(received) && (
           <span title={new Date(received).toLocaleString()}>received {relativeTime(received)}</span>
@@ -358,7 +370,53 @@ function ReplyRow({ item }: { item: ReplyItem }) {
           <Check size={12} /> {deciding ? "Working…" : "Reviewed"}
         </button>
       </div>
-      {drafting && <ReplyDraft item={item} />}
+      {drafting ? <ReplyDraft item={item} /> : email && <EmailCard email={email} />}
+    </li>
+  );
+}
+
+const BADGE: Record<string, string> = {
+  proposed: "Waiting for approval",
+  queued: "Sending",
+  sending: "Sending",
+  accepted: "Reply sent",
+  failed: "Reply not sent",
+  uncertain: "Check Sent Items",
+};
+
+/** Where a reply item's email stands, on its row. */
+function EmailBadge({ state }: { state: string }) {
+  const word = BADGE[state];
+  if (!word) return null;
+  return (
+    <span className="inbox-email-badge" data-state={state}>
+      {word}
+    </span>
+  );
+}
+
+/** An email whose review item isn't listed (reviewed, or its routine
+ * unpublished) but that still needs the person: a proposal, a failed or
+ * uncertain send. */
+function EmailRow({ email }: { email: OutboxEmail }) {
+  const to = email.recipients.map((r) => r.name || r.address).join(", ");
+  return (
+    <li className="inbox-row label-proposal inbox-reply">
+      <div className="inbox-row-meta">
+        <span className="font-medium text-text">Reply to {to}</span>
+        <span>·</span>
+        <span>Outlook {email.account}</span>
+        <span className="flex-1" />
+        <span title={new Date(email.updatedAt).toLocaleString()}>{relativeTime(email.updatedAt)}</span>
+      </div>
+      <EmailCard email={email} />
+      {email.runId && (
+        <div className="label-proposal-actions">
+          <button className="inbox-run" onClick={() => void openRun(email.runId!)} title="Open the run that marked the question">
+            <ExternalLink size={11} /> Open run
+          </button>
+        </div>
+      )}
     </li>
   );
 }

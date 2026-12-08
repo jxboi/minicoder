@@ -35,4 +35,9 @@ reopened: number,
 /**
  * When its draft reply was last saved, if it has one.
  */
-draftSavedAt?: number, };
+draftSavedAt?: number, 
+/**
+ * Its latest email's state in the outbox (Phase 5), if it has one:
+ * `proposed`, `queued`, `sending`, `accepted`, `failed`, `uncertain`…
+ */
+emailState?: string, };

@@ -46,6 +46,22 @@ pub const SCOPES_TEXT: &str = "offline_access User.Read Mail.ReadBasic Mail.Read
 /// The permission that reads message text.
 pub const MAIL_READ: &str = "Mail.Read";
 
+/// The permission that sends mail as the signed-in account
+/// ([Mail.Send](https://learn.microsoft.com/en-us/graph/permissions-reference#mailsend)),
+/// asked for only when the user ticks **Also send mail** (Phase 5).
+pub const MAIL_SEND: &str = "Mail.Send";
+
+/// What an Outlook sign-in asks for: [`SCOPES_BASIC`], plus Mail.Read with
+/// `read_text` and Mail.Send with `send`.
+pub fn outlook_scopes(read_text: bool, send: bool) -> String {
+    let mut scopes = if read_text { SCOPES_TEXT } else { SCOPES_BASIC }.to_string();
+    if send {
+        scopes.push(' ');
+        scopes.push_str(MAIL_SEND);
+    }
+    scopes
+}
+
 /// Google's sign-in page (the authorization endpoint).
 pub const GOOGLE_AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 /// Google's token endpoint.

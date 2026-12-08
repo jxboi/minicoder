@@ -1101,6 +1101,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
     )]
 }
 
+pub mod send;
 pub mod sync;
 
 #[cfg(test)]

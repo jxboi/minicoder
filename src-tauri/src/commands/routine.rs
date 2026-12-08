@@ -148,6 +148,54 @@ pub async fn reply_draft_discard(
     routines.discard_reply_draft(&id).await
 }
 
+/// Proposes sending a draft reply (docs/EMAIL-CONNECTOR-PLAN.md, Phase
+/// 5): nothing is sent until it's approved.
+#[tauri::command]
+pub async fn reply_propose(
+    routines: State<'_, Routines>,
+    id: String,
+) -> CmdResult<flow_store::outbox::OutboxEmail> {
+    routines.propose_reply(&id).await
+}
+
+/// Approves and sends a proposed email, as the approval shown.
+#[tauri::command]
+pub async fn email_approve(
+    routines: State<'_, Routines>,
+    id: String,
+    approval: String,
+) -> CmdResult<flow_store::outbox::OutboxEmail> {
+    routines.approve_email(&id, &approval).await
+}
+
+#[tauri::command]
+pub async fn email_reject(
+    routines: State<'_, Routines>,
+    id: String,
+) -> CmdResult<flow_store::outbox::OutboxEmail> {
+    routines.reject_email(&id).await
+}
+
+/// Sends a failed or uncertain email again, as approved on seeing attempt
+/// `attempts`.
+#[tauri::command]
+pub async fn email_send_again(
+    routines: State<'_, Routines>,
+    id: String,
+    attempts: i64,
+) -> CmdResult<flow_store::outbox::OutboxEmail> {
+    routines.send_email_again(&id, attempts).await
+}
+
+/// Looks in Sent Items for an uncertain email.
+#[tauri::command]
+pub async fn email_check_sent(
+    routines: State<'_, Routines>,
+    id: String,
+) -> CmdResult<flow_store::outbox::OutboxEmail> {
+    routines.check_sent_items(&id).await
+}
+
 /// Queues an interrupted run again.
 #[tauri::command]
 pub async fn routine_rerun(routines: State<'_, Routines>, run_id: String) -> CmdResult<QueueItem> {

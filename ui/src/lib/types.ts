@@ -162,6 +162,8 @@ export type { PageItem } from "./bindings/PageItem";
 export type { PageRaise } from "./bindings/PageRaise";
 export type { PageReviewed } from "./bindings/PageReviewed";
 export type { DraftView } from "./bindings/DraftView";
+export type { OutboxEmail } from "./bindings/OutboxEmail";
+export type { Recipient } from "./bindings/Recipient";
 export type { ReplyDraft } from "./bindings/ReplyDraft";
 export type { Fault } from "./bindings/Fault";
 export type { RoutineSettings } from "./bindings/RoutineSettings";

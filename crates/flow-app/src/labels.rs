@@ -68,6 +68,10 @@ pub struct InboxPage {
     /// Notion pages a rule flagged (open review items, latest raise
     /// first), on the first page only: one per routine and page.
     pub pages: Vec<flow_store::page_items::PageItem>,
+    /// Email in the outbox a person needs to see (docs/EMAIL-CONNECTOR-PLAN.md,
+    /// Phase 5): replies waiting for approval, failed or uncertain sends,
+    /// and those on their way. On the first page only.
+    pub emails: Vec<flow_store::outbox::OutboxEmail>,
     pub items: Vec<InboxLabel>,
     /// How many are waiting across every page, failures included: the
     /// sidebar's count.
@@ -166,6 +170,7 @@ impl Labels {
             failures: if first { failures } else { Vec::new() },
             replies: if first { replies } else { Vec::new() },
             pages: if first { pages } else { Vec::new() },
+            emails: Vec::new(),
             items: page.items,
             next,
         })

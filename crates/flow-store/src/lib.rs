@@ -22,6 +22,7 @@ pub mod labels;
 mod memory;
 pub mod mini_app_templates;
 pub mod mini_apps;
+pub mod outbox;
 pub mod page_items;
 pub mod replies;
 pub mod routines;
@@ -167,6 +168,7 @@ const MIGRATIONS: &[&str] = &[
     events::MIGRATION,
     mini_apps::MIGRATION_STARTS,
     mini_app_templates::MIGRATION,
+    outbox::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
@@ -352,6 +354,13 @@ impl Store {
             [id],
         )?;
         tx.execute("DELETE FROM reply_items WHERE workflow_id = ?1", [id])?;
+        // Sent mail stays on record; what was only proposed never goes.
+        tx.execute(
+            "UPDATE outbox SET state = 'rejected', settled_at = ?2, updated_at = ?2,
+                    outcome = 'The routine was deleted; nothing was sent.'
+             WHERE workflow_id = ?1 AND state = 'proposed'",
+            params![id, now_ms()],
+        )?;
         tx.execute("DELETE FROM page_items WHERE workflow_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM workflow_revisions WHERE workflow_id = ?1",
