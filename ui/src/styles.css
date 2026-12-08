@@ -2587,6 +2587,7 @@ select.field {
 .overview-stack { display: flex; width: 100%; flex-direction: column-reverse; overflow: hidden; border-radius: 2px 2px 0 0; }
 .overview-stack > span { min-height: 2px; }
 [data-source="page"] { --source: var(--accent); }
+[data-source="practice"] { --source: var(--cat-ai); }
 [data-source="workflow"] { --source: var(--ok); }
 [data-source="import"] { --source: var(--cat-logic); }
 .overview-stack > span, .overview-swatch { background: var(--source); }

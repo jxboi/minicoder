@@ -9,8 +9,8 @@ import { AlertTriangle, Check, Copy, Download, ExternalLink, Globe, Laptop, Wifi
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { errorMessage } from "../lib/errors";
-import { eventWhen, registrationOpen } from "../lib/events";
-import { choiceSlug, linkWith, qrMatrix, qrPath, qrPng } from "../lib/qr";
+import { eventWhen, eventField, registrationOpen } from "../lib/events";
+import { linkWith, qrMatrix, qrPath, qrPng } from "../lib/qr";
 import type { AppShare, LinkTest, MiniApp } from "../lib/types";
 import { useEvents } from "../store/events";
 import { useMiniApps } from "../store/miniApps";
@@ -125,7 +125,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const [address, setAddress] = useState<ShareAddress>("local");
   const [event, setEvent] = useState("");
   const [busy, setBusy] = useState(false);
-  const [test, setTest] = useState<LinkTest | null>(null);
+  const [checked, setChecked] = useState<{ link: string; result: LinkTest } | null>(null);
   const [testing, setTesting] = useState(false);
   const events = useEvents((s) => s.list);
 
@@ -147,19 +147,20 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
       else if (s?.networkUrl) setAddress("network");
     });
     void useEvents.getState().refresh();
-    const t = setInterval(() => void load(), 15_000);
+    const t = setInterval(() => {
+      void load();
+      void useEvents.getState().refresh();
+    }, 15_000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app.id, app.slug]);
 
-  // A **Guest picks** form can have a code per event: `?event=gala-night`.
   const link = app.settings.event;
-  const eventKey = useMemo(() => {
-    const fields = Array.isArray(app.fields) ? (app.fields as { type?: string; name?: string; label?: string }[]) : [];
-    const f = fields.find((x) => x?.type === "event");
-    return f ? (f.name || "event") : null;
-  }, [app.fields]);
-  const pickable = link?.mode === "guest_picks" && eventKey ? events.filter((e) => link.eventIds.includes(e.id) && registrationOpen(e)) : [];
+  const eventKey = eventField(app.fields)?.name;
+  const pickable = link.mode === "guest_picks" && eventKey
+    ? events.filter((e) => link.eventIds.includes(e.id) && registrationOpen(e)
+        && (link.whenFull !== "refuse" || e.seatsLeft !== 0))
+    : [];
 
   if (error && !share) {
     return (
@@ -177,6 +178,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
       const updated = await api.publishMiniApp(app.id, !share.published);
       useMiniApps.getState().setPublished(app.id, updated.published);
       await load();
+      setChecked(null);
       toast(updated.published ? `${app.name} is published` : `${app.name} isn't taking answers now`);
     } catch (e) {
       toast(`Couldn't change it: ${errorMessage(e)}`);
@@ -188,8 +190,9 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const { link: base, why } = addressLink(share, address);
   const prefill: Record<string, string> = {};
   const picked = pickable.find((e) => e.id === event);
-  if (picked && eventKey) prefill[eventKey] = choiceSlug(picked.name);
+  if (picked && eventKey) prefill[eventKey] = picked.id;
   const full = base ? linkWith(base, prefill) : null;
+  const test = checked?.link === full ? checked.result : null;
   const withQr = !!full && address !== "local";
   const seen = address === "network" ? seenAddress(app.id) : null;
   const moved = address === "network" && !!share.networkAddress && !!seen && seen !== share.networkAddress;
@@ -221,8 +224,11 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           {share.published && share.publishedWebhooks && (
             <li className="flex items-center gap-1.5">
               <span className={clsx("inline-block h-1.5 w-1.5 rounded-full", share.runnerOnline ? "bg-[var(--success,#16a34a)]" : "bg-[var(--warning,#d97706)]")} />
-              {share.runnerOnline ? "The runner is going: guests can sign up now." : "The runner isn't going yet. It starts on its own; until then the link doesn't open."}
+              {share.runnerOnline ? "The background runner is online." : "The runner isn't going yet. It starts on its own; until then the link doesn't open."}
             </li>
+          )}
+          {share.published && share.publishedWebhooks && share.registrationNote && (
+            <li>{share.registrationNote}</li>
           )}
           <li>
             {share.routines.length === 0
@@ -239,14 +245,14 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           address={address}
           onSelect={(next) => {
             setAddress(next);
-            setTest(null);
+            setChecked(null);
           }}
         />
 
         {pickable.length > 0 && (
           <label className="flex items-center gap-2 self-start whitespace-nowrap text-[12px] text-muted">
             Preselect event
-            <select className="field !w-72" value={event} onChange={(e) => setEvent(e.target.value)} aria-label="Preselect event">
+            <select className="field !w-72" value={event} onChange={(e) => { setEvent(e.target.value); setChecked(null); }} aria-label="Preselect event">
               <option value="">None: the guest picks</option>
               {pickable.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -294,9 +300,10 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
                     onClick={async () => {
                       setTesting(true);
                       try {
-                        setTest(await api.testMiniAppLink(app.id));
+                        const result = await api.testMiniAppLink(app.id, picked?.id);
+                        setChecked({ link: full, result });
                       } catch (e) {
-                        setTest({ ok: false, status: null, message: errorMessage(e) });
+                        setChecked({ link: full, result: { ok: false, status: null, message: errorMessage(e) } });
                       } finally {
                         setTesting(false);
                       }
@@ -307,7 +314,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
                 )}
               </div>
               {test && (
-                <p className={clsx("text-[12px]", test.ok ? "text-muted" : "text-[var(--danger)]")} data-share-test>
+                <p className={clsx("text-[12px]", test.ok ? "text-muted" : "text-[var(--danger)]")} role="status" data-share-test>
                   {test.ok && <Check size={12} className="mr-1 inline" />}
                   {test.message}
                 </p>

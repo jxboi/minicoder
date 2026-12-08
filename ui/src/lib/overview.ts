@@ -94,7 +94,7 @@ export function summarize(app: MiniApp, all: MiniAppRecord[], events: Event[], q
   const week = midnight(now, -6);
 
   const { unit, buckets } = chartBuckets(q.from, q.to, now);
-  const series: SummaryBucket[] = buckets.slice(0, -1).map((start, i) => ({ start, end: buckets[i + 1], page: 0, workflow: 0, import: 0 }));
+  const series: SummaryBucket[] = buckets.slice(0, -1).map((start, i) => ({ start, end: buckets[i + 1], page: 0, practice: 0, workflow: 0, import: 0 }));
   for (const r of records) {
     const bar = series.find((b) => r.createdAt >= b.start && r.createdAt < b.end);
     if (bar) bar[r.source] += 1;

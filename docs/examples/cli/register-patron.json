@@ -1,7 +1,7 @@
 {
   "id": "cli-register-patron",
   "name": "Register patron",
-  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email, and emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP mini app, its Gala Night event and an Outlook connection named outlook with Also send mail. Turn triggers on, then add a record with Try it.",
+  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email, and emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP mini app, its Gala Night event and an Outlook connection named outlook with Also send mail. Once you turn triggers on or publish the workflow, review and approve each email in Inbox.",
   "nodes": [
     {
       "id": "submitted",
@@ -29,7 +29,7 @@
         "miniApp": "gala-rsvp",
         "connection": "outlook",
         "to": "email",
-        "approve": false,
+        "approve": true,
         "subject": "You're registered for {{ event.name }}",
         "body": "Hi {{ patron_name }},\n\nYou're registered for **{{ event.name }}** on {{ event.starts }}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.",
         "fullSubject": "Sorry, {{ event.name }} is full",
@@ -46,7 +46,7 @@
         "miniApp": "gala-rsvp",
         "connection": "outlook",
         "to": "email",
-        "approve": false,
+        "approve": true,
         "subject": "You're registered for {{ event.name }}",
         "body": "Hi {{ patron_name }},\n\nYou're registered for **{{ event.name }}** on {{ event.starts }}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.",
         "fullSubject": "Sorry, {{ event.name }} is full",

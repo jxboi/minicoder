@@ -67,7 +67,7 @@ fn gala_rsvp_release_check() {
             .await
             .unwrap()
             .record;
-        assert_eq!((ada.source, ada.revision), (RecordSource::Page, 1));
+        assert_eq!((ada.source, ada.revision), (RecordSource::Practice, 1));
         assert_ne!(ada.confirmation, cy.confirmation);
         let page = apps
             .records(&gala.id, RecordQuery::default())
@@ -123,11 +123,9 @@ fn gala_rsvp_release_check() {
             lines.next().unwrap(),
             "Confirmation,Name,Email,Contact number,Source,Received (UTC)"
         );
-        assert!(
-            csv.contains(
-                "\"Cy, \"\"the\"\" Organiser\",cy@example.com,\"line one\nline two\",page,"
-            )
-        );
+        assert!(csv.contains(
+            "\"Cy, \"\"the\"\" Organiser\",cy@example.com,\"line one\nline two\",practice,"
+        ));
         assert_eq!(csv.matches("\r\n").count(), 4, "a header and three rows");
 
         // A search finds a record by an answer or its number.
@@ -248,7 +246,7 @@ fn saving_refuses_a_taken_slug_and_a_missing_name() {
             .records_csv(&survey.id, RecordQuery::default())
             .await
             .unwrap();
-        assert!(csv.contains(",3,Tue,Yes,page,"), "{csv}");
+        assert!(csv.contains(",3,Tue,Yes,practice,"), "{csv}");
     });
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -335,7 +333,7 @@ fn removed_fields_stay_in_paged_records_and_filtered_csv() {
             .records_csv(&form.id, RecordQuery::default())
             .await
             .unwrap();
-        assert!(all.contains("New visitor,,,page,"));
+        assert!(all.contains("New visitor,,,practice,"));
     });
 }
 

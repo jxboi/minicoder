@@ -1590,6 +1590,8 @@ pub struct AppShare {
     pub published_webhooks: bool,
     /// The background runner is going.
     pub runner_online: bool,
+    /// Why the guest page has no form, independently of runner health.
+    pub registration_note: Option<String>,
     /// On this computer: `http://127.0.0.1:<port>/apps/<slug>`.
     pub local_url: String,
     /// Settings → Routines → Local network is on.
@@ -1622,6 +1624,7 @@ fn share_of(
     app: &crate::mini_apps::MiniApp,
     settings: &RoutineSettings,
     runner_online: bool,
+    registration_note: Option<String>,
     routines: Vec<String>,
     network: Option<std::net::IpAddr>,
 ) -> AppShare {
@@ -1642,6 +1645,7 @@ fn share_of(
         published: app.published,
         published_webhooks: settings.published_webhooks,
         runner_online,
+        registration_note,
         local_url: format!("http://127.0.0.1:{port}{path}"),
         local_network: settings.local_network,
         network_url: network.map(|ip| match ip {
@@ -2317,39 +2321,61 @@ impl Routines {
         let id = id.to_string();
         let settings = self.settings();
         let runner = self.runner().await;
-        let (app, routines) = self
+        let (app, registration_note, routines) = self
             .db
             .call(move |s| {
                 let app = s.mini_app(&id)?;
+                let registration_note = crate::mini_apps::page(s, &app)?.closed;
                 let mut names = Vec::new();
                 for w in s.mini_app_routines(&app.id)? {
                     names.push(s.load(&w).map(|w| w.name).unwrap_or(w));
                 }
-                Ok((app, names))
+                Ok((app, registration_note, names))
             })
             .await?;
         Ok(share_of(
             &app,
             &settings,
             runner.online,
+            registration_note,
             routines,
             network_address(),
         ))
     }
 
-    /// **Test link**: fetches `<public address>/apps/<slug>` and says
-    /// whether the page came back.
-    pub async fn test_app_link(&self, id: &str) -> AppResult<LinkTest> {
-        let share = self.app_share(id).await?;
-        let Some(url) = share.public_url else {
+    /// **Test link** checks the exact public guest URL, including its event.
+    pub async fn test_app_link(&self, id: &str, event_id: Option<String>) -> AppResult<LinkTest> {
+        use flow_trigger::admission::{APP_EVENT_HEADER, APP_ID_HEADER, APP_STATUS_HEADER};
+
+        let app_id = id.to_owned();
+        let (slug, event_field) = self
+            .db
+            .call(move |s| {
+                let app = s.mini_app(&app_id)?;
+                let field = (app.settings.event.mode == flow_store::events::EventMode::GuestPicks)
+                    .then(|| flow_store::events::event_field(&app.fields))
+                    .flatten()
+                    .map(|(key, _)| key);
+                Ok((app.slug, field))
+            })
+            .await?;
+        let settings = self.settings();
+        let base = settings.public_url.trim().trim_end_matches('/');
+        if base.is_empty() {
             return Err("Set your own public address in Settings → Routines first".into());
-        };
+        }
+        let mut url = reqwest::Url::parse(&format!("{base}/apps/{slug}"))
+            .map_err(|e| format!("Couldn't use the public address: {e}"))?;
+        if let Some(event) = event_id.as_deref() {
+            let key = event_field.ok_or("This form no longer lets guests pick an event")?;
+            url.query_pairs_mut().append_pair(&key, event);
+        }
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::limited(3))
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(match client.get(&url).send().await {
+        Ok(match client.get(url.clone()).send().await {
             Err(e) => LinkTest {
                 ok: false,
                 status: None,
@@ -2357,16 +2383,25 @@ impl Routines {
             },
             Ok(r) => {
                 let status = r.status().as_u16();
-                let ok = r.status().is_success();
+                let header = |name: &str| r.headers().get(name).and_then(|v| v.to_str().ok());
+                let (ok, message) = match (header(APP_ID_HEADER), header(APP_STATUS_HEADER)) {
+                    (Some(app), Some(state)) if app == id => match state {
+                        "open" if r.status().is_success() && event_id.as_deref() == header(APP_EVENT_HEADER) =>
+                            (true, "The link opens this Mini App's form for guests.".into()),
+                        "open" if r.status().is_success() =>
+                            (false, "The link opens this Mini App, but it did not select the intended event.".into()),
+                        "closed" => (false, "The link reaches this Mini App, but registration is unavailable.".into()),
+                        "event-unavailable" => (false, "The link reaches this Mini App, but its preselected event is unavailable.".into()),
+                        "unpublished" => (false, "The link reaches this Mini App, but it isn't published.".into()),
+                        _ => (false, format!("This Mini App answered {status} without an open form.")),
+                    },
+                    _ if r.status().is_success() => (false, "The address responded, but it did not serve this Mini App. Check the address in Settings → Routines.".into()),
+                    _ => (false, format!("The address answered {status} without serving this Mini App.")),
+                };
                 LinkTest {
                     ok,
                     status: Some(status),
-                    message: match status {
-                        200..=299 => "The page came back: guests can open this link.".into(),
-                        503 => "The address reaches the runner, but the page isn't taking answers (is it published?).".into(),
-                        404 => "The address answered 404: it may not point at the runner's port, or the slug changed.".into(),
-                        s => format!("The address answered {s}, not the page."),
-                    },
+                    message,
                 }
             }
         })

@@ -67,16 +67,6 @@ export function linkWith(link: string, prefill: Record<string, string>): string 
   return url.toString();
 }
 
-/** An event's name as it goes in a link: `Gala Night` → `gala-night`
- * (the page matches it back, ignoring case). */
-export function choiceSlug(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}_]+/gu, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
 /** The PNG for printing: the code, with the app's name and the link
  * under it, `PNG_SIZE` px wide. Browser only (a canvas). */
 export async function qrPng(link: string, name: string): Promise<Blob> {

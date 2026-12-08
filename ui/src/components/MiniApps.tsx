@@ -965,7 +965,7 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
         <Play size={12} className="text-subtle" />
         <span className="text-[12.5px] font-medium">Try it</span>
-        <span className="text-[11px] text-subtle">adds a real record</span>
+        <span className="text-[11px] text-subtle">adds a practice record</span>
         <span className="flex-1" />
         <button className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text" onClick={onClose} title="Close">
           <X size={13} />
@@ -973,6 +973,7 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <h2 className="text-[15px] font-semibold">{app.name}</h2>
+        <p className="mt-1 text-[12px] text-muted">Submissions appear in Records and can take seats or start workflows.</p>
         {app.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{app.settings.description}</p>}
         {one && (
           <div className="mini-app-event" data-try-event>

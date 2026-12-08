@@ -14,6 +14,7 @@ interface BundlesState {
   report: ImportReport | null;
   /** Where the report came from: a file or a template. */
   source: "file" | "template" | null;
+  templateId: string | null;
   busy: boolean;
   openGallery: () => Promise<void>;
   loadTemplates: () => Promise<void>;
@@ -26,11 +27,11 @@ interface BundlesState {
 
 /** Saves the editor's pending edits, opens what was imported and shows
  * the report. */
-async function imported(report: ImportReport, source: "file" | "template") {
+async function imported(report: ImportReport, source: "file" | "template", templateId: string | null = null) {
   await useWorkflows.getState().refresh();
   await useWorkflows.getState().open(report.workflowId);
   if (useWorkflows.getState().currentId !== report.workflowId) return;
-  useBundles.setState({ report, source, galleryOpen: false });
+  useBundles.setState({ report, source, templateId, galleryOpen: false });
 }
 
 let loadingTemplates: Promise<void> | null = null;
@@ -41,6 +42,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   templateError: null,
   report: null,
   source: null,
+  templateId: null,
   busy: false,
 
   openGallery: async () => {
@@ -86,7 +88,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
     set({ busy: true });
     try {
       if (!(await useWorkflows.getState().flush())) return;
-      await imported(await api.useTemplate(id), "template");
+      await imported(await api.useTemplate(id), "template", id);
     } catch (e) {
       toast(`Couldn't use the template: ${e}`, 6000);
     } finally {
@@ -94,5 +96,5 @@ export const useBundles = create<BundlesState>()((set, get) => ({
     }
   },
 
-  closeReport: () => set({ report: null, source: null }),
+  closeReport: () => set({ report: null, source: null, templateId: null }),
 }));

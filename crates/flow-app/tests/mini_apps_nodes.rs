@@ -117,7 +117,12 @@ fn rsvp_example_release_check() {
         // Register patron emails each patron (Phase 3b).
         reconnect_to_send(&app, true).await;
         let gala = load_gala(&app).await;
-        let patron = example("register-patron.json");
+        let mut patron = example("register-patron.json");
+        for node in &mut patron.nodes {
+            if node.kind == flow_nodes::kinds::MINI_APP_EMAIL {
+                node.config["approve"] = false.into();
+            }
+        }
         let mut email = example("rsvp-from-email.json");
         for n in &mut email.nodes {
             if n.id == "mail" {
@@ -141,7 +146,7 @@ fn rsvp_example_release_check() {
             .await
             .unwrap()
             .record;
-        assert_eq!((ada.source, ada.status), (RecordSource::Page, Some(RecordStatus::Confirmed)));
+        assert_eq!((ada.source, ada.status), (RecordSource::Practice, Some(RecordStatus::Confirmed)));
         runs_of(&app, PATRON, 1).await;
         let sent = sends(&ms, 1).await;
         assert_eq!(sent[0].0, "You're registered for Gala Night");
@@ -177,7 +182,7 @@ fn rsvp_example_release_check() {
         assert_eq!(
             rows,
             [
-                ("Ada Lovelace".into(), RecordSource::Page, Some(RecordStatus::Confirmed)),
+                ("Ada Lovelace".into(), RecordSource::Practice, Some(RecordStatus::Confirmed)),
                 ("Bo Chen".into(), RecordSource::Workflow, Some(RecordStatus::Confirmed)),
                 ("Cy Tan".into(), RecordSource::Workflow, Some(RecordStatus::Full)),
             ],

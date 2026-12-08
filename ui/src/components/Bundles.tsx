@@ -9,6 +9,7 @@ import { useGraph } from "../store/graph";
 import { MODEL_KINDS, nodeProvider, useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { describe } from "../store/catalog";
+import { useApp } from "../store/app";
 
 function Dialog({ label, width, onClose, children }: { label: string; width: number; onClose: () => void; children: ReactNode }) {
   return (
@@ -85,7 +86,7 @@ function TemplateCard({ t }: { t: Template }) {
         <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{t.description}</p>
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-1.5">
-        <Needs needsModel={t.outlookMessageText || t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind))} connections={t.requires.connections} servers={t.requires.mcpServers} />
+        <Needs needsModel={t.outlookMessageText || t.gmailMessageText || t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind))} connections={t.requires.connections} servers={t.requires.mcpServers} />
         {t.subWorkflows.map((w) => (
           <span key={w} className="bundle-chip" title="Brings this workflow along, for its Call workflow node">
             <Workflow size={11} />
@@ -159,14 +160,18 @@ function SetUp({ icon, name, detail, onClick }: { icon: ReactNode; name: string;
 
 const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)", notion: "Notion integration (Connect Notion)" } as const;
 
-function outlookReplyCheck(kind: string, config: Record<string, unknown>) {
-  return kind === "data.outlook_mail" && config.replies === true;
+function replyCheck(kind: string, config: Record<string, unknown>) {
+  if (config.replies !== true) return null;
+  if (kind === "data.gmail_mail") return "Gmail";
+  if (kind === "data.outlook_mail") return "Outlook";
+  return null;
 }
 
 /** What an import brought in, and what to set up before it runs. */
 export function ImportSummary() {
   const report = useBundles((s) => s.report);
   const source = useBundles((s) => s.source);
+  const templateId = useBundles((s) => s.templateId);
   const close = useBundles.getState().closeReport;
   const nodes = useGraph((s) => s.nodes);
   const { settings: aiSettings, providers, loaded } = useAi();
@@ -175,9 +180,11 @@ export function ImportSummary() {
     <ImportSummaryView
       report={report}
       source={source}
-      outlookMessageText={nodes.some(({ data }) => outlookReplyCheck(data.kind, data.config))}
+      registerPatron={templateId === "register-patron"}
+      outlookMessageText={nodes.some(({ data }) => replyCheck(data.kind, data.config) === "Outlook")}
+      gmailMessageText={nodes.some(({ data }) => replyCheck(data.kind, data.config) === "Gmail")}
       needsProvider={nodes.some(({ data }) => {
-        if (!MODEL_KINDS.has(data.kind) && !outlookReplyCheck(data.kind, data.config)) return false;
+        if (!MODEL_KINDS.has(data.kind) && !replyCheck(data.kind, data.config)) return false;
         const provider = providers.find((p) => p.provider === nodeProvider(data.config, aiSettings));
         return !provider || (provider.needsKey && !provider.hasKey);
       })}
@@ -192,6 +199,8 @@ export function ImportSummaryView({
   source,
   needsProvider,
   outlookMessageText = false,
+  gmailMessageText = false,
+  registerPatron = false,
   loaded,
   onClose,
 }: {
@@ -199,6 +208,8 @@ export function ImportSummaryView({
   source: "file" | "template" | null;
   needsProvider: boolean;
   outlookMessageText?: boolean;
+  gmailMessageText?: boolean;
+  registerPatron?: boolean;
   loaded: boolean;
   onClose: () => void;
 }) {
@@ -207,7 +218,7 @@ export function ImportSummaryView({
     useAi.getState().openSettings(section, { name, kind });
   };
   const missing = report.missingConnections.length + report.missingMcpServers.length + report.unknownKinds.length;
-  const needsSetup = missing > 0 || needsProvider || outlookMessageText;
+  const needsSetup = missing > 0 || needsProvider || outlookMessageText || gmailMessageText || registerPatron;
   const subs = report.imported.slice(1);
   return (
     <Dialog label="Import summary" width={520} onClose={onClose}>
@@ -234,10 +245,27 @@ export function ImportSummaryView({
             <button className="btn mt-2" onClick={() => { onClose(); useAi.getState().openSettings("ai"); }}>Open AI settings</button>
           </section>
         )}
-        {outlookMessageText && (
+        {(["Outlook", "Gmail"] as const).filter((mail) => mail === "Gmail" ? gmailMessageText : outlookMessageText).map((mail) => (
+          <section key={mail}>
+            <h3 className="section-title">{mail} message text</h3>
+            <p>In Connect {mail}, enable <b>Also read message text</b> for the reply check. The check shares message text with your AI provider.</p>
+            {mail === "Gmail" && <p className="mt-1">Choose your account and label in the <b>Read Gmail label</b> step after connecting.</p>}
+          </section>
+        ))}
+        {registerPatron && (
           <section>
-            <h3 className="section-title">Outlook message text</h3>
-            <p>In Connect Outlook, enable <b>Also read message text</b> for the reply check. The check shares message text with your AI provider.</p>
+            <h3 className="section-title">Form and event</h3>
+            <p>The template includes the workflow. Create or reuse the event and form in your workspace.</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li>In Events, create <b>Gala Night</b> with your dates and capacity.</li>
+              <li>In Mini apps, start with <b>RSVP</b>, name it <b>Gala RSVP</b>, and select Gala Night. Check the form's URL slug is <b>gala-rsvp</b>. The workflow uses that slug to find the form.</li>
+            </ol>
+            <div className="mt-2 flex gap-2">
+              <button className="btn" onClick={() => { onClose(); useApp.getState().setEvents(true); }}>Open Events</button>
+              <button className="btn" onClick={() => { onClose(); useApp.getState().setMiniApps(true); }}>Open Mini apps</button>
+            </div>
+            <h3 className="section-title mt-4">Outlook send permission</h3>
+            <p>Use <b>Connect Outlook</b> and choose <b>Also send mail</b> when you are ready. The workflow uses the connection named <b>outlook</b>. Each email needs your approval in Inbox.</p>
           </section>
         )}
         {report.missingConnections.length > 0 && (

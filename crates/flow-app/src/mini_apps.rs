@@ -301,10 +301,12 @@ impl MiniApps {
             .await
     }
 
-    /// Adds a record from the app's page or **Try it**, checked against the
+    /// Adds a practice record from **Try it**, checked against the
     /// current revision, and says what the guest sees next.
     pub async fn submit(&self, id: &str, values: Map<String, Value>) -> AppResult<Submitted> {
-        let record = self.add(id, None, values, RecordSource::Page, None).await?;
+        let record = self
+            .add(id, None, values, RecordSource::Practice, None)
+            .await?;
         let rec = record.clone();
         let (settings, event) = self
             .db
@@ -705,19 +707,25 @@ impl MiniAppData for MiniApps {
 /// **One event**'s name and dates above the description and a **Guest
 /// picks** Event field as a Choice of the ticked events still open for
 /// registration ("Gala Night · Sat 12 Jan 2027 · 4 seats left", or
-/// "Full"). With **Full: refuse before submitting**, a one-event page
-/// whose event is full or closed shows only that.
+/// "Full"). With **Full: refuse before submitting**, full events are
+/// unavailable. When there is no eligible event, the page explains why.
 pub fn page(s: &Store, app: &MiniApp) -> flow_store::Result<flow_trigger::admission::PublishedApp> {
-    use flow_store::events::{EVENT_FIELD_TYPE, EventMode, FullReason, WhenFull};
+    use flow_store::events::{EventMode, FullReason, WhenFull};
+    use flow_trigger::admission::AppEventChoices;
     let settings = &app.settings;
     let mut description = settings.description.trim().to_string();
     let mut fields = app.fields.clone();
     let mut closed = None;
+    let mut event_choices = None;
     match settings.event.mode {
         EventMode::None => {}
         EventMode::One => {
             let id = settings.event.event_id.as_deref().unwrap_or("").trim();
-            if let Ok(e) = s.event(id) {
+            if let Some(e) = match s.event(id) {
+                Ok(event) => Some(event),
+                Err(flow_store::StoreError::Invalid(_)) => None,
+                Err(error) => return Err(error),
+            } {
                 let v = events::template_values(&e);
                 let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
                 let mut head = format!("{} · {}", e.name, text("starts"));
@@ -740,23 +748,40 @@ pub fn page(s: &Store, app: &MiniApp) -> flow_store::Result<flow_trigger::admiss
                     };
                     closed = Some(flow_store::mini_apps::full_message(&e.name, Some(reason)));
                 }
+            } else {
+                closed = Some("This form has no event available for registration.".into());
             }
         }
         EventMode::GuestPicks => {
-            let mut open: Vec<Event> = s
+            let mut linked: Vec<Event> = s
                 .events()?
                 .into_iter()
-                .filter(|e| settings.event.event_ids.contains(&e.id) && e.open)
+                .filter(|e| settings.event.event_ids.contains(&e.id))
                 .collect();
-            open.sort_by_key(|e| e.starts_at);
-            let names: Vec<Value> = open.iter().map(|e| Value::String(e.name.clone())).collect();
-            let labels: Vec<Value> = open.iter().map(|e| Value::String(pick_label(e))).collect();
-            for f in fields.as_array_mut().into_iter().flatten() {
-                if f["type"].as_str() == Some(EVENT_FIELD_TYPE) {
-                    f["type"] = Value::String("select".into());
-                    f["options"] = Value::Array(names.clone());
-                    f["optionLabels"] = Value::Array(labels.clone());
+            linked.sort_by_key(|e| e.starts_at);
+            let eligible: Vec<_> = linked
+                .iter()
+                .filter(|e| e.open && (settings.event.when_full != WhenFull::Refuse || !e.full()))
+                .collect();
+            if eligible.is_empty() {
+                closed = Some("No events are available for registration right now.".into());
+            } else if let Some((key, _)) = flow_store::events::event_field(&app.fields) {
+                for field in fields.as_array_mut().into_iter().flatten() {
+                    if field["type"] == flow_store::events::EVENT_FIELD_TYPE {
+                        field["name"] = Value::String(key.clone());
+                        field["type"] = Value::String("select".into());
+                        field["options"] =
+                            Value::Array(eligible.iter().map(|e| e.id.clone().into()).collect());
+                        field["optionLabels"] =
+                            Value::Array(eligible.iter().map(|e| pick_label(e).into()).collect());
+                    }
                 }
+                event_choices = Some(AppEventChoices {
+                    field: key,
+                    names_by_id: linked.into_iter().map(|e| (e.id, e.name)).collect(),
+                });
+            } else {
+                closed = Some("This form has no event field for registration.".into());
             }
         }
     }
@@ -773,6 +798,7 @@ pub fn page(s: &Store, app: &MiniApp) -> flow_store::Result<flow_trigger::admiss
             "maxPerMinute": settings.max_per_minute,
         }),
         published: app.published,
+        event_choices,
         closed,
     })
 }

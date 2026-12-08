@@ -215,7 +215,7 @@ fn each_patron_gets_exactly_one_email_and_a_rerun_sends_none() {
     let _rt = &w.rt;
     let (ada, bo, cy) = session(async || {
         let app = w.app();
-        let gala = setup(&app, patron(|_| {})).await;
+        let gala = setup(&app, patron(|c| c["approve"] = json!(false))).await;
         let ada = page(&app, &gala, "Ada Lovelace", "ada@example.test").await;
         let bo = workflow(&app, "Bo <b>Chen</b> **x**", "bo@example.test").await;
         let cy = page(&app, &gala, "Cy Tan", "cy@example.test").await;
@@ -289,7 +289,7 @@ fn a_crash_right_after_outlook_accepts_leaves_one_uncertain_row_and_no_resend() 
     let _rt = &w.rt;
     let ada = session(async || {
         let app = w.app();
-        let gala = setup(&app, patron(|_| {})).await;
+        let gala = setup(&app, patron(|c| c["approve"] = json!(false))).await;
         // The runner "dies" right after Outlook accepts Ada's email,
         // before recording its answer.
         app.routines
@@ -349,7 +349,7 @@ fn four_sign_ups_from_one_address_send_three_and_hold_one() {
     let _rt = &w.rt;
     session(async || {
         let app = w.app();
-        let gala = setup(&app, patron(|_| {})).await;
+        let gala = setup(&app, patron(|c| c["approve"] = json!(false))).await;
         let mut ids = Vec::new();
         for n in 1..=4 {
             // Two get seats, two find it full: four emails to one address.
@@ -512,7 +512,7 @@ fn to_must_be_one_of_the_apps_email_fields() {
     let _rt = &w.rt;
     session(async || {
         let app = w.app();
-        setup(&app, patron(|_| {})).await;
+        setup(&app, patron(|c| c["approve"] = json!(false))).await;
         let mut wf = patron(|c| c["to"] = json!("patron_name"));
         wf.id = "cli-register-patron-2".into();
         app.db.with(|s| s.import(&wf)).unwrap();

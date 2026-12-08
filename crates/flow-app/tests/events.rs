@@ -204,11 +204,11 @@ fn events_and_quotas_release_check() {
             "{csv}"
         );
         assert!(
-            csv.contains(",Cy,cy@example.com,1,Gala Night,full (no seats),page,"),
+            csv.contains(",Cy,cy@example.com,1,Gala Night,full (no seats),practice,"),
             "{csv}"
         );
         assert!(
-            csv.contains(",Fay,fay@example.com,1,Workshop,full (closed),page,"),
+            csv.contains(",Fay,fay@example.com,1,Workshop,full (closed),practice,"),
             "{csv}"
         );
 

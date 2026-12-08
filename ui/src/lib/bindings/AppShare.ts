@@ -17,6 +17,10 @@ publishedWebhooks: boolean,
  */
 runnerOnline: boolean, 
 /**
+ * Why the guest page has no form, independently of runner health.
+ */
+registrationNote: string | null, 
+/**
  * On this computer: `http://127.0.0.1:<port>/apps/<slug>`.
  */
 localUrl: string, 

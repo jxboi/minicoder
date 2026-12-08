@@ -70,7 +70,7 @@ async function verify() {
     assert.equal(await newRecord.count(), 0);
     const csv = await exportCsv();
     assert.match(csv, /^Confirmation,Name,Email \(retired\),Source,Received \(UTC\)\r\n/);
-    assert.match(csv, /,QA Visitor,qa-visitor@example\.test,page,/);
+    assert.match(csv, /,QA Visitor,qa-visitor@example\.test,practice,/);
     assert.doesNotMatch(csv, /New visitor/);
     await shot(142);
     console.log("#142: removed Email remains visible and exportable in filtered Records; new submissions leave it blank");

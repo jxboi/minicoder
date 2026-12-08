@@ -444,9 +444,9 @@ function ConnectionsSection() {
   const list = useConnections((s) => s.list);
   const loaded = useConnections((s) => s.loaded);
   const prefill = useAi((s) => s.prefill);
-  const [adding, setAdding] = useState(prefill !== null && prefill.kind !== "microsoft");
+  const [adding, setAdding] = useState(prefill !== null && prefill.kind !== "microsoft" && prefill.kind !== "google");
   const [connectingOutlook, setConnectingOutlook] = useState(prefill?.kind === "microsoft");
-  const [connectingGmail, setConnectingGmail] = useState(false);
+  const [connectingGmail, setConnectingGmail] = useState(prefill?.kind === "google");
   const [connectingNotion, setConnectingNotion] = useState(false);
   useEffect(() => {
     void useConnections.getState().load();
@@ -479,7 +479,12 @@ function ConnectionsSection() {
             }}
           />
         )}
-        {connectingGmail && <GmailConnect onDone={() => setConnectingGmail(false)} />}
+        {connectingGmail && (
+          <GmailConnect onDone={() => {
+            setConnectingGmail(false);
+            useAi.setState({ prefill: null });
+          }} />
+        )}
         {connectingNotion && <NotionConnect onDone={() => setConnectingNotion(false)} />}
         {adding ? (
           <ConnectionCard
