@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Check, ClipboardPen, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
+import { Check, CircleAlert, ClipboardPen, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
@@ -47,9 +47,59 @@ export function useInboxPoll() {
  * flagged, to review; then label suggestions to approve or skip. Each still
  * belongs to its run, which is a click away. */
 export function Inbox() {
-  const { failures, replies, pages, items, total: inboxTotal, next, loaded, loadingMore } = useInbox();
+  const { failures, replies, pages, items, total: inboxTotal, next, loaded, error, retrying, loadingMore } = useInbox();
   const approvals = useApprovals();
+  return (
+    <InboxView
+      failures={failures}
+      replies={replies}
+      pages={pages}
+      items={items}
+      approvals={approvals}
+      inboxTotal={inboxTotal}
+      next={next}
+      loaded={loaded}
+      error={error}
+      retrying={retrying}
+      loadingMore={loadingMore}
+      onRetry={() => void useInbox.getState().retry()}
+      onLoadMore={() => void useInbox.getState().loadMore()}
+    />
+  );
+}
+
+export function InboxView({
+  failures,
+  replies,
+  pages,
+  items,
+  approvals,
+  inboxTotal,
+  next,
+  loaded,
+  error,
+  retrying,
+  loadingMore,
+  onRetry,
+  onLoadMore,
+}: {
+  failures: FailureGroup[];
+  replies: ReplyItem[];
+  pages: PageItem[];
+  items: InboxLabel[];
+  approvals: OpenWait[];
+  inboxTotal: number;
+  next?: string;
+  loaded: boolean;
+  error: string | null;
+  retrying: boolean;
+  loadingMore: boolean;
+  onRetry: () => void;
+  onLoadMore: () => void;
+}) {
   const total = inboxTotal + approvals.length;
+  const hasInboxItems = items.length > 0 || failures.length > 0 || replies.length > 0 || pages.length > 0;
+  const unavailable = error !== null && !hasInboxItems && approvals.length === 0;
   return (
     <div className="inbox flex min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
@@ -62,9 +112,18 @@ export function Inbox() {
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!loaded && approvals.length === 0 ? (
+        {unavailable ? (
+          <div className="inbox-empty" role="alert">
+            <CircleAlert size={22} className="text-danger" />
+            <p className="font-medium">Inbox is unavailable.</p>
+            <p className="max-w-[420px] text-muted">{error}</p>
+            <button type="button" className="btn mt-2" disabled={retrying} onClick={onRetry}>
+              {retrying ? "Retrying…" : "Retry"}
+            </button>
+          </div>
+        ) : !loaded && approvals.length === 0 ? (
           <p className="inbox-empty text-muted">Loading…</p>
-        ) : approvals.length === 0 && items.length === 0 && failures.length === 0 && replies.length === 0 && pages.length === 0 ? (
+        ) : approvals.length === 0 && !hasInboxItems ? (
           <div className="inbox-empty">
             <PartyPopper size={22} className="text-subtle" />
             <p className="font-medium">You're all caught up.</p>
@@ -76,6 +135,14 @@ export function Inbox() {
           </div>
         ) : (
           <ul className="inbox-list" aria-label="Waiting on you">
+            {error && (
+              <li className="flex items-center justify-between gap-3 rounded-lg border border-[var(--danger)]/40 bg-surface px-3 py-2 text-[12px]" role="alert">
+                <span className="text-danger">Inbox couldn't refresh: {error}</span>
+                <button type="button" className="btn h-7 shrink-0" disabled={retrying} onClick={onRetry}>
+                  {retrying ? "Retrying…" : "Retry"}
+                </button>
+              </li>
+            )}
             {approvals.map((w) => (w.wait.kind === "form" ? <AnswersRow key={waitId(w)} w={w} /> : <ApprovalRow key={waitId(w)} w={w} />))}
             {failures.map((group) => (
               <FailureRow key={group.id} group={group} />
@@ -91,7 +158,7 @@ export function Inbox() {
             ))}
             {next && (
               <li className="inbox-more">
-                <button className="routine-secondary" disabled={loadingMore} onClick={() => void useInbox.getState().loadMore()}>
+                <button className="routine-secondary" disabled={loadingMore} onClick={onLoadMore}>
                   {loadingMore
                     ? "Loading…"
                     : `Show more (${inboxTotal - failures.length - replies.length - pages.length - items.length} more)`}

@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
 import type { JsonValue, MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
-import { asFields, emptyHistory, isEventField, record, redo, undo, type Field, type History } from "../lib/builder";
+import { asFields, emptyHistory, isEventField, record, redo, undo, validateMiniAppFields, type Field, type History } from "../lib/builder";
 import { toast } from "./toast";
 import { DEFAULT_SETTINGS } from "../lib/mini-app-templates";
 
@@ -141,10 +141,10 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     const { draft, saved } = get();
     if (!draft || !saved) return null;
     if (!isDirty(draft, saved)) return saved;
-    const problem = validateMiniAppDraft(draft);
-    if (problem) {
-      set({ tab: "settings" });
-      toast(problem);
+    const issue = validateMiniAppDraftIssue(draft);
+    if (issue) {
+      set({ tab: issue.tab });
+      toast(issue.message);
       return null;
     }
     set({ saving: true });
@@ -237,12 +237,19 @@ async function flushDraft(get: () => MiniAppsState): Promise<boolean> {
   return true;
 }
 
-/** Checks settings before saving so an incomplete event link stays editable. */
-export function validateMiniAppDraft(draft: MiniAppDraft): string | null {
+/** Checks fields and settings before saving so invalid inputs stay editable (#154, #172). */
+export function validateMiniAppDraftIssue(draft: MiniAppDraft): { tab: MiniAppTab; message: string } | null {
+  const fieldProblem = validateMiniAppFields(draft.fields);
+  if (fieldProblem) return { tab: "fields", message: fieldProblem };
   if (draft.settings.event?.mode === "one" && !draft.settings.event.eventId?.trim()) {
-    return "Pick an event in Settings, or set Event to None";
+    return { tab: "settings", message: "Pick an event in Settings, or set Event to None" };
   }
   return null;
+}
+
+/** Checks settings/fields before saving; returns the validation message or null. */
+export function validateMiniAppDraft(draft: MiniAppDraft): string | null {
+  return validateMiniAppDraftIssue(draft)?.message ?? null;
 }
 
 /** Whether `draft` has edits `saved` doesn't. */

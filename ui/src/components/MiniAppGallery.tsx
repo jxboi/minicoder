@@ -11,9 +11,10 @@ import { formFields, initialValue } from "../lib/form-fields";
 import { eventWhen, pickOptions, seatsText } from "../lib/events";
 import { BUILTIN_TEMPLATES, templateSettings } from "../lib/mini-app-templates";
 import { asFields, isEventField } from "../lib/builder";
-import type { JsonValue, MiniAppSettings, MiniAppTemplate } from "../lib/types";
+import type { Event, JsonValue, MiniAppSettings, MiniAppTemplate } from "../lib/types";
 import { FieldInput } from "../preview/InputForm";
 import { EventPicker } from "./MiniAppEventPicker";
+import { ModalDialog } from "./ModalDialog";
 import { DEFAULT_SETTINGS, useMiniApps } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { toast } from "../store/toast";
@@ -30,6 +31,16 @@ interface Choice {
 
 const BLANK: Choice = { id: "blank", name: "Blank", description: "Start with no fields and build the form yourself.", fields: [], settings: DEFAULT_SETTINGS };
 const BUILTIN: Choice[] = BUILTIN_TEMPLATES.map((t) => ({ ...t, settings: templateSettings(t.settings) }));
+
+/** Selecting the already-picked template keeps any custom name typed so far (#179). */
+export function pickGalleryTemplate(
+  currentId: string,
+  nextId: string,
+  currentName: string | null,
+): { picked: string; name: string | null } {
+  if (nextId === currentId) return { picked: currentId, name: currentName };
+  return { picked: nextId, name: null };
+}
 
 export function MiniAppGallery({ onClose }: { onClose: () => void }) {
   const [yours, setYours] = useState<MiniAppTemplate[]>([]);
@@ -49,12 +60,96 @@ export function MiniAppGallery({ onClose }: { onClose: () => void }) {
     void reload();
     void useEvents.getState().refresh();
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
+  const pick = (id: string) => {
+    const next = pickGalleryTemplate(picked, id, name);
+    setPicked(next.picked);
+    setName(next.name);
+  };
+
+  const create = async (choice: Choice) => {
+    const mode = choice.settings.event?.mode ?? "none";
+    setBusy(true);
+    const settings: MiniAppSettings = {
+      ...choice.settings,
+      event: { ...choice.settings.event, eventIds: mode === "guest_picks" ? eventIds : [], eventId: mode === "one" ? eventId : null },
+    };
+    const ok = await useMiniApps.getState().create({ name: (name ?? choice.name).trim() || choice.name, fields: choice.fields, settings });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <MiniAppGalleryView
+      yours={yours}
+      events={events}
+      picked={picked}
+      name={name}
+      eventIds={eventIds}
+      eventId={eventId}
+      busy={busy}
+      onClose={onClose}
+      onPick={pick}
+      onNameChange={setName}
+      onToggleEvent={(id, checked) =>
+        setEventIds((ids) => (checked ? [...ids.filter((i) => i !== id), id] : ids.filter((i) => i !== id)))
+      }
+      onEventChange={setEventId}
+      onCreate={(choice) => void create(choice)}
+      onRenameTemplate={async (id, nextName) => {
+        try {
+          await api.renameMiniAppTemplate(id, nextName);
+          await reload();
+        } catch (e) {
+          toast(`Couldn't rename: ${e}`);
+        }
+      }}
+      onDeleteTemplate={async (id, choiceId) => {
+        try {
+          await api.deleteMiniAppTemplate(id);
+          if (picked === choiceId) pick("rsvp");
+          await reload();
+        } catch (e) {
+          toast(`Couldn't delete: ${e}`);
+        }
+      }}
+    />
+  );
+}
+
+export function MiniAppGalleryView({
+  yours,
+  events,
+  picked,
+  name,
+  eventIds,
+  eventId,
+  busy,
+  onClose,
+  onPick,
+  onNameChange,
+  onToggleEvent,
+  onEventChange,
+  onCreate,
+  onRenameTemplate,
+  onDeleteTemplate,
+}: {
+  yours: MiniAppTemplate[];
+  events: Event[];
+  picked: string;
+  name: string | null;
+  eventIds: string[];
+  eventId: string | null;
+  busy: boolean;
+  onClose: () => void;
+  onPick: (id: string) => void;
+  onNameChange: (name: string) => void;
+  onToggleEvent: (id: string, checked: boolean) => void;
+  onEventChange: (id: string | null) => void;
+  onCreate: (choice: Choice) => void;
+  onRenameTemplate: (id: string, name: string) => Promise<void>;
+  onDeleteTemplate: (id: string, choiceId: string) => Promise<void>;
+}) {
   const mine: Choice[] = yours.map((t) => ({
     id: `yours:${t.id}`,
     name: t.name,
@@ -67,127 +162,104 @@ export function MiniAppGallery({ onClose }: { onClose: () => void }) {
   const choice = all.find((c) => c.id === picked) ?? BUILTIN[0];
   const mode = choice.settings.event?.mode ?? "none";
 
-  const create = async () => {
-    setBusy(true);
-    const settings: MiniAppSettings = {
-      ...choice.settings,
-      event: { ...choice.settings.event, eventIds: mode === "guest_picks" ? eventIds : [], eventId: mode === "one" ? eventId : null },
-    };
-    const ok = await useMiniApps.getState().create({ name: (name ?? choice.name).trim() || choice.name, fields: choice.fields, settings });
-    setBusy(false);
-    if (ok) onClose();
-  };
-
-  const pick = (id: string) => {
-    setPicked(id);
-    setName(null);
-  };
-
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--overlay)] p-6" onMouseDown={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="New mini app"
-        onMouseDown={(e) => e.stopPropagation()}
-        className="pop-in flex h-[600px] max-h-full w-[900px] max-w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
-      >
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4">
-          <LayoutTemplate size={14} className="text-subtle" />
-          <h2 className="text-[13.5px] font-semibold">New mini app</h2>
-          <span className="text-[12px] text-muted">Start blank or from a template</span>
-          <span className="flex-1" />
-          <button className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text" onClick={onClose} aria-label="Close">
-            <X size={13} />
-          </button>
-        </header>
-        <div className="flex min-h-0 flex-1">
-          <nav className="gallery-list" aria-label="Templates">
-            {[BLANK, ...BUILTIN].map((c) => (
-              <GalleryItem key={c.id} choice={c} on={c.id === choice.id} onPick={() => pick(c.id)} />
-            ))}
-            <div className="builder-heading mt-3">Yours</div>
-            {mine.length === 0 && <p className="px-2 text-[11.5px] text-subtle">Save a mini app's fields as a template from its Fields tab.</p>}
-            {mine.map((c) => (
-              <GalleryItem
-                key={c.id}
-                choice={c}
-                on={c.id === choice.id}
-                onPick={() => pick(c.id)}
-                onRename={async (n) => {
-                  try {
-                    await api.renameMiniAppTemplate(c.yours!.id, n);
-                    await reload();
-                  } catch (e) {
-                    toast(`Couldn't rename: ${e}`);
-                  }
-                }}
-                onDelete={async () => {
-                  try {
-                    await api.deleteMiniAppTemplate(c.yours!.id);
-                    if (picked === c.id) pick("rsvp");
-                    await reload();
-                  } catch (e) {
-                    toast(`Couldn't delete: ${e}`);
-                  }
-                }}
+    <ModalDialog label="New mini app" width={900} className="h-[600px]" onClose={onClose}>
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4">
+        <LayoutTemplate size={14} className="text-subtle" />
+        <h2 className="text-[13.5px] font-semibold">New mini app</h2>
+        <span className="text-[12px] text-muted">Start blank or from a template</span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text"
+          onClick={onClose}
+          aria-label="Close"
+        >
+          <X size={13} />
+        </button>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <nav className="gallery-list" aria-label="Templates">
+          {[BLANK, ...BUILTIN].map((c) => (
+            <GalleryItem key={c.id} choice={c} on={c.id === choice.id} onPick={() => onPick(c.id)} />
+          ))}
+          <div className="builder-heading mt-3">Yours</div>
+          {mine.length === 0 && <p className="px-2 text-[11.5px] text-subtle">Save a mini app's fields as a template from its Fields tab.</p>}
+          {mine.map((c) => (
+            <GalleryItem
+              key={c.id}
+              choice={c}
+              on={c.id === choice.id}
+              onPick={() => onPick(c.id)}
+              onRename={(n) => onRenameTemplate(c.yours!.id, n)}
+              onDelete={() => onDeleteTemplate(c.yours!.id, c.id)}
+            />
+          ))}
+        </nav>
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label={`${choice.name} preview`}>
+          <div className="flex min-h-0 max-h-[55%] shrink-0 flex-col gap-3 overflow-y-auto border-b border-line p-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11.5px] font-medium text-muted">Name</span>
+              <input
+                className="field"
+                data-gallery-name
+                value={name ?? (choice.id === "blank" ? "" : choice.name)}
+                placeholder="Untitled mini app"
+                onChange={(e) => onNameChange(e.target.value)}
               />
-            ))}
-          </nav>
-          <section className="flex min-w-0 flex-1 flex-col" aria-label={`${choice.name} preview`}>
-            <div className="flex flex-col gap-3 border-b border-line p-4">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11.5px] font-medium text-muted">Name</span>
-                <input className="field" data-gallery-name value={name ?? (choice.id === "blank" ? "" : choice.name)} placeholder="Untitled mini app" onChange={(e) => setName(e.target.value)} />
-              </label>
-              {mode === "guest_picks" && (
-                <div className="flex flex-col gap-1" role="group" aria-label="Events guests may pick" data-gallery-events>
-                  <span className="text-[11.5px] font-medium text-muted">Which events can guests pick?</span>
-                  {events.length === 0 && <p className="text-[12px] text-muted">No events yet. Link them later in the Event field's settings.</p>}
-                  {events.map((e) => (
-                    <label key={e.id} className="flex items-center gap-2 text-[12px]">
-                      <input
-                        type="checkbox"
-                        checked={eventIds.includes(e.id)}
-                        onChange={(x) => setEventIds((ids) => (x.target.checked ? [...ids.filter((i) => i !== e.id), e.id] : ids.filter((i) => i !== e.id)))}
-                      />
-                      <span className="font-medium">{e.name}</span>
-                      <span className="text-subtle">{eventWhen(e).split(" – ")[0]}</span>
-                      <span className="ml-auto tabular-nums text-subtle">{seatsText(e)}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
-              {mode === "one" && (
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11.5px] font-medium text-muted">Which event is it for?</span>
-                  <select className="field" value={eventId ?? ""} onChange={(e) => setEventId(e.target.value || null)}>
-                    <option value="">{events.length ? "Pick an event" : "No events yet: pick one later in Settings"}</option>
+            </label>
+            {mode === "guest_picks" && (
+              <div className="flex min-h-0 flex-col gap-1" role="group" aria-label="Events guests may pick" data-gallery-events>
+                <span className="text-[11.5px] font-medium text-muted">Which events can guests pick?</span>
+                {events.length === 0 ? (
+                  <p className="text-[12px] text-muted">No events yet. Link them later in the Event field's settings.</p>
+                ) : (
+                  <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pr-1" data-gallery-events-list>
                     {events.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.name} · {eventWhen(e).split(" – ")[0]}
-                      </option>
+                      <label key={e.id} className="flex items-center gap-2 text-[12px]">
+                        <input
+                          type="checkbox"
+                          checked={eventIds.includes(e.id)}
+                          onChange={(x) => onToggleEvent(e.id, x.target.checked)}
+                        />
+                        <span className="font-medium">{e.name}</span>
+                        <span className="text-subtle">{eventWhen(e).split(" – ")[0]}</span>
+                        <span className="ml-auto tabular-nums text-subtle">{seatsText(e)}</span>
+                      </label>
                     ))}
-                  </select>
-                </label>
-              )}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-5">
-              <Preview choice={choice} eventIds={eventIds} />
-            </div>
-            <footer className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line px-4">
-              <button className="btn" onClick={onClose}>
-                Cancel
-              </button>
-              <button className="btn-primary" disabled={busy} onClick={() => void create()} data-gallery-create>
-                <FilePlus2 size={13} className="mr-1.5" />
-                {choice.id === "blank" ? "Create blank" : `Create from ${choice.name}`}
-              </button>
-            </footer>
-          </section>
-        </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {mode === "one" && (
+              <label className="flex flex-col gap-1">
+                <span className="text-[11.5px] font-medium text-muted">Which event is it for?</span>
+                <select className="field" value={eventId ?? ""} onChange={(e) => onEventChange(e.target.value || null)}>
+                  <option value="">{events.length ? "Pick an event" : "No events yet: pick one later in Settings"}</option>
+                  {events.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name} · {eventWhen(e).split(" – ")[0]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-5">
+            <Preview choice={choice} events={events} eventIds={eventIds} />
+          </div>
+          <footer className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line px-4">
+            <button type="button" className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => onCreate(choice)} data-gallery-create>
+              <FilePlus2 size={13} className="mr-1.5" />
+              {choice.id === "blank" ? "Create blank" : `Create from ${choice.name}`}
+            </button>
+          </footer>
+        </section>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -216,7 +288,20 @@ function GalleryItem({
           void onRename?.(renaming).then(() => setRenaming(null));
         }}
       >
-        <input className="field h-7 min-w-0 flex-1" autoFocus aria-label="Template name" value={renaming} onChange={(e) => setRenaming(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setRenaming(null))} />
+        <input
+          className="field h-7 min-w-0 flex-1"
+          autoFocus
+          aria-label="Template name"
+          value={renaming}
+          onChange={(e) => setRenaming(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setRenaming(null);
+            }
+          }}
+        />
         <button type="submit" className="builder-tool" aria-label="Save name" disabled={!renaming.trim()}>
           <Check size={12} />
         </button>
@@ -253,8 +338,7 @@ function GalleryItem({
 }
 
 /** The picked template's form, as a guest will see it. */
-function Preview({ choice, eventIds }: { choice: Choice; eventIds: string[] }) {
-  const events = useEvents((s) => s.list);
+function Preview({ choice, events, eventIds }: { choice: Choice; events: Event[]; eventIds: string[] }) {
   const raw = asFields(choice.fields as JsonValue);
   const fields = useMemo(() => formFields(choice.fields as JsonValue).filter((f) => f.type !== "hidden"), [choice.fields]);
   const eventKeys = new Set(raw.filter(isEventField).map((f) => String(f.name ?? "")));

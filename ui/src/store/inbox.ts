@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
+import { errorMessage } from "../lib/errors";
 import type { FailureGroup, InboxLabel, LabelProposal, PageItem, ReplyItem } from "../lib/types";
 import { useRoutines } from "./routines";
 import { toast } from "./toast";
@@ -23,6 +24,8 @@ interface InboxState {
   /** Where the next page starts, if there may be one. */
   next?: string;
   loaded: boolean;
+  error: string | null;
+  retrying: boolean;
   loadingMore: boolean;
   /** The suggestion being decided, by id. */
   deciding: Record<string, boolean | undefined>;
@@ -31,6 +34,7 @@ interface InboxState {
 
   /** Reloads from the first page, keeping as many rows as are shown. */
   refresh: () => Promise<void>;
+  retry: () => Promise<void>;
   loadMore: () => Promise<void>;
   /** Approves or skips one suggestion; see {@link decideLabel}. */
   decide: (item: InboxLabel, approve: boolean) => Promise<void>;
@@ -81,6 +85,8 @@ export async function decideLabel(p: Pick<LabelProposal, "id">, approve: boolean
   }
 }
 
+let refreshSeq = 0;
+
 export const useInbox = create<InboxState>()((set, get) => ({
   failures: [],
   replies: [],
@@ -88,13 +94,17 @@ export const useInbox = create<InboxState>()((set, get) => ({
   items: [],
   total: 0,
   loaded: false,
+  error: null,
+  retrying: false,
   loadingMore: false,
   deciding: {},
   drafting: null,
 
   refresh: async () => {
+    const seq = ++refreshSeq;
     try {
       const page = await api.inbox(undefined, Math.max(INBOX_PAGE, get().items.length));
+      if (seq !== refreshSeq) return;
       set({
         failures: page.failures,
         replies: page.replies,
@@ -103,10 +113,23 @@ export const useInbox = create<InboxState>()((set, get) => ({
         total: page.total,
         next: page.next,
         loaded: true,
+        error: null,
+        retrying: false,
       });
-    } catch {
-      // The server going away: the next poll tries again.
+    } catch (e) {
+      if (seq !== refreshSeq) return;
+      // Preserve loaded/items so background polling recovers smoothly (#183).
+      set({
+        error: errorMessage(e, "Couldn't load Inbox."),
+        retrying: false,
+      });
     }
+  },
+
+  retry: async () => {
+    if (get().retrying) return;
+    set({ retrying: true });
+    await get().refresh();
   },
 
   loadMore: async () => {

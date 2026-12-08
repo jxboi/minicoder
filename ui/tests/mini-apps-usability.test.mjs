@@ -33,8 +33,12 @@ const {
   DeleteDialogView,
   firstInvalidField,
   mergeRecordsPage,
+  RecordsEmptyView,
   tryActionLabel,
 } = await server.ssrLoadModule("/src/components/MiniApps.tsx");
+const { fieldChoiceError, validateMiniAppFields } = await server.ssrLoadModule("/src/lib/builder.ts");
+const { FieldSettings } = await server.ssrLoadModule("/src/components/MiniAppBuilder.tsx");
+const { MiniAppGalleryView, pickGalleryTemplate } = await server.ssrLoadModule("/src/components/MiniAppGallery.tsx");
 const { LatestView } = await server.ssrLoadModule("/src/components/MiniAppOverview.tsx");
 
 const h = React.createElement;
@@ -258,4 +262,150 @@ test("LatestView differentiates filtered-empty from truly-empty and exposes a ke
     }),
   );
   assert.match(populatedHtml, /<button[^>]*class="overview-open"[^>]*aria-label="Open WORK-7K3QX in Records"[^>]*>WORK-7K3QX<\/button>/);
+});
+
+test("required Choice and Multiple choice fields flag empty options and block saving (#172)", async () => {
+  const emptyChoice = { label: "Meal", name: "meal", type: "select", required: true, options: "  \n " };
+  assert.equal(fieldChoiceError(emptyChoice), "Add at least one choice for a required field.");
+  assert.equal(fieldChoiceError({ ...emptyChoice, required: false }), null);
+  assert.equal(fieldChoiceError({ ...emptyChoice, options: "Fish\nVeg" }), null);
+  assert.equal(validateMiniAppFields([emptyChoice]), "Add at least one choice for required field “Meal”");
+
+  const settingsHtml = renderToStaticMarkup(
+    h(FieldSettings, { index: 0, fields: [emptyChoice], onPatch: () => {}, onAction: () => {} }),
+  );
+  assert.ok(settingsHtml.includes("is-invalid"));
+  assert.ok(settingsHtml.includes('aria-invalid="true"'));
+  assert.ok(settingsHtml.includes("Add at least one choice for a required field."));
+
+  const app = makeApp();
+  const draft = {
+    id: app.id,
+    name: app.name,
+    slug: app.slug,
+    fields: [emptyChoice],
+    settings: structuredClone(DEFAULT_SETTINGS),
+  };
+  useMiniApps.setState({ currentId: app.id, saved: app, draft, tab: "settings" });
+  const saveCalls = mock.method(api, "saveMiniApp", async () => app);
+  assert.equal(await useMiniApps.getState().save(), null);
+  assert.equal(saveCalls.mock.callCount(), 0);
+  assert.equal(useMiniApps.getState().tab, "fields");
+  assert.equal(isDirty(useMiniApps.getState().draft, useMiniApps.getState().saved), true);
+
+  await assert.rejects(
+    simApps.save({
+      id: null,
+      name: "Meal form",
+      slug: "",
+      fields: [emptyChoice],
+      settings: structuredClone(DEFAULT_SETTINGS),
+    }),
+    /Add at least one choice for required field “Meal”/,
+  );
+});
+
+test("MiniAppGallery uses native modal dialog, scrolls many RSVP events without hiding footer, and preserves name on re-pick (#177, #178, #179)", () => {
+  assert.deepEqual(pickGalleryTemplate("contact", "contact", "Customer callback requests"), {
+    picked: "contact",
+    name: "Customer callback requests",
+  });
+  assert.deepEqual(pickGalleryTemplate("contact", "rsvp", "Customer callback requests"), {
+    picked: "rsvp",
+    name: null,
+  });
+
+  const manyEvents = Array.from({ length: 18 }, (_, i) => ({
+    id: `ev-${i + 1}`,
+    name: `Event ${i + 1}`,
+    description: "",
+    location: "",
+    starts: "2027-01-12T19:00",
+    ends: "2027-01-12T23:00",
+    timeZone: "UTC",
+    allDay: false,
+    startsAt: Date.UTC(2027, 0, 12, 19) + i * 86_400_000,
+    endsAt: Date.UTC(2027, 0, 12, 23) + i * 86_400_000,
+    quota: 50,
+    seatsBy: null,
+    opens: null,
+    closes: null,
+    opensAt: null,
+    closesAt: null,
+    closed: false,
+    seatsTaken: 0,
+    seatsLeft: 50,
+    open: true,
+    records: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  }));
+
+  const html = renderToStaticMarkup(
+    h(MiniAppGalleryView, {
+      yours: [],
+      events: manyEvents,
+      picked: "rsvp",
+      name: null,
+      eventIds: [],
+      eventId: null,
+      busy: false,
+      onClose: () => {},
+      onPick: () => {},
+      onNameChange: () => {},
+      onToggleEvent: () => {},
+      onEventChange: () => {},
+      onCreate: () => {},
+      onRenameTemplate: async () => {},
+      onDeleteTemplate: async () => {},
+    }),
+  );
+  assert.match(html, /^<dialog[^>]*aria-label="New mini app"/);
+  assert.ok(html.includes('data-gallery-events-list="true"'));
+  assert.ok(html.includes("max-h-36"));
+  assert.ok(html.includes("overflow-y-auto"));
+  assert.ok(html.includes("Create from RSVP"));
+  assert.ok(html.includes(">Cancel<"));
+});
+
+test("RecordsEmptyView shows a persistent load error and Retry until loading succeeds (#182)", () => {
+  const errHtml = renderToStaticMarkup(
+    h(RecordsEmptyView, {
+      loading: false,
+      hasLoaded: false,
+      error: "503 Service Unavailable",
+      retrying: false,
+      filtered: false,
+      onRetry: () => {},
+    }),
+  );
+  assert.ok(errHtml.includes("Couldn&#x27;t load records."));
+  assert.ok(errHtml.includes("503 Service Unavailable"));
+  assert.ok(errHtml.includes(">Retry<"));
+  assert.ok(!errHtml.includes("No records yet. Use Try it to add one."));
+
+  const retryingHtml = renderToStaticMarkup(
+    h(RecordsEmptyView, {
+      loading: true,
+      hasLoaded: false,
+      error: "503 Service Unavailable",
+      retrying: true,
+      filtered: false,
+      onRetry: () => {},
+    }),
+  );
+  assert.ok(retryingHtml.includes("disabled"));
+  assert.ok(retryingHtml.includes(">Retrying…<"));
+
+  const emptyHtml = renderToStaticMarkup(
+    h(RecordsEmptyView, {
+      loading: false,
+      hasLoaded: true,
+      error: null,
+      retrying: false,
+      filtered: false,
+      onRetry: () => {},
+    }),
+  );
+  assert.ok(emptyHtml.includes("No records yet. Use Try it to add one."));
 });

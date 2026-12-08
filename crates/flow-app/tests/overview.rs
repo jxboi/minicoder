@@ -82,6 +82,10 @@ fn overview_release_check() {
             .unwrap();
         let apps = &app.mini_apps;
         let now = Utc::now().timestamp_millis();
+        let midnight = now - now.rem_euclid(DAY);
+        // Anchor imported samples to UTC noon today so their day buckets don't
+        // shift across UTC midnight or late-evening CI runs.
+        let import_base = midnight + 12 * 3_600_000;
 
         // 50 imported over 45 days, and 10 from a workflow today.
         let mut samples: Vec<Sample> = (0..50)
@@ -98,6 +102,7 @@ fn overview_release_check() {
             gala: i % 2 == 0,
             workflow: true,
         }));
+        let received_at = |s: &Sample| if s.workflow { now } else { import_base - s.ago };
         let name = |s: &Sample| if s.gala { "Gala Night" } else { "Workshop" };
         let report = apps
             .import(
@@ -114,7 +119,7 @@ fn overview_release_check() {
                             "diet": if i % 5 == 0 { json!(["Nuts", "Dairy"]) } else { json!([]) },
                             "event": name(s),
                         })),
-                        received_at: Some(now - s.ago),
+                        received_at: Some(received_at(s)),
                     })
                     .collect(),
             )
@@ -136,11 +141,13 @@ fn overview_release_check() {
         }
 
         // The hand count.
-        let midnight = now - now.rem_euclid(DAY);
-        let today = samples.iter().filter(|s| now - s.ago >= midnight).count() as i64;
+        let today = samples
+            .iter()
+            .filter(|s| received_at(s) >= midnight)
+            .count() as i64;
         let week = samples
             .iter()
-            .filter(|s| now - s.ago >= midnight - 6 * DAY)
+            .filter(|s| received_at(s) >= midnight - 6 * DAY)
             .count() as i64;
         let guests = |gala: bool| {
             samples
@@ -185,7 +192,7 @@ fn overview_release_check() {
         let import: i64 = o.series.iter().map(|b| b.import).sum();
         let in_30 = samples
             .iter()
-            .filter(|s| !s.workflow && now - s.ago >= midnight - 29 * DAY)
+            .filter(|s| !s.workflow && received_at(s) >= midnight - 29 * DAY)
             .count() as i64;
         assert_eq!((workflow, import), (10, in_30));
         assert_eq!(o.series.last().unwrap().workflow, 10, "today's bar");

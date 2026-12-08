@@ -391,6 +391,62 @@ fn validate_event_link(settings: &MiniAppSettings) -> Result<()> {
     Ok(())
 }
 
+fn is_truthy_flag(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "true" | "yes" | "on" | "1"
+        ),
+        _ => false,
+    }
+}
+
+fn has_choice_options(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|o| o.as_str())
+            .any(|o| !o.trim().is_empty()),
+        Some(Value::String(text)) => text.lines().any(|o| !o.trim().is_empty()),
+        _ => false,
+    }
+}
+
+fn validate_fields(fields: &Value) -> Result<()> {
+    let Some(items) = fields.as_array() else {
+        return Ok(());
+    };
+    for f in items {
+        let ty = f.get("type").and_then(Value::as_str).unwrap_or("").trim();
+        if !matches!(ty, "select" | "multiple") {
+            continue;
+        }
+        if f.get("required").is_some_and(is_truthy_flag) && !has_choice_options(f.get("options")) {
+            let label = f
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    f.get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or(if ty == "multiple" {
+                    "Multiple choice"
+                } else {
+                    "Choice"
+                });
+            return Err(StoreError::Invalid(format!(
+                "Add at least one choice for required field “{label}”"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     /// Makes a mini app at revision 1. An empty `slug` comes from the name,
     /// with `-2`, `-3`… added if another app has it.
@@ -402,6 +458,7 @@ impl Store {
         settings: &MiniAppSettings,
     ) -> Result<MiniApp> {
         let name = clean_name(name)?;
+        validate_fields(fields)?;
         validate_event_link(settings)?;
         let tx = self.conn.unchecked_transaction()?;
         let slug = match slugify(slug) {
@@ -434,6 +491,7 @@ impl Store {
         settings: &MiniAppSettings,
     ) -> Result<MiniApp> {
         let name = clean_name(name)?;
+        validate_fields(fields)?;
         validate_event_link(settings)?;
         let slug = match slugify(slug) {
             s if s.is_empty() => {
@@ -1815,5 +1873,58 @@ mod tests {
             deleted_err.to_string(),
             "This form's event was deleted; pick another in its Settings"
         );
+    }
+
+    #[test]
+    fn required_choice_fields_require_at_least_one_option() {
+        let store = Store::open_in_memory().unwrap();
+        let empty_select = json!([
+            { "label": "Meal", "name": "meal", "type": "select", "required": true, "options": "   \n  " }
+        ]);
+        let err = store
+            .create_mini_app("Dinner", "", &empty_select, &MiniAppSettings::default())
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Add at least one choice for required field “Meal”"
+        );
+
+        let optional_select = json!([
+            { "label": "Meal", "name": "meal", "type": "select", "required": false, "options": "" }
+        ]);
+        let app = store
+            .create_mini_app("Dinner", "", &optional_select, &MiniAppSettings::default())
+            .unwrap();
+
+        let empty_multiple = json!([
+            { "label": "Days", "name": "days", "type": "multiple", "required": true, "options": [] }
+        ]);
+        let save_err = store
+            .save_mini_app(
+                &app.id,
+                &app.name,
+                &app.slug,
+                &empty_multiple,
+                &MiniAppSettings::default(),
+            )
+            .unwrap_err();
+        assert_eq!(
+            save_err.to_string(),
+            "Add at least one choice for required field “Days”"
+        );
+
+        let valid_select = json!([
+            { "label": "Meal", "name": "meal", "type": "select", "required": true, "options": "Veg" }
+        ]);
+        let saved = store
+            .save_mini_app(
+                &app.id,
+                &app.name,
+                &app.slug,
+                &valid_select,
+                &MiniAppSettings::default(),
+            )
+            .unwrap();
+        assert_eq!(saved.revision, 2);
     }
 }

@@ -41,6 +41,31 @@ export const fieldKey = (f: Field) => text(f.name).trim() || nameFromLabel(text(
 
 export const isEventField = (f: Field) => f.type === EVENT_FIELD_TYPE;
 
+export function isFieldRequired(f: Field): boolean {
+  if (text(f.type) === "hidden") return false;
+  return f.required === true || (typeof f.required === "string" && /^(true|yes|on|1)$/i.test(f.required.trim()));
+}
+
+/** Required Choice / Multiple choice fields must offer at least one option (#172). */
+export function fieldChoiceError(f: Field): string | null {
+  const type = text(f.type) || "text";
+  if ((type === "select" || type === "multiple") && isFieldRequired(f) && optionList(f.options).length === 0) {
+    return "Add at least one choice for a required field.";
+  }
+  return null;
+}
+
+/** Validates builder fields before saving a Mini App revision (#172). */
+export function validateMiniAppFields(raw: JsonValue | undefined): string | null {
+  for (const f of asFields(raw)) {
+    if (fieldChoiceError(f)) {
+      const label = text(f.label).trim() || text(f.name).trim() || typeLabel(text(f.type) || "select");
+      return `Add at least one choice for required field “${label}”`;
+    }
+  }
+  return null;
+}
+
 /** `label`, or `label 2`, `label 3`… so no two fields share a key. */
 function freshLabel(fields: Field[], label: string): string {
   const taken = new Set(fields.map(fieldKey));
