@@ -5,6 +5,7 @@ Start with the control or result the user named.
 | What the user sees | Recipe | Entry point |
 | --- | --- | --- |
 | **Describe a workflow**, **Preview**, **Edit this one**, **Undo** | [Draft and revise a workflow](describe.md) | Browser simulator |
+| **Describe a workflow**, **Check this workflow**, computed guest confirmation | [Verify draft requirements and the published RSVP](describe.md#verify-draft-requirements-and-the-published-rsvp) | Browser with Rust backend, loopback model fixture, and published runner |
 | **Inputs**, **Run**, **History**, **Save as test**, **Run tests**, **Results out of date** | [Preview and save a test](greet.md#driving-it-with-the-browser-and-script) | Browser with Rust backend |
 | **Workflows → Retry**, **New from template**, **History → Retry**, **Draft reply**, **Send…**, **Approve and send** | [Recover editor and Outlook reply requests](editor-recovery.md) | Chrome on macOS with Rust backend and loopback Outlook stand-in |
 | **Publish**, **Live**, **History**, **Pause**, **Unpublish** | [Publish and stop a routine](published.md) | Browser with Rust backend and foreground CLI runner |
@@ -12,7 +13,7 @@ Start with the control or result the user named.
 | **Allow approved Notion writes**, **Create Notion page**, **Approve**, **Reject** | [Write to Notion after approval](notion-writes.md) | Browser with Rust backend and loopback Notion and Outlook stand-ins |
 | **Workshop sign-up**, **Copy the form link**, **Copy answer link** | [Submit a published form and resume a waiting run](forms.md) | Browser with Rust backend and foreground CLI runner |
 | **Mini apps**, **Try it**, **Records**, **Export CSV**, **Preview as guest** | [Validate a Mini App submission and export records](mini-apps.md) | Browser with Rust backend |
-| Mini Apps **Share**, **Test link**, guest availability and practice sources | [Verify guest links, registration availability, and submission sources](mini-apps.md#verify-guest-links-registration-availability-and-submission-sources) | Browser with Rust backend and published runner |
+| Mini Apps **Share**, **Test link**, guest availability, published URL changes, and **Source** | [Verify guest links, registration availability, and submission sources](mini-apps.md#verify-guest-links-registration-availability-and-submission-sources) | Browser with Rust backend and published runner |
 | **New from template** → Gmail reply check or **Register patron** | [Verify mail template setup](mini-apps.md#verify-guest-links-registration-availability-and-submission-sources) | Browser with Rust backend, no accounts or AI keys |
 | **Events**, **New event**, **Cancel**, **Retry**, **Arrived full or closed** | [Verify Events and Mini Apps editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |
 | Workflow sidebar **Export** and **Delete** with the keyboard | [Verify editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |

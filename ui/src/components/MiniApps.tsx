@@ -289,13 +289,16 @@ function Labeled({ label, hint, children }: { label: string; hint?: string; chil
 
 function SettingsPane() {
   const draft = useMiniApps((s) => s.draft)!;
+  const published = useMiniApps((s) => s.saved?.published);
   const s = draft.settings;
   const set = (patch: Partial<MiniAppSettings>) => useMiniApps.getState().edit({ settings: { ...s, ...patch } });
   const prefix = s.confirmation.prefix.trim() || defaultPrefix(draft.name);
   const example = s.confirmation.style === "in_order" ? `${prefix}-0042` : `${prefix}-7K3QX`;
   return (
     <div className="mini-app-pane flex max-w-[560px] flex-col gap-4">
-      <Labeled label="URL slug" hint="Letters, digits, - and _. Its page will be /apps/<slug>.">
+      <Labeled label="URL slug" hint={published
+        ? "Changing the published URL breaks existing links and printed QR codes."
+        : "Letters, digits, - and _. Its page will be /apps/<slug>."}>
         <input className="field" value={draft.slug} onChange={(e) => useMiniApps.getState().edit({ slug: e.target.value })} />
       </Labeled>
       <Labeled label="Description" hint="Shown above the fields.">
@@ -538,6 +541,15 @@ function defaultPrefix(name: string): string {
   return p || "APP";
 }
 
+const RECORD_SOURCES: [NonNullable<RecordQuery["source"]> | "", string][] = [
+  ["", "All sources"],
+  ["page", "Guest page"],
+  ["practice", "Practice"],
+  ["exclude_practice", "Exclude practice"],
+  ["workflow", "Workflow"],
+  ["import", "Import"],
+];
+
 function RecordsPane({ app }: { app: MiniApp }) {
   const version = useMiniApps((s) => s.recordsVersion);
   const asked = useMiniApps((s) => s.recordSearch);
@@ -545,6 +557,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const [typed, setTyped] = useState(asked ?? "");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [source, setSource] = useState<RecordQuery["source"]>(null);
   const [records, setRecords] = useState<MiniAppRecord[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
@@ -564,8 +577,8 @@ function RecordsPane({ app }: { app: MiniApp }) {
 
   const invalidRange = isInvalidDateRange(from, to);
   const query = useMemo<RecordQuery>(() => ({
-    after: null, limit: PAGE, ...localDateRange(from, to), search: search || null,
-  }), [from, to, search]);
+    after: null, limit: PAGE, ...localDateRange(from, to), search: search || null, source,
+  }), [from, to, search, source]);
   const queryRef = useRef({ appId: app.id, query });
   queryRef.current = { appId: app.id, query };
   const pageLoader = useMemo(
@@ -694,7 +707,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
     }
   };
 
-  const filtered = !!(search || from || to);
+  const filtered = !!(search || from || to || source);
   return (
     <div className="mini-app-pane flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -708,6 +721,15 @@ function RecordsPane({ app }: { app: MiniApp }) {
           />
         </label>
         <DateRangeInputs from={from} to={to} onFromChange={setFrom} onToChange={setTo} />
+        <label className="flex items-center gap-2 text-[12px] text-muted">
+          Source
+          <select className="field" value={source ?? ""} onChange={(e) => {
+            const value = e.currentTarget.value;
+            setSource(RECORD_SOURCES.find(([key]) => key === value)?.[0] || null);
+          }}>
+            {RECORD_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
         {filtered && (
           <button
             className="btn h-7 text-[11.5px]"
@@ -716,6 +738,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
               setSearch("");
               setFrom("");
               setTo("");
+              setSource(null);
             }}
           >
             <X size={11} /> Clear
@@ -732,7 +755,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
             {filtered ? (total === 1 ? " matches" : " match") : ""}
           </span>
         )}
-        <button className="btn h-7" onClick={() => void exportCsv()} disabled={invalidRange || total === 0 || loading || !!loadError || typed.trim() !== search}>
+        <button className="btn h-7" onClick={() => void exportCsv()} disabled={invalidRange || total === 0 || loading || !!loadError || typed.trim() !== search || prevQuery.current !== query}>
           <Download size={12} /> Export CSV
         </button>
       </div>

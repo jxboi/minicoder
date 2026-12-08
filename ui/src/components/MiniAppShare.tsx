@@ -125,8 +125,6 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const [address, setAddress] = useState<ShareAddress>("local");
   const [event, setEvent] = useState("");
   const [busy, setBusy] = useState(false);
-  const [checked, setChecked] = useState<{ link: string; result: LinkTest } | null>(null);
-  const [testing, setTesting] = useState(false);
   const events = useEvents((s) => s.list);
 
   const load = async () => {
@@ -178,7 +176,6 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
       const updated = await api.publishMiniApp(app.id, !share.published);
       useMiniApps.getState().setPublished(app.id, updated.published);
       await load();
-      setChecked(null);
       toast(updated.published ? `${app.name} is published` : `${app.name} isn't taking answers now`);
     } catch (e) {
       toast(`Couldn't change it: ${errorMessage(e)}`);
@@ -191,8 +188,12 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const prefill: Record<string, string> = {};
   const picked = pickable.find((e) => e.id === event);
   if (picked && eventKey) prefill[eventKey] = picked.id;
-  const full = base ? linkWith(base, prefill) : null;
-  const test = checked?.link === full ? checked.result : null;
+  const selectionUnavailable = !!event && !picked;
+  const full = base && !selectionUnavailable ? linkWith(base, prefill) : null;
+  const testKey = JSON.stringify([
+    app.revision, full, share.published, share.runnerOnline, share.publishedWebhooks,
+    share.registrationNote, error,
+  ]);
   const withQr = !!full && address !== "local";
   const seen = address === "network" ? seenAddress(app.id) : null;
   const moved = address === "network" && !!share.networkAddress && !!seen && seen !== share.networkAddress;
@@ -243,17 +244,15 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         <h3 className="section-title !mb-0">Share</h3>
         <ShareAddressRadioGroupView
           address={address}
-          onSelect={(next) => {
-            setAddress(next);
-            setChecked(null);
-          }}
+          onSelect={setAddress}
         />
 
-        {pickable.length > 0 && (
+        {(pickable.length > 0 || selectionUnavailable) && (
           <label className="flex items-center gap-2 self-start whitespace-nowrap text-[12px] text-muted">
             Preselect event
-            <select className="field !w-72" value={event} onChange={(e) => { setEvent(e.target.value); setChecked(null); }} aria-label="Preselect event">
+            <select className="field !w-72" value={event} onChange={(e) => setEvent(e.target.value)} aria-label="Preselect event">
               <option value="">None: the guest picks</option>
+              {selectionUnavailable && <option value={event} disabled>Selected event is unavailable</option>}
               {pickable.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.name} · {eventWhen(e).split(" – ")[0]}
@@ -261,6 +260,12 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
               ))}
             </select>
           </label>
+        )}
+
+        {selectionUnavailable && (
+          <p role="status" className="text-[12.5px] text-[var(--danger)]">
+            The selected event is no longer available. Choose another event or select “None: the guest picks” to share the general link.
+          </p>
         )}
 
         {why && <p className="max-w-[520px] text-[12.5px] text-muted" data-share-why>{why}</p>}
@@ -293,32 +298,8 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
                 <a className="btn" href={full} target="_blank" rel="noreferrer">
                   <ExternalLink size={12} /> Open
                 </a>
-                {address === "public" && (
-                  <button
-                    className="btn"
-                    disabled={testing}
-                    onClick={async () => {
-                      setTesting(true);
-                      try {
-                        const result = await api.testMiniAppLink(app.id, picked?.id);
-                        setChecked({ link: full, result });
-                      } catch (e) {
-                        setChecked({ link: full, result: { ok: false, status: null, message: errorMessage(e) } });
-                      } finally {
-                        setTesting(false);
-                      }
-                    }}
-                  >
-                    {testing ? "Testing…" : "Test link"}
-                  </button>
-                )}
+                {address === "public" && !error && <TestShareLink key={testKey} appId={app.id} eventId={picked?.id} />}
               </div>
-              {test && (
-                <p className={clsx("text-[12px]", test.ok ? "text-muted" : "text-[var(--danger)]")} role="status" data-share-test>
-                  {test.ok && <Check size={12} className="mr-1 inline" />}
-                  {test.message}
-                </p>
-              )}
               {moved && (
                 <p className="flex items-start gap-1.5 text-[12px] text-[var(--danger)]" data-share-moved>
                   <AlertTriangle size={12} className="mt-0.5 shrink-0" />
@@ -339,6 +320,38 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         )}
       </section>
     </div>
+  );
+}
+
+function TestShareLink({ appId, eventId }: { appId: string; eventId?: string }) {
+  const [result, setResult] = useState<LinkTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  return (
+    <>
+      <button
+        className="btn"
+        disabled={testing}
+        onClick={async () => {
+          setResult(null);
+          setTesting(true);
+          try {
+            setResult(await api.testMiniAppLink(appId, eventId));
+          } catch (e) {
+            setResult({ ok: false, status: null, message: errorMessage(e) });
+          } finally {
+            setTesting(false);
+          }
+        }}
+      >
+        {testing ? "Testing…" : "Test link"}
+      </button>
+      {result && (
+        <p className={clsx("basis-full text-[12px]", result.ok ? "text-muted" : "text-[var(--danger)]")} role="status" data-share-test>
+          {result.ok && <Check size={12} className="mr-1 inline" />}
+          {result.message}
+        </p>
+      )}
+    </>
   );
 }
 

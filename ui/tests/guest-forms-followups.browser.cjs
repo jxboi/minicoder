@@ -33,7 +33,9 @@ async function verify() {
   });
   placeholder.listen(0, "127.0.0.1");
   await once(placeholder, "listening");
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(process.env.PLAYWRIGHT_BROWSERS_PATH
+    ? { args: ["--disable-gpu"] }
+    : { channel: "chrome" });
   try {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 810 },
@@ -74,7 +76,7 @@ async function verify() {
       await button("Test link").click();
       await testResult.getByText(message).waitFor();
     }
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(22000);
     guest.setDefaultTimeout(12000);
 
     assert.deepEqual(await api("connection_list"), []);
@@ -167,6 +169,14 @@ async function verify() {
     await guest.reload();
     await guest.getByText(/couldn't select an available event/).waitFor();
     assert.equal(await guest.getByLabel("Event").inputValue(), "");
+    await page.getByText(/selected event is no longer available/).waitFor();
+    assert.equal(await events.inputValue(), second.id);
+    assert.equal(await page.locator(appPath).count(), 0);
+    assert.equal(await button("Copy link").count(), 0);
+    assert.equal(await button("Download PNG").count(), 0);
+    await shot("i223-event-unavailable");
+    await events.selectOption("");
+    assert.equal(new URL(await page.locator(appPath).textContent()).search, "");
     await api("event_set_closed", { id: first.id, closed: true });
     await guest.reload();
     await guest.getByText("No events are available for registration right now.").waitFor();
@@ -184,10 +194,18 @@ async function verify() {
       fields: [{ name: "name", label: "Name", type: "text", required: true }],
       settings: { event: { mode: "one", eventId: first.id, eventIds: [], whenFull: "refuse" } },
     } });
+    await api("event_set_closed", { id: first.id, closed: false });
     await api("mini_app_publish", { id: single.id, published: true });
     await page.reload();
     await openApp(single.name);
     await tab("Share").click();
+    await testLink("The link opens this Mini App's form for guests.");
+    const singleLink = await page.locator(appPath).textContent();
+    await api("event_set_closed", { id: first.id, closed: true });
+    await page.locator("[data-share-status]").getByText(/closed/i).waitFor();
+    assert.equal(await page.locator(appPath).textContent(), singleLink);
+    assert.equal(await testResult.count(), 0);
+    await shot("i222-stale-test-cleared");
     await testLink("The link reaches this Mini App, but registration is unavailable.");
     await shot("i209-closed-link");
     await publicAddress(`http://127.0.0.1:${placeholder.address().port}`);
@@ -238,9 +256,44 @@ async function verify() {
     await shot("i216-record-sources");
     await page.getByTitle("Dark", { exact: true }).click();
     await shot("i216-record-sources-dark");
+    const source = page.getByRole("combobox", { name: "Source" });
+    await source.selectOption("practice");
+    await row("Riley Guest").waitFor({ state: "detached" });
+    await row("Morgan Practice").waitFor();
+    await source.selectOption("exclude_practice");
+    await row("Morgan Practice").waitFor({ state: "detached" });
+    await row("Riley Guest").waitFor();
+    const [guestDownload] = await Promise.all([page.waitForEvent("download"), button("Export CSV").click()]);
+    const guestCsv = await readFile(await guestDownload.path(), "utf8");
+    assert.match(guestCsv, /,Riley Guest,riley@example\.test,page,/);
+    assert.doesNotMatch(guestCsv, /Morgan Practice/);
+    await shot("i225-guest-records-dark");
+    await button("Clear").click();
+    await row("Morgan Practice").waitFor();
+    await row("Riley Guest").waitFor();
+
     await tab("Overview").click();
     await page.getByRole("region", { name: "Records over time" }).getByText("Practice", { exact: true }).waitFor();
     console.log("PASS #216 practice and guest records remain distinct in Records and CSV");
+    await tab("Settings").click();
+    const slug = page.getByLabel("URL slug");
+    const oldLink = new URL("/apps/" + await slug.inputValue(), runner).href;
+    await slug.fill("contact-follow-up-updated");
+    await page.getByText(/changing the published URL breaks existing links/i).waitFor();
+    await shot("i224-published-url-warning");
+    page.once("dialog", async (dialog) => {
+      assert.match(dialog.message(), /links and printed QR codes will stop working/);
+      await dialog.dismiss();
+    });
+    await button("Save").click();
+    assert.equal((await guest.goto(oldLink)).status(), 200);
+    page.once("dialog", (dialog) => dialog.accept());
+    await button("Save").click();
+    const newLink = new URL("/apps/contact-follow-up-updated", runner).href;
+    await page.getByText("/apps/contact-follow-up-updated", { exact: true }).waitFor();
+    assert.equal((await guest.goto(oldLink)).status(), 404);
+    assert.equal((await guest.goto(newLink)).status(), 200);
+    console.log("PASS #222–#225 live link invalidation, explicit event choice, slug confirmation and source-filtered CSV");
     await context.close();
     if (page.video()) await page.video().saveAs(join(media, "walkthrough.webm"));
   } finally {

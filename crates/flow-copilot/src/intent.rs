@@ -4,7 +4,7 @@
 //! These are warnings for the user to check before relying on the draft,
 //! unlike the harmless repairs in a draft's notes.
 
-use flow_core::{NodeCategory, Workflow};
+use flow_core::{Node, NodeCategory, Workflow};
 use serde_json::Value;
 
 use crate::check::Catalog;
@@ -48,6 +48,9 @@ pub(crate) fn draft_warnings(
             ));
         }
     }
+
+    echo_warnings(&text, wf, &mut out);
+    form_warnings(description, &text, wf, &mut out);
 
     let times = times_in(&text);
     let schedules: Vec<_> = wf
@@ -122,6 +125,227 @@ pub(crate) fn draft_warnings(
         }
     }
     out
+}
+
+fn echo_warnings(text: &str, wf: &Workflow, out: &mut Vec<String>) {
+    let exact = [
+        "exact same",
+        "exact text",
+        "exactly as typed",
+        "unchanged",
+        "verbatim",
+        "echos back",
+        "echoes back",
+        "原样",
+        "一模一样",
+    ];
+    let message = ["echo", "message", "msg", "text", "back", "文字", "消息"];
+    if !exact.iter().any(|phrase| text.contains(phrase))
+        || !message.iter().any(|word| text.contains(word))
+    {
+        return;
+    }
+
+    let mut displays = wf.nodes.iter().filter(|node| node.kind == "output.display");
+    let preserves_text = displays.next().is_some_and(|display| {
+        matches!(
+            display.config["format"].as_str(),
+            None | Some("auto" | "text")
+        ) && wf
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "trigger.manual")
+            .any(|start| {
+                form_fields(start).iter().any(|field| {
+                    let Some(name) = field["name"].as_str().filter(|name| !name.is_empty()) else {
+                        return false;
+                    };
+                    matches!(field["type"].as_str(), Some("text" | "long_text"))
+                        && wf.nodes.iter().any(|step| {
+                            selects_text(step, name)
+                                && only_input_from(wf, step, start)
+                                && only_input_from(wf, display, step)
+                        })
+                })
+            })
+    }) && displays.next().is_none();
+    if !preserves_text {
+        out.push("Check the exact-text output in Preview. Display may show the whole input or a changed value. Pass only the original text field to Display.".into());
+    }
+    if wf.nodes.iter().any(|n| n.kind == "output.write_file") {
+        out.push("The draft also writes a file. Remove Write file if you only want to display the original text.".into());
+    }
+}
+
+fn selects_text(step: &Node, field: &str) -> bool {
+    let expression = format!("input.{field}");
+    match step.kind.as_str() {
+        "logic.code" => step.config["script"]
+            .as_str()
+            .is_some_and(|script| script.trim() == expression),
+        // Transform may parse a string that looks like a JSON object or array.
+        "data.set" => step.config["value"].as_str().is_some_and(|value| {
+            value
+                .trim()
+                .strip_prefix("{{")
+                .and_then(|s| s.strip_suffix("}}"))
+                .is_some_and(|s| s.trim() == expression)
+        }),
+        _ => false,
+    }
+}
+
+fn only_input_from(wf: &Workflow, target: &Node, source: &Node) -> bool {
+    let mut incoming = wf.edges.iter().filter(|e| e.target == target.id);
+    incoming
+        .next()
+        .is_some_and(|edge| edge.source == source.id && edge.source_port == "out")
+        && incoming.next().is_none()
+}
+
+fn form_fields(node: &Node) -> &[Value] {
+    node.config["fields"].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn form_warnings(description: &str, text: &str, wf: &Workflow, out: &mut Vec<String>) {
+    let forms: Vec<_> = wf
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "trigger.form")
+        .collect();
+    let asks_for_fields = text.contains("form") && text.contains("required");
+    if forms.is_empty() {
+        if asks_for_fields {
+            out.push("The draft has no Form trigger for guests to answer.".into());
+        }
+        return;
+    }
+
+    let returns_result = ["calculation", "calculate", "total", "computed"]
+        .iter()
+        .any(|word| text.contains(word))
+        && ["on the page", "after submission", "after submitting"]
+            .iter()
+            .any(|phrase| text.contains(phrase));
+    let fields = named_fields(text);
+    for form in forms {
+        for &(label, field_type) in &fields {
+            let found = form_fields(form).iter().find(|field| {
+                [field["label"].as_str(), field["name"].as_str()]
+                    .into_iter()
+                    .flatten()
+                    .any(|name| words(&name.to_lowercase()) == words(label))
+            });
+            match (found, field_type) {
+                (None, _) => out.push(format!(
+                    "The form is missing the requested “{label}” field."
+                )),
+                (Some(field), Some(kind)) if field["type"] != kind => {
+                    out.push(format!(
+                        "The form field “{label}” needs the {kind} field type."
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if returns_result && form.config["respond"] != "with the result" {
+            out.push("The guest page sends a fixed reply. Set the Form trigger to respond with the result to show the calculated confirmation.".into());
+        }
+    }
+    if returns_result {
+        let has_display = wf.nodes.iter().any(|n| n.kind == "output.display");
+        if !has_display {
+            out.push("Add a Display node for the calculated guest confirmation.".into());
+        }
+        if wf.nodes.iter().any(passes_input_unchanged) {
+            out.push("A calculation step passes the submitted answers through unchanged. Add the requested calculation before publishing.".into());
+        }
+        if let Some(at) = description.to_ascii_lowercase().find("example:")
+            && let Some(example) = clauses(&description[at + 8..])
+                .first()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+        {
+            out.push(format!("Check the calculated confirmation in Preview before publishing. Expected example: {example}."));
+        } else {
+            out.push("Check the calculated confirmation in Preview before publishing.".into());
+        }
+    }
+}
+
+fn passes_input_unchanged(n: &Node) -> bool {
+    n.kind == "logic.code"
+        && n.config["script"].as_str().is_none_or(|script| {
+            let code = script
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            matches!(code.trim(), "input" | "return input;" | "")
+        })
+}
+
+/// Identify fields explicitly named after "required" or "optional", or
+/// annotated with a supported field type inside that list.
+fn named_fields(text: &str) -> Vec<(&str, Option<&str>)> {
+    let mut fields = Vec::new();
+    for clause in clauses(text) {
+        let mut in_list = false;
+        for part in clause.split(',').flat_map(|part| part.split(" and ")) {
+            let part = part.trim();
+            let words_before_type = part.split_once('(').map_or(part, |(name, _)| name).trim();
+            let explicitly_marked = words_before_type
+                .strip_prefix("required ")
+                .or_else(|| words_before_type.strip_prefix("optional "));
+            if explicitly_marked.is_some()
+                || words_before_type.contains(" required ")
+                || words_before_type.contains(" optional ")
+            {
+                in_list = true;
+            }
+            if !in_list {
+                continue;
+            }
+            let label = explicitly_marked
+                .or_else(|| {
+                    words_before_type
+                        .rsplit_once(" required ")
+                        .map(|(_, name)| name)
+                })
+                .or_else(|| {
+                    words_before_type
+                        .rsplit_once(" optional ")
+                        .map(|(_, name)| name)
+                })
+                .unwrap_or(words_before_type)
+                .trim();
+            if label.is_empty()
+                || words(label).len() > 3
+                || words(label).iter().any(|word| {
+                    matches!(
+                        *word,
+                        "a" | "an" | "the" | "with" | "is" | "are" | "fields" | "should"
+                    )
+                })
+            {
+                continue;
+            }
+            let kind = part
+                .split_once('(')
+                .and_then(|(_, info)| info.split_whitespace().next())
+                .map(|word| word.trim_end_matches(')'))
+                .filter(|word| {
+                    [
+                        "text", "email", "number", "checkbox", "date", "url", "phone",
+                    ]
+                    .contains(word)
+                });
+            if !fields.iter().any(|(name, _)| *name == label) {
+                fields.push((label, kind));
+            }
+        }
+    }
+    fields
 }
 
 /// The node id in a note like "node `show`: …".
@@ -381,6 +605,18 @@ fn requirement(text: &str, f: &Value) -> Option<bool> {
             || padded.contains(" mandatory ")
             || padded.contains(" must ");
         let opt = padded.contains(" optional ");
+        if req && opt {
+            for part in clause.split(" and ") {
+                let part = format!(" {} ", words(part).join(" "));
+                if names.iter().any(|n| part.contains(&format!(" {n} "))) {
+                    if part.contains(" required ") {
+                        found = Some(true);
+                    } else if part.contains(" optional ") {
+                        found = Some(false);
+                    }
+                }
+            }
+        }
         match (req, opt) {
             (true, false) => found = Some(true),
             (false, true) => found = Some(false),

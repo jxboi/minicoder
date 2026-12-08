@@ -258,6 +258,17 @@ pub enum MiniAppDeleteResult {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RecordSourceFilter {
+    Page,
+    Practice,
+    ExcludePractice,
+    Workflow,
+    Import,
+}
+
 /// Which records to list: newest first, `limit` at a time from `after`
 /// (a page's `next`), received in `[from, to)` and matching `search`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -275,6 +286,7 @@ pub struct RecordQuery {
     pub to: Option<i64>,
     /// A confirmation number, or text in any answer (case ignored).
     pub search: Option<String>,
+    pub source: Option<RecordSourceFilter>,
 }
 
 /// One page of records.
@@ -980,16 +992,29 @@ impl Store {
                         .replace('_', "\\_")
                 )
             });
-        // Filters shared by the page and its total.
+        let source = match query.source {
+            None => None,
+            Some(RecordSourceFilter::ExcludePractice) => Some("exclude_practice"),
+            Some(RecordSourceFilter::Page) => Some(RecordSource::Page.as_str()),
+            Some(RecordSourceFilter::Practice) => Some(RecordSource::Practice.as_str()),
+            Some(RecordSourceFilter::Workflow) => Some(RecordSource::Workflow.as_str()),
+            Some(RecordSourceFilter::Import) => Some(RecordSource::Import.as_str()),
+        };
+        // Keep the guest page filter consistent with RecordSource::parse for older rows.
         let filter = "app_id = ?1
             AND (?2 IS NULL OR created_at >= ?2)
             AND (?3 IS NULL OR created_at < ?3)
+            AND CASE ?5
+                WHEN 'exclude_practice' THEN source != 'practice'
+                WHEN 'page' THEN source NOT IN ('practice', 'workflow', 'import')
+                ELSE (?5 IS NULL OR source = ?5)
+            END
             AND (?4 IS NULL OR confirmation LIKE ?4 ESCAPE '\\'
                  OR EXISTS (SELECT 1 FROM json_tree(mini_app_records.\"values\")
                             WHERE type = 'text' AND value LIKE ?4 ESCAPE '\\'))";
         let total: i64 = self.conn.query_row(
             &format!("SELECT COUNT(*) FROM mini_app_records WHERE {filter}"),
-            params![app_id, query.from, query.to, search],
+            params![app_id, query.from, query.to, search, source],
             |r| r.get(0),
         )?;
         let (after_at, after_seq) = after.unzip();
@@ -998,9 +1023,9 @@ impl Store {
                     event_id, status, reason, seats, created_at, rowid
              FROM mini_app_records
              WHERE {filter}
-               AND (?5 IS NULL OR created_at < ?5 OR (created_at = ?5 AND rowid < ?6))
+               AND (?6 IS NULL OR created_at < ?6 OR (created_at = ?6 AND rowid < ?7))
              ORDER BY created_at DESC, rowid DESC
-             LIMIT ?7"
+             LIMIT ?8"
         ))?;
         let rows = stmt.query_map(
             params![
@@ -1008,6 +1033,7 @@ impl Store {
                 query.from,
                 query.to,
                 search,
+                source,
                 after_at,
                 after_seq,
                 limit + 1
