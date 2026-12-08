@@ -212,6 +212,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         routine::email_reject,
         routine::email_send_again,
         routine::email_check_sent,
+        routine::email_edit,
         routine::inbox,
         routine::routine_rerun,
         routine::routine_settings,

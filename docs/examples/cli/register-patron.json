@@ -1,7 +1,7 @@
 {
   "id": "cli-register-patron",
   "name": "Register patron",
-  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email. Turn triggers on, then add a record with Try it: a confirmed RSVP shows its confirmation, one that arrived when Gala Night was full says so. Needs the Gala RSVP mini app and its Gala Night event.",
+  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email, and emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP mini app, its Gala Night event and an Outlook connection named outlook with Also send mail. Turn triggers on, then add a record with Try it.",
   "nodes": [
     {
       "id": "submitted",
@@ -18,46 +18,46 @@
       "kind": "logic.if",
       "label": "Got a seat?",
       "position": { "x": 300, "y": 0 },
-      "config": { "condition": "{{ input == \"confirmed\" }}" }
+      "config": { "condition": "{{ input.status == \"confirmed\" }}" }
     },
     {
-      "id": "registered",
-      "kind": "data.transform",
-      "label": "Registered",
+      "id": "email_registered",
+      "kind": "output.mini_app_email",
+      "label": "Email: you're registered",
       "position": { "x": 600, "y": -100 },
       "config": {
-        "template": "Registered {{ nodes.submitted.output.patron_name }} for {{ nodes.submitted.output.event.name }} on {{ nodes.submitted.output.event.starts }}, confirmation {{ nodes.submitted.output.confirmation }}"
+        "miniApp": "gala-rsvp",
+        "connection": "outlook",
+        "to": "email",
+        "approve": false,
+        "subject": "You're registered for {{ event.name }}",
+        "body": "Hi {{ patron_name }},\n\nYou're registered for **{{ event.name }}** on {{ event.starts }}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.",
+        "fullSubject": "Sorry, {{ event.name }} is full",
+        "fullBody": "Hi {{ patron_name }},\n\nSorry, {{ event.name }} is full, so we couldn't register you.",
+        "onFailure": "fail"
       }
     },
     {
-      "id": "full",
-      "kind": "data.transform",
-      "label": "Event full",
+      "id": "email_full",
+      "kind": "output.mini_app_email",
+      "label": "Email: sorry, it's full",
       "position": { "x": 600, "y": 100 },
       "config": {
-        "template": "{{ nodes.submitted.output.event.name }} is full, {{ nodes.submitted.output.patron_name }} not registered"
+        "miniApp": "gala-rsvp",
+        "connection": "outlook",
+        "to": "email",
+        "approve": false,
+        "subject": "You're registered for {{ event.name }}",
+        "body": "Hi {{ patron_name }},\n\nYou're registered for **{{ event.name }}** on {{ event.starts }}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.",
+        "fullSubject": "Sorry, {{ event.name }} is full",
+        "fullBody": "Hi {{ patron_name }},\n\nSorry, {{ event.name }} is full, so we couldn't register you.",
+        "onFailure": "fail"
       }
-    },
-    {
-      "id": "show_registered",
-      "kind": "output.display",
-      "label": "Show registration",
-      "position": { "x": 900, "y": -100 },
-      "config": { "title": "Registered" }
-    },
-    {
-      "id": "show_full",
-      "kind": "output.display",
-      "label": "Show full",
-      "position": { "x": 900, "y": 100 },
-      "config": { "title": "Event full" }
     }
   ],
   "edges": [
-    { "id": "e1", "source": "submitted", "sourcePort": "status", "target": "confirmed", "targetPort": "in" },
-    { "id": "e2", "source": "confirmed", "sourcePort": "true", "target": "registered", "targetPort": "in" },
-    { "id": "e3", "source": "confirmed", "sourcePort": "false", "target": "full", "targetPort": "in" },
-    { "id": "e4", "source": "registered", "sourcePort": "out", "target": "show_registered", "targetPort": "in" },
-    { "id": "e5", "source": "full", "sourcePort": "out", "target": "show_full", "targetPort": "in" }
+    { "id": "e1", "source": "submitted", "sourcePort": "record", "target": "confirmed", "targetPort": "in" },
+    { "id": "e2", "source": "confirmed", "sourcePort": "true", "target": "email_registered", "targetPort": "record" },
+    { "id": "e3", "source": "confirmed", "sourcePort": "false", "target": "email_full", "targetPort": "record" }
   ]
 }

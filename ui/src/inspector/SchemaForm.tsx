@@ -12,7 +12,7 @@ import { NotionDataSourcePicker, NotionRulesEditor, NotionWriteTarget } from "..
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 import { FormFieldsEditor } from "./FormFieldsEditor";
-import { EventPicker, MiniAppPicker } from "./MiniAppPickers";
+import { EmailFieldPicker, EventPicker, MiniAppPicker } from "./MiniAppPickers";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -42,6 +42,7 @@ export interface FieldSchema {
     | "notion_update_target"
     | "form_fields"
     | "mini_app"
+    | "mini_app_email_field"
     | "event";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
@@ -232,6 +233,8 @@ function Control({
       if (widget === "mini_app")
         return <MiniAppPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.miniApp ?? ""))} />;
       if (widget === "event") return <EventPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "mini_app_email_field")
+        return <EmailFieldPicker id={id} value={text} app={typeof siblings?.miniApp === "string" ? siblings.miniApp : ""} onChange={onChange} />;
       if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mcp_tool") return <McpToolPicker id={id} server={server} value={text} onChange={onChange} />;
       if (widget) {

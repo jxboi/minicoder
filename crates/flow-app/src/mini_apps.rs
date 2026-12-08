@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flow_core::Workflow;
-use flow_nodes::kinds::{MINI_APP, MINI_APP_ADD};
-use flow_nodes::mini_apps::{AddError, FieldError, MiniAppData, RunRef, submission};
+use flow_nodes::kinds::{MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL};
+use flow_nodes::mini_apps::{AddError, EmailRequest, FieldError, MiniAppData, RunRef, submission};
 use flow_nodes::nodes::form;
 use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
 use flow_store::Store;
@@ -133,6 +133,8 @@ pub struct MiniApps {
     pub(crate) db: Db,
     /// Where new records' runs start; set once the hub is built.
     hub: Arc<Mutex<Option<TriggerHub>>>,
+    /// Where **Email the patron** queues its email (Phase 3b).
+    outbox: Option<crate::outbox::Outbox>,
 }
 
 /// Checks `values` with the Form trigger's rules against a revision's
@@ -147,7 +149,99 @@ impl MiniApps {
         Self {
             db,
             hub: Arc::default(),
+            outbox: None,
         }
+    }
+
+    /// **Email the patron** sends through this outbox (the one Inbox
+    /// approves from).
+    pub fn with_outbox(mut self, outbox: crate::outbox::Outbox) -> Self {
+        self.outbox = Some(outbox);
+        self
+    }
+
+    /// The Email fields of `fields` (a revision's), in form order.
+    pub fn email_fields(fields: &Value) -> Vec<form::FormField> {
+        form::fields(&serde_json::json!({ "fields": fields }))
+            .into_iter()
+            .filter(|f| f.ty == "email")
+            .collect()
+    }
+
+    async fn email_record(&self, req: EmailRequest) -> AppResult<flow_store::outbox::OutboxEmail> {
+        let outbox = self
+            .outbox
+            .clone()
+            .ok_or("sending mail isn't available here")?;
+        let (app, record_id) = (req.app.clone(), req.record.clone());
+        let (app, record, current, submission) = self
+            .db
+            .call(move |s| {
+                let app = s.mini_app(&s.mini_app_id(&app)?)?;
+                let record = s.record(&record_id)?;
+                let current = s.mini_app_revision(&app.id, None)?;
+                let (submission, _) = submission_of(s, &record)?;
+                Ok((app, record, current, submission))
+            })
+            .await?;
+        if record.app_id != app.id {
+            return Err(format!(
+                "that record isn't one of “{}”'s; connect the record from this app's Mini app submitted",
+                app.name
+            ));
+        }
+        // The address comes from the record's own Email field, and only
+        // from there.
+        let emails = Self::email_fields(&current.fields);
+        let field = match req.to.as_str() {
+            "" => emails
+                .first()
+                .ok_or_else(|| format!("“{}” has no Email field to send to", app.name))?,
+            key => emails
+                .iter()
+                .find(|f| f.name == key)
+                .ok_or_else(|| format!("To: “{}” has no Email field `{key}`", app.name))?,
+        };
+        let address = record.values[&field.name]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !flow_nodes::nodes::outlook::send::valid_address(&address) {
+            return Err(format!(
+                "record {} has no email address in {}",
+                record.confirmation, field.label
+            ));
+        }
+        let (subject, body) = flow_nodes::nodes::mini_app::compose(
+            &submission,
+            (&req.subject, &req.body),
+            (&req.full_subject, &req.full_body),
+        )
+        .map_err(|e| e.0)?;
+        let workflow = (!req.run.workflow_id.is_empty()).then_some(req.run.workflow_id);
+        outbox
+            .queue_for_record(crate::outbox::RecordEmail {
+                key: format!(
+                    "mini_app:{}:{}:{}:{}",
+                    app.id,
+                    record.id,
+                    workflow.as_deref().unwrap_or(""),
+                    req.node_id
+                ),
+                connection: req.connection,
+                record_id: record.id,
+                to: flow_store::outbox::Recipient {
+                    name: String::new(),
+                    address,
+                },
+                subject,
+                body,
+                workflow_id: workflow,
+                run_id: (!req.run.run_id.is_empty()).then_some(req.run.run_id),
+                approve: req.approve,
+            })
+            .await
     }
 
     /// Starts new records' runs on `hub` from now on.
@@ -434,7 +528,7 @@ async fn settle(db: &Db, start: PendingStart, outcome: StartOutcome) {
 pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
     let mut problems = Vec::new();
     for node in &workflow.nodes {
-        if node.kind != MINI_APP && node.kind != MINI_APP_ADD {
+        if node.kind != MINI_APP && node.kind != MINI_APP_ADD && node.kind != MINI_APP_EMAIL {
             continue;
         }
         let label = node.label.clone().unwrap_or_else(|| node.id.clone());
@@ -451,6 +545,23 @@ pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
             .into_iter()
             .map(|f| f.name)
             .collect();
+        if node.kind == MINI_APP_EMAIL {
+            // Only to the record's own address: To must be an Email field.
+            let emails = MiniApps::email_fields(&app.fields);
+            match node.config["to"].as_str().unwrap_or("").trim() {
+                "" if emails.is_empty() => problems.push(format!(
+                    "{label}: “{}” has no Email field to send to",
+                    app.name
+                )),
+                "" => {}
+                to if !emails.iter().any(|f| f.name == to) => problems.push(format!(
+                    "{label}: To must be one of “{}”'s Email fields, not `{to}`",
+                    app.name
+                )),
+                _ => {}
+            }
+            continue;
+        }
         let known = |port: &str| keys.iter().any(|k| k == port);
         let mut missing = Vec::new();
         for e in &workflow.edges {
@@ -551,6 +662,11 @@ impl MiniAppData for MiniApps {
             .await
             .map(|(v, _)| v)
             .map_err(AddError::Failed)
+    }
+
+    async fn email(&self, req: EmailRequest) -> Result<Value, String> {
+        let row = self.email_record(req).await?;
+        serde_json::to_value(row).map_err(|e| e.to_string())
     }
 
     async fn latest(&self, app: &str) -> Result<Option<Value>, String> {

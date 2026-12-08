@@ -1,7 +1,8 @@
 //! What nodes may read and add of mini apps (docs/MINI-APPS-PLAN.md,
-//! Phases 1c and 3): behind a trait, so this crate needn't know about the
-//! database. **Mini app summary**, **Mini app submitted**, **Add to mini
-//! app** and **Event availability** go through [`MiniAppData`], which the
+//! Phases 1c, 3 and 3b): behind a trait, so this crate needn't know about
+//! the database. **Mini app summary**, **Mini app submitted**, **Add to
+//! mini app**, **Event availability** and **Email the patron** go through
+//! [`MiniAppData`], which the
 //! app answers from its store (`flow-app`'s `MiniApps`); tests and
 //! [`crate::NodeDeps::new`] have none.
 
@@ -47,10 +48,36 @@ impl AddError {
 
 /// The run a node adds a record from, for its `source_run` and the loop
 /// guard.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunRef {
     pub run_id: String,
     pub workflow_id: String,
+}
+
+/// What **Email the patron** asks to send: one email about one record,
+/// to the record's own address, at most once for this node.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EmailRequest {
+    /// The mini app, by id or slug.
+    pub app: String,
+    /// The record's id (from the `record` input).
+    pub record: String,
+    /// The Email field to send to; empty: the app's first one.
+    pub to: String,
+    /// The Outlook connection, by name.
+    pub connection: String,
+    /// Templates for a confirmed record (or one with no event)…
+    pub subject: String,
+    pub body: String,
+    /// …and for one that got no seat.
+    pub full_subject: String,
+    pub full_body: String,
+    /// Put it in the Inbox for approval instead of sending it.
+    pub approve: bool,
+    /// The run and node asking: with the app and record, what makes it
+    /// one email.
+    pub run: RunRef,
+    pub node_id: String,
 }
 
 /// Mini apps and events, as workflow nodes see them. A mini app is named
@@ -79,6 +106,14 @@ pub trait MiniAppData: Send + Sync {
     /// An event's seats right now, by id or exact name (case ignored):
     /// `{ open, quota, seats_taken, seats_left, full, event }`.
     async fn availability(&self, event: &str) -> Result<Value, String>;
+
+    /// **Email the patron**: queues (or, to approve, proposes) the email
+    /// for `req.record`, once per record and node, and sends it if it's
+    /// due. Answers its outbox row; a second call for the same record and
+    /// node answers the first one's row and sends nothing.
+    async fn email(&self, _req: EmailRequest) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
 }
 
 /// No mini apps: outside the app (tests, plugins' own engines).

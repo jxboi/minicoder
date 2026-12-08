@@ -601,6 +601,118 @@
     }
   },
   {
+    "kind": "output.mini_app_email",
+    "label": "Email the patron",
+    "category": "output",
+    "description": "Email a record's own address once through Outlook: confirmed, or full",
+    "icon": "mail-check",
+    "inputs": [
+      {
+        "id": "record",
+        "label": "Record",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "sent",
+        "label": "Sent",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "error",
+        "label": "Error",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "approve": {
+          "default": false,
+          "description": "Off: Send automatically, at most once per record. On: each email waits in the Inbox with its recipient, subject and text, and an edit needs a new approval.",
+          "title": "Approve each email in the Inbox",
+          "type": "boolean"
+        },
+        "body": {
+          "default": "Hi,\n\nYou're registered{% if event %} for **{{ event.name }}** on {{ event.starts }}{% endif %}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.",
+          "description": "Plain text or simple Markdown (**bold**, *italic*, [links](https://…), - lists). Values are escaped.",
+          "title": "Message (confirmed)",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "connection": {
+          "default": "",
+          "description": "An Outlook connection with Also send mail (Settings → Connections). It sends only to the record's own address: no CC, BCC or attachments.",
+          "title": "Outlook connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "fullBody": {
+          "default": "Hi,\n\nSorry, {% if event %}{{ event.name }}{% else %}the event{% endif %} is full, so we couldn't register you.",
+          "description": "No confirmation number: the patron isn't registered.",
+          "title": "Message (full)",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "fullSubject": {
+          "default": "Sorry, {% if event %}{{ event.name }}{% else %}it{% endif %} is full",
+          "description": "Sent when the event was full: the record's status is full.",
+          "title": "Subject (full)",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "miniApp": {
+          "default": "",
+          "description": "Its records are checked against the app's current fields.",
+          "title": "Mini app",
+          "type": "string",
+          "x-widget": "mini_app"
+        },
+        "onFailure": {
+          "default": "fail",
+          "description": "fail: the step fails with the reason. continue: the reason goes to Error.",
+          "enum": [
+            "fail",
+            "continue"
+          ],
+          "title": "On failure",
+          "type": "string"
+        },
+        "subject": {
+          "default": "You're registered{% if event %} for {{ event.name }}{% endif %}",
+          "description": "Sent when the record got a seat, or has no event. Use the record's fields by key, {{ confirmation }} and {{ event.name }}, {{ event.starts }}.",
+          "title": "Subject (confirmed)",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "to": {
+          "default": "",
+          "description": "One of the mini app's Email fields. Empty: its first.",
+          "title": "To",
+          "type": "string",
+          "x-widget": "mini_app_email_field"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "miniApp",
+        "connection",
+        "to",
+        "approve",
+        "subject",
+        "body",
+        "fullSubject",
+        "fullBody",
+        "onFailure"
+      ],
+      "x-summary": "miniApp"
+    }
+  },
+  {
     "kind": "data.event_availability",
     "label": "Event availability",
     "category": "data",

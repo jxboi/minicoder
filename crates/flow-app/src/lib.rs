@@ -194,7 +194,10 @@ impl AppServices {
         .with_servers(db.with(|s| s.mcp_servers()).unwrap_or_default());
         // Mini app nodes add and read records through the service; it
         // starts their runs once the hub below exists.
-        let mini_apps = mini_apps::MiniApps::new(db.clone());
+        // One outbox for Inbox approvals and Email the patron, so they
+        // share what's in flight.
+        let outbox = outbox::Outbox::new(db.clone(), &vault, microsoft.clone());
+        let mini_apps = mini_apps::MiniApps::new(db.clone()).with_outbox(outbox.clone());
         let labeler = flow_nodes::nodes::github::Labeler::new(secrets.clone(), github_api.clone());
         let mut deps = NodeDeps::new(ai.ai.clone())
             .with_secrets(secrets)
@@ -224,7 +227,7 @@ impl AppServices {
             routines::Routines::new(db.clone(), engine.clone(), data_dir.clone(), supervisor)
                 .with_github_api(github_api)
                 .with_labels(labels::Labels::new(db.clone(), labeler))
-                .with_outbox(outbox::Outbox::new(db.clone(), &vault, microsoft.clone()));
+                .with_outbox(outbox);
         let history = History {
             db: db.clone(),
             on_saved: on_run_saved,

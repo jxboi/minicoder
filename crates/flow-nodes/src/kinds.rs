@@ -15,6 +15,7 @@ pub const WAIT_FOR_WEBHOOK: &str = "logic.wait_for_webhook";
 pub const ASK: &str = "logic.ask";
 pub const MINI_APP: &str = "trigger.mini_app";
 pub const MINI_APP_ADD: &str = "output.mini_app_add";
+pub const MINI_APP_EMAIL: &str = "output.mini_app_email";
 pub const EVENT_AVAILABILITY: &str = "data.event_availability";
 
 /// Every constant above.
@@ -33,5 +34,6 @@ pub const ALL: &[&str] = &[
     ASK,
     MINI_APP,
     MINI_APP_ADD,
+    MINI_APP_EMAIL,
     EVENT_AVAILABILITY,
 ];
