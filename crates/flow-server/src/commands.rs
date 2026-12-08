@@ -84,6 +84,9 @@ struct OutlookConnect {
     /// Also ask for Mail.Read, to read message text.
     #[serde(default)]
     read_text: bool,
+    /// Also ask for Mail.Send, to send replies the user approves.
+    #[serde(default)]
+    send_mail: bool,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +178,20 @@ struct LabelDecision {
 struct ReplyReview {
     id: String,
     message_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmailApprove {
+    id: String,
+    approval: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmailSendAgain {
+    id: String,
+    attempts: i64,
 }
 
 #[derive(Deserialize)]
@@ -459,7 +476,8 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "outlook_setup" => ok(s.mail.setup()),
         "outlook_connect" => {
             let c: OutlookConnect = args(body)?;
-            ok(s.mail.start(c.client_id, c.reconnect, c.read_text)?)
+            ok(s.mail
+                .start(c.client_id, c.reconnect, c.read_text, c.send_mail)?)
         }
         "outlook_connect_wait" => {
             let Id { id } = args(body)?;
@@ -661,6 +679,26 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "reply_draft_discard" => {
             let Id { id } = args(body)?;
             ok(s.routines.discard_reply_draft(&id).await?)
+        }
+        "reply_propose" => {
+            let Id { id } = args(body)?;
+            ok(s.routines.propose_reply(&id).await?)
+        }
+        "email_approve" => {
+            let EmailApprove { id, approval } = args(body)?;
+            ok(s.routines.approve_email(&id, &approval).await?)
+        }
+        "email_reject" => {
+            let Id { id } = args(body)?;
+            ok(s.routines.reject_email(&id).await?)
+        }
+        "email_send_again" => {
+            let EmailSendAgain { id, attempts } = args(body)?;
+            ok(s.routines.send_email_again(&id, attempts).await?)
+        }
+        "email_check_sent" => {
+            let Id { id } = args(body)?;
+            ok(s.routines.check_sent_items(&id).await?)
         }
         "routine_rerun" => {
             let RunId { run_id } = args(body)?;

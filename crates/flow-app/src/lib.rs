@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod mini_app_templates;
 pub mod mini_apps;
 pub mod notion;
+pub mod outbox;
 pub mod overview;
 pub mod plugins;
 pub mod routines;
@@ -222,7 +223,8 @@ impl AppServices {
         let routines =
             routines::Routines::new(db.clone(), engine.clone(), data_dir.clone(), supervisor)
                 .with_github_api(github_api)
-                .with_labels(labels::Labels::new(db.clone(), labeler));
+                .with_labels(labels::Labels::new(db.clone(), labeler))
+                .with_outbox(outbox::Outbox::new(db.clone(), &vault, microsoft.clone()));
         let history = History {
             db: db.clone(),
             on_saved: on_run_saved,

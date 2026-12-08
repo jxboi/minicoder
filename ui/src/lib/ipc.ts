@@ -6,6 +6,7 @@ import type {
   Reviewed,
   PageReviewed,
   DraftView,
+  OutboxEmail,
   LabelProposal,
   CaseDraft,
   NewCase,
@@ -164,7 +165,9 @@ export interface Api {
   /** Starts a sign-in (opening the browser on the desktop); `reconnect`
    * is the id of the connection to sign in again for. `readText` also asks
    * for Mail.Read, so **What needs a reply?** can read message text. */
-  outlookConnect(clientId: string | null, reconnect: string | null, readText: boolean): Promise<SignIn>;
+  /** `sendMail` (**Also send mail**) also asks for Mail.Send, so approved
+   * replies can be sent. */
+  outlookConnect(clientId: string | null, reconnect: string | null, readText: boolean, sendMail?: boolean): Promise<SignIn>;
   /** Resolves with the connections once the sign-in finishes. */
   outlookConnectWait(id: string): Promise<ConnectionStatus[]>;
   outlookConnectCancel(id: string): Promise<void>;
@@ -269,6 +272,19 @@ export interface Api {
    * answers; naming the item's newer question answers that one instead. */
   saveReplyDraft(id: string, messageId: string, body: string): Promise<DraftView>;
   discardReplyDraft(id: string): Promise<DraftView>;
+  /** Proposes sending the item's saved draft reply (Phase 5 of the email
+   * plan). Nothing is sent until the proposal is approved. */
+  proposeReply(id: string): Promise<OutboxEmail>;
+  /** Approves and sends a proposal, naming the approval the person saw.
+   * Approving again, or an approval of values that changed since, sends
+   * nothing. */
+  approveEmail(id: string, approval: string): Promise<OutboxEmail>;
+  rejectEmail(id: string): Promise<OutboxEmail>;
+  /** Sends a failed or uncertain email again, naming the attempt the
+   * person saw. */
+  sendEmailAgain(id: string, attempts: number): Promise<OutboxEmail>;
+  /** Looks in Sent Items for an uncertain email. */
+  checkSentItems(id: string): Promise<OutboxEmail>;
   /** Queues an interrupted run again on its revision. */
   rerunRoutine(runId: string): Promise<QueueItem>;
   runnerStatus(): Promise<RunnerStatus>;
@@ -394,7 +410,8 @@ const tauriApi: Api = {
   updateConnection: (connection, value) => invoke("connection_update", { connection, value }),
   deleteConnection: (id) => invoke("connection_delete", { id }),
   outlookSetup: () => invoke("outlook_setup"),
-  outlookConnect: (clientId, reconnect, readText) => invoke("outlook_connect", { clientId, reconnect, readText }),
+  outlookConnect: (clientId, reconnect, readText, sendMail = false) =>
+    invoke("outlook_connect", { clientId, reconnect, readText, sendMail }),
   outlookConnectWait: (id) => invoke("outlook_connect_wait", { id }),
   outlookConnectCancel: (id) => invoke("outlook_connect_cancel", { id }),
   outlookFolders: (connection) => invoke("outlook_folders", { connection }),
@@ -456,6 +473,11 @@ const tauriApi: Api = {
   replyDraft: (id) => invoke("reply_draft", { id }),
   saveReplyDraft: (id, messageId, body) => invoke("reply_draft_save", { id, messageId, body }),
   discardReplyDraft: (id) => invoke("reply_draft_discard", { id }),
+  proposeReply: (id) => invoke("reply_propose", { id }),
+  approveEmail: (id, approval) => invoke("email_approve", { id, approval }),
+  rejectEmail: (id) => invoke("email_reject", { id }),
+  sendEmailAgain: (id, attempts) => invoke("email_send_again", { id, attempts }),
+  checkSentItems: (id) => invoke("email_check_sent", { id }),
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
@@ -507,6 +529,11 @@ function browserRoutines(): Pick<
   | "replyDraft"
   | "saveReplyDraft"
   | "discardReplyDraft"
+  | "proposeReply"
+  | "approveEmail"
+  | "rejectEmail"
+  | "sendEmailAgain"
+  | "checkSentItems"
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
@@ -544,12 +571,17 @@ function browserRoutines(): Pick<
     routineHistory: async () => [],
     labelProposals: async () => [],
     decideLabel: refuse,
-    inbox: async () => ({ failures: [], replies: [], pages: [], items: [], total: 0 }),
+    inbox: async () => ({ failures: [], replies: [], pages: [], emails: [], items: [], total: 0 }),
     reviewReply: refuse,
     reviewPage: refuse,
     replyDraft: refuse,
     saveReplyDraft: refuse,
     discardReplyDraft: refuse,
+    proposeReply: refuse,
+    approveEmail: refuse,
+    rejectEmail: refuse,
+    sendEmailAgain: refuse,
+    checkSentItems: refuse,
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {
@@ -839,6 +871,7 @@ function browserApi(): Api {
       fromEnv: false,
       scopes: "offline_access User.Read Mail.ReadBasic",
       textScopes: "offline_access User.Read Mail.ReadBasic Mail.Read",
+      sendScope: "Mail.Send",
     }),
     outlookConnect: async () => {
       throw "Connecting Outlook needs the real backend: run `pnpm dev:ui`, or the desktop app.";

@@ -72,6 +72,9 @@ pub struct OutlookSetup {
     /// The permissions a sign-in asks for when it may also read message
     /// text (for **What needs a reply?**).
     pub text_scopes: String,
+    /// The permission a sign-in adds when it may also send mail (Phase 5:
+    /// **Also send mail**).
+    pub send_scope: String,
 }
 
 /// What Settings shows before connecting Gmail.
@@ -248,6 +251,7 @@ impl Mail {
             client_id: env.unwrap_or_else(|| self.settings().microsoft_client_id),
             scopes: oauth::SCOPES_BASIC.into(),
             text_scopes: oauth::SCOPES_TEXT.into(),
+            send_scope: oauth::MAIL_SEND.into(),
         }
     }
 
@@ -269,18 +273,18 @@ impl Mail {
     /// Starts an Outlook sign-in. `client_id` (if given and not set by the
     /// environment) is remembered for next time. `reconnect` names the
     /// connection to sign in again for. With `read_text` the sign-in also
-    /// asks for Mail.Read, so **What needs a reply?** can read message text.
+    /// asks for Mail.Read, so **What needs a reply?** can read message text;
+    /// with `send` (**Also send mail**) it also asks for Mail.Send, so
+    /// replies the user approves can be sent. Neither is asked for
+    /// otherwise.
     pub fn start(
         &self,
         client_id: Option<String>,
         reconnect: Option<String>,
         read_text: bool,
+        send: bool,
     ) -> AppResult<SignIn> {
-        let scopes = if read_text {
-            oauth::SCOPES_TEXT
-        } else {
-            oauth::SCOPES_BASIC
-        };
+        let scopes = oauth::outlook_scopes(read_text, send);
         let mut setup = self.setup();
         if let Some(id) = client_id
             .map(|c| c.trim().to_string())
@@ -321,7 +325,8 @@ impl Mail {
             oauth::GOOGLE_SCOPES_TEXT
         } else {
             oauth::GOOGLE_SCOPES_BASIC
-        };
+        }
+        .to_string();
         let setup = self.gmail_setup();
         let mut settings = self.settings();
         let mut changed = false;
@@ -371,7 +376,7 @@ impl Mail {
         mut client_id: String,
         mut client_secret: String,
         reconnect: Option<String>,
-        scopes: &'static str,
+        scopes: String,
     ) -> AppResult<SignIn> {
         let name = service.name();
         let existing = match &reconnect {
@@ -437,7 +442,7 @@ impl Mail {
             ("client_id", client_id.as_str()),
             ("response_type", "code"),
             ("redirect_uri", redirect.as_str()),
-            ("scope", scopes),
+            ("scope", scopes.as_str()),
             ("state", state.as_str()),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
@@ -602,7 +607,7 @@ impl Mail {
             ("code_verifier", flow.verifier.as_str()),
         ];
         match flow.service {
-            Service::Outlook => pairs.push(("scope", flow.scopes)),
+            Service::Outlook => pairs.push(("scope", flow.scopes.as_str())),
             Service::Gmail if !flow.client_secret.is_empty() => {
                 pairs.push(("client_secret", flow.client_secret.as_str()));
             }
@@ -640,7 +645,7 @@ impl Mail {
                 ));
             }
             if grant.scope.trim().is_empty() {
-                grant.scope = flow.scopes.to_string();
+                grant.scope = flow.scopes.clone();
             }
         }
         grant.account = match flow.service {
@@ -871,7 +876,7 @@ struct Flow {
     state: String,
     existing: Option<Connection>,
     /// The permissions asked for.
-    scopes: &'static str,
+    scopes: String,
 }
 
 #[cfg(test)]

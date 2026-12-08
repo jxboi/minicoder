@@ -6,13 +6,19 @@ import { toast } from "../store/toast";
 import { useConnections } from "../store/connections";
 import type { ConnectionStatus, MailFolders, OutlookSetup } from "../lib/types";
 
+/** Whether a connection's grant includes Mail.Send (sending replies the
+ * user approves). */
+export function sendsMail(scope: string | undefined): boolean {
+  return (scope ?? "").split(/\s+/).some((s) => s.toLowerCase() === "mail.send" || s.toLowerCase().endsWith("/mail.send"));
+}
+
 /** Whether a connection's grant includes Mail.Read (message text). */
 export function readsText(scope: string | undefined): boolean {
   return (scope ?? "").split(/\s+/).some((s) => s.toLowerCase() === "mail.read" || s.toLowerCase().endsWith("/mail.read"));
 }
 
 /** What a sign-in lets MiniCoder do, said before the user signs in. */
-export function OutlookPermissions({ scopes, readText }: { scopes?: string; readText?: boolean }) {
+export function OutlookPermissions({ scopes, readText, sendMail }: { scopes?: string; readText?: boolean; sendMail?: boolean }) {
   return (
     <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-relaxed text-muted" data-outlook-permissions>
       {readText ? (
@@ -32,7 +38,15 @@ export function OutlookPermissions({ scopes, readText }: { scopes?: string; read
         MiniCoder reads <b className="font-medium text-text">only the folder each routine is bound to</b>; the folder is fixed when the
         routine is published.
       </li>
-      <li>MiniCoder never sends, moves or deletes mail with this connection. Remove its access any time in your Microsoft account.</li>
+      {sendMail ? (
+        <li>
+          Microsoft also lets MiniCoder <b className="font-medium text-text">send mail as this account</b> (Mail.Send). MiniCoder sends
+          only a reply you approve, one at a time, after showing you its recipient, subject and text. It never moves or deletes mail.
+        </li>
+      ) : (
+        <li>MiniCoder never sends, moves or deletes mail with this connection.</li>
+      )}
+      <li>Remove its access any time in your Microsoft account.</li>
       {scopes && <li className="font-mono text-[11px] text-subtle">Permissions: {scopes}</li>}
     </ul>
   );
@@ -44,11 +58,14 @@ export function OutlookPermissions({ scopes, readText }: { scopes?: string; read
 export function useSignIn(
   onDone: (list: ConnectionStatus[]) => void,
   service = "Outlook",
-  connect: (clientId: string | null, reconnect: string | null, readText: boolean, secret: string | null) => Promise<{ id: string; url: string }> = (
-    clientId,
-    reconnect,
-    readText,
-  ) => api.outlookConnect(clientId, reconnect, readText),
+  connect: (
+    clientId: string | null,
+    reconnect: string | null,
+    readText: boolean,
+    secret: string | null,
+    sendMail: boolean,
+  ) => Promise<{ id: string; url: string }> = (clientId, reconnect, readText, _secret, sendMail) =>
+    api.outlookConnect(clientId, reconnect, readText, sendMail),
 ) {
   const [pending, setPending] = useState<{ id: string; url: string } | null>(null);
   const live = useRef(true);
@@ -58,9 +75,15 @@ export function useSignIn(
       live.current = false;
     };
   }, []);
-  const start = async (clientId: string | null, reconnect: string | null, readText: boolean, secret: string | null = null) => {
+  const start = async (
+    clientId: string | null,
+    reconnect: string | null,
+    readText: boolean,
+    secret: string | null = null,
+    sendMail = false,
+  ) => {
     try {
-      const signIn = await connect(clientId, reconnect, readText, secret);
+      const signIn = await connect(clientId, reconnect, readText, secret, sendMail);
       setPending(signIn);
       const list = await api.outlookConnectWait(signIn.id);
       if (!live.current) return;
@@ -101,6 +124,7 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
   const [setup, setSetup] = useState<OutlookSetup | null>(null);
   const [clientId, setClientId] = useState("");
   const [readText, setReadText] = useState(false);
+  const [sendMail, setSendMail] = useState(false);
   useEffect(() => {
     void api.outlookSetup().then((s) => {
       setSetup(s);
@@ -126,7 +150,12 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
       </div>
       <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
         <ReadTextToggle checked={readText} onChange={setReadText} />
-        <OutlookPermissions scopes={readText ? setup?.textScopes : setup?.scopes} readText={readText} />
+        <SendMailToggle checked={sendMail} onChange={setSendMail} />
+        <OutlookPermissions
+          scopes={withSend(readText ? setup?.textScopes : setup?.scopes, sendMail ? setup?.sendScope : undefined)}
+          readText={readText}
+          sendMail={sendMail}
+        />
         {setup && !setup.fromEnv && (
           <label className="grid grid-cols-[112px_1fr] items-center gap-3">
             <span className="text-[12.5px] text-muted">Client ID</span>
@@ -145,7 +174,7 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
             Cancel
           </button>
           <button
-            onClick={() => void start(setup?.fromEnv ? null : clientId.trim(), null, readText)}
+            onClick={() => void start(setup?.fromEnv ? null : clientId.trim(), null, readText, null, sendMail)}
             disabled={!realBackend || !!pending || (!setup?.fromEnv && !clientId.trim())}
             className="btn-primary disabled:opacity-50"
             title={realBackend ? undefined : "Connecting Outlook needs the real backend"}
@@ -158,6 +187,27 @@ export function OutlookConnect({ onDone }: { onDone: () => void }) {
         )}
       </div>
     </section>
+  );
+}
+
+function withSend(scopes: string | undefined, send: string | undefined) {
+  return scopes && send ? `${scopes} ${send}` : scopes;
+}
+
+/** The opt-in to sending (docs/EMAIL-CONNECTOR-PLAN.md, Phase 5): off by
+ * default, and only then is Mail.Send asked for. */
+export function SendMailToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2 text-[12.5px]" data-outlook-send-mail>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-[3px]" />
+      <span>
+        Also send mail
+        <span className="block text-[11.5px] text-subtle">
+          For replies you approve in Inbox: asks Microsoft for Mail.Send, so MiniCoder can send as this account. Leave it off to copy
+          replies into Outlook yourself.
+        </span>
+      </span>
+    </label>
   );
 }
 
@@ -190,8 +240,11 @@ export function OutlookCard({ status }: { status: ConnectionStatus }) {
   const [name, setName] = useState(status.name);
   const [confirming, setConfirming] = useState(false);
   const text = readsText(status.scope);
+  const sends = sendsMail(status.scope);
   const [readText, setReadText] = useState(text);
+  const [sendMail, setSendMail] = useState(sends);
   useEffect(() => setReadText(text), [text]);
+  useEffect(() => setSendMail(sends), [sends]);
   const { pending, start, cancel } = useSignIn((list) => {
     useConnections.setState({ list, loaded: true });
     toast(`Reconnected ${status.account ?? status.name}`);
@@ -223,13 +276,18 @@ export function OutlookCard({ status }: { status: ConnectionStatus }) {
             {text
               ? "Message details and text (sender, subject, time, link, and text for What needs a reply?). "
               : "Message details (sender, subject, time, link); not message text. "}
-            Each routine reads only the folder it's bound to. Sent only to{" "}
+            Each routine reads only the folder it's bound to.{" "}
+            {sends ? "May send replies you approve, one at a time. " : "Can't send mail. "}
+            Sent only to{" "}
             <span className="font-mono">{status.hostAllowlist.join(", ")}</span>.
           </span>
         </div>
         <div className="grid grid-cols-[112px_1fr] items-start gap-3">
           <span className="text-[12.5px] text-muted">Reconnect</span>
-          <ReadTextToggle checked={readText} onChange={setReadText} />
+          <div className="flex flex-col gap-2">
+            <ReadTextToggle checked={readText} onChange={setReadText} />
+            <SendMailToggle checked={sendMail} onChange={setSendMail} />
+          </div>
         </div>
         {pending && <Waiting url={pending.url} onCancel={cancel} />}
         <div className="flex justify-end gap-2 pt-1">
@@ -240,7 +298,11 @@ export function OutlookCard({ status }: { status: ConnectionStatus }) {
           >
             {confirming ? "Click again to delete" : "Delete"}
           </button>
-          <button onClick={() => void start(null, status.id, readText)} disabled={!!pending} className="btn h-[30px] disabled:opacity-50">
+          <button
+            onClick={() => void start(null, status.id, readText, null, sendMail)}
+            disabled={!!pending}
+            className="btn h-[30px] disabled:opacity-50"
+          >
             <RefreshCw size={12} /> Reconnect
           </button>
           <button

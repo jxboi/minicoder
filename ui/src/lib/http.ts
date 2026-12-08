@@ -269,6 +269,11 @@ export function httpApi(base: string): Api {
     replyDraft: (id) => call("reply_draft", { id }),
     saveReplyDraft: (id, messageId, body) => call("reply_draft_save", { id, messageId, body }),
     discardReplyDraft: (id) => call("reply_draft_discard", { id }),
+    proposeReply: (id) => call("reply_propose", { id }),
+    approveEmail: (id, approval) => call("email_approve", { id, approval }),
+    rejectEmail: (id) => call("email_reject", { id }),
+    sendEmailAgain: (id, attempts) => call("email_send_again", { id, attempts }),
+    checkSentItems: (id) => call("email_check_sent", { id }),
     rerunRoutine: (runId) => call("routine_rerun", { runId }),
     runnerStatus: () => call("runner_status"),
     repairRunner: () => call("runner_repair"),
@@ -279,8 +284,8 @@ export function httpApi(base: string): Api {
     listTests: (workflowId) => call("test_list", { workflowId }),
     deleteTest: (testId) => call("test_delete", { testId }),
     outlookSetup: () => call("outlook_setup"),
-    outlookConnect: async (clientId, reconnect, readText) => {
-      const signIn = await call<SignIn>("outlook_connect", { clientId, reconnect, readText });
+    outlookConnect: async (clientId, reconnect, readText, sendMail = false) => {
+      const signIn = await call<SignIn>("outlook_connect", { clientId, reconnect, readText, sendMail });
       // The server runs on this machine: sign in in a new tab here.
       window.open(signIn.url, "_blank", "noopener");
       return signIn;

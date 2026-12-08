@@ -57,6 +57,13 @@ pub struct State {
     pub hung: usize,
     /// The next this-many delta requests are throttled.
     pub throttle: usize,
+    /// Every message Graph accepted to send (`/reply` or `/sendMail`), as
+    /// `(path, request body)`.
+    pub sent: Vec<(String, Value)>,
+    /// Sent Items: what accepted sends put there.
+    pub sent_items: Vec<Value>,
+    /// The next this-many sends are throttled (`429`, `Retry-After: 1`).
+    pub throttle_sends: usize,
 }
 
 /// A stand-in for Microsoft sign-in and Graph.
@@ -287,8 +294,25 @@ impl FakeMicrosoft {
         st.graph_requests.push(format!("{method} {target}"));
         let count = |st: &State, id: &str| st.mailbox.get(id).map_or(0, Vec::len);
         let folder = |st: &State, id: &str, name: &str, children: i64| json!({ "id": id, "displayName": name, "totalItemCount": count(st, id), "unreadItemCount": 1, "childFolderCount": children });
+        if method == "POST" {
+            return Self::send(&mut st, &token, path, body);
+        }
         let body = match path {
             "/v1.0/me" => json!({ "mail": ACCOUNT, "userPrincipalName": ACCOUNT }),
+            "/v1.0/me/mailFolders/sentitems/messages" => {
+                let since = params(query)
+                    .get("$filter")
+                    .and_then(|f| f.strip_prefix("sentDateTime ge ").map(String::from))
+                    .unwrap_or_default();
+                let items: Vec<Value> = st
+                    .sent_items
+                    .iter()
+                    .rev()
+                    .filter(|m| m["sentDateTime"].as_str().unwrap_or_default() >= since.as_str())
+                    .cloned()
+                    .collect();
+                json!({ "value": items })
+            }
             "/v1.0/me/mailFolders/inbox" => folder(&st, INBOX, "Posteingang", 2),
             "/v1.0/me/mailFolders" => {
                 json!({ "value": [folder(&st, INBOX, "Inbox", 2), folder(&st, "AAMkSent", "Sent Items", 0)] })
@@ -328,6 +352,60 @@ impl FakeMicrosoft {
             _ => return reply("404 Not Found", "{}", ""),
         };
         reply("200 OK", &body.to_string(), "")
+    }
+
+    /// A send: `POST /me/messages/{id}/reply` or `POST /me/sendMail`, with
+    /// Mail.Send only. Accepted sends are recorded and land in Sent Items.
+    fn send(st: &mut State, token: &str, path: &str, body: &str) -> String {
+        let may_send = st
+            .access_scope
+            .get(token)
+            .is_some_and(|s| s.split_whitespace().any(|s| s == "Mail.Send"));
+        if !may_send {
+            return reply(
+                "403 Forbidden",
+                &json!({ "error": { "code": "ErrorAccessDenied", "message": "Access is denied. Check credentials and try again." } }).to_string(),
+                "",
+            );
+        }
+        let replying = path
+            .strip_prefix("/v1.0/me/messages/")
+            .and_then(|p| p.strip_suffix("/reply"));
+        let known = |id: &str| st.mailbox.values().flatten().any(|m| m["id"] == id);
+        match (path, replying) {
+            ("/v1.0/me/sendMail", _) => {}
+            (_, Some(id)) if known(id) => {}
+            (_, Some(_)) => {
+                return reply(
+                    "404 Not Found",
+                    &json!({ "error": { "code": "ErrorItemNotFound", "message": "The specified object was not found in the store." } }).to_string(),
+                    "",
+                );
+            }
+            _ => return reply("404 Not Found", "{}", ""),
+        }
+        if st.throttle_sends > 0 {
+            st.throttle_sends -= 1;
+            return reply(
+                "429 Too Many Requests",
+                &json!({ "error": { "code": "ApplicationThrottled", "message": "Application is over its MailboxConcurrency limit." } }).to_string(),
+                "retry-after: 1\r\n",
+            );
+        }
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let message = &request["message"];
+        let n = st.sent.len() + 1;
+        st.sent_items.push(json!({
+            "id": format!("sent-{n}"),
+            "subject": message["subject"],
+            "toRecipients": message["toRecipients"],
+            "sentDateTime": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+            "webLink": format!("https://outlook.office365.com/owa/?ItemID=sent-{n}&exvsurl=1"),
+        }));
+        st.sent.push((path.to_string(), request));
+        format!(
+            "HTTP/1.1 202 Accepted\r\nrequest-id: req-{n}\r\ndate: Tue, 08 Dec 2026 09:00:00 GMT\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
     }
 
     /// A delta query: a baseline (all messages since `$filter`'s time),
@@ -472,7 +550,7 @@ pub async fn browse(url: &str) -> String {
 pub async fn connect(app: &AppServices) {
     let sign_in = app
         .mail
-        .start(Some("client-1".into()), None, false)
+        .start(Some("client-1".into()), None, false, false)
         .unwrap();
     browse(&sign_in.url).await;
     app.mail.wait(&sign_in.id).await.unwrap();
@@ -488,7 +566,23 @@ pub async fn reconnect(app: &AppServices, read_text: bool) {
         .into_iter()
         .find(|c| c.name == "outlook")
         .unwrap();
-    let sign_in = app.mail.start(None, Some(c.id), read_text).unwrap();
+    let sign_in = app.mail.start(None, Some(c.id), read_text, false).unwrap();
+    browse(&sign_in.url).await;
+    app.mail.wait(&sign_in.id).await.unwrap();
+}
+
+/// Signs in again for the connection with message text and, with `send`,
+/// **Also send mail**.
+#[allow(dead_code)]
+pub async fn reconnect_to_send(app: &AppServices, send: bool) {
+    let c = app
+        .db
+        .with(|s| s.list_connections())
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "outlook")
+        .unwrap();
+    let sign_in = app.mail.start(None, Some(c.id), true, send).unwrap();
     browse(&sign_in.url).await;
     app.mail.wait(&sign_in.id).await.unwrap();
 }

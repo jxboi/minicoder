@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Copy, CornerDownRight, ExternalLink, Trash2, X } from "lucide-react";
+import { AlertTriangle, Copy, CornerDownRight, ExternalLink, Send, Trash2, X } from "lucide-react";
 import { api } from "../lib/ipc";
 import type { DraftView, ReplyItem } from "../lib/types";
 import { relativeTime } from "../preview/History";
 import { useInbox } from "../store/inbox";
 import { toast } from "../store/toast";
 import { mailService } from "../lib/mail";
+import { EmailCard } from "./EmailCard";
 
 /** How long typing pauses before the draft saves. It also saves on blur,
  * on closing, and when the window hides. */
@@ -32,13 +33,21 @@ async function copyText(text: string) {
   }
 }
 
+/** States of a reply's email that end without sending: the draft is
+ * proposed again from scratch. */
+const UNSENT = ["rejected", "superseded", "expired"];
+
 /** **Draft reply** (docs/EMAIL-CONNECTOR-PLAN.md, Phase 4): the question
  * the draft answers with its quoted passage, the proposed recipient (that
  * message's sender) and the person's own text, together. The text saves
  * locally as it's typed and comes back after a restart. When a newer
  * question has marked the conversation since the draft was started, it
- * shows beside the draft, above **Copy reply**. Nothing here sends or
- * writes to Outlook or Gmail. */
+ * shows beside the draft, above **Copy reply**.
+ *
+ * **Send…** (Phase 5, Outlook only) proposes the saved draft: the values
+ * that would be sent show together below it, and nothing is sent until
+ * **Approve and send**. Editing the text after that withdraws the
+ * proposal, so the new text needs its own approval. */
 export function ReplyDraft({ item }: { item: ReplyItem }) {
   const [view, setView] = useState<DraftView | null>(null);
   const [text, setText] = useState("");
@@ -119,9 +128,21 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
     await flush();
     try {
       await copyText(latest.current);
-      toast(`Reply copied. Paste it into ${mailService(item.link)} to send it: MiniCoder doesn't send mail.`, 6000);
+      toast(`Reply copied. Paste it into ${mailService(item.link)} to send it from there.`, 6000);
     } catch (e) {
       toast(String(e), 7000);
+    }
+  };
+
+  const propose = async () => {
+    await flush();
+    try {
+      const email = await api.proposeReply(item.id);
+      useInbox.getState().putEmail(email);
+      setView((v) => (v ? { ...v, email } : v));
+      if (email.state === "accepted") toast("This reply was already sent. Nothing more was sent.", 6000);
+    } catch (e) {
+      toast(String(e), 8000);
     }
   };
 
@@ -155,6 +176,11 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
   };
   const subject = source.subject || "(no subject)";
   const newer = view.newer ? view.item : null;
+  const outlook = mailService(item.link) === "Outlook";
+  // The email for the message this draft answers now, if any.
+  const email = view.email && (!draft || view.email.replyTo === draft.messageId) ? view.email : undefined;
+  const live = email && !UNSENT.includes(email.state) ? email : undefined;
+  const sent = live?.state === "accepted";
 
   return (
     <section className="reply-draft" aria-label="Draft reply">
@@ -243,15 +269,42 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
         </div>
       )}
 
+      {email && UNSENT.includes(email.state) && email.outcome && (
+        <p className="email-card-outcome" data-state={email.state}>
+          {email.outcome}
+        </p>
+      )}
+      {live && (
+        <EmailCard
+          email={live}
+          onChange={(after) => setView((v) => (v ? { ...v, email: after } : v))}
+        />
+      )}
+
       <div className="label-proposal-actions">
         <button className="routine-quiet" disabled={!draft && !text} onClick={() => void discard()}>
           <Trash2 size={11} /> Discard
         </button>
         <span className="flex-1" />
-        <span className="text-subtle">Read-only: MiniCoder doesn't send or change mail.</span>
-        <button className="label-approve" disabled={!text.trim()} onClick={() => void copy()}>
+        {!sent && (
+          <span className="text-subtle">
+            {outlook ? "Nothing is sent until you approve it." : "Read-only: MiniCoder doesn't send Gmail."}
+          </span>
+        )}
+        <button className={outlook ? "routine-secondary" : "label-approve"} disabled={!text.trim()} onClick={() => void copy()}>
           <Copy size={12} /> {newer ? "Copy anyway" : "Copy reply"}
         </button>
+        {outlook && !live && (
+          <button
+            className="label-approve"
+            disabled={!text.trim() || saving === "saving"}
+            onClick={() => void propose()}
+            title="Shows exactly what would be sent, for you to approve. Nothing is sent yet."
+          >
+            <Send size={12} /> {newer ? "Send anyway…" : "Send…"}
+          </button>
+        )}
+        {sent && <span className="text-subtle">Sent {relativeTime(live.settledAt ?? live.updatedAt)}</span>}
       </div>
     </section>
   );

@@ -1543,6 +1543,9 @@ pub struct Routines {
     github_api: String,
     /// Approving the labels digests suggest (Phase 4).
     labels: crate::labels::Labels,
+    /// Sending replies the user approves (docs/EMAIL-CONNECTOR-PLAN.md,
+    /// Phase 5).
+    outbox: Option<crate::outbox::Outbox>,
 }
 
 impl Routines {
@@ -1560,8 +1563,62 @@ impl Routines {
                     flow_nodes::nodes::github::GITHUB_API,
                 ),
             ),
+            outbox: None,
             db,
         }
+    }
+
+    /// Sends approved replies with this (the app's connections and
+    /// Microsoft).
+    pub fn with_outbox(mut self, outbox: crate::outbox::Outbox) -> Self {
+        self.outbox = Some(outbox);
+        self
+    }
+
+    fn outbox(&self) -> AppResult<&crate::outbox::Outbox> {
+        self.outbox
+            .as_ref()
+            .ok_or_else(|| "sending mail isn't available here".to_string())
+    }
+
+    /// The outbox, for tests and recovery at startup.
+    pub fn outbox_service(&self) -> Option<&crate::outbox::Outbox> {
+        self.outbox.as_ref()
+    }
+
+    /// Proposes sending item `id`'s saved draft reply; see
+    /// [`crate::outbox::Outbox::propose_reply`].
+    pub async fn propose_reply(&self, id: &str) -> AppResult<flow_store::outbox::OutboxEmail> {
+        self.outbox()?.propose_reply(id).await
+    }
+
+    /// Approves and sends proposal `id`, as the `approval` shown.
+    pub async fn approve_email(
+        &self,
+        id: &str,
+        approval: &str,
+    ) -> AppResult<flow_store::outbox::OutboxEmail> {
+        self.outbox()?.approve(id, approval).await
+    }
+
+    /// Rejects proposal `id`.
+    pub async fn reject_email(&self, id: &str) -> AppResult<flow_store::outbox::OutboxEmail> {
+        self.outbox()?.reject(id).await
+    }
+
+    /// Sends failed or uncertain email `id` again, as approved on seeing
+    /// attempt `attempts`.
+    pub async fn send_email_again(
+        &self,
+        id: &str,
+        attempts: i64,
+    ) -> AppResult<flow_store::outbox::OutboxEmail> {
+        self.outbox()?.send_again(id, attempts).await
+    }
+
+    /// Looks in Sent Items for uncertain email `id`.
+    pub async fn check_sent_items(&self, id: &str) -> AppResult<flow_store::outbox::OutboxEmail> {
+        self.outbox()?.check_sent_items(id).await
     }
 
     /// Approves labels with this (the app's connections and GitHub API).
@@ -1601,9 +1658,30 @@ impl Routines {
         after: Option<&str>,
         limit: Option<usize>,
     ) -> AppResult<crate::labels::InboxPage> {
-        self.labels
+        let mut page = self
+            .labels
             .inbox(after, limit.unwrap_or(crate::labels::INBOX_PAGE))
-            .await
+            .await?;
+        if let Some(outbox) = &self.outbox
+            && after.is_none_or(str::is_empty)
+        {
+            page.emails = outbox.attention().await?;
+            // One shown on its reply item is counted with that item; only
+            // those that show as rows of their own add to the total.
+            let on_item = |e: &flow_store::outbox::OutboxEmail| {
+                e.source_id
+                    .as_deref()
+                    .is_some_and(|id| page.replies.iter().any(|r| r.id == id))
+            };
+            page.total += page
+                .emails
+                .iter()
+                .filter(|e| {
+                    flow_store::outbox::NEEDS_YOU.contains(&e.state.as_str()) && !on_item(e)
+                })
+                .count();
+        }
+        Ok(page)
     }
 
     /// Marks a reply item reviewed, for the question in `message_id`: the
@@ -1654,14 +1732,41 @@ impl Routines {
         let (id, message_id, body) = (id.to_string(), message_id.to_string(), body.to_string());
         let now = chrono::Utc::now().timestamp_millis();
         self.db
-            .call(move |s| s.save_draft(&id, &message_id, &body, now))
+            .call(move |s| {
+                let mut view = s.save_draft(&id, &message_id, &body, now)?;
+                // An edit needs a new approval: a pending proposal of other
+                // text (or to another message) won't be sent.
+                if let Some(d) = &view.draft {
+                    let to = [flow_store::outbox::Recipient {
+                        name: d.to_name.clone(),
+                        address: d.to_address.clone(),
+                    }];
+                    let now_sending = (d.body.as_str(), &to[..], Some(d.message_id.as_str()));
+                    if s.supersede_emails(
+                        flow_store::outbox::FROM_REPLY_ITEM,
+                        &id,
+                        Some(now_sending),
+                        now,
+                    )? > 0
+                    {
+                        view = s.draft_view(&id)?;
+                    }
+                }
+                Ok(view)
+            })
             .await
     }
 
     /// Discards item `id`'s draft reply.
     pub async fn discard_reply_draft(&self, id: &str) -> AppResult<flow_store::replies::DraftView> {
         let id = id.to_string();
-        self.db.call(move |s| s.discard_draft(&id)).await
+        let now = chrono::Utc::now().timestamp_millis();
+        self.db
+            .call(move |s| {
+                s.supersede_emails(flow_store::outbox::FROM_REPLY_ITEM, &id, None, now)?;
+                s.discard_draft(&id)
+            })
+            .await
     }
 
     /// The label service, for tests and recovery at startup.

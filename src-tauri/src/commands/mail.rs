@@ -24,8 +24,14 @@ pub async fn outlook_connect(
     client_id: Option<String>,
     reconnect: Option<String>,
     read_text: Option<bool>,
+    send_mail: Option<bool>,
 ) -> CmdResult<SignIn> {
-    let sign_in = mail.start(client_id, reconnect, read_text.unwrap_or(false))?;
+    let sign_in = mail.start(
+        client_id,
+        reconnect,
+        read_text.unwrap_or(false),
+        send_mail.unwrap_or(false),
+    )?;
     #[cfg(not(test))]
     open_in_browser(&sign_in.url);
     Ok(sign_in)

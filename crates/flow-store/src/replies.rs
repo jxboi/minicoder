@@ -135,12 +135,20 @@ pub struct ReplyItem {
     #[ts(optional, type = "number")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft_saved_at: Option<i64>,
+    /// Its latest email's state in the outbox (Phase 5), if it has one:
+    /// `proposed`, `queued`, `sending`, `accepted`, `failed`, `uncertain`…
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_state: Option<String>,
 }
 
 const SELECT: &str = "SELECT r.id, r.workflow_id, w.name, r.node_id, r.conversation_id, r.state,
         r.message_id, r.received, r.subject, r.from_name, r.from_address, r.link, r.question,
         r.quote, r.run_id, r.opened_at, r.reviewed_message, r.reviewed_at, r.reopened,
-        d.updated_at
+        d.updated_at,
+        (SELECT o.state FROM outbox o
+         WHERE o.source = 'reply_item' AND o.source_id = r.id
+         ORDER BY o.updated_at DESC, o.id LIMIT 1)
     FROM reply_items r
     JOIN workflows w ON w.id = r.workflow_id
     LEFT JOIN reply_drafts d ON d.item_id = r.id";
@@ -167,6 +175,7 @@ fn item(r: &rusqlite::Row) -> rusqlite::Result<ReplyItem> {
         reviewed_at: r.get(17)?,
         reopened: r.get(18)?,
         draft_saved_at: r.get(19)?,
+        email_state: r.get(20)?,
     })
 }
 
@@ -336,6 +345,11 @@ pub struct DraftView {
     /// A newer question marked the item since the draft was started: the
     /// item's question isn't the one the draft answers.
     pub newer: bool,
+    /// The item's latest email in the outbox (Phase 5): a reply waiting
+    /// for approval, sent, failed or uncertain.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<crate::outbox::OutboxEmail>,
 }
 
 const DRAFT: &str = "SELECT item_id, message_id, received, subject, question, quote, to_name,
@@ -422,7 +436,13 @@ impl Store {
         let newer = draft.as_ref().is_some_and(|d| {
             d.message_id != item.message_id && time(&item.received) >= time(&d.received)
         });
-        Ok(DraftView { item, draft, newer })
+        let email = self.latest_email_from(crate::outbox::FROM_REPLY_ITEM, id)?;
+        Ok(DraftView {
+            item,
+            draft,
+            newer,
+            email,
+        })
     }
 
     /// Saves `body` as item `id`'s draft reply to `message_id`.
