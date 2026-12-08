@@ -22,6 +22,7 @@ import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
 import { ModalDialog } from "./ModalDialog";
 import { localDateRange } from "../lib/local-date-range";
+import { MiniAppShare } from "./MiniAppShare";
 import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
@@ -81,7 +82,7 @@ export function createPageLoader<T extends { next: string | null }>(
 }
 
 const PAGE = 50;
-const MINI_APP_TABS: MiniAppTab[] = ["overview", "fields", "settings", "records"];
+const MINI_APP_TABS: MiniAppTab[] = ["overview", "fields", "settings", "share", "records"];
 
 export function MiniApps() {
   const { list, loaded, listError, currentId, draft, saved, tab, saving } = useMiniApps();
@@ -249,7 +250,8 @@ export function MiniApps() {
                   className="mini-app-tab"
                   onClick={() => useMiniApps.getState().setTab(t)}
                 >
-                  {t === "overview" ? "Overview" : t === "fields" ? "Fields" : t === "settings" ? "Settings" : "Records"}
+                  {t === "overview" ? "Overview" : t === "fields" ? "Fields" : t === "settings" ? "Settings" : t === "share" ? "Share" : "Records"}
+                  {t === "share" && saved.published && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,#16a34a)]" title="Published" />}
                   {t === "records" && <span className="ml-1.5 tabular-nums text-subtle">{saved.records}</span>}
                 </button>
               ))}
@@ -260,6 +262,7 @@ export function MiniApps() {
                 {tab === "overview" && <MiniAppOverview app={saved} />}
                 {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
+                {tab === "share" && <MiniAppShare key={saved.id} app={saved} />}
                 {tab === "records" && <RecordsPane key={saved.id} app={saved} />}
               </div>
               {trying && <TryIt key={saved.id} app={saved} onClose={() => setTryId(null)} />}
@@ -356,7 +359,22 @@ function SettingsPane() {
             />
           </Labeled>
         </div>
-        <p className="text-[11px] text-subtle">Publishing a mini app's page comes in a later version; Try it works now.</p>
+        <Labeled
+          label="Respond"
+          hint="With the result waits up to 30 s for the listening routine's run and shows what its Display nodes produced."
+        >
+          <select className="field w-48" value={s.respond} onChange={(e) => set({ respond: e.target.value })}>
+            <option value="right away">Right away</option>
+            <option value="with the result">With the result</option>
+          </select>
+        </Labeled>
+        <p className="text-[11px] text-subtle">
+          Publish the page and get its link and QR code on the{" "}
+          <button className="underline hover:text-text" onClick={() => useMiniApps.getState().setTab("share")}>
+            Share
+          </button>{" "}
+          tab.
+        </p>
       </fieldset>
     </div>
   );

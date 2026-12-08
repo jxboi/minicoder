@@ -221,8 +221,9 @@ pub(crate) enum Submitted {
     Page(Response),
 }
 
-/// Checks a submission to the form at `path`: its limit, honeypot, access
-/// code and fields.
+/// Checks a submission to the form at `/<path>` (`forms/<path>` or
+/// `apps/<slug>`, which also keys its per-minute count): its limit,
+/// honeypot, access code and fields.
 pub(crate) fn submit(
     cfg: &FormConfig,
     path: &str,
@@ -242,7 +243,7 @@ pub(crate) fn submit(
         .and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty());
     if filled {
-        return Submitted::Page(thanks_page(cfg, path));
+        return Submitted::Page(thanks_page(cfg, &format!("/{path}")));
     }
     if !cfg.access_code.is_empty() {
         let code = given.get(CODE_FIELD).and_then(Value::as_str).unwrap_or("");
@@ -302,7 +303,7 @@ pub(crate) async fn handle(
     }
 
     let given = body(&headers, &body_bytes);
-    let answers = match submit(&cfg, &path, &hub.web.limits, &given) {
+    let answers = match submit(&cfg, &format!("forms/{path}"), &hub.web.limits, &given) {
         Submitted::Answers(a) => a,
         Submitted::Page(p) => return p,
     };
@@ -322,23 +323,75 @@ pub(crate) async fn handle(
             return notice(StatusCode::INTERNAL_SERVER_ERROR, "Couldn't send", &msg);
         }
     };
+    let link = format!("/forms/{path}");
     if !cfg.with_result {
-        return thanks_page(&cfg, &path);
+        return thanks_page(&cfg, &link);
     }
     let limit = hub.after_run_timeout();
     match tokio::time::timeout(limit, fired.done).await {
-        Ok(Ok(record)) => result_page(&cfg, &path, &record),
-        _ => follow_up_page(&cfg, &path),
+        Ok(Ok(record)) => result_page(&cfg, &link, &record),
+        _ => follow_up_page(&cfg, &link),
     }
 }
 
 /// The form for a `GET`, filled with the values the link gives that pass
 /// their rules.
 pub(crate) fn prefilled_page(cfg: &FormConfig, uri: &Uri) -> Response {
+    prefilled(cfg, uri, false)
+}
+
+/// [`prefilled_page`] for a mini app's page: a Choice's value in the link
+/// may also be written as its slug or in another case, so a QR code for
+/// one event can say `?event=gala-night` for **Gala Night**.
+pub(crate) fn app_prefilled_page(cfg: &FormConfig, uri: &Uri) -> Response {
+    prefilled(cfg, uri, true)
+}
+
+/// `Gala Night!` → `gala-night`.
+pub(crate) fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.trim().chars() {
+        if c.is_alphanumeric() || c == '_' {
+            out.extend(c.to_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// The choice of `options` that `given` names: itself, ignoring case, or
+/// by its slug.
+fn choice_named<'a>(options: &'a [String], given: &str) -> Option<&'a String> {
+    let given = given.trim();
+    options
+        .iter()
+        .find(|o| o.as_str() == given)
+        .or_else(|| options.iter().find(|o| o.eq_ignore_ascii_case(given)))
+        .or_else(|| {
+            let wanted = slug(given);
+            options
+                .iter()
+                .find(|o| !wanted.is_empty() && slug(o) == wanted)
+        })
+}
+
+fn prefilled(cfg: &FormConfig, uri: &Uri, loose: bool) -> Response {
     // A key repeated in the link (`?days=Mon&days=Tue`) ticks each choice.
-    let query = axum::extract::Query::<Vec<(String, String)>>::try_from_uri(uri)
+    let mut query = axum::extract::Query::<Vec<(String, String)>>::try_from_uri(uri)
         .map(|q| gather(q.0))
         .unwrap_or_default();
+    if loose {
+        for f in cfg.fields.iter().filter(|f| f.ty == "select") {
+            if let Some(Value::String(v)) = query.get(&f.name)
+                && let Some(o) = choice_named(&f.options, v)
+            {
+                query.insert(f.name.clone(), Value::String(o.clone()));
+            }
+        }
+    }
+    // The access code never comes from a link.
+    query.remove(CODE_FIELD);
     let mut start = form::prefill(&cfg.fields, &query);
     // Hidden fields carry the link's value as typed, else their test
     // value; prefill dropped neither unless it was empty.
@@ -350,29 +403,38 @@ pub(crate) fn prefilled_page(cfg: &FormConfig, uri: &Uri) -> Response {
     form_page(cfg, &start, &[])
 }
 
-fn another(path: &str) -> String {
+/// The "Send another response" line, back to `link` (`/forms/<path>` or
+/// `/apps/<slug>`).
+fn another(link: &str) -> String {
     format!(
-        r#"<p class=muted><a href="/forms/{}">Send another response</a></p>"#,
-        escape(path)
+        r#"<p class=muted><a href="{}">Send another response</a></p>"#,
+        escape(link)
     )
 }
 
-pub(crate) fn thanks_page(cfg: &FormConfig, path: &str) -> Response {
+/// The thank-you page, for a form at `link`.
+pub(crate) fn thanks_page(cfg: &FormConfig, link: &str) -> Response {
+    message_page(cfg.thanks(), link)
+}
+
+/// A thank-you page with its own `message` (a mini app's, with its
+/// confirmation number filled in).
+pub(crate) fn message_page(message: &str, link: &str) -> Response {
     page(
         "Sent",
-        &format!("<h1>{}</h1>{}", escape(cfg.thanks()), another(path)),
+        &format!("<h1>{}</h1>{}", escape(message), another(link)),
     )
 }
 
 /// "With the result", when the run is still going at the time limit: it
 /// carries on, and the person is told someone will follow up.
-pub(crate) fn follow_up_page(cfg: &FormConfig, path: &str) -> Response {
+pub(crate) fn follow_up_page(cfg: &FormConfig, link: &str) -> Response {
     page(
         "Sent",
         &format!(
             "<h1>{}</h1><p>We'll follow up.</p>{}",
             escape(cfg.thanks()),
-            another(path)
+            another(link)
         ),
     )
 }
@@ -380,7 +442,7 @@ pub(crate) fn follow_up_page(cfg: &FormConfig, path: &str) -> Response {
 /// "With the result": what the run's Display nodes showed, as text and
 /// tables, never as HTML. A run that didn't succeed shows a generic line
 /// and its id, not its error, which can carry internal details.
-pub(crate) fn result_page(cfg: &FormConfig, path: &str, record: &RunRecord) -> Response {
+pub(crate) fn result_page(cfg: &FormConfig, link: &str, record: &RunRecord) -> Response {
     if record.status != RunStatus::Succeeded {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -389,7 +451,7 @@ pub(crate) fn result_page(cfg: &FormConfig, path: &str, record: &RunRecord) -> R
                 &format!(
                     "<h1>Something went wrong; your answers were received</h1><p class=muted>Reference: run <code>{}</code></p>{}",
                     escape(&record.id),
-                    another(path)
+                    another(link)
                 ),
             ),
         )
@@ -397,7 +459,7 @@ pub(crate) fn result_page(cfg: &FormConfig, path: &str, record: &RunRecord) -> R
     }
     let shown = flow_runtime::shown(record);
     if shown.is_empty() {
-        return thanks_page(cfg, path);
+        return thanks_page(cfg, link);
     }
     let mut body = format!("<h1>{}</h1>", escape(cfg.title()));
     for s in &shown {
@@ -416,7 +478,7 @@ pub(crate) fn result_page(cfg: &FormConfig, path: &str, record: &RunRecord) -> R
         };
         body += "</section>";
     }
-    body += &another(path);
+    body += &another(link);
     page(cfg.title(), &body)
 }
 
@@ -486,6 +548,7 @@ pub(crate) fn form_page(
             ty: "text".into(),
             required: true,
             options: Vec::new(),
+            option_labels: Vec::new(),
             placeholder: String::new(),
             help: "The code you were given with this link.".into(),
             value: Value::Null,
@@ -515,6 +578,16 @@ pub(crate) fn fields_html(
     let mut html = String::new();
     if !wrong.is_empty() {
         html += r#"<p class="error" role="alert" style="color:var(--danger)">Some answers need another look.</p>"#;
+    }
+    // What's wrong with the form as a whole (a mini app's event that is
+    // full), not with one field.
+    for (name, e) in wrong {
+        if name != CODE_FIELD && !fields.iter().any(|f| &f.name == name) {
+            html += &format!(
+                r#"<p class="error" style="color:var(--danger)">{}</p>"#,
+                escape(e)
+            );
+        }
     }
     for (i, f) in fields.iter().enumerate() {
         let error = wrong
@@ -617,10 +690,11 @@ fn field_html(i: usize, f: &FormField, given: Option<&Value>, error: Option<&str
             let mut s = format!(
                 r#"<select id="{id}" name="{name}"{required}{invalid}><option value="">Choose…</option>"#
             );
-            for o in &f.options {
+            for (j, o) in f.options.iter().enumerate() {
+                let shown = escape(f.option_labels.get(j).unwrap_or(o));
                 let o = escape(o);
                 let sel = if o == value { " selected" } else { "" };
-                s += &format!(r#"<option value="{o}"{sel}>{o}</option>"#);
+                s += &format!(r#"<option value="{o}"{sel}>{shown}</option>"#);
             }
             s + "</select>"
         }
@@ -687,6 +761,17 @@ mod tests {
         assert!(!l.allow("a", 2));
         assert!(l.allow("b", 2), "each form has its own count");
         assert!((0..100).all(|_| l.allow("c", 0)), "0 is no limit");
+    }
+
+    #[test]
+    fn choices_in_a_mini_app_link_match_by_slug_or_case() {
+        let options = vec!["Gala Night".to_string(), "Workshop".to_string()];
+        assert_eq!(slug("Gala Night!"), "gala-night");
+        assert_eq!(choice_named(&options, "gala-night").unwrap(), "Gala Night");
+        assert_eq!(choice_named(&options, "WORKSHOP").unwrap(), "Workshop");
+        assert_eq!(choice_named(&options, "Gala Night").unwrap(), "Gala Night");
+        assert!(choice_named(&options, "gala").is_none());
+        assert!(choice_named(&options, "").is_none());
     }
 
     #[test]

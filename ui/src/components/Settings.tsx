@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { AlertTriangle, Check, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { handleDialogKey } from "../lib/modal";
@@ -888,9 +888,11 @@ function RoutinesSection() {
   const [settings, setSettings] = useState<RoutineSettings | null>(null);
   const [port, setPort] = useState("");
   const [capacity, setCapacity] = useState("");
+  const [publicUrl, setPublicUrl] = useState("");
   useEffect(() => {
     void api.routineSettings().then((s) => {
       setSettings(s);
+      setPublicUrl(s.publicUrl);
       setPort(String(s.webhookPort));
       setCapacity(String(s.queueCapacity));
     });
@@ -900,6 +902,8 @@ function RoutinesSection() {
   const portValid = Number.isInteger(portValue) && portValue >= 1024 && portValue <= 65535;
   const capacityValue = Number(capacity);
   const capacityValid = Number.isInteger(capacityValue) && capacityValue >= 1 && capacityValue <= 10000;
+  const publicUrlValue = publicUrl.trim().replace(/\/+$/, "");
+  const publicUrlValid = !publicUrlValue || /^https?:\/\/[^\s/]+/i.test(publicUrlValue);
   const save = async (next: RoutineSettings, message: string) => {
     try {
       await api.saveRoutineSettings(next);
@@ -912,6 +916,13 @@ function RoutinesSection() {
   const savePort = () => {
     if (portValid && portValue !== settings.webhookPort)
       void save({ ...settings, webhookPort: portValue }, `Published webhooks now use port ${portValue}`);
+  };
+  const savePublicUrl = () => {
+    if (publicUrlValid && publicUrlValue !== settings.publicUrl)
+      void save(
+        { ...settings, publicUrl: publicUrlValue },
+        publicUrlValue ? `Share links now use ${publicUrlValue}` : "Share links no longer use a public address",
+      );
   };
   const saveCapacity = () => {
     if (capacityValid && capacityValue !== settings.queueCapacity)
@@ -980,6 +991,49 @@ function RoutinesSection() {
         </div>
         <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")}>
           {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
+        </p>
+      </div>
+      <div className={clsx(!settings.publishedWebhooks && "opacity-60")} data-local-network>
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="section-title !mb-0">Local network</h3>
+          <Switch
+            on={settings.localNetwork}
+            title={settings.localNetwork ? "Stop serving mini apps on the local network" : "Serve mini apps on the local network"}
+            onClick={() =>
+              void save(
+                { ...settings, localNetwork: !settings.localNetwork },
+                settings.localNetwork ? "Mini apps are on this computer only" : "Mini apps are on the local network",
+              )
+            }
+          />
+        </div>
+        <p className="mt-2 text-[12px] leading-relaxed text-subtle">
+          Lets phones on the same Wi-Fi open published mini apps at this computer's network address, on the same port. Only{" "}
+          <span className="font-mono">/apps/…</span> pages are served there; webhooks and the editor stay on this computer.
+        </p>
+        {settings.localNetwork && (
+          <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-[var(--danger)]">
+            <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+            Anyone on this network can open the pages, and the traffic isn't encrypted. Give each mini app an access code (its
+            Settings tab) to keep strangers out.
+          </p>
+        )}
+      </div>
+      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+        <h3 className="section-title">Your own public address</h3>
+        <input
+          value={publicUrl}
+          onChange={(e) => setPublicUrl(e.target.value)}
+          onBlur={savePublicUrl}
+          onKeyDown={(e) => e.key === "Enter" && savePublicUrl()}
+          placeholder="https://forms.example.com"
+          aria-label="Your own public address"
+          className="field w-80 font-mono text-[12px]"
+        />
+        <p className={clsx("mt-2 text-[12px]", publicUrlValid ? "text-subtle" : "text-[var(--danger)]")}>
+          {publicUrlValid
+            ? "The base URL of a tunnel you set up to the runner's port (Cloudflare Tunnel, ngrok, Tailscale Funnel…). Share links and QR codes use it; Minicoder doesn't open the tunnel."
+            : "Start it with https:// or http://."}
         </p>
       </div>
       {transport === "simulator" && (

@@ -20,4 +20,16 @@ webhookPort: number,
  * Runs a routine may have queued or going; a webhook request beyond
  * that is answered 429 (with `Retry-After`) and not saved.
  */
-queueCapacity: number, };
+queueCapacity: number, 
+/**
+ * Also serve published mini apps (`/apps/*`, nothing else) on the
+ * computer's address on the local network, for guests on the same
+ * Wi-Fi (MINI-APPS-PLAN Phase 5). Off by default: anyone on the
+ * network can open them, unencrypted.
+ */
+localNetwork: boolean, 
+/**
+ * A base URL the user set up themselves (a tunnel to the runner's
+ * port), for links and QR codes: `<base>/apps/<slug>`. Empty: none.
+ */
+publicUrl: string, };

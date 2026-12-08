@@ -10,6 +10,7 @@ import { summarize } from "./overview";
 import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
 import * as events from "./simulate-events";
 import type {
+  AppShare,
   JsonValue,
   MiniApp,
   MiniAppDeleteResult,
@@ -30,6 +31,7 @@ import type {
   Event,
   RecordStatus,
   FullReason,
+  RoutineSettings,
 } from "./types";
 
 export const MINI_APPS_KEY = "minicoder.dev.miniApps";
@@ -44,6 +46,8 @@ interface StoredApp {
   numbers: string[];
   createdAt: number;
   updatedAt: number;
+  /** The **Published** switch (Phase 5). */
+  published?: boolean;
 }
 
 interface Db {
@@ -107,6 +111,7 @@ function view(db: Db, a: StoredApp): MiniApp {
     records: db.records.filter((r) => r.appId === a.id).length,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
+    published: !!a.published,
   };
 }
 
@@ -126,7 +131,7 @@ export async function list(): Promise<MiniAppSummary[]> {
   return db.apps
     .slice()
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((a) => ({ id: a.id, name: a.name, slug: a.slug, revision: a.revision, records: view(db, a).records, updatedAt: a.updatedAt }));
+    .map((a) => ({ id: a.id, name: a.name, slug: a.slug, revision: a.revision, records: view(db, a).records, updatedAt: a.updatedAt, published: !!a.published }));
 }
 
 export async function get(id: string): Promise<MiniApp> {
@@ -180,6 +185,40 @@ export async function save(draft: MiniAppDraft): Promise<MiniApp> {
   Object.assign(app, { name, slug, updatedAt: now });
   store(db);
   return view(db, app);
+}
+
+/** The **Published** switch. The browser preview has no runner, so the
+ * page isn't served here; the Share panel says so. */
+export async function setPublished(id: string, published: boolean): Promise<MiniApp> {
+  const db = load();
+  const app = find(db, id);
+  app.published = published;
+  store(db);
+  return view(db, app);
+}
+
+/** Where the page would be, as the runner works it out (`share_of`). */
+export function share(app: MiniApp, settings: Partial<RoutineSettings>): AppShare {
+  const port = settings.webhookPort ?? 8788;
+  const path = `/apps/${app.slug}`;
+  const base = (settings.publicUrl ?? "").trim().replace(/\/+$/, "");
+  const respondNote =
+    app.settings.respond === "with the result"
+      ? "No published routine listens to this mini app, so the page shows the thank-you message."
+      : null;
+  return {
+    published: app.published,
+    publishedWebhooks: settings.publishedWebhooks ?? true,
+    runnerOnline: false,
+    localUrl: `http://127.0.0.1:${port}${path}`,
+    localNetwork: !!settings.localNetwork,
+    // The browser can't see the computer's network address.
+    networkUrl: null,
+    networkAddress: null,
+    publicUrl: base ? `${base}${path}` : null,
+    routines: [],
+    respondNote,
+  };
 }
 
 function deletionState(db: Db, id: string): MiniAppDeleteState {

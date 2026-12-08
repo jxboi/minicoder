@@ -169,6 +169,7 @@ const MIGRATIONS: &[&str] = &[
     mini_apps::MIGRATION_STARTS,
     mini_app_templates::MIGRATION,
     outbox::MIGRATION,
+    mini_apps::MIGRATION_PUBLISH,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

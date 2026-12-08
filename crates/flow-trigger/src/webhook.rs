@@ -244,14 +244,19 @@ impl Server {
 
 /// Serves `app` on 127.0.0.1:`port` (0 picks a free one) until shut.
 pub(crate) async fn listen(port: u16, app: Router) -> Result<Listening, String> {
-    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
-        .await
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AddrInUse => format!(
-                "Port {port} is in use by another app; choose another webhook port in Settings"
-            ),
-            _ => format!("Couldn't listen on 127.0.0.1:{port}: {e}"),
-        })?;
+    listen_at(SocketAddr::from(([127, 0, 0, 1], port)), app).await
+}
+
+/// Serves `app` on `addr` (port 0 picks a free one) until shut.
+pub(crate) async fn listen_at(addr: SocketAddr, app: Router) -> Result<Listening, String> {
+    let port = addr.port();
+    let ip = addr.ip();
+    let listener = TcpListener::bind(addr).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse => {
+            format!("Port {port} is in use by another app; choose another webhook port in Settings")
+        }
+        _ => format!("Couldn't listen on {ip}:{port}: {e}"),
+    })?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
     let stop = CancellationToken::new();
     let shutdown = stop.clone();

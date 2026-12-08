@@ -7,4 +7,8 @@ export type MiniAppSummary = { id: string, name: string, slug: string, revision:
 /**
  * How many records it has.
  */
-records: number, updatedAt: number, };
+records: number, updatedAt: number, 
+/**
+ * Its page is served at `/apps/<slug>` by the runner (Phase 5).
+ */
+published: boolean, };

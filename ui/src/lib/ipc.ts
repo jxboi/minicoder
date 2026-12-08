@@ -56,6 +56,8 @@ import type {
   Workflow,
   WorkflowSummary,
   MiniApp,
+  AppShare,
+  LinkTest,
   MiniAppDeleteResult,
   MiniAppDeleteState,
   MiniAppDraft,
@@ -74,7 +76,7 @@ import type {
   Event as SignUpEvent,
   EventDraft,
 } from "./types";
-import { download, fileStem } from "./files";
+import { download, downloadBlob, fileStem } from "./files";
 
 import { httpApi } from "./http";
 import { createTriggerHub, type TriggerHubSim } from "./simulate-triggers";
@@ -324,6 +326,17 @@ export interface Api {
    * download); resolves with where they went, or null if cancelled. */
   exportMiniAppRecords(id: string, name: string, query: RecordQuery): Promise<string | null>;
   deleteMiniAppRecord(id: string): Promise<void>;
+  // Published pages (Phase 5).
+  /** The **Published** switch: the runner serves `/apps/<slug>` while on. */
+  publishMiniApp(id: string, published: boolean): Promise<MiniApp>;
+  /** Where the page can be reached: this computer, the local network,
+   * the user's own public address. */
+  miniAppShare(id: string): Promise<AppShare>;
+  /** **Test link**: fetches the page at the user's own public address. */
+  testMiniAppLink(id: string): Promise<LinkTest>;
+  /** **Download PNG**: saves the QR code (a dialog, or a download);
+   * resolves with where it went, or null if cancelled. */
+  exportMiniAppQr(name: string, png: Uint8Array): Promise<string | null>;
   // Overview (Phase 1c).
   /** Totals, records per day by source, counts per answer and seats per
    * event, counted by the store. */
@@ -501,6 +514,10 @@ const tauriApi: Api = {
   miniAppRecords: (id, query) => invoke("mini_app_records", { id, query }),
   exportMiniAppRecords: (id, _name, query) => invoke("mini_app_records_csv_file", { id, query }),
   deleteMiniAppRecord: (id) => invoke("mini_app_record_delete", { id }),
+  publishMiniApp: (id, published) => invoke("mini_app_publish", { id, published }),
+  miniAppShare: (id) => invoke("mini_app_share", { id }),
+  testMiniAppLink: (id) => invoke("mini_app_test_link", { id }),
+  exportMiniAppQr: (name, png) => invoke("mini_app_qr_png_file", { name, png: Array.from(png) }),
   miniAppSummary: (id, query) => invoke("mini_app_summary", { id, query }),
   importMiniAppRecords: (id, records) => invoke("mini_app_import", { id, records }),
   exportMiniAppOverview: (name, csv) => invoke("mini_app_overview_csv_file", { name, csv }),
@@ -591,7 +608,7 @@ function browserRoutines(): Pick<
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {
-      const defaults: RoutineSettings = { publishedWebhooks: true, webhookPort: 8788, queueCapacity: 32 };
+      const defaults: RoutineSettings = { publishedWebhooks: true, webhookPort: 8788, queueCapacity: 32, localNetwork: false, publicUrl: "" };
       try {
         return { ...defaults, ...JSON.parse(localStorage.getItem(ROUTINE_SETTINGS) ?? "{}") };
       } catch {
@@ -949,6 +966,10 @@ function browserMiniApps(): Pick<
   | "miniAppRecords"
   | "exportMiniAppRecords"
   | "deleteMiniAppRecord"
+  | "publishMiniApp"
+  | "miniAppShare"
+  | "testMiniAppLink"
+  | "exportMiniAppQr"
   | "miniAppSummary"
   | "importMiniAppRecords"
   | "exportMiniAppOverview"
@@ -979,6 +1000,25 @@ function browserMiniApps(): Pick<
       return file;
     },
     deleteMiniAppRecord: async (id) => (await sim()).removeRecord(id),
+    publishMiniApp: async (id, published) => (await sim()).setPublished(id, published),
+    miniAppShare: async (id) => {
+      const app = await (await sim()).get(id);
+      let settings: Partial<RoutineSettings> = {};
+      try {
+        settings = JSON.parse(localStorage.getItem(ROUTINE_SETTINGS) ?? "{}");
+      } catch {
+        // defaults
+      }
+      return (await sim()).share(app, settings);
+    },
+    testMiniAppLink: async () => {
+      throw "Test link needs the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
+    exportMiniAppQr: async (name, png) => {
+      const file = `${fileStem(name)} QR code.png`;
+      downloadBlob(file, new Blob([png as BlobPart], { type: "image/png" }));
+      return file;
+    },
     miniAppSummary: async (id, query) => (await sim()).summary(id, query),
     importMiniAppRecords: async (id, records) => (await sim()).importRecords(id, records),
     exportMiniAppOverview: async (name, csv) => {

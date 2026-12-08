@@ -11,6 +11,8 @@ export type { OutlookSetup } from "./bindings/OutlookSetup";
 export type { GmailSetup } from "./bindings/GmailSetup";
 export type { SignIn } from "./bindings/SignIn";
 export type { MiniApp } from "./bindings/MiniApp";
+export type { AppShare } from "./bindings/AppShare";
+export type { LinkTest } from "./bindings/LinkTest";
 export type { MiniAppDraft } from "./bindings/MiniAppDraft";
 export type { MiniAppDeleteResult } from "./bindings/MiniAppDeleteResult";
 export type { MiniAppDeleteState } from "./bindings/MiniAppDeleteState";

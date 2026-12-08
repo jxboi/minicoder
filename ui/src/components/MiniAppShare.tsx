@@ -1,0 +1,355 @@
+// A mini app's **Share** tab (docs/MINI-APPS-PLAN.md, Phase 5): the
+// **Published** switch, then where guests reach the page. The runner
+// serves `/apps/<slug>` with the editor closed. It listens on 127.0.0.1,
+// so the panel first picks an address (this computer, the local network,
+// or the user's own public address) and only then shows a link with a QR
+// code, made here with no network call.
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Check, Copy, Download, ExternalLink, Globe, Laptop, Wifi } from "lucide-react";
+import clsx from "clsx";
+import { api } from "../lib/ipc";
+import { errorMessage } from "../lib/errors";
+import { eventWhen, registrationOpen } from "../lib/events";
+import { choiceSlug, linkWith, qrMatrix, qrPath, qrPng } from "../lib/qr";
+import type { AppShare, LinkTest, MiniApp } from "../lib/types";
+import { useEvents } from "../store/events";
+import { useMiniApps } from "../store/miniApps";
+import { useAi } from "../store/ai";
+import { toast } from "../store/toast";
+import { Switch } from "./Triggers";
+
+export type ShareAddress = "local" | "network" | "public";
+
+const ADDRESSES: { id: ShareAddress; label: string; icon: React.ReactNode }[] = [
+  { id: "local", label: "This computer", icon: <Laptop size={13} /> },
+  { id: "network", label: "Local network", icon: <Wifi size={13} /> },
+  { id: "public", label: "Your own address", icon: <Globe size={13} /> },
+];
+
+/** Where the panel remembers the network address it last showed a code
+ * for, per app, so it can say when a printed code stopped working. */
+const SEEN_KEY = "minicoder.share.networkAddress";
+
+function seenAddress(appId: string): string | null {
+  try {
+    return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}")[appId] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberAddress(appId: string, address: string) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}");
+    localStorage.setItem(SEEN_KEY, JSON.stringify({ ...all, [appId]: address }));
+  } catch {
+    // Only a convenience.
+  }
+}
+
+/** The link for `address`, or why there's none. */
+export function addressLink(share: AppShare, address: ShareAddress): { link: string | null; why: string | null } {
+  if (address === "local") return { link: share.localUrl, why: null };
+  if (address === "network") {
+    if (!share.localNetwork)
+      return { link: null, why: "Turn on Local network in Settings → Routines to let guests on the same Wi-Fi open the page." };
+    if (!share.networkUrl) return { link: null, why: "This computer isn't on a network right now, so there's no address to share." };
+    return { link: share.networkUrl, why: null };
+  }
+  if (!share.publicUrl)
+    return {
+      link: null,
+      why: "Type the base URL of a tunnel you set up to the runner's port (Cloudflare Tunnel, ngrok, Tailscale Funnel…) in Settings → Routines.",
+    };
+  return { link: share.publicUrl, why: null };
+}
+
+export function MiniAppShare({ app }: { app: MiniApp }) {
+  const [share, setShare] = useState<AppShare | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [address, setAddress] = useState<ShareAddress>("local");
+  const [event, setEvent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [test, setTest] = useState<LinkTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  const events = useEvents((s) => s.list);
+
+  const load = async () => {
+    try {
+      const s = await api.miniAppShare(app.id);
+      setShare(s);
+      setError(null);
+      return s;
+    } catch (e) {
+      setError(errorMessage(e));
+      return null;
+    }
+  };
+  useEffect(() => {
+    void load().then((s) => {
+      // Open on the first address that has a QR code.
+      if (s?.publicUrl) setAddress("public");
+      else if (s?.networkUrl) setAddress("network");
+    });
+    void useEvents.getState().refresh();
+    const t = setInterval(() => void load(), 15_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id, app.slug]);
+
+  // A **Guest picks** form can have a code per event: `?event=gala-night`.
+  const link = app.settings.event;
+  const eventKey = useMemo(() => {
+    const fields = Array.isArray(app.fields) ? (app.fields as { type?: string; name?: string; label?: string }[]) : [];
+    const f = fields.find((x) => x?.type === "event");
+    return f ? (f.name || "event") : null;
+  }, [app.fields]);
+  const pickable = link?.mode === "guest_picks" && eventKey ? events.filter((e) => link.eventIds.includes(e.id) && registrationOpen(e)) : [];
+
+  if (error && !share) {
+    return (
+      <div className="mini-app-pane" role="alert">
+        <p className="text-[var(--danger)]">Couldn't load where the page is: {error}</p>
+        <button className="btn mt-2" onClick={() => void load()}>Retry</button>
+      </div>
+    );
+  }
+  if (!share) return <div className="mini-app-pane text-muted">Loading…</div>;
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const updated = await api.publishMiniApp(app.id, !share.published);
+      useMiniApps.getState().setPublished(app.id, updated.published);
+      await load();
+      toast(updated.published ? `${app.name} is published` : `${app.name} isn't taking answers now`);
+    } catch (e) {
+      toast(`Couldn't change it: ${errorMessage(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const { link: base, why } = addressLink(share, address);
+  const prefill: Record<string, string> = {};
+  const picked = pickable.find((e) => e.id === event);
+  if (picked && eventKey) prefill[eventKey] = choiceSlug(picked.name);
+  const full = base ? linkWith(base, prefill) : null;
+  const withQr = !!full && address !== "local";
+  const seen = address === "network" ? seenAddress(app.id) : null;
+  const moved = address === "network" && !!share.networkAddress && !!seen && seen !== share.networkAddress;
+
+  return (
+    <div className="mini-app-pane flex max-w-[760px] flex-col gap-5" data-share>
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h3 className="section-title !mb-0">Published</h3>
+            <p className="mt-1 text-[12px] text-subtle">
+              The background runner serves the page at <code className="font-mono">/apps/{app.slug}</code>, with the editor closed.
+              Off, the page says it isn't taking answers.
+            </p>
+          </div>
+          <Switch
+            on={share.published}
+            busy={busy}
+            title={share.published ? "Stop taking answers on the page" : "Publish the page"}
+            onClick={() => void toggle()}
+          />
+        </div>
+        <ul className="flex flex-col gap-1 text-[12px] text-muted" data-share-status>
+          {!share.publishedWebhooks && (
+            <li className="flex items-center gap-1.5 text-[var(--danger)]">
+              <AlertTriangle size={12} /> Published webhooks are off in Settings → Routines, so the runner serves no pages.
+            </li>
+          )}
+          {share.published && share.publishedWebhooks && (
+            <li className="flex items-center gap-1.5">
+              <span className={clsx("inline-block h-1.5 w-1.5 rounded-full", share.runnerOnline ? "bg-[var(--success,#16a34a)]" : "bg-[var(--warning,#d97706)]")} />
+              {share.runnerOnline ? "The runner is going: guests can sign up now." : "The runner isn't going yet. It starts on its own; until then the link doesn't open."}
+            </li>
+          )}
+          <li>
+            {share.routines.length === 0
+              ? "No published routine listens to it: records are kept, and no workflow runs."
+              : `Each sign-up runs ${share.routines.map((r) => `“${r}”`).join(", ")}.`}
+          </li>
+          {share.respondNote && <li className="text-[var(--warning-fg,inherit)]">{share.respondNote}</li>}
+        </ul>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h3 className="section-title !mb-0">Share</h3>
+        <div className="inline-flex self-start rounded-md bg-hover p-0.5" role="radiogroup" aria-label="Address">
+          {ADDRESSES.map((a) => (
+            <button
+              key={a.id}
+              role="radio"
+              aria-checked={address === a.id}
+              data-active={address === a.id || undefined}
+              className={clsx(
+                "flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-[12.5px]",
+                address === a.id ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:text-text",
+              )}
+              onClick={() => {
+                setAddress(a.id);
+                setTest(null);
+              }}
+            >
+              {a.icon}
+              {a.label}
+            </button>
+          ))}
+        </div>
+
+        {pickable.length > 0 && (
+          <label className="flex items-center gap-2 self-start whitespace-nowrap text-[12px] text-muted">
+            Preselect event
+            <select className="field !w-72" value={event} onChange={(e) => setEvent(e.target.value)} aria-label="Preselect event">
+              <option value="">None: the guest picks</option>
+              {pickable.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name} · {eventWhen(e).split(" – ")[0]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {why && <p className="max-w-[520px] text-[12.5px] text-muted" data-share-why>{why}</p>}
+        {why && address !== "local" && (
+          <button className="btn self-start" onClick={() => useAi.getState().openSettings("routines")}>
+            Open Settings → Routines
+          </button>
+        )}
+
+        {full && (
+          <div className="flex flex-wrap items-start gap-5">
+            {withQr ? (
+              <QrCard link={full} name={app.name} onShown={() => {
+                  if (share.networkAddress && address === "network") rememberAddress(app.id, share.networkAddress);
+                }} />
+            ) : (
+              <p className="max-w-[360px] rounded-lg border border-line p-3 text-[12px] text-muted" data-share-no-qr>
+                No QR code for this address: a phone that scans it opens its own 127.0.0.1, not this computer. Pick Local network or
+                your own address to put the page on a phone.
+              </p>
+            )}
+            <div className="flex min-w-[260px] flex-1 flex-col gap-2">
+              <span className="text-[11.5px] font-medium text-muted">Link</span>
+              <code className="field block select-all break-all py-1.5 font-mono text-[12px] leading-relaxed" data-share-link>
+                {full}
+              </code>
+              <div className="flex flex-wrap gap-2">
+                <CopyLink link={full} />
+                {withQr && <DownloadPng link={full} name={app.name} />}
+                <a className="btn" href={full} target="_blank" rel="noreferrer">
+                  <ExternalLink size={12} /> Open
+                </a>
+                {address === "public" && (
+                  <button
+                    className="btn"
+                    disabled={testing}
+                    onClick={async () => {
+                      setTesting(true);
+                      try {
+                        setTest(await api.testMiniAppLink(app.id));
+                      } catch (e) {
+                        setTest({ ok: false, status: null, message: errorMessage(e) });
+                      } finally {
+                        setTesting(false);
+                      }
+                    }}
+                  >
+                    {testing ? "Testing…" : "Test link"}
+                  </button>
+                )}
+              </div>
+              {test && (
+                <p className={clsx("text-[12px]", test.ok ? "text-muted" : "text-[var(--danger)]")} data-share-test>
+                  {test.ok && <Check size={12} className="mr-1 inline" />}
+                  {test.message}
+                </p>
+              )}
+              {moved && (
+                <p className="flex items-start gap-1.5 text-[12px] text-[var(--danger)]" data-share-moved>
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                  This computer's network address changed (it was {seen}). Codes printed before don't work any more; print this one.
+                </p>
+              )}
+              {address === "network" && (
+                <p className="text-[11.5px] text-subtle">
+                  Anyone on this network can open it, and the traffic isn't encrypted. An access code (Settings tab) keeps strangers
+                  out.
+                </p>
+              )}
+              {app.settings.accessCode.trim() && (
+                <p className="text-[11.5px] text-subtle">The link and code never include the access code: give it to guests separately.</p>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** The code, with the app's name and the link under it. */
+function QrCard({ link, name, onShown }: { link: string; name: string; onShown: () => void }) {
+  const m = useMemo(() => qrMatrix(link), [link]);
+  const d = useMemo(() => qrPath(m), [m]);
+  useEffect(() => {
+    onShown();
+  }, [link]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <figure className="qr-card" data-qr data-qr-link={link}>
+      <svg viewBox={`0 0 ${m.size} ${m.size}`} width={208} height={208} role="img" aria-label={`QR code for ${link}`} shapeRendering="crispEdges">
+        <rect width={m.size} height={m.size} fill="#fff" />
+        <path d={d} fill="#000" />
+      </svg>
+      <figcaption>
+        <strong>{name}</strong>
+        <span className="font-mono">{link}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function CopyLink({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className="btn"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          toast("Couldn't copy: select the link and copy it");
+        }
+      }}
+    >
+      {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy link"}
+    </button>
+  );
+}
+
+function DownloadPng({ link, name }: { link: string; name: string }) {
+  return (
+    <button
+      className="btn"
+      onClick={async () => {
+        try {
+          const blob = await qrPng(link, name);
+          const where = await api.exportMiniAppQr(name, new Uint8Array(await blob.arrayBuffer()));
+          if (where) toast(`Saved ${where}`);
+        } catch (e) {
+          toast(`Couldn't save the PNG: ${errorMessage(e)}`);
+        }
+      }}
+    >
+      <Download size={12} /> Download PNG
+    </button>
+  );
+}

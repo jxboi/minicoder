@@ -449,7 +449,10 @@ fn event_json(e: &Event) -> Value {
 
 /// What **Mini app submitted** emits for `record` (see
 /// [`flow_nodes::mini_apps::submission`]), and a line for History.
-fn submission_of(s: &Store, record: &MiniAppRecord) -> flow_store::Result<(Value, String)> {
+pub(crate) fn submission_of(
+    s: &Store,
+    record: &MiniAppRecord,
+) -> flow_store::Result<(Value, String)> {
     let event = match &record.event_id {
         Some(id) => event_json(&s.event(id)?),
         None => Value::Null,
@@ -695,6 +698,145 @@ impl MiniAppData for MiniApps {
             "event": event_json(e),
         }))
     }
+}
+
+/// A mini app's page as the runner serves it at `/apps/<slug>` (Phase 5),
+/// from its current revision: the Form trigger's page settings, with
+/// **One event**'s name and dates above the description and a **Guest
+/// picks** Event field as a Choice of the ticked events still open for
+/// registration ("Gala Night · Sat 12 Jan 2027 · 4 seats left", or
+/// "Full"). With **Full: refuse before submitting**, a one-event page
+/// whose event is full or closed shows only that.
+pub fn page(s: &Store, app: &MiniApp) -> flow_store::Result<flow_trigger::admission::PublishedApp> {
+    use flow_store::events::{EVENT_FIELD_TYPE, EventMode, FullReason, WhenFull};
+    let settings = &app.settings;
+    let mut description = settings.description.trim().to_string();
+    let mut fields = app.fields.clone();
+    let mut closed = None;
+    match settings.event.mode {
+        EventMode::None => {}
+        EventMode::One => {
+            let id = settings.event.event_id.as_deref().unwrap_or("").trim();
+            if let Ok(e) = s.event(id) {
+                let v = events::template_values(&e);
+                let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                let mut head = format!("{} · {}", e.name, text("starts"));
+                if !e.all_day || text("ends") != text("starts") {
+                    head = format!("{head} – {}", text("ends"));
+                }
+                if !e.location.trim().is_empty() {
+                    head = format!("{head} · {}", e.location.trim());
+                }
+                description = if description.is_empty() {
+                    head
+                } else {
+                    format!("{head}\n\n{description}")
+                };
+                if settings.event.when_full == WhenFull::Refuse && (!e.open || e.full()) {
+                    let reason = if e.open {
+                        FullReason::NoSeats
+                    } else {
+                        FullReason::Closed
+                    };
+                    closed = Some(flow_store::mini_apps::full_message(&e.name, Some(reason)));
+                }
+            }
+        }
+        EventMode::GuestPicks => {
+            let mut open: Vec<Event> = s
+                .events()?
+                .into_iter()
+                .filter(|e| settings.event.event_ids.contains(&e.id) && e.open)
+                .collect();
+            open.sort_by_key(|e| e.starts_at);
+            let names: Vec<Value> = open.iter().map(|e| Value::String(e.name.clone())).collect();
+            let labels: Vec<Value> = open.iter().map(|e| Value::String(pick_label(e))).collect();
+            for f in fields.as_array_mut().into_iter().flatten() {
+                if f["type"].as_str() == Some(EVENT_FIELD_TYPE) {
+                    f["type"] = Value::String("select".into());
+                    f["options"] = Value::Array(names.clone());
+                    f["optionLabels"] = Value::Array(labels.clone());
+                }
+            }
+        }
+    }
+    Ok(flow_trigger::admission::PublishedApp {
+        app_id: app.id.clone(),
+        config: serde_json::json!({
+            "title": app.name,
+            "description": description,
+            "fields": fields,
+            "submitLabel": settings.submit_label,
+            "thanks": settings.thanks,
+            "respond": settings.respond,
+            "accessCode": settings.access_code,
+            "maxPerMinute": settings.max_per_minute,
+        }),
+        published: app.published,
+        closed,
+    })
+}
+
+/// An event as a **Guest picks** choice: its name and day, and "N seats
+/// left" when few are, or "Full" (the UI's `pickOptions`).
+fn pick_label(e: &Event) -> String {
+    let tz = events::time_zone(&e.time_zone).unwrap_or(chrono_tz::Tz::UTC);
+    let day = events::format_ms(e.starts_at, tz, true);
+    let extra = match (e.quota, e.seats_left) {
+        (_, Some(0)) => " · Full".to_string(),
+        (Some(q), Some(left)) if left <= 10.max((q + 4) / 5) => {
+            format!(
+                " · {left} {} left",
+                if left == 1 { "seat" } else { "seats" }
+            )
+        }
+        _ => String::new(),
+    };
+    format!("{} · {day}{extra}", e.name)
+}
+
+/// Adds a page submission (source `page`) to a published app, in the
+/// store, with the thank-you message the guest sees. `Ok(None)`: the app
+/// isn't published. `Err(Ok(why))`: refused by the app's own rules (its
+/// event is full and refuses, or unknown); `Err(Err(e))`: saving failed.
+#[allow(clippy::type_complexity)]
+pub fn add_from_page(
+    s: &Store,
+    app_id: &str,
+    answers: &Map<String, Value>,
+) -> Result<Option<(MiniAppRecord, String)>, Result<String, String>> {
+    let fail = |e: flow_store::StoreError| match e {
+        flow_store::StoreError::Invalid(why) => Ok(why),
+        other => Err(other.to_string()),
+    };
+    let app = s.mini_app(app_id).map_err(fail)?;
+    if !app.published {
+        return Ok(None);
+    }
+    let record = s
+        .add_record(
+            NewRecord {
+                app_id,
+                revision: app.revision,
+                values: answers,
+                source: RecordSource::Page,
+                source_run: None,
+                source_workflow: None,
+            },
+            &check,
+        )
+        .map_err(fail)?;
+    let event = match &record.event_id {
+        Some(id) => s.event(id).ok(),
+        None => None,
+    };
+    let message = match (record.status, &event) {
+        (Some(RecordStatus::Full), Some(e)) => {
+            flow_store::mini_apps::full_message(&e.name, record.reason)
+        }
+        _ => fill_thanks(&app.settings.thanks, &record, event.as_ref()),
+    };
+    Ok(Some((record, message)))
 }
 
 /// `confirmed`, `full (no seats)` or `full (closed)`; empty with no event.
