@@ -10,6 +10,10 @@ export type Template = {
  */
 id: string, name: string, description: string, requires: Requirements, nodeCount: number, 
 /**
+ * The Outlook reply check reads message text and uses an AI provider.
+ */
+outlookMessageText: boolean, 
+/**
  * The names of the sub-workflows it brings along.
  */
 subWorkflows: Array<string>, };

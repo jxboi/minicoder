@@ -85,7 +85,7 @@ function TemplateCard({ t }: { t: Template }) {
         <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{t.description}</p>
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-1.5">
-        <Needs needsModel={t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind))} connections={t.requires.connections} servers={t.requires.mcpServers} />
+        <Needs needsModel={t.outlookMessageText || t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind))} connections={t.requires.connections} servers={t.requires.mcpServers} />
         {t.subWorkflows.map((w) => (
           <span key={w} className="bundle-chip" title="Brings this workflow along, for its Call workflow node">
             <Workflow size={11} />
@@ -102,12 +102,13 @@ function TemplateCard({ t }: { t: Template }) {
 export function TemplateGallery() {
   const open = useBundles((s) => s.galleryOpen);
   const templates = useBundles((s) => s.templates);
+  const error = useBundles((s) => s.templateError);
   const close = useBundles.getState().closeGallery;
   if (!open) return null;
-  return <TemplateGalleryView templates={templates} onClose={close} />;
+  return <TemplateGalleryView templates={templates} error={error} onClose={close} />;
 }
 
-export function TemplateGalleryView({ templates, onClose }: { templates: Template[] | null; onClose: () => void }) {
+export function TemplateGalleryView({ templates, error, onClose }: { templates: Template[] | null; error?: string | null; onClose: () => void }) {
   return (
     <Dialog label="New from template" width={760} onClose={onClose}>
       <Header icon={<LayoutTemplate size={15} />} title="New from template" onClose={onClose} />
@@ -116,8 +117,13 @@ export function TemplateGalleryView({ templates, onClose }: { templates: Templat
           Each template becomes a new workflow you can change. The chips show the connections and MCP servers it uses; if you don't
           have them yet, you can add them after.
         </p>
-        {templates === null ? (
-          <div className="h-48" />
+        {error ? (
+          <div className="grid justify-items-center gap-3 py-10 text-[12.5px] text-muted">
+            <span role="alert">Couldn't load templates: {error}</span>
+            <button className="btn" onClick={() => void useBundles.getState().loadTemplates()}>Retry</button>
+          </div>
+        ) : templates === null ? (
+          <div role="status" className="grid justify-items-center py-10 text-[12.5px] text-muted">Loading templates…</div>
         ) : templates.length === 0 ? (
           <div className="grid justify-items-center gap-3 py-10 text-[12.5px] text-subtle">
             {transport === "simulator" ? "Templates are available in the desktop app or when connected to the server." : "No templates available."}
@@ -153,6 +159,10 @@ function SetUp({ icon, name, detail, onClick }: { icon: ReactNode; name: string;
 
 const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)", notion: "Notion integration (Connect Notion)" } as const;
 
+function outlookReplyCheck(kind: string, config: Record<string, unknown>) {
+  return kind === "data.outlook_mail" && config.replies === true;
+}
+
 /** What an import brought in, and what to set up before it runs. */
 export function ImportSummary() {
   const report = useBundles((s) => s.report);
@@ -165,9 +175,10 @@ export function ImportSummary() {
     <ImportSummaryView
       report={report}
       source={source}
-      needsProvider={nodes.some((n) => {
-        if (!MODEL_KINDS.has(n.data.kind)) return false;
-        const provider = providers.find((p) => p.provider === nodeProvider(n.data.config, aiSettings));
+      outlookMessageText={nodes.some(({ data }) => outlookReplyCheck(data.kind, data.config))}
+      needsProvider={nodes.some(({ data }) => {
+        if (!MODEL_KINDS.has(data.kind) && !outlookReplyCheck(data.kind, data.config)) return false;
+        const provider = providers.find((p) => p.provider === nodeProvider(data.config, aiSettings));
         return !provider || (provider.needsKey && !provider.hasKey);
       })}
       loaded={loaded}
@@ -180,12 +191,14 @@ export function ImportSummaryView({
   report,
   source,
   needsProvider,
+  outlookMessageText = false,
   loaded,
   onClose,
 }: {
   report: NonNullable<ReturnType<typeof useBundles.getState>["report"]>;
   source: "file" | "template" | null;
   needsProvider: boolean;
+  outlookMessageText?: boolean;
   loaded: boolean;
   onClose: () => void;
 }) {
@@ -194,11 +207,12 @@ export function ImportSummaryView({
     useAi.getState().openSettings(section, { name, kind });
   };
   const missing = report.missingConnections.length + report.missingMcpServers.length + report.unknownKinds.length;
+  const needsSetup = missing > 0 || needsProvider || outlookMessageText;
   const subs = report.imported.slice(1);
   return (
     <Dialog label="Import summary" width={520} onClose={onClose}>
       <Header
-        icon={missing || needsProvider ? <CircleAlert size={15} /> : <Check size={15} />}
+        icon={needsSetup ? <CircleAlert size={15} /> : <Check size={15} />}
         title={source === "template" ? "Created from template" : "Workflow imported"}
         onClose={onClose}
       />
@@ -209,7 +223,7 @@ export function ImportSummaryView({
             {subs.length
               ? `Saved with the ${subs.length === 1 ? "workflow" : `${subs.length} workflows`} it calls: ${subs.map((w) => `“${w.name}”`).join(", ")}.`
               : "Saved as a new workflow."}{" "}
-            {missing || needsProvider ? "Set up what's below before you run it." : "No missing connections or servers were found."}
+            {needsSetup ? "Set up what's below before you run it." : "No missing connections or servers were found."}
           </p>
         </div>
 
@@ -218,6 +232,12 @@ export function ImportSummaryView({
           <section>
             <p>{loaded ? "Configure an AI provider for the model steps before running." : "Check your AI provider settings before running."}</p>
             <button className="btn mt-2" onClick={() => { onClose(); useAi.getState().openSettings("ai"); }}>Open AI settings</button>
+          </section>
+        )}
+        {outlookMessageText && (
+          <section>
+            <h3 className="section-title">Outlook message text</h3>
+            <p>In Connect Outlook, enable <b>Also read message text</b> for the reply check. The check shares message text with your AI provider.</p>
           </section>
         )}
         {report.missingConnections.length > 0 && (

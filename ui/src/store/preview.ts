@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { errorMessage } from "../lib/errors";
 import { api } from "../lib/ipc";
 import type { RunRecord, RunSummary } from "../lib/types";
 import { fieldError, formFields, initialValue, manualFields, typedValue, type FieldValue, type FormField } from "../lib/form-fields";
@@ -22,6 +23,7 @@ export interface OpenedRun {
 interface PreviewState {
   runs: RunSummary[];
   loaded: boolean;
+  historyError: string | null;
   /** A past run being looked at; null shows the live (or last) run. */
   opened: OpenedRun | null;
   /** The node whose trace shows on the right. */
@@ -73,9 +75,12 @@ function openedFrom(record: RunRecord): OpenedRun {
   return { record, nodes, edges };
 }
 
+let historyRequest = 0;
+
 export const usePreview = create<PreviewState>()((set, get) => ({
   runs: [],
   loaded: false,
+  historyError: null,
   opened: null,
   selected: null,
   picked: [],
@@ -85,11 +90,13 @@ export const usePreview = create<PreviewState>()((set, get) => ({
   refresh: async () => {
     const id = useWorkflows.getState().currentId;
     if (!id) return;
+    const request = ++historyRequest;
+    set({ historyError: null });
     try {
       const runs = await api.listRuns(id);
-      if (useWorkflows.getState().currentId === id) set({ runs, loaded: true });
+      if (request === historyRequest) set({ runs, loaded: true });
     } catch (e) {
-      toast(`Couldn't load run history: ${e}`);
+      if (request === historyRequest) set({ historyError: errorMessage(e) });
     }
   },
 
@@ -256,7 +263,8 @@ export function rerunFrom(nodeId: string) {
 // History follows the open workflow, and gains each run as it ends.
 useWorkflows.subscribe((s, prev) => {
   if (s.currentId !== prev.currentId) {
-    usePreview.setState({ runs: [], loaded: false, opened: null, selected: null, picked: [], comparing: null });
+    historyRequest++;
+    usePreview.setState({ runs: [], loaded: false, historyError: null, opened: null, selected: null, picked: [], comparing: null });
     if (useApp.getState().mode === "preview") void usePreview.getState().refresh();
   }
 });

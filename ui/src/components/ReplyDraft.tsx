@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Copy, CornerDownRight, ExternalLink, Send, Trash2, X } from "lucide-react";
+import { errorMessage } from "../lib/errors";
 import { api } from "../lib/ipc";
 import type { DraftView, ReplyItem } from "../lib/types";
 import { relativeTime } from "../preview/History";
@@ -49,6 +50,15 @@ const UNSENT = ["rejected", "superseded", "expired"];
  * **Approve and send**. Editing the text after that withdraws the
  * proposal, so the new text needs its own approval. */
 export function ReplyDraft({ item }: { item: ReplyItem }) {
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [proposing, setProposing] = useState(false);
+  const load = useRef<{
+    itemId: string;
+    messageId: string;
+    attempt: number;
+    request: Promise<DraftView>;
+  } | null>(null);
   const [view, setView] = useState<DraftView | null>(null);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState<Saving>("saved");
@@ -57,7 +67,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
   const saved = useRef("");
   const latest = useRef("");
   const answers = useRef<string | null>(null);
-  const chain = useRef<Promise<void>>(Promise.resolve());
+  const chain = useRef<Promise<boolean>>(Promise.resolve(true));
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const flush = useCallback((messageId?: string) => {
@@ -65,7 +75,8 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
     chain.current = chain.current.then(async () => {
       const body = latest.current;
       const target = messageId ?? answers.current;
-      if (!target || (body === saved.current && !messageId)) return;
+      if (!target) return false;
+      if (body === saved.current && !messageId) return true;
       setSaving("saving");
       try {
         const next = await api.saveReplyDraft(item.id, target, body);
@@ -73,9 +84,11 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
         answers.current = next.draft?.messageId ?? target;
         setView(next);
         setSaving(latest.current === body ? "saved" : "unsaved");
+        return true;
       } catch (e) {
         setSaving("failed");
-        toast(`The draft didn't save: ${String(e)}`, 7000);
+        toast(`The draft didn't save: ${errorMessage(e)}`, 7000);
+        return false;
       }
     });
     return chain.current;
@@ -85,9 +98,15 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
   // (a poll found a newer one) so the flag appears beside the draft.
   useEffect(() => {
     let live = true;
-    void api.replyDraft(item.id).then(
+    const pending = load.current;
+    const request = pending?.itemId === item.id && pending.messageId === item.messageId && pending.attempt === loadAttempt
+      ? pending.request
+      : api.replyDraft(item.id);
+    load.current = { itemId: item.id, messageId: item.messageId, attempt: loadAttempt, request };
+    void request.then(
       (v) => {
         if (!live) return;
+        setLoadError(null);
         setView(v);
         if (answers.current === null) {
           const body = v.draft?.body ?? "";
@@ -97,12 +116,14 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
           setText(body);
         }
       },
-      (e) => toast(String(e), 7000),
+      (e) => {
+        if (live) setLoadError(errorMessage(e));
+      },
     );
     return () => {
       live = false;
     };
-  }, [item.id, item.messageId]);
+  }, [item.id, item.messageId, loadAttempt]);
 
   // Closing, or the window hiding, saves what's typed.
   useEffect(() => {
@@ -135,14 +156,17 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
   };
 
   const propose = async () => {
-    await flush();
+    setProposing(true);
     try {
+      if (!(await flush()) || latest.current !== saved.current) return;
       const email = await api.proposeReply(item.id);
       useInbox.getState().putEmail(email);
       setView((v) => (v ? { ...v, email } : v));
       if (email.state === "accepted") toast("This reply was already sent. Nothing more was sent.", 6000);
     } catch (e) {
-      toast(String(e), 8000);
+      toast(`Couldn't prepare the reply for approval: ${errorMessage(e)}`, 8000);
+    } finally {
+      setProposing(false);
     }
   };
 
@@ -163,7 +187,25 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
     }
   };
 
-  if (!view) return <div className="reply-draft text-muted">Loading the draft…</div>;
+  const close = () => useInbox.getState().closeDraft();
+  const retry = () => {
+    setLoadError(null);
+    setLoadAttempt((attempt) => attempt + 1);
+  };
+  const loadFailure = loadError && (
+    <div className="flex flex-wrap items-center gap-2 text-muted">
+      <span role="alert">Couldn't load the draft: {loadError}</span>
+      <button className="btn" onClick={retry}>Retry</button>
+    </div>
+  );
+  if (!view) {
+    return (
+      <section className="reply-draft flex items-center justify-between gap-2 text-muted" aria-label="Draft reply">
+        {loadFailure || <span role="status">Loading the draft…</span>}
+        <button className="inbox-run" onClick={close} aria-label="Close the draft">Close</button>
+      </section>
+    );
+  }
   const draft = view.draft;
   // What the draft answers: its own record, or the item's question before
   // the first save.
@@ -201,7 +243,8 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
         </span>
         <button
           className="inbox-run"
-          onClick={() => useInbox.getState().closeDraft()}
+          onClick={close}
+          disabled={proposing}
           title="Close. The draft is kept."
           aria-label="Close the draft"
         >
@@ -209,6 +252,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
         </button>
       </div>
 
+      {loadFailure}
       <dl className="reply-draft-fields">
         <dt>Answers</dt>
         <dd>
@@ -227,6 +271,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
       <textarea
         className="reply-draft-text"
         value={text}
+        readOnly={proposing}
         placeholder={`Write your reply to ${source.toName || source.toAddress}…`}
         onChange={(e) => edit(e.target.value)}
         onBlur={() => void flush()}
@@ -260,6 +305,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
               <button
                 className="routine-secondary"
                 onClick={() => void flush(newer.messageId)}
+                disabled={proposing}
                 title="Keep your text and reply to the newer message, and its sender, instead"
               >
                 <CornerDownRight size={12} /> Answer the newer message
@@ -282,7 +328,7 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
       )}
 
       <div className="label-proposal-actions">
-        <button className="routine-quiet" disabled={!draft && !text} onClick={() => void discard()}>
+        <button className="routine-quiet" disabled={proposing || (!draft && !text)} onClick={() => void discard()}>
           <Trash2 size={11} /> Discard
         </button>
         <span className="flex-1" />
@@ -297,11 +343,11 @@ export function ReplyDraft({ item }: { item: ReplyItem }) {
         {outlook && !live && (
           <button
             className="label-approve"
-            disabled={!text.trim() || saving === "saving"}
+            disabled={!text.trim() || proposing}
             onClick={() => void propose()}
             title="Shows exactly what would be sent, for you to approve. Nothing is sent yet."
           >
-            <Send size={12} /> {newer ? "Send anyway…" : "Send…"}
+            <Send size={12} /> {proposing ? "Preparing approval…" : newer ? "Send anyway…" : "Send…"}
           </button>
         )}
         {sent && <span className="text-subtle">Sent {relativeTime(live.settledAt ?? live.updatedAt)}</span>}

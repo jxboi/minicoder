@@ -139,3 +139,24 @@ test("confirmed deletion discards edits only after storage deletes the workflow"
   assert.equal(workflows().saveState, "saved");
   assert.ok(!(await api.listWorkflows()).some(w => w.id === a));
 });
+
+test("a failed startup leaves the saved workflow intact and one retry restores its selection", async () => {
+  const list = await api.listWorkflows();
+  const expectedId = workflows().currentId;
+  useWorkflows.setState({ currentId: null, list: [] });
+  const failed = Promise.withResolvers();
+  const request = mock.method(api, "listWorkflows", () => failed.promise);
+  const first = workflows().init();
+  const second = workflows().init();
+  assert.equal(request.mock.callCount(), 1);
+  failed.reject({ error: "Service unavailable" });
+  await Promise.all([first, second]);
+  assert.deepEqual(workflows().startup, { status: "failed", message: "Service unavailable" });
+  assert.equal(workflows().currentId, null);
+  request.mock.restore();
+
+  await workflows().retryStartup();
+  assert.equal(workflows().startup.status, "loaded");
+  assert.equal(workflows().currentId, expectedId);
+  assert.deepEqual(workflows().list, list);
+});

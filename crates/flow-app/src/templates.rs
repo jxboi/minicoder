@@ -76,12 +76,18 @@ pub fn list() -> Vec<Template> {
         .filter(|e| e.description.is_some())
         .filter_map(|e| {
             let b = bundle(&e.id).ok()?;
+            let outlook_message_text = std::iter::once(&b.workflow).chain(&b.workflows).any(|w| {
+                w.nodes.iter().any(|node| {
+                    node.kind == flow_nodes::nodes::outlook::KIND && node.config["replies"] == true
+                })
+            });
             Some(Template {
                 id: e.id.clone(),
                 name: b.name,
                 description: b.description,
                 requires: b.requires,
                 node_count: b.workflow.nodes.len() as u32,
+                outlook_message_text,
                 sub_workflows: b.workflows.into_iter().map(|w| w.name).collect(),
             })
         })
@@ -122,6 +128,18 @@ mod tests {
             .map(|template| template.id.as_str())
             .collect();
         assert_eq!(morning_mail, ["morning-mail"]);
+    }
+
+    #[test]
+    fn gallery_identifies_outlook_templates_that_run_the_reply_check() {
+        let templates = list();
+        let reply_check: Vec<_> = templates
+            .iter()
+            .filter(|template| template.outlook_message_text)
+            .map(|template| template.id.as_str())
+            .collect();
+        assert_eq!(reply_check, ["outlook-replies"]);
+        assert!(templates.iter().any(|t| t.id == "morning-mail"));
     }
 
     /// Every example parses, ids are unique, and every template bundles

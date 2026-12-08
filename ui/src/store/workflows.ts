@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
+import { errorMessage } from "../lib/errors";
 import type { Workflow, WorkflowSummary } from "../lib/types";
 import { toast } from "./toast";
 import { useApp } from "./app";
@@ -15,7 +16,8 @@ interface WorkflowsState {
   list: WorkflowSummary[];
   currentId: string | null;
   saveState: SaveState;
-  ready: boolean;
+  startup: { status: "loading" | "loaded" } | { status: "failed"; message: string };
+  retryStartup: () => Promise<void>;
 
   init: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -31,6 +33,7 @@ interface WorkflowsState {
 let timer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<boolean> | null = null;
 let navigation = 0;
+let starting: Promise<void> | null = null;
 const deleting = new Set<string>();
 
 function uniqueName(base: string, list: WorkflowSummary[]) {
@@ -104,20 +107,35 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
     list: [],
     currentId: null,
     saveState: "saved",
-    ready: false,
+    startup: { status: "loading" },
 
-    init: async () => {
-      try {
-        const list = await api.listWorkflows();
-        set({ list });
-        const last = localStorage.getItem(LAST_KEY);
-        const target = list.find((w) => w.id === last) ?? list[0];
-        if (target) await get().open(target.id, true);
-        else await get().create();
-      } catch (e) {
-        toast(`Couldn't load workflows: ${e}`);
-      }
-      set({ ready: true });
+    retryStartup: async () => {
+      if (get().startup.status !== "failed") return;
+      await get().init();
+    },
+
+    init: () => {
+      starting ??= (async () => {
+        const request = navigation;
+        set({ startup: { status: "loading" } });
+        try {
+          const list = await api.listWorkflows();
+          const navigated = request !== navigation;
+          set((s) => ({
+            list: navigated ? [...s.list, ...list.filter((w) => !s.list.some((known) => known.id === w.id))] : list,
+          }));
+          if (!navigated && !get().currentId) {
+            const last = localStorage.getItem(LAST_KEY);
+            const target = list.find((w) => w.id === last) ?? list[0];
+            if (target) await get().open(target.id, true);
+            else await get().create();
+          }
+          set({ startup: { status: "loaded" } });
+        } catch (e) {
+          set({ startup: { status: "failed", message: errorMessage(e) } });
+        }
+      })().finally(() => { starting = null; });
+      return starting;
     },
 
     refresh: async () => set({ list: await api.listWorkflows() }),

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { errorMessage } from "../lib/errors";
 import { api } from "../lib/ipc";
 import type { ImportReport, Template } from "../lib/types";
 import { toast } from "./toast";
@@ -8,14 +9,14 @@ interface BundlesState {
   /** The "New from template" gallery. */
   galleryOpen: boolean;
   templates: Template[] | null;
+  templateError: string | null;
   /** The last import, shown until dismissed. */
   report: ImportReport | null;
   /** Where the report came from: a file or a template. */
   source: "file" | "template" | null;
   busy: boolean;
   openGallery: () => Promise<void>;
-  /** Loads the templates once. */
-  loadTemplates: () => Promise<Template[]>;
+  loadTemplates: () => Promise<void>;
   closeGallery: () => void;
   exportWorkflow: (id: string) => Promise<void>;
   importFile: () => Promise<void>;
@@ -32,9 +33,12 @@ async function imported(report: ImportReport, source: "file" | "template") {
   useBundles.setState({ report, source, galleryOpen: false });
 }
 
+let loadingTemplates: Promise<void> | null = null;
+
 export const useBundles = create<BundlesState>()((set, get) => ({
   galleryOpen: false,
   templates: null,
+  templateError: null,
   report: null,
   source: null,
   busy: false,
@@ -44,17 +48,15 @@ export const useBundles = create<BundlesState>()((set, get) => ({
     await get().loadTemplates();
   },
   loadTemplates: async () => {
-    const have = get().templates;
-    if (have) return have;
-    try {
-      const templates = await api.listTemplates();
-      set({ templates });
-      return templates;
-    } catch (e) {
-      toast(`Couldn't load templates: ${e}`);
-      set({ templates: [] });
-      return [];
+    if (get().templates) return;
+    if (!loadingTemplates) {
+      set({ templateError: null });
+      loadingTemplates = api.listTemplates()
+        .then((templates) => set({ templates }))
+        .catch((e) => set({ templateError: errorMessage(e) }))
+        .finally(() => { loadingTemplates = null; });
     }
+    await loadingTemplates;
   },
   closeGallery: () => set({ galleryOpen: false }),
 
