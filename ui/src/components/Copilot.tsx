@@ -139,7 +139,7 @@ export function CopilotErrorView({ error, compact }: { error: CopilotError; comp
         <div className="min-w-0 flex-1">
           <div>{error.message}</div>
           <div className="mt-1 text-[11.5px] text-muted">
-            {/\?\s*$/.test(error.message) ? "Add your answer to the prompt and send it again." : "Change the request and send it again."}
+            {/[?？؟]/.test(error.message) ? "Add your answer to the prompt and send it again." : "Change the request and send it again."}
           </div>
         </div>
       </div>

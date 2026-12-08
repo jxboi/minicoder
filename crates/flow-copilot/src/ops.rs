@@ -191,11 +191,34 @@ struct RawEdge {
     target_port: String,
 }
 
-/// The question a "describe" reply asks instead of building, if any.
-pub(crate) fn draft_question(text: &str) -> Option<String> {
-    let value = json_reply(text).ok()?;
-    let q = value["question"].as_str()?.trim();
-    (!q.is_empty()).then(|| q.to_string())
+/// A reply without a draft must identify a decision the organizer needs to
+/// make or an unsupported capability.
+pub(crate) fn draft_question(text: &str) -> Result<Option<String>, Vec<String>> {
+    let value = json_reply(text).map_err(|e| vec![e])?;
+    let message = |key: &str| value[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let question = message("question");
+    let unsupported = message("unsupported");
+    if question.is_none() && unsupported.is_none() {
+        return Ok(None);
+    }
+    let has_draft = ["nodes", "edges"].iter().any(|key| {
+        value[*key]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+    });
+    if has_draft || (question.is_some() && unsupported.is_some()) {
+        return Err(vec![
+            "return a workflow draft, one clarification question, or one unsupported capability"
+                .into(),
+        ]);
+    }
+    if let Some(question) = question {
+        if !question.contains(['?', '？', '؟']) {
+            return Err(vec!["the clarification must ask the workflow author a specific question about a missing requirement or conflict. If the request already specifies the workflow, draft it instead. Put respondent instructions in the form".into()]);
+        }
+        return Ok(Some(question.to_string()));
+    }
+    Ok(unsupported.map(str::to_string))
 }
 
 /// The template a "describe" reply points to, if any.

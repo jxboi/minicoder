@@ -1,3 +1,5 @@
+import { slugify } from "./mini-app-slug";
+export { slugify } from "./mini-app-slug";
 // The browser simulator's mini apps (docs/MINI-APPS-PLAN.md, Phase 1):
 // the same commands as `flow-app`'s `MiniApps`, kept in localStorage under
 // `minicoder.dev.miniApps`. Submissions are checked with the shared field
@@ -78,14 +80,6 @@ function load(): Db {
 }
 const store = (db: Db) => localStorage.setItem(MINI_APPS_KEY, JSON.stringify(db));
 const newId = () => crypto.randomUUID();
-
-export function slugify(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 
 export function defaultPrefix(name: string): string {
   const p = (name.trim().split(/\s+/)[0] ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
@@ -338,6 +332,7 @@ function matching(db: Db, id: string, q: RecordQuery): MiniAppRecord[] {
     .filter(
       (r) =>
         r.appId === id &&
+        (q.source == null || (q.source === "exclude_practice" ? r.source !== "practice" : r.source === q.source)) &&
         (q.from == null || r.createdAt >= q.from) &&
         (q.to == null || r.createdAt < q.to) &&
         (!search || r.confirmation.toLowerCase().includes(search) || texts(r.values).some((t) => t.toLowerCase().includes(search))),

@@ -529,7 +529,7 @@ impl Copilot {
                 prompt::draft_schema(&catalog),
                 progress,
                 |text, last| {
-                    if let Some(question) = ops::draft_question(text) {
+                    if let Some(question) = ops::draft_question(text)? {
                         return Ok(Err(question));
                     }
                     ops::build_draft(text, &catalog, last)

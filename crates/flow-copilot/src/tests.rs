@@ -1144,12 +1144,126 @@ async fn describe_can_ask_instead_of_guessing() {
     );
 }
 
+#[tokio::test]
+async fn respondent_instructions_retry_instead_of_asking_the_organizer() {
+    let instructions = json!({
+        "question": "Please enter your name and email, and provide any dietary notes if necessary.",
+        "nodes": [],
+        "edges": [],
+    });
+    let form = json!({
+        "name": "Workshop signup",
+        "nodes": [{
+            "id": "form",
+            "kind": "trigger.form",
+            "config": {
+                "fields": [
+                    { "name": "name", "label": "Name", "type": "text", "required": true },
+                    { "name": "email", "label": "Email", "type": "email", "required": true },
+                    { "name": "dietary_notes", "label": "Dietary notes", "type": "long_text", "required": false }
+                ],
+                "thanks": "Thanks for signing up."
+            }
+        }],
+        "edges": [],
+    });
+    let prompt =
+        "Create a workshop signup form with required Name and Email and optional dietary notes.";
+    let (c, _) = copilot(
+        Scripted::new()
+            .text(&reply(instructions.clone()))
+            .text(&reply(form)),
+    );
+    let draft = c.describe(prompt, &quiet()).await.unwrap();
+    assert_eq!(draft.attempts, 2);
+    assert_eq!(draft.nodes[0].config["fields"].as_array().unwrap().len(), 3);
+    assert!(draft.warnings.is_empty(), "{:?}", draft.warnings);
+
+    let (c, _) = copilot(
+        Scripted::new()
+            .text(&reply(instructions.clone()))
+            .text(&reply(instructions)),
+    );
+    let error = c.describe(prompt, &quiet()).await.unwrap_err();
+    assert!(matches!(error, CopilotError::Invalid { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_exact_echo_warns_about_object_output_and_writes() {
+    let incomplete = json!({
+        "nodes": [
+            { "id": "start", "kind": "trigger.manual", "config": {
+                "fields": [{ "name": "message", "label": "Message", "type": "text", "required": true }]
+            }},
+            { "id": "show", "kind": "output.display" },
+            { "id": "file", "kind": "output.write_file" }
+        ],
+        "edges": [
+            { "source": "start", "sourcePort": "out", "target": "show", "targetPort": "in" },
+            { "source": "start", "sourcePort": "out", "target": "file", "targetPort": "in" }
+        ],
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(incomplete)));
+    let draft = c.describe(
+        "I want a little tool where I type a message, hit Run and see the exact same thing back. Keep it local; no AI.",
+        &quiet(),
+    ).await.unwrap();
+    assert!(
+        draft
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("whole input"))
+    );
+    assert!(
+        draft
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("writes a file"))
+    );
+}
+
+#[tokio::test]
+async fn an_rsvp_draft_warns_about_missing_fields_calculation_and_response_mode() {
+    let incomplete = json!({
+        "nodes": [
+            { "id": "form", "kind": "trigger.form", "config": {
+                "respond": "right away",
+                "fields": [
+                    { "name": "name", "label": "Name", "type": "text", "required": true },
+                    { "name": "email", "label": "Email", "type": "email", "required": false }
+                ]
+            }},
+            { "id": "calculate", "kind": "logic.code", "config": { "script": "// Calculate total\ninput" } },
+            { "id": "show", "kind": "output.display" }
+        ],
+        "edges": [
+            { "source": "form", "sourcePort": "out", "target": "calculate", "targetPort": "in" },
+            { "source": "calculate", "sourcePort": "out", "target": "show", "targetPort": "in" }
+        ],
+    });
+    let (c, _) = copilot(Scripted::new().text(&reply(incomplete)));
+    let draft = c.describe(
+        "Build a form with required Name (text), required Email (email), and required Guests (number of additional people). Show the calculated total on the page after submission. Example: Maya with 2 guests should see a total of 3.",
+        &quiet(),
+    ).await.unwrap();
+    let warnings = draft.warnings.join("\n");
+    for expected in [
+        "leaves it optional",
+        "“guests” field",
+        "passes the submitted answers through unchanged",
+        "respond with the result",
+        "Maya with 2 guests should see a total of 3",
+    ] {
+        assert!(warnings.contains(expected), "{warnings}");
+    }
+}
+
 /// #119: a service with no node type is unsupported, not unconfigured, and
 /// a request that rules out substitutes gets no file or tool swapped in.
 #[tokio::test]
 async fn describe_says_an_unsupported_connector_is_not_built_in() {
     let says = "Minicoder doesn't have a built-in Xero connector.";
-    let q = json!({ "name": "", "nodes": [], "edges": [], "template": null, "question": says });
+    let q = json!({ "name": "", "nodes": [], "edges": [], "template": null, "question": null, "unsupported": says });
     let (c, scripted) = copilot(Scripted::new().text(&reply(q)));
     let err = c
         .describe(
@@ -1172,7 +1286,7 @@ async fn describe_says_an_unsupported_connector_is_not_built_in() {
     assert!(system.contains("Respect what the user rules out"));
     let schema = prompt::draft_schema(&Catalog::new(flow_nodes::catalog()));
     assert!(
-        schema["properties"]["question"]["description"]
+        schema["properties"]["unsupported"]["description"]
             .as_str()
             .unwrap()
             .contains("built-in connector it doesn't have")

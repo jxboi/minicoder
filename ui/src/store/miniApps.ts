@@ -2,6 +2,7 @@
 // its unsaved edits. Records are paged by the Records tab itself.
 import { create } from "zustand";
 import { api } from "../lib/ipc";
+import { slugify } from "../lib/mini-app-slug";
 import type { JsonValue, MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
 import { asFields, emptyHistory, isEventField, record, redo, undo, validateMiniAppFields, type Field, type History } from "../lib/builder";
 import { toast } from "./toast";
@@ -172,6 +173,10 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       toast(issue.message);
       return null;
     }
+    const slug = slugify(draft.slug);
+    if (saved.published && slug && slug !== saved.slug && !window.confirm(
+      'Change the published URL to /apps/' + slug + '? Existing links and printed QR codes will stop working.',
+    )) return null;
     set({ saving: true });
     saving = api.saveMiniApp(draft).then((app) => {
       set((s) => {

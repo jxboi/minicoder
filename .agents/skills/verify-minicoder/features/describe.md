@@ -24,6 +24,20 @@ Preconditions: the [simulator](../SKILL.md#browser-simulator) in a fresh browser
 
 Capture the result and the edit review or before/after Undo, then close the disposable browser context.
 
+## Verify draft requirements and the published RSVP
+
+Use the disposable editor and foreground runner from the [Published form recipe](forms.md#published-form). Keep both local and use `--no-keychain`. The browser regression configures a scripted loopback model in the disposable profile. It requires no provider credentials.
+
+```bash
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright node ui/tests/copilot-draft-quality.browser.cjs http://127.0.0.1:15347 http://127.0.0.1:15349 /absolute/path/to/evidence
+```
+
+- **Exact echo**. The fixture connects Display to the whole input. Verify the draft warns about the output before the user runs it. With a corrected draft, run an ordinary phrase and JSON-looking text in Preview and check that both appear unchanged.
+- **Workshop signup**. The first model reply puts respondent instructions in the clarification slot. The composer retries and shows a draft with required Name and Email, optional dietary notes, and a fixed thank-you.
+- **Workshop RSVP**. The incomplete draft must flag optional Email, missing Guests, the passthrough calculation, and the fixed reply. With the complete fixture, publish the workflow, open the guest link, confirm Name, Email and Guests are required, and submit Maya with 2 additional guests. The guest page must show `Maya booked for 3 people.`
+
+Close the browser and follow [verification cleanup](../SKILL.md#cleanup). Keep the screenshots outside the disposable profile.
+
 ## Gotchas
 
 - These prompts exercise simulator rules. Draft quality and provider failures need a separate backend run with a deterministic provider fixture.
