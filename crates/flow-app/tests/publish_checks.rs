@@ -34,6 +34,7 @@ fn settings() -> RoutineSettings {
         published_webhooks: true,
         webhook_port: 0,
         queue_capacity: 8,
+        ..RoutineSettings::default()
     }
 }
 

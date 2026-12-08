@@ -41,6 +41,10 @@ pub struct FormField {
     pub required: bool,
     /// A select's or a multiple choice's choices.
     pub options: Vec<String>,
+    /// What a page shows for each of `options` (`optionLabels`), when it
+    /// isn't the choice itself: a mini app's Event field lists "Gala
+    /// Night · Sat 12 Jan · 4 seats left" for the choice "Gala Night".
+    pub option_labels: Vec<String>,
     pub placeholder: String,
     pub help: String,
     /// The test value used when the workflow is run by hand.
@@ -122,7 +126,29 @@ pub fn fields(config: &Value) -> Vec<FormField> {
             Value::String(text) => text.lines().map(|o| o.trim().to_string()).collect(),
             _ => Vec::new(),
         };
+        let labels = f["optionLabels"].as_array();
+        let (options, option_labels): (Vec<String>, Vec<String>) = options
+            .into_iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let shown = labels
+                    .and_then(|l| l.get(i))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or(&o)
+                    .to_string();
+                (o, shown)
+            })
+            .filter(|(o, _)| !o.is_empty())
+            .unzip();
+        let option_labels = if labels.is_some() {
+            option_labels
+        } else {
+            Vec::new()
+        };
         list.push(FormField {
+            option_labels,
             label: if label.is_empty() {
                 humanize(&name)
             } else {
@@ -132,7 +158,7 @@ pub fn fields(config: &Value) -> Vec<FormField> {
             ty,
             // No one can fill in a hidden field, so it can't be required.
             required,
-            options: options.into_iter().filter(|o| !o.is_empty()).collect(),
+            options,
             placeholder: s("placeholder"),
             help: s("help"),
             value: f.get("value").cloned().unwrap_or(Value::Null),

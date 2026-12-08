@@ -34,6 +34,34 @@ pub async fn mini_app_save(apps: State<'_, MiniApps>, app: MiniAppDraft) -> CmdR
     apps.save(app).await
 }
 
+/// The **Published** switch (Phase 5): the runner serves `/apps/<slug>`.
+#[tauri::command]
+pub async fn mini_app_publish(
+    routines: State<'_, flow_app::routines::Routines>,
+    id: String,
+    published: bool,
+) -> CmdResult<MiniApp> {
+    routines.publish_app(&id, published).await
+}
+
+/// Where the page can be reached, for the **Share** panel.
+#[tauri::command]
+pub async fn mini_app_share(
+    routines: State<'_, flow_app::routines::Routines>,
+    id: String,
+) -> CmdResult<flow_app::routines::AppShare> {
+    routines.app_share(&id).await
+}
+
+/// **Test link**: fetches the page at the user's own public address.
+#[tauri::command]
+pub async fn mini_app_test_link(
+    routines: State<'_, flow_app::routines::Routines>,
+    id: String,
+) -> CmdResult<flow_app::routines::LinkTest> {
+    routines.test_app_link(&id).await
+}
+
 #[tauri::command]
 pub async fn mini_app_delete_state(
     apps: State<'_, MiniApps>,
@@ -189,6 +217,33 @@ pub async fn mini_app_overview_csv_file<R: Runtime>(
         return Ok(None);
     };
     std::fs::write(&path, csv).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// **Download PNG** (Phase 5): saves a mini app's QR code, made in the UI.
+#[tauri::command]
+pub async fn mini_app_qr_png_file<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    png: Vec<u8>,
+) -> CmdResult<Option<String>> {
+    if !png.starts_with(b"\x89PNG") {
+        return Err("That isn't a PNG".into());
+    }
+    let file = format!("{} QR code.png", file_stem(&name));
+    let Some(path) = pick(move || {
+        app.dialog()
+            .file()
+            .set_title("Save QR code")
+            .set_file_name(file)
+            .add_filter("PNG image", &["png"])
+            .blocking_save_file()
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
     Ok(Some(path.display().to_string()))
 }
 

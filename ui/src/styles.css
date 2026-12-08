@@ -2683,3 +2683,29 @@ select.field {
 .gallery-item { display: flex; align-items: center; gap: 4px; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; }
 .gallery-item:hover { background: var(--hover); }
 .gallery-item[data-on] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--surface); }
+
+/* Mini app Share tab (Phase 5): the QR code with the app's name and link
+ * under it, on white in both themes so it scans. */
+.qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 240px;
+  margin: 0;
+  padding: 16px 16px 14px;
+  border-radius: 10px;
+  background: #fff;
+  color: #111;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.qr-card figcaption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  text-align: center;
+}
+.qr-card figcaption strong { font-size: 13px; font-weight: 600; }
+.qr-card figcaption span { font-size: 10.5px; color: #555; word-break: break-all; }

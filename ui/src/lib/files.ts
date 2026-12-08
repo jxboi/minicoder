@@ -12,6 +12,16 @@ export function download(name: string, text: string, type = "application/json") 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Saves `blob` as `name` through the browser. */
+export function downloadBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Asks for one file; resolves with its text, or null if none was picked. */
 export function pickText(accept: string): Promise<string | null> {
   return new Promise((resolve) => {

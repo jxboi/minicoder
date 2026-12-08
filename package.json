@@ -26,6 +26,7 @@
     "lucide-react": "^1.84.0",
     "react": "^19",
     "react-dom": "^19",
+    "uqr": "0.1.3",
     "zustand": "^5"
   },
   "devDependencies": {
@@ -34,6 +35,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
+    "jsqr": "1.4.0",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^7"

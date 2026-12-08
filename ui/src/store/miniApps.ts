@@ -7,7 +7,7 @@ import { asFields, emptyHistory, isEventField, record, redo, undo, validateMiniA
 import { toast } from "./toast";
 import { DEFAULT_SETTINGS } from "../lib/mini-app-templates";
 
-export type MiniAppTab = "overview" | "fields" | "settings" | "records";
+export type MiniAppTab = "overview" | "fields" | "settings" | "share" | "records";
 
 export { DEFAULT_SETTINGS };
 
@@ -55,6 +55,9 @@ interface MiniAppsState {
   recordsChanged: () => void;
   /** Opens Records on one record, by its confirmation number. */
   showRecord: (confirmation: string) => void;
+  /** The **Published** switch changed (Phase 5): it's kept outside
+   * revisions, so it changes no draft. */
+  setPublished: (id: string, published: boolean) => void;
 }
 
 let selection = 0;
@@ -217,6 +220,12 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   },
 
   showRecord: (confirmation) => set({ tab: "records", recordSearch: confirmation }),
+
+  setPublished: (id, published) =>
+    set((s) => ({
+      saved: s.saved?.id === id ? { ...s.saved, published } : s.saved,
+      list: s.list.map((a) => (a.id === id ? { ...a, published } : a)),
+    })),
 
   recordsChanged: () => {
     set((s) => ({ recordsVersion: s.recordsVersion + 1 }));

@@ -22,6 +22,16 @@
 //! Phase 7: a workflow with saved tests publishes only the draft snapshot
 //! they passed on, and only while the draft and tests are still the ones
 //! checked ([`publish_checked`]).
+//!
+//! MINI-APPS-PLAN Phase 5: the runner also serves published mini apps at
+//! `/apps/<slug>` (and, with [`RoutineSettings::local_network`], on the
+//! computer's network address, for those pages only). A page submission
+//! adds a record; each record (from any source) owes a run to every
+//! published routine whose **Mini app submitted** listens to its app,
+//! written with the record, which the runner admits into the queue keyed
+//! by record ([`Runner::admit_starts`]), so a restart never queues one
+//! twice. The runner runs while any mini app is published, not only while
+//! a routine is active.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -40,7 +50,9 @@ use flow_runtime::{RunRequest, Runtime};
 use flow_store::routines::{
     Admission, Admitted, CheckedPublish, DeliveryKey, QueuedRun, Recovered, Revision,
 };
-use flow_trigger::admission::{AdmissionServer, Admit, Admitter, Delivery, PublishedForm};
+use flow_trigger::admission::{
+    AdmissionServer, Admit, Admitter, AppAdded, Delivery, PublishedApp, PublishedForm,
+};
 use flow_trigger::schedule::LATE_AFTER;
 use flow_trigger::{Clock, CronSpec, Route, SystemClock, route_path};
 use serde::{Deserialize, Serialize};
@@ -85,7 +97,24 @@ pub const ALLOWED_KINDS: &[&str] = &[
     GMAIL_MAIL,
     NOTION_QUERY,
     MINI_APP_SUMMARY,
+    MINI_APP_SUBMITTED,
+    MINI_APP_ADD,
+    MINI_APP_EMAIL,
 ];
+
+/// **Mini app submitted** (docs/MINI-APPS-PLAN.md, Phase 5): each new
+/// record of its app, from the published page or anywhere else, admits a
+/// run of the routine.
+pub const MINI_APP_SUBMITTED: &str = flow_nodes::kinds::MINI_APP;
+
+/// **Add to mini app** (Phase 5): adds a record through the same checks
+/// as the page, in the local store.
+pub const MINI_APP_ADD: &str = flow_nodes::kinds::MINI_APP_ADD;
+
+/// **Email the patron** (Phase 3b, published from Phase 5): one email per
+/// record and node, only to the record's own Email field, through the
+/// outbox's limits. Publishing binds its connection and mini app.
+pub const MINI_APP_EMAIL: &str = flow_nodes::kinds::MINI_APP_EMAIL;
 
 /// **Mini app summary** (docs/MINI-APPS-PLAN.md, Phase 1c): reads counts
 /// from the local store, so a daily summary can run unattended.
@@ -137,6 +166,7 @@ pub const RECORDED_KINDS: &[&str] = &[
     OUTLOOK_MAIL,
     GMAIL_MAIL,
     NOTION_QUERY,
+    MINI_APP_EMAIL,
 ];
 
 const GITHUB: &str = "GitHub";
@@ -243,6 +273,26 @@ fn model_binding(n: &flow_core::Node) -> Option<Binding> {
             },
             permission: "read".into(),
         })
+    } else if n.kind == MINI_APP_EMAIL {
+        let text = |key: &str| {
+            n.config[key]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let (connection, app) = (text("connection"), text("miniApp"));
+        if connection.is_empty() || app.is_empty() {
+            return None;
+        }
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: OUTLOOK.into(),
+            connection,
+            resource: format!("emails {app} patrons"),
+            permission: "send".into(),
+        })
     } else if n.kind == ISSUE_SUMMARY || n.kind == ISSUE_LABELS {
         let text = |key: &str| n.config[key].as_str().unwrap_or_default().trim();
         let provider = match text("provider") {
@@ -289,6 +339,14 @@ pub struct RoutineSettings {
     /// Runs a routine may have queued or going; a webhook request beyond
     /// that is answered 429 (with `Retry-After`) and not saved.
     pub queue_capacity: u32,
+    /// Also serve published mini apps (`/apps/*`, nothing else) on the
+    /// computer's address on the local network, for guests on the same
+    /// Wi-Fi (MINI-APPS-PLAN Phase 5). Off by default: anyone on the
+    /// network can open them, unencrypted.
+    pub local_network: bool,
+    /// A base URL the user set up themselves (a tunnel to the runner's
+    /// port), for links and QR codes: `<base>/apps/<slug>`. Empty: none.
+    pub public_url: String,
 }
 
 impl Default for RoutineSettings {
@@ -297,6 +355,8 @@ impl Default for RoutineSettings {
             published_webhooks: true,
             webhook_port: 8788,
             queue_capacity: 32,
+            local_network: false,
+            public_url: String::new(),
         }
     }
 }
@@ -470,12 +530,12 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             }
         }
     }
-    if !workflow
-        .nodes
-        .iter()
-        .any(|n| n.kind == SCHEDULE || n.kind == WEBHOOK || n.kind == FORM)
-    {
-        problems.push("It has no Schedule, Webhook or Form trigger to run on".into());
+    if !workflow.nodes.iter().any(|n| {
+        n.kind == SCHEDULE || n.kind == WEBHOOK || n.kind == FORM || n.kind == MINI_APP_SUBMITTED
+    }) {
+        problems.push(
+            "It has no Schedule, Webhook, Form or Mini app submitted trigger to run on".into(),
+        );
     }
     if let Err(invalid) = engine.check(workflow) {
         problems.extend(invalid.0);
@@ -575,9 +635,11 @@ pub async fn publish_checked(
     before_commit: Option<BeforeCommit>,
 ) -> AppResult<Publication> {
     let id = workflow_id.to_string();
-    let (draft, tests, active, taken) = db
+    let (draft, tests, active, taken, app_problems) = db
         .call(move |s| {
             let draft = s.load(&id)?;
+            // Its mini app nodes' bindings: the app, its fields, To.
+            let app_problems = crate::mini_apps::check_workflow(s, &draft);
             let tests = s.cases(&id)?;
             let active = s.published(&id)?.map(|p| p.number);
             let mut taken = HashMap::new();
@@ -595,13 +657,14 @@ pub async fn publish_checked(
                     taken.insert(served_at(&p.workflow_id, n), revision.workflow.name.clone());
                 }
             }
-            Ok((draft, tests, active, taken))
+            Ok((draft, tests, active, taken, app_problems))
         })
         .await?;
     let mut problems = match check(engine, &draft, settings) {
         Ok(()) => Vec::new(),
         Err(e) => vec![e],
     };
+    problems.extend(app_problems);
     for n in draft
         .nodes
         .iter()
@@ -757,6 +820,17 @@ pub trait RunnerHost: Send + Sync + 'static {
     /// The runner started (or stopped) serving published webhooks: the
     /// port, or `None`.
     fn webhooks(&self, _port: Option<u16>) {}
+    /// The runner started (or stopped, or moved) serving published mini
+    /// apps on the local network: where, or `None`.
+    fn network(&self, _at: Option<std::net::SocketAddr>) {}
+    /// A record's run was admitted for a published routine (or not:
+    /// `outcome` says why).
+    fn record_started(
+        &self,
+        _start: &flow_store::mini_apps::PendingStart,
+        _outcome: &flow_store::mini_apps::StartOutcome,
+    ) {
+    }
     /// A dispatched run ended; its record is saved.
     fn finished(&self, _run: &QueuedRun, _record: &RunRecord) {}
     /// Something a routine needs fixing (an expression that no longer
@@ -800,6 +874,10 @@ pub struct RunnerOptions {
     pub after_run_timeout: Duration,
     /// How long a webhook delivery's id is remembered ([`DEDUP_WINDOW`]).
     pub dedup_window: Duration,
+    /// Where the computer is on the local network, for
+    /// [`RoutineSettings::local_network`] ([`network_address`]; tests
+    /// pick a loopback address).
+    pub network_address: fn() -> Option<std::net::IpAddr>,
 }
 
 impl Default for RunnerOptions {
@@ -813,6 +891,7 @@ impl Default for RunnerOptions {
             settings: Arc::new(RoutineSettings::default),
             after_run_timeout: flow_trigger::AFTER_RUN_TIMEOUT,
             dedup_window: DEDUP_WINDOW,
+            network_address,
         }
     }
 }
@@ -832,6 +911,7 @@ struct Inner {
     settings: SettingsSource,
     after_run_timeout: Duration,
     dedup_window: Duration,
+    network_address: fn() -> Option<std::net::IpAddr>,
     /// Serves published webhooks while the setting is on.
     hooks: AdmissionServer,
     /// "After run" requests waiting for their run to end.
@@ -866,31 +946,81 @@ impl Runner {
             settings: options.settings,
             after_run_timeout: options.after_run_timeout,
             dedup_window: options.dedup_window,
+            network_address: options.network_address,
             hooks: AdmissionServer::new(Arc::new(Hooks(weak.clone()))),
             waiters: Mutex::default(),
         }))
     }
 
     /// Starts or stops serving published webhooks to match the settings
-    /// (and moves to a new port). The run loop does it each time round.
+    /// (and moves to a new port), and the local network listener for
+    /// mini apps. The run loop does it each time round.
     pub async fn serve_webhooks(&self) {
         let settings = (self.0.settings)();
         let before = self.0.hooks.port().await;
+        let network_before = self.0.hooks.network_addr().await;
         if !settings.published_webhooks {
             if before.is_some() {
                 self.0.hooks.stop().await;
                 self.0.host.webhooks(None);
             }
+            if network_before.is_some() {
+                self.0.host.network(None);
+            }
             return;
         }
-        match self.0.hooks.listen(settings.webhook_port).await {
+        let port = match self.0.hooks.listen(settings.webhook_port).await {
             Ok(port) => {
                 if before != Some(port) {
                     self.0.host.webhooks(Some(port));
                 }
+                port
             }
-            Err(e) => self.tell("", &format!("Published webhooks: {e}")),
+            Err(e) => {
+                self.tell("", &format!("Published webhooks: {e}"));
+                return;
+            }
+        };
+        let wanted = if settings.local_network {
+            (self.0.network_address)().map(|ip| (ip, port))
+        } else {
+            None
+        };
+        match self.0.hooks.listen_network(wanted).await {
+            Ok(now) => {
+                if now != network_before {
+                    self.0.host.network(now);
+                }
+            }
+            Err(e) => self.tell("", &format!("Mini apps on the local network: {e}")),
         }
+    }
+
+    /// Where published mini apps are served on the local network, while
+    /// they are.
+    pub async fn network_addr(&self) -> Option<std::net::SocketAddr> {
+        self.0.hooks.network_addr().await
+    }
+
+    /// Admits the runs that new records owe published routines (their
+    /// **Mini app submitted** nodes), each keyed by its record so it is
+    /// queued at most once, however often this is retried. A routine whose
+    /// queue is full or that is paused keeps the start for later. Returns
+    /// the admitted run ids.
+    pub async fn admit_starts(&self) -> AppResult<Vec<String>> {
+        let inner = self.0.clone();
+        let done = self.0.db.call(move |s| inner.admit_starts(s)).await?;
+        let mut started = Vec::new();
+        for (start, outcome) in &done {
+            if let flow_store::mini_apps::StartOutcome::Started { run_id } = outcome {
+                started.push(run_id.clone());
+            }
+            self.0.host.record_started(start, outcome);
+        }
+        if !started.is_empty() {
+            self.0.wake.notify_one();
+        }
+        Ok(started)
     }
 
     /// The port published webhooks are served on, while they are.
@@ -916,7 +1046,15 @@ impl Runner {
     /// stay queued and are dispatched next, under their own ids and
     /// revisions.
     pub async fn recover(&self) -> AppResult<Recovered> {
-        self.0.db.call(|s| s.recover_queue()).await
+        self.0
+            .db
+            .call(|s| {
+                // Records' starts it had claimed but not settled: admitted
+                // again, keyed by record, so not twice.
+                s.recover_routine_starts()?;
+                s.recover_queue()
+            })
+            .await
     }
 
     /// Holds (or releases) dispatch: admitted runs stay queued meanwhile.
@@ -930,6 +1068,9 @@ impl Runner {
     pub async fn run(&self, cancel: CancellationToken) {
         loop {
             self.serve_webhooks().await;
+            if let Err(e) = self.admit_starts().await {
+                self.0.host.problem("", &e);
+            }
             let next = match self.admit_due().await {
                 Ok(next) => next,
                 Err(e) => {
@@ -1135,6 +1276,62 @@ impl Runner {
 }
 
 impl Inner {
+    /// [`Runner::admit_starts`] on `s`: claims the routines' pending
+    /// starts and admits each, settling what became of it.
+    #[allow(clippy::type_complexity)]
+    fn admit_starts(
+        &self,
+        s: &flow_store::Store,
+    ) -> flow_store::Result<
+        Vec<(
+            flow_store::mini_apps::PendingStart,
+            flow_store::mini_apps::StartOutcome,
+        )>,
+    > {
+        use flow_store::mini_apps::StartOutcome;
+        let capacity = (self.settings)().queue_capacity.max(1) as usize;
+        let mut out = Vec::new();
+        for start in s.claim_routine_starts()? {
+            let outcome = match s
+                .record(&start.record_id)
+                .and_then(|r| crate::mini_apps::submission_of(s, &r))
+            {
+                Err(e) => StartOutcome::Dropped {
+                    reason: e.to_string(),
+                },
+                Ok((input, detail)) => {
+                    let event = Admission::delivery(
+                        &start.workflow_id,
+                        &start.node_id,
+                        MINI_APP_SUBMITTED,
+                        input,
+                        detail,
+                        capacity,
+                    )
+                    .keyed(Some(DeliveryKey {
+                        binding: format!("mini_app/{}", start.node_id),
+                        id: start.record_id.clone(),
+                        window_ms: self.dedup_window.as_millis() as i64,
+                    }));
+                    match s.admit(&event)? {
+                        Admitted::Queued { run_id, .. }
+                        | Admitted::Coalesced { run_id }
+                        | Admitted::Duplicate { run_id, .. } => StartOutcome::Started { run_id },
+                        // Its run waits until there's room, or until the
+                        // routine is resumed.
+                        Admitted::Full { .. } | Admitted::Paused => StartOutcome::Retry,
+                        Admitted::NotPublished => StartOutcome::Dropped {
+                            reason: "the workflow isn't published anymore".into(),
+                        },
+                    }
+                }
+            };
+            s.settle_start(&start, &outcome)?;
+            out.push((start, outcome));
+        }
+        Ok(out)
+    }
+
     /// Answers the "after run" requests waiting for this run. Called once
     /// its queue row is marked done (see [`Hooks::wait`]).
     fn ended(&self, record: &RunRecord) {
@@ -1248,6 +1445,71 @@ impl Admitter for Hooks {
             .flatten()
     }
 
+    fn app(&self, slug: &str) -> Option<PublishedApp> {
+        let inner = self.0.upgrade()?;
+        if !(inner.settings)().published_webhooks {
+            return None;
+        }
+        inner
+            .db
+            .with(|s| match s.mini_app_by_slug(slug)? {
+                Some(app) => crate::mini_apps::page(s, &app).map(Some),
+                None => Ok(None),
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn add_to_app(&self, app_id: &str, answers: serde_json::Map<String, Value>) -> AppAdded {
+        let Some(inner) = self.0.upgrade() else {
+            return AppAdded::Failed("the runner is stopping".into());
+        };
+        if !(inner.settings)().published_webhooks {
+            return AppAdded::NotPublished;
+        }
+        let added = inner
+            .db
+            .with(|s| Ok(crate::mini_apps::add_from_page(s, app_id, &answers)));
+        let (record, message) = match added {
+            Err(e) | Ok(Err(Err(e))) => return AppAdded::Failed(e),
+            Ok(Err(Ok(why))) => return AppAdded::Refused(why),
+            Ok(Ok(None)) => return AppAdded::NotPublished,
+            Ok(Ok(Some(added))) => added,
+        };
+        // Its runs are admitted now, before the guest gets an answer; one
+        // that can't be yet (a full queue) is admitted by the run loop.
+        let admitted = inner.db.with(|s| {
+            let routines = s.mini_app_routines(app_id)?;
+            Ok((inner.admit_starts(s)?, routines.len()))
+        });
+        let (done, listening) = match admitted {
+            Ok(a) => a,
+            Err(e) => {
+                // The record and its starts are saved: the loop admits them.
+                eprintln!("couldn't admit a mini app record's runs yet: {e}");
+                (Vec::new(), 0)
+            }
+        };
+        let mut wait = None;
+        let mut started_here = 0;
+        for (start, outcome) in &done {
+            inner.host.record_started(start, outcome);
+            if start.record_id == record.id
+                && let flow_store::mini_apps::StartOutcome::Started { run_id } = outcome
+            {
+                started_here += 1;
+                wait = Some(run_id.clone());
+            }
+        }
+        inner.wake.notify_one();
+        // "With the result" shows a run only when exactly one routine
+        // listens; otherwise the thank-you message.
+        if listening != 1 || started_here != 1 {
+            wait = None;
+        }
+        AppAdded::Added { message, wait }
+    }
+
     fn idle(&self, workflow_id: &str) -> bool {
         let Some(inner) = self.0.upgrade() else {
             return false;
@@ -1315,6 +1577,93 @@ fn failed(run: &QueuedRun, trigger: RunTrigger, error: &str, now: DateTime<Utc>)
         nodes: Default::default(),
         waits: Vec::new(),
     }
+}
+
+/// Where a mini app's page is, for its **Share** panel (Phase 5).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AppShare {
+    /// Its **Published** switch.
+    pub published: bool,
+    /// Settings → Routines → Published webhooks: off, nothing is served.
+    pub published_webhooks: bool,
+    /// The background runner is going.
+    pub runner_online: bool,
+    /// On this computer: `http://127.0.0.1:<port>/apps/<slug>`.
+    pub local_url: String,
+    /// Settings → Routines → Local network is on.
+    pub local_network: bool,
+    /// On the local network, when that's on and the computer has an
+    /// address there.
+    pub network_url: Option<String>,
+    /// That address (`192.168.1.20`), so the panel can tell when it changed.
+    pub network_address: Option<String>,
+    /// At the user's own public address, when one is set.
+    pub public_url: Option<String>,
+    /// The published routines listening to it, by name.
+    pub routines: Vec<String>,
+    /// Why **Respond: with the result** shows the thank-you message
+    /// instead; `None` when it works (or isn't chosen).
+    pub respond_note: Option<String>,
+}
+
+/// What **Test link** found.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LinkTest {
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+fn share_of(
+    app: &crate::mini_apps::MiniApp,
+    settings: &RoutineSettings,
+    runner_online: bool,
+    routines: Vec<String>,
+    network: Option<std::net::IpAddr>,
+) -> AppShare {
+    let path = format!("/apps/{}", app.slug);
+    let port = settings.webhook_port;
+    let network = network.filter(|_| settings.local_network);
+    let public = settings.public_url.trim().trim_end_matches('/');
+    let respond_note = (app.settings.respond == "with the result").then(|| match routines.len() {
+        1 => None,
+        0 => Some(
+            "No published routine listens to this mini app, so the page shows the thank-you message.".to_string(),
+        ),
+        n => Some(format!(
+            "{n} published routines listen to this mini app, so the page shows the thank-you message: it can show only one run's result."
+        )),
+    });
+    AppShare {
+        published: app.published,
+        published_webhooks: settings.published_webhooks,
+        runner_online,
+        local_url: format!("http://127.0.0.1:{port}{path}"),
+        local_network: settings.local_network,
+        network_url: network.map(|ip| match ip {
+            std::net::IpAddr::V6(v6) => format!("http://[{v6}]:{port}{path}"),
+            v4 => format!("http://{v4}:{port}{path}"),
+        }),
+        network_address: network.map(|ip| ip.to_string()),
+        public_url: (!public.is_empty()).then(|| format!("{public}{path}")),
+        routines,
+        respond_note: respond_note.flatten(),
+    }
+}
+
+/// This computer's address on its active network interface: the source
+/// address the OS would pick for an outside destination. Nothing is sent
+/// (a UDP socket only connects); `None` offline.
+pub fn network_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    // TEST-NET-1: never routed, and connecting sends no packet.
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
 /// The published routines, with their active revision's workflow.
@@ -1935,11 +2284,92 @@ impl Routines {
         self.runner().await
     }
 
+    /// The runner is wanted while a routine is active or a mini app is
+    /// published (its page is served with the editor closed).
     async fn wanted(&self) -> bool {
         self.db
-            .call(|s| Ok(s.published_all()?.iter().any(|p| p.paused_at.is_none())))
+            .call(|s| {
+                Ok(s.published_all()?.iter().any(|p| p.paused_at.is_none())
+                    || s.any_mini_app_published()?)
+            })
             .await
             .unwrap_or(false)
+    }
+
+    /// Turns a mini app's **Published** switch on or off, and starts the
+    /// runner (or lets it go) to match.
+    pub async fn publish_app(
+        &self,
+        id: &str,
+        published: bool,
+    ) -> AppResult<crate::mini_apps::MiniApp> {
+        let id = id.to_string();
+        let app = self
+            .db
+            .call(move |s| s.set_mini_app_published(&id, published))
+            .await?;
+        self.supervise().await;
+        Ok(app)
+    }
+
+    /// Where a mini app's page can be reached, for its **Share** panel.
+    pub async fn app_share(&self, id: &str) -> AppResult<AppShare> {
+        let id = id.to_string();
+        let settings = self.settings();
+        let runner = self.runner().await;
+        let (app, routines) = self
+            .db
+            .call(move |s| {
+                let app = s.mini_app(&id)?;
+                let mut names = Vec::new();
+                for w in s.mini_app_routines(&app.id)? {
+                    names.push(s.load(&w).map(|w| w.name).unwrap_or(w));
+                }
+                Ok((app, names))
+            })
+            .await?;
+        Ok(share_of(
+            &app,
+            &settings,
+            runner.online,
+            routines,
+            network_address(),
+        ))
+    }
+
+    /// **Test link**: fetches `<public address>/apps/<slug>` and says
+    /// whether the page came back.
+    pub async fn test_app_link(&self, id: &str) -> AppResult<LinkTest> {
+        let share = self.app_share(id).await?;
+        let Some(url) = share.public_url else {
+            return Err("Set your own public address in Settings → Routines first".into());
+        };
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::limited(3))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(match client.get(&url).send().await {
+            Err(e) => LinkTest {
+                ok: false,
+                status: None,
+                message: format!("Couldn't reach {url}: {e}"),
+            },
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let ok = r.status().is_success();
+                LinkTest {
+                    ok,
+                    status: Some(status),
+                    message: match status {
+                        200..=299 => "The page came back: guests can open this link.".into(),
+                        503 => "The address reaches the runner, but the page isn't taking answers (is it published?).".into(),
+                        404 => "The address answered 404: it may not point at the runner's port, or the slug changed.".into(),
+                        s => format!("The address answered {s}, not the page."),
+                    },
+                }
+            }
+        })
     }
 
     async fn supervise(&self) {

@@ -13,4 +13,9 @@ slug: string, revision: number,
 /**
  * The Form trigger's field list, unchanged.
  */
-fields: JsonValue, settings: MiniAppSettings, records: number, createdAt: number, updatedAt: number, };
+fields: JsonValue, settings: MiniAppSettings, records: number, createdAt: number, updatedAt: number, 
+/**
+ * Its **Published** switch: the runner serves its page at
+ * `/apps/<slug>` while on (Phase 5). Not part of a revision.
+ */
+published: boolean, };

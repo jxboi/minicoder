@@ -7,7 +7,7 @@
 // `<base>/events`, and the copilot's progress from its command's reply.
 // See docs/PHASE-7-SERVER.md.
 import type { Api } from "./ipc";
-import { download, fileStem, pickText } from "./files";
+import { download, downloadBlob, fileStem, pickText } from "./files";
 import type {
   SignIn,
   Bundle,
@@ -319,6 +319,14 @@ export function httpApi(base: string): Api {
       return file;
     },
     deleteMiniAppRecord: (id) => call("mini_app_record_delete", { id }),
+    publishMiniApp: (id, published) => call("mini_app_publish", { id, published }),
+    miniAppShare: (id) => call("mini_app_share", { id }),
+    testMiniAppLink: (id) => call("mini_app_test_link", { id }),
+    exportMiniAppQr: async (name, png) => {
+      const file = `${fileStem(name)} QR code.png`;
+      downloadBlob(file, new Blob([png as BlobPart], { type: "image/png" }));
+      return file;
+    },
     miniAppSummary: (id, query) => call("mini_app_summary", { id, query }),
     importMiniAppRecords: (id, records) => call("mini_app_import", { id, records }),
     exportMiniAppOverview: async (name, csv) => {

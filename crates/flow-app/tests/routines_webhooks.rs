@@ -30,6 +30,7 @@ fn settings(capacity: u32) -> RoutineSettings {
         published_webhooks: true,
         webhook_port: 0,
         queue_capacity: capacity,
+        ..RoutineSettings::default()
     }
 }
 

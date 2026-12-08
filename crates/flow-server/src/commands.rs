@@ -779,6 +779,24 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.mini_apps.delete_record(&id).await?)
         }
+        // Published pages (docs/MINI-APPS-PLAN.md, Phase 5)
+        "mini_app_publish" => {
+            #[derive(Deserialize)]
+            struct Publish {
+                id: String,
+                published: bool,
+            }
+            let Publish { id, published } = args(body)?;
+            ok(s.routines.publish_app(&id, published).await?)
+        }
+        "mini_app_share" => {
+            let Id { id } = args(body)?;
+            ok(s.routines.app_share(&id).await?)
+        }
+        "mini_app_test_link" => {
+            let Id { id } = args(body)?;
+            ok(s.routines.test_app_link(&id).await?)
+        }
         // Events and quotas (docs/MINI-APPS-PLAN.md, Phase 1b)
         "event_list" => ok(s.events.list().await?),
         "event_get" => {

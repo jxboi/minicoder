@@ -34,7 +34,17 @@
 //! going; otherwise it shows the thank-you message, since the run may not
 //! start for a while. A full queue gets a 429 page, a paused routine a
 //! 503 page that says so.
+//!
+//! MINI-APPS-PLAN Phase 5: published mini apps are served at
+//! `/apps/<slug>`, from the app's current revision, with the same page,
+//! limit, honeypot and access code as a form. A valid `POST` is handed to
+//! [`Admitter::add_to_app`], which adds the record (source `page`) and
+//! admits the runs of every published routine listening to the app. An app
+//! whose **Published** switch is off answers 503 before anyone fills it in.
+//! With **Local network** on, a second listener on the computer's network
+//! address serves `/apps/*` and nothing else ([`AdmissionServer::listen_network`]).
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,13 +55,13 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use flow_engine::RunRecord;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use crate::form::{self, FormConfig, Limits, Submitted};
 pub use crate::webhook::{AFTER_RUN_TIMEOUT, AUTH_HEADERS, Route};
 use crate::webhook::{
-    BODY_LIMIT, Listening, acknowledge, after_run, event, listen, problem, refusal,
+    BODY_LIMIT, Listening, acknowledge, after_run, event, listen, listen_at, problem, refusal,
 };
 
 /// A checked request, as the event its trigger emits.
@@ -81,6 +91,41 @@ pub struct PublishedForm {
     /// The routine is paused: the page says so instead of showing the
     /// form, so no one fills it in for nothing.
     pub paused: bool,
+}
+
+/// A mini app's page, as the runner serves it at `/apps/<slug>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublishedApp {
+    pub app_id: String,
+    /// The page as a Form trigger's config: `title`, `description`,
+    /// `fields` (an Event field as a Choice of the open events),
+    /// `submitLabel`, `thanks`, `respond`, `accessCode`, `maxPerMinute`.
+    pub config: Value,
+    /// Its **Published** switch is on.
+    pub published: bool,
+    /// Shown in place of the form, when it takes no answers whatever is
+    /// typed (its one event is full, and full refuses before submitting).
+    pub closed: Option<String>,
+}
+
+/// What [`Admitter::add_to_app`] did with a page submission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppAdded {
+    /// The record was saved and its runs admitted. `message` is the
+    /// thank-you message with its confirmation number (or "Sorry, … is
+    /// full"); `wait` is the run to show for **Respond: with the result**
+    /// (exactly one published routine listens).
+    Added {
+        message: String,
+        wait: Option<String>,
+    },
+    /// The answers passed the fields' rules but not the app's own (its
+    /// event is full and refuses, or is unknown): nothing saved.
+    Refused(String),
+    /// The app isn't published (anymore): nothing saved.
+    NotPublished,
+    /// Saving failed: nothing saved.
+    Failed(String),
 }
 
 /// What an [`Admitter`] did with a delivery.
@@ -123,6 +168,17 @@ pub trait Admitter: Send + Sync + 'static {
     fn idle(&self, _workflow_id: &str) -> bool {
         false
     }
+    /// The mini app served at `/apps/<slug>`, published or not; `None` if
+    /// no app has the slug.
+    fn app(&self, _slug: &str) -> Option<PublishedApp> {
+        None
+    }
+    /// Adds a page submission's checked answers to the app as a record,
+    /// and admits the runs it owes, durably, before returning
+    /// [`AppAdded::Added`].
+    fn add_to_app(&self, _app_id: &str, _answers: Map<String, Value>) -> AppAdded {
+        AppAdded::NotPublished
+    }
 }
 
 #[derive(Clone)]
@@ -145,6 +201,8 @@ pub struct AdmissionServer {
     admitter: Arc<dyn Admitter>,
     limits: Arc<Limits>,
     listening: tokio::sync::Mutex<Option<Listening>>,
+    /// The local network listener (`/apps/*` only), and its address.
+    network: tokio::sync::Mutex<Option<(IpAddr, Listening)>>,
 }
 
 impl AdmissionServer {
@@ -153,6 +211,7 @@ impl AdmissionServer {
             admitter,
             limits: Arc::default(),
             listening: tokio::sync::Mutex::new(None),
+            network: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -175,6 +234,7 @@ impl AdmissionServer {
         let app = Router::new()
             .route("/hooks/{*path}", any(handle))
             .route("/forms/{*path}", any(handle_form))
+            .route("/apps/{*slug}", any(handle_app))
             .fallback(|| async { problem(StatusCode::NOT_FOUND, "No webhook here") })
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(served);
@@ -184,17 +244,66 @@ impl AdmissionServer {
         Ok(bound)
     }
 
+    /// Also listens on `ip:port`, the computer's address on the local
+    /// network, for `/apps/*` only: every other route (`/hooks`, `/forms`)
+    /// answers 404 there. `None` stops it. Moves when the address or port
+    /// changes. Returns the address and port it listens on.
+    pub async fn listen_network(
+        &self,
+        at: Option<(IpAddr, u16)>,
+    ) -> Result<Option<SocketAddr>, String> {
+        let mut network = self.network.lock().await;
+        if let (Some((ip, port)), Some((now, l))) = (at, network.as_ref())
+            && *now == ip
+            && (port == 0 || l.port == port)
+        {
+            return Ok(Some(SocketAddr::new(ip, l.port)));
+        }
+        if let Some((_, l)) = network.take() {
+            l.shut().await;
+        }
+        let Some((ip, port)) = at else {
+            return Ok(None);
+        };
+        let served = Served {
+            admitter: self.admitter.clone(),
+            limits: self.limits.clone(),
+        };
+        let app = Router::new()
+            .route("/apps/{*slug}", any(handle_app))
+            .fallback(|| async {
+                form::notice(StatusCode::NOT_FOUND, "Not found", "There's nothing here.")
+            })
+            .layer(DefaultBodyLimit::max(BODY_LIMIT))
+            .with_state(served);
+        let l = listen_at(SocketAddr::new(ip, port), app).await?;
+        let bound = SocketAddr::new(ip, l.port);
+        *network = Some((ip, l));
+        Ok(Some(bound))
+    }
+
+    /// Where the local network listener is, while it listens.
+    pub async fn network_addr(&self) -> Option<SocketAddr> {
+        self.network
+            .lock()
+            .await
+            .as_ref()
+            .map(|(ip, l)| SocketAddr::new(*ip, l.port))
+    }
+
     /// The port it listens on, while it does.
     pub async fn port(&self) -> Option<u16> {
         self.listening.lock().await.as_ref().map(|l| l.port)
     }
 
-    /// Stops listening (requests in flight finish, for up to a second).
+    /// Stops listening (requests in flight finish, for up to a second),
+    /// on the local network too.
     pub async fn stop(&self) {
         let taken = self.listening.lock().await.take();
         if let Some(l) = taken {
             l.shut().await;
         }
+        let _ = self.listen_network(None).await;
     }
 }
 
@@ -337,7 +446,7 @@ async fn handle_form(
         );
     }
     let given = form::body(&headers, &body);
-    let answers = match form::submit(&cfg, &path, &limits, &given) {
+    let answers = match form::submit(&cfg, &format!("forms/{path}"), &limits, &given) {
         Submitted::Answers(a) => a,
         Submitted::Page(p) => return p,
     };
@@ -365,13 +474,14 @@ async fn handle_form(
     };
     match admitted {
         Admit::Queued { run_id } | Admit::Duplicate { run_id } => {
+            let link = format!("/forms/{path}");
             if !wait_for_it {
-                return form::thanks_page(&cfg, &path);
+                return form::thanks_page(&cfg, &link);
             }
             let done = admitter.wait(&run_id);
             match tokio::time::timeout(admitter.after_run_timeout(), done).await {
-                Ok(Ok(record)) => form::result_page(&cfg, &path, &record),
-                _ => form::follow_up_page(&cfg, &path),
+                Ok(Ok(record)) => form::result_page(&cfg, &link, &record),
+                _ => form::follow_up_page(&cfg, &link),
             }
         }
         Admit::Full { retry_after: after } => form::retry_later(
@@ -389,6 +499,99 @@ async fn handle_form(
             Duration::from_secs(5),
         ),
     }
+}
+
+/// `/apps/<slug>`: a mini app's page (MINI-APPS-PLAN Phase 5).
+async fn handle_app(
+    State(Served { admitter, limits }): State<Served>,
+    Path(slug): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let slug = slug.trim_matches('/').to_string();
+    let app = {
+        let (admitter, slug) = (admitter.clone(), slug.clone());
+        tokio::task::spawn_blocking(move || admitter.app(&slug))
+            .await
+            .ok()
+            .flatten()
+    };
+    let Some(app) = app else {
+        return form::notice(
+            StatusCode::NOT_FOUND,
+            "Page not found",
+            "There's no page at this link. Check it with whoever gave it to you.",
+        );
+    };
+    if !app.published {
+        return not_taking_answers(method == Method::POST);
+    }
+    let cfg = FormConfig::new(&app.config);
+    let link = format!("/apps/{slug}");
+    if let Some(closed) = &app.closed {
+        return form::notice(StatusCode::OK, cfg.title(), closed);
+    }
+    if method == Method::GET || method == Method::HEAD {
+        return form::app_prefilled_page(&cfg, &uri);
+    }
+    if method != Method::POST {
+        return form::notice(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Not allowed",
+            "Use the form to submit.",
+        );
+    }
+    let given = form::body(&headers, &body);
+    let answers = match form::submit(&cfg, &format!("apps/{slug}"), &limits, &given) {
+        Submitted::Answers(a) => a,
+        Submitted::Page(p) => return p,
+    };
+    let added = {
+        let (admitter, id) = (admitter.clone(), app.app_id.clone());
+        tokio::task::spawn_blocking(move || admitter.add_to_app(&id, answers))
+            .await
+            .unwrap_or_else(|e| AppAdded::Failed(e.to_string()))
+    };
+    match added {
+        AppAdded::Added { message, wait } => {
+            let Some(run_id) = wait.filter(|_| cfg.with_result) else {
+                return form::message_page(&message, &link);
+            };
+            let done = admitter.wait(&run_id);
+            match tokio::time::timeout(admitter.after_run_timeout(), done).await {
+                Ok(Ok(record)) => form::result_page(&cfg, &link, &record),
+                _ => form::follow_up_page(&cfg, &link),
+            }
+        }
+        AppAdded::Refused(why) => {
+            let mut r = form::form_page(&cfg, &given, &[(String::new(), why)]);
+            *r.status_mut() = StatusCode::CONFLICT;
+            r
+        }
+        AppAdded::NotPublished => not_taking_answers(true),
+        AppAdded::Failed(_) => form::retry_later(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Couldn't save your answers",
+            "Something went wrong on our side. Try again in a moment; your answers weren't sent.",
+            Duration::from_secs(5),
+        ),
+    }
+}
+
+/// A mini app whose **Published** switch is off (503).
+fn not_taking_answers(sent: bool) -> Response {
+    form::retry_later(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This form isn't taking answers",
+        if sent {
+            "It isn't open right now. Try again later; your answers weren't sent."
+        } else {
+            "It isn't open right now. Try again later."
+        },
+        PAUSED_RETRY_AFTER,
+    )
 }
 
 /// `sent`: someone submitted, so the page says their answers didn't go.

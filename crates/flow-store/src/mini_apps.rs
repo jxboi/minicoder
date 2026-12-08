@@ -132,6 +132,8 @@ pub struct MiniAppSummary {
     pub records: i64,
     #[ts(type = "number")]
     pub updated_at: i64,
+    /// Its page is served at `/apps/<slug>` by the runner (Phase 5).
+    pub published: bool,
 }
 
 /// A mini app at its current revision.
@@ -154,6 +156,9 @@ pub struct MiniApp {
     pub created_at: i64,
     #[ts(type = "number")]
     pub updated_at: i64,
+    /// Its **Published** switch: the runner serves its page at
+    /// `/apps/<slug>` while on (Phase 5). Not part of a revision.
+    pub published: bool,
 }
 
 /// One revision's fields and settings.
@@ -536,7 +541,8 @@ impl Store {
             .query_row(
                 "SELECT a.id, a.name, a.slug, a.revision, a.created_at, a.updated_at,
                         r.fields, r.settings,
-                        (SELECT COUNT(*) FROM mini_app_records WHERE app_id = a.id)
+                        (SELECT COUNT(*) FROM mini_app_records WHERE app_id = a.id),
+                        a.published
                  FROM mini_apps a
                  JOIN mini_app_revisions r ON r.app_id = a.id AND r.revision = a.revision
                  WHERE a.id = ?1",
@@ -552,12 +558,24 @@ impl Store {
                         r.get::<_, String>(6)?,
                         r.get::<_, String>(7)?,
                         r.get::<_, i64>(8)?,
+                        r.get::<_, bool>(9)?,
                     ))
                 },
             )
             .optional()?
             .ok_or_else(|| not_found(id))?;
-        let (id, name, slug, revision, created_at, updated_at, fields, settings, records) = row;
+        let (
+            id,
+            name,
+            slug,
+            revision,
+            created_at,
+            updated_at,
+            fields,
+            settings,
+            records,
+            published,
+        ) = row;
         Ok(MiniApp {
             id,
             name,
@@ -568,6 +586,7 @@ impl Store {
             records,
             created_at,
             updated_at,
+            published,
         })
     }
 
@@ -575,7 +594,8 @@ impl Store {
     pub fn mini_apps(&self) -> Result<Vec<MiniAppSummary>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT a.id, a.name, a.slug, a.revision, a.updated_at,
-                    (SELECT COUNT(*) FROM mini_app_records WHERE app_id = a.id)
+                    (SELECT COUNT(*) FROM mini_app_records WHERE app_id = a.id),
+                    a.published
              FROM mini_apps a ORDER BY a.updated_at DESC, a.created_at DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -586,6 +606,7 @@ impl Store {
                 revision: r.get(3)?,
                 updated_at: r.get(4)?,
                 records: r.get(5)?,
+                published: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -730,12 +751,12 @@ impl Store {
             RecordSource::Import => Vec::new(),
             _ => listeners(&tx, record.app_id, &slug, record.source_workflow)?,
         };
-        for (workflow_id, node_id) in starts {
+        for (workflow_id, node_id, routine) in starts {
             tx.execute(
                 "INSERT OR IGNORE INTO mini_app_starts
-                   (record_id, app_id, workflow_id, node_id, state, created_at)
-                 VALUES (?1, ?2, ?3, ?4, 'pending', ?5)",
-                params![out.id, out.app_id, workflow_id, node_id, now],
+                   (record_id, app_id, workflow_id, node_id, state, created_at, routine)
+                 VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)",
+                params![out.id, out.app_id, workflow_id, node_id, now, routine],
             )?;
         }
         tx.commit()?;
@@ -789,16 +810,28 @@ impl Store {
             .transpose()
     }
 
-    /// Claims every pending start, oldest first: each is claimed once,
-    /// whichever process asks.
+    /// Claims every pending start the editor owes (workflows whose
+    /// triggers are on), oldest first: each is claimed once, whichever
+    /// process asks.
     pub fn claim_starts(&self) -> Result<Vec<PendingStart>> {
+        self.claim_starts_of(false)
+    }
+
+    /// Claims every pending start the background runner owes (published
+    /// routines, Phase 5), oldest first.
+    pub fn claim_routine_starts(&self) -> Result<Vec<PendingStart>> {
+        self.claim_starts_of(true)
+    }
+
+    fn claim_starts_of(&self, routine: bool) -> Result<Vec<PendingStart>> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let claimed = {
             let mut stmt = tx.prepare(
-                "UPDATE mini_app_starts SET state = 'claimed' WHERE state = 'pending'
+                "UPDATE mini_app_starts SET state = 'claimed'
+                 WHERE state = 'pending' AND routine = ?1
                  RETURNING record_id, app_id, workflow_id, node_id, created_at, rowid",
             )?;
-            let rows = stmt.query_map([], |r| {
+            let rows = stmt.query_map([routine], |r| {
                 Ok((
                     PendingStart {
                         record_id: r.get(0)?,
@@ -840,13 +873,69 @@ impl Store {
         Ok(())
     }
 
-    /// After a restart: starts claimed by a process that stopped before
-    /// it started their run are pending again. Returns how many.
+    /// After a restart: the editor's starts claimed by a process that
+    /// stopped before it started their run are pending again. Returns how
+    /// many.
     pub fn recover_starts(&self) -> Result<usize> {
         Ok(self.conn.execute(
-            "UPDATE mini_app_starts SET state = 'pending' WHERE state = 'claimed'",
+            "UPDATE mini_app_starts SET state = 'pending' WHERE state = 'claimed' AND routine = 0",
             [],
         )?)
+    }
+
+    /// [`Store::recover_starts`] for the background runner's starts. Their
+    /// admission is keyed by record, so one admitted before the stop isn't
+    /// queued twice.
+    pub fn recover_routine_starts(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE mini_app_starts SET state = 'pending' WHERE state = 'claimed' AND routine = 1",
+            [],
+        )?)
+    }
+
+    /// Turns a mini app's **Published** switch on or off.
+    pub fn set_mini_app_published(&self, id: &str, published: bool) -> Result<MiniApp> {
+        if self.conn.execute(
+            "UPDATE mini_apps SET published = ?2 WHERE id = ?1",
+            params![id, published],
+        )? == 0
+        {
+            return Err(not_found(id));
+        }
+        self.mini_app(id)
+    }
+
+    /// Whether any mini app is published: the runner runs while one is.
+    pub fn any_mini_app_published(&self) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM mini_apps WHERE published = 1)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The mini app whose slug is exactly `slug`, as its page is addressed.
+    pub fn mini_app_by_slug(&self, slug: &str) -> Result<Option<MiniApp>> {
+        let id: Option<String> = self
+            .conn
+            .query_row("SELECT id FROM mini_apps WHERE slug = ?1", [slug], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        id.map(|id| self.mini_app(&id)).transpose()
+    }
+
+    /// The published routines listening to the app (workflow ids), whose
+    /// runs a page submission admits.
+    pub fn mini_app_routines(&self, app_id: &str) -> Result<Vec<String>> {
+        let slug: String = self
+            .conn
+            .query_row("SELECT slug FROM mini_apps WHERE id = ?1", [app_id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| not_found(app_id))?;
+        published_listeners(&self.conn, app_id, &slug)
     }
 
     /// The starts a record is owed or got, by workflow and node.
@@ -1083,30 +1172,63 @@ fn pick_event(
     }
 }
 
-/// The **Mini app submitted** nodes a new record of `app_id` starts: in
-/// every workflow whose triggers are on and that the background runner
-/// doesn't own, bound to the app by id or slug, except `source_workflow`'s
-/// (a record a run adds doesn't start that workflow again).
+/// The **Mini app submitted** nodes a new record of `app_id` starts,
+/// bound to the app by id or slug, except `source_workflow`'s (a record a
+/// run adds doesn't start that workflow again), each with whether the
+/// background runner owns it:
+///
+/// - in every workflow whose triggers are on and that isn't published
+///   (the editor starts these), and
+/// - in every published routine's active revision (Phase 5: the runner
+///   admits these into its queue, with the editor closed).
 fn listeners(
     tx: &Transaction,
     app_id: &str,
     slug: &str,
     source_workflow: Option<&str>,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<(String, String, bool)>> {
     let mut stmt = tx.prepare_cached(
-        "SELECT w.id, json_extract(n.value, '$.id')
+        "SELECT w.id, json_extract(n.value, '$.id'), 0
          FROM workflows w, json_each(w.graph, '$.nodes') n
          WHERE w.triggers_enabled = 1
            AND w.id IS NOT ?4
            AND NOT EXISTS (SELECT 1 FROM published p WHERE p.workflow_id = w.id)
            AND json_extract(n.value, '$.kind') = ?1
            AND json_extract(n.value, '$.config.miniApp') IN (?2, ?3)
-         ORDER BY w.id, n.key",
+         UNION ALL
+         SELECT p.workflow_id, json_extract(n.value, '$.id'), 1
+         FROM published p
+         JOIN workflow_revisions r ON r.id = p.revision_id,
+              json_each(r.graph, '$.nodes') n
+         WHERE p.workflow_id IS NOT ?4
+           AND json_extract(n.value, '$.kind') = ?1
+           AND json_extract(n.value, '$.config.miniApp') IN (?2, ?3)
+         ORDER BY 1, 2",
     )?;
     let rows = stmt.query_map(
         params![SUBMITTED_KIND, app_id, slug, source_workflow],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The published routines whose active revision listens to `app_id` (by
+/// id or slug) with **Mini app submitted**, by workflow id.
+fn published_listeners(
+    conn: &rusqlite::Connection,
+    app_id: &str,
+    slug: &str,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT p.workflow_id
+         FROM published p
+         JOIN workflow_revisions r ON r.id = p.revision_id,
+              json_each(r.graph, '$.nodes') n
+         WHERE json_extract(n.value, '$.kind') = ?1
+           AND json_extract(n.value, '$.config.miniApp') IN (?2, ?3)
+         ORDER BY 1",
+    )?;
+    let rows = stmt.query_map(params![SUBMITTED_KIND, app_id, slug], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1335,6 +1457,12 @@ pub(crate) const MIGRATION_STARTS: &str = "
         PRIMARY KEY (record_id, workflow_id, node_id)
     );
     CREATE INDEX mini_app_starts_by_state ON mini_app_starts (state, created_at);";
+
+/// Phase 5: a mini app's **Published** switch, and which starts belong to
+/// the background runner (a published routine's) rather than the editor.
+pub(crate) const MIGRATION_PUBLISH: &str = "
+    ALTER TABLE mini_apps ADD COLUMN published INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE mini_app_starts ADD COLUMN routine INTEGER NOT NULL DEFAULT 0;";
 
 #[cfg(test)]
 mod tests {
@@ -1696,6 +1824,40 @@ mod tests {
     }
 
     #[test]
+    fn the_published_switch_is_kept_outside_revisions() {
+        let store = Store::open_in_memory().unwrap();
+        let app = store
+            .create_mini_app("Gala RSVP", "", &fields(), &MiniAppSettings::default())
+            .unwrap();
+        assert!(!app.published);
+        assert!(!store.any_mini_app_published().unwrap());
+        let on = store.set_mini_app_published(&app.id, true).unwrap();
+        assert!(on.published);
+        assert_eq!(on.revision, app.revision, "publishing makes no revision");
+        assert!(store.any_mini_app_published().unwrap());
+        assert!(store.mini_apps().unwrap()[0].published);
+        let found = store.mini_app_by_slug("gala-rsvp").unwrap().unwrap();
+        assert_eq!(found.id, app.id);
+        assert!(
+            store.mini_app_by_slug(&app.id).unwrap().is_none(),
+            "only by slug"
+        );
+        assert!(store.mini_app_by_slug("nope").unwrap().is_none());
+        // Saving keeps the switch.
+        let saved = store
+            .save_mini_app(&app.id, "Gala RSVP 2", "gala", &fields(), &app.settings)
+            .unwrap();
+        assert!(saved.published);
+        assert!(
+            !store
+                .set_mini_app_published(&app.id, false)
+                .unwrap()
+                .published
+        );
+        assert!(store.set_mini_app_published("missing", true).is_err());
+    }
+
+    #[test]
     fn a_record_owes_each_listening_trigger_one_start() {
         let store = Store::open_in_memory().unwrap();
         let app = store
@@ -1724,10 +1886,24 @@ mod tests {
             owed,
             [
                 ("by-id".into(), "pending".into()),
-                ("by-slug".into(), "pending".into())
+                ("by-slug".into(), "pending".into()),
+                ("published".into(), "pending".into())
             ],
-            "triggers that are off, other kinds and published workflows aren't owed one"
+            "triggers that are off and other kinds aren't owed one"
         );
+
+        // The published routine's start is the runner's, not the editor's.
+        let routine = store.claim_routine_starts().unwrap();
+        assert_eq!(routine.len(), 1);
+        assert_eq!(routine[0].workflow_id, "published");
+        assert_eq!(store.recover_routine_starts().unwrap(), 1);
+        assert_eq!(
+            store.recover_starts().unwrap(),
+            0,
+            "the editor's are its own"
+        );
+        assert_eq!(store.claim_routine_starts().unwrap().len(), 1);
+        assert_eq!(store.mini_app_routines(&app.id).unwrap(), ["published"]);
 
         // Claimed once: a second claim (another process) gets nothing.
         let claimed = store.claim_starts().unwrap();
@@ -1772,7 +1948,7 @@ mod tests {
             .into_iter()
             .map(|s| s.workflow_id)
             .collect();
-        assert_eq!(owed, ["by-slug"]);
+        assert_eq!(owed, ["by-slug", "published"]);
 
         // A refused record owes nothing, and nor does an imported one.
         assert!(add(&store, &app, json!({ "name": "Cy", "email": "nope" })).is_err());
