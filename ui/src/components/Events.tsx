@@ -310,12 +310,6 @@ function EventEditor({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
   const set = (patch: Partial<EventDraft>) => onChange({ ...draft, ...patch });
   const numberFields = useNumberFields();
   const zoneList = useMemo(timeZones, []);
-  const toAllDay = (allDay: boolean) =>
-    set({
-      allDay,
-      starts: allDay ? draft.starts.slice(0, 10) : `${draft.starts.slice(0, 10)}T19:00`,
-      ends: allDay ? draft.ends.slice(0, 10) : `${(draft.ends || draft.starts).slice(0, 10)}T23:00`,
-    });
   const seatsBy = draft.seatsBy ?? "";
   return (
     <div className="mini-app-pane flex max-w-[640px] flex-col gap-4">
@@ -346,7 +340,7 @@ function EventEditor({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
             />
           </Labeled>
           <label className="mt-[26px] flex h-8 items-center gap-2 text-[12px]">
-            <button type="button" role="switch" aria-checked={draft.allDay} className="switch" onClick={() => toAllDay(!draft.allDay)}>
+            <button type="button" role="switch" aria-checked={draft.allDay} className="switch" onClick={() => useEvents.getState().setAllDay(!draft.allDay)}>
               <span />
             </button>
             All day
@@ -384,7 +378,7 @@ function EventEditor({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
               aria-checked={draft.quota == null}
               aria-label="No limit"
               className="switch"
-              onClick={() => set({ quota: draft.quota == null ? 100 : null })}
+              onClick={() => useEvents.getState().setNoLimit(draft.quota != null)}
             >
               <span />
             </button>

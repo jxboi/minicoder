@@ -43,6 +43,7 @@ import {
   asFields,
   canAdd,
   duplicateField,
+  fieldChoiceError,
   fieldKey,
   insertField,
   isEventField,
@@ -114,7 +115,10 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
   const draft = useMiniApps((st) => st.draft)!;
   const history = useMiniApps((st) => st.history[st.draft?.id ?? ""]);
   const fields = useMemo(() => asFields(draft.fields), [draft.fields]);
-  const [selected, setSelected] = useState<number | null>(fields.length ? 0 : null);
+  const [selected, setSelected] = useState<number | null>(() => {
+    const invalid = fields.findIndex((f) => fieldChoiceError(f) !== null);
+    return invalid !== -1 ? invalid : fields.length ? 0 : null;
+  });
   const [guest, setGuest] = useState(false);
   const [slot, setSlot] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
@@ -454,6 +458,7 @@ function FieldCard({
   const key = fieldKey(field);
   const type = s(field.type) || "text";
   const f = parsed(field);
+  const choiceError = fieldChoiceError(field);
   let body: ReactNode;
   if (!f) body = <p className="text-[12px] text-[var(--danger)]">This field has no label or key.</p>;
   else if (isEventField(field))
@@ -465,7 +470,7 @@ function FieldCard({
         <span className="font-medium text-text">{f.label}</span> · hidden, set by the link with <code>?{f.name}=…</code>
       </p>
     );
-  else body = <FieldInput idPrefix="builder" field={f} value={initialValue(f, f.type === "checkbox" ? false : "")} error={null} onChange={() => {}} />;
+  else body = <FieldInput idPrefix="builder" field={f} value={initialValue(f, f.type === "checkbox" ? false : "")} error={choiceError} onChange={() => {}} />;
   return (
     <div
       role="option"
@@ -527,7 +532,7 @@ function MenuItem({ icon, label, hint, disabled, danger, onClick }: { icon: Reac
 }
 
 /** The right column: the selected field's label, key, rules and choices. */
-function FieldSettings({
+export function FieldSettings({
   index,
   fields,
   onPatch,
@@ -543,8 +548,9 @@ function FieldSettings({
   const event = isEventField(f);
   const key = fieldKey(f);
   const taken = fields.some((g, j) => j !== index && fieldKey(g) === key);
+  const missingChoices = fieldChoiceError(f);
   const Icon = ICONS[type] ?? Type;
-  const row = (label: string, control: ReactNode, hint?: string) => (
+  const row = (label: string, control: ReactNode, hint?: ReactNode) => (
     <label className="flex flex-col gap-1">
       <span className="text-[11.5px] font-medium text-muted">{label}</span>
       {control}
@@ -615,13 +621,20 @@ function FieldSettings({
         row(
           "Choices",
           <textarea
-            className="field h-auto resize-y py-1.5"
+            className={clsx("field h-auto resize-y py-1.5", missingChoices && "is-invalid")}
+            aria-invalid={!!missingChoices || undefined}
             rows={5}
             value={Array.isArray(f.options) ? optionList(f.options).join("\n") : s(f.options)}
             placeholder={"One per line"}
             onChange={(e) => onPatch({ ...f, options: e.target.value }, `options:${index}`)}
           />,
-          `${optionList(f.options).length} choices, one per line.`,
+          missingChoices ? (
+            <span className="text-[11.5px] text-[var(--danger)]" data-choice-error>
+              {missingChoices}
+            </span>
+          ) : (
+            `${optionList(f.options).length} choices, one per line.`
+          ),
         )}
       {type === "hidden" && row("Value", input("value"), "Used when the link doesn't set it.")}
       {event && <EventChoices />}

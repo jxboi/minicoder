@@ -6,12 +6,23 @@ import { Json } from "../inspector/RunPanel";
 import { nodeIcon } from "../lib/icons";
 import { estimateCost, formatCost, formatTokens } from "../lib/pricing";
 import { totalTokens } from "../lib/trace";
-import type { JsonValue, NodeTrace, RunRecord } from "../lib/types";
+import type { JsonValue, NodeDescriptor, NodeTrace, RunRecord } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import { usePreview } from "../store/preview";
 import { inputPreview } from "./History";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Whether two traces for the same node ended with different outcomes:
+ * status, outputs, failure message, or skip reason (#174). */
+export function nodeOutcomeDiffers(a?: NodeTrace, b?: NodeTrace): boolean {
+  return (
+    !same(a?.outputs, b?.outputs) ||
+    a?.status !== b?.status ||
+    !same(a?.error || null, b?.error || null) ||
+    !same(a?.reason || null, b?.reason || null)
+  );
+}
 
 function costOf(r: RunRecord): number | null {
   return Object.values(r.nodes).reduce<number | null>((sum, n) => {
@@ -22,8 +33,20 @@ function costOf(r: RunRecord): number | null {
 
 /** Two runs side by side: inputs, then every node's outcome, with what
  * changed highlighted. */
-export function Compare({ runs: [a, b] }: { runs: [RunRecord, RunRecord] }) {
+export function Compare({ runs }: { runs: [RunRecord, RunRecord] }) {
   const catalog = useCatalog((s) => s.byKind);
+  return <CompareView runs={runs} catalog={catalog} onClose={() => usePreview.getState().closeCompare()} />;
+}
+
+export function CompareView({
+  runs: [a, b],
+  catalog,
+  onClose,
+}: {
+  runs: [RunRecord, RunRecord];
+  catalog: Record<string, NodeDescriptor | undefined>;
+  onClose: () => void;
+}) {
   const rows = useMemo(() => {
     // Nodes of the newer graph first (in its order), then any only the older had.
     const seen = new Set<string>();
@@ -33,8 +56,7 @@ export function Compare({ runs: [a, b] }: { runs: [RunRecord, RunRecord] }) {
       .map((n) => {
         const ta = a.nodes[n.id];
         const tb = b.nodes[n.id];
-        const changed = !same(ta?.outputs, tb?.outputs) || ta?.status !== tb?.status;
-        return { node: n, a: ta, b: tb, changed };
+        return { node: n, a: ta, b: tb, changed: nodeOutcomeDiffers(ta, tb) };
       });
   }, [a, b]);
   const changes = rows.filter((r) => r.changed).length;
@@ -45,11 +67,11 @@ export function Compare({ runs: [a, b] }: { runs: [RunRecord, RunRecord] }) {
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
         <span className="font-medium">Compare runs</span>
         <span className="text-[12px] text-muted">
-          {changes === 0 ? "Same outcome everywhere" : `${changes} node${changes === 1 ? "" : "s"} differ`}
+          {changes === 0 ? "Same outcome everywhere" : changes === 1 ? "1 node differs" : `${changes} nodes differ`}
           {inputChanged ? " · inputs differ" : ""}
         </span>
         <button
-          onClick={() => usePreview.getState().closeCompare()}
+          onClick={onClose}
           className="ml-auto flex h-7 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-text"
         >
           <X size={13} /> Close

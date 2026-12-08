@@ -54,22 +54,58 @@ export function isEventDraftDirty(draft: EventDraft | null, saved: Event | null)
   return !saved || JSON.stringify(draftOf(saved)) !== JSON.stringify(draft);
 }
 
+interface EventTimes {
+  startsTime: string;
+  endsTime: string;
+}
+
+const timePart = (value: string, fallback: string) => {
+  const i = value.indexOf("T");
+  return i === -1 ? fallback : value.slice(i + 1) || fallback;
+};
+
+const combineDateAndTime = (dateStr: string, time: string) => {
+  const date = dateStr.slice(0, 10);
+  return date ? `${date}T${time}` : "";
+};
+
 interface EventsState {
   list: Event[];
   loaded: boolean;
   selectedId: string | null;
   creatingNew: boolean;
   drafts: Record<string, EventDraft>;
+  /** Last timed values per draft key so toggling All day on and back off preserves them (#180). */
+  lastTimes: Record<string, EventTimes>;
+  /** Last limited seat quota per draft key so toggling No limit on and back off preserves it (#181). */
+  lastQuota: Record<string, number>;
   saving: boolean;
   changingRegistration: boolean;
   refresh: () => Promise<void>;
   open: (id: string) => void;
   startNew: () => void;
   edit: (patch: Partial<EventDraft>) => void;
+  setAllDay: (allDay: boolean) => void;
+  setNoLimit: (noLimit: boolean) => void;
   discard: () => void;
   save: () => Promise<Event | null>;
   setRegistration: (id: string, closed: boolean) => Promise<void>;
   remove: (id: string) => Promise<boolean>;
+}
+
+function activeDraft(s: EventsState): { key: string; saved: Event | null; base: EventDraft } | null {
+  const key = s.creatingNew ? NEW_EVENT_KEY : s.selectedId;
+  if (!key) return null;
+  const saved = s.creatingNew ? null : (s.list.find((e) => e.id === key) ?? null);
+  const base = s.drafts[key] ?? (saved ? draftOf(saved) : null);
+  return base ? { key, saved, base } : null;
+}
+
+function applyDraft(s: EventsState, key: string, saved: Event | null, next: EventDraft): Record<string, EventDraft> {
+  const drafts = { ...s.drafts };
+  if (saved && !isEventDraftDirty(next, saved)) delete drafts[key];
+  else drafts[key] = next;
+  return drafts;
 }
 
 export const useEvents = create<EventsState>()((set, get) => ({
@@ -78,6 +114,8 @@ export const useEvents = create<EventsState>()((set, get) => ({
   selectedId: null,
   creatingNew: false,
   drafts: {},
+  lastTimes: {},
+  lastQuota: {},
   saving: false,
   changingRegistration: false,
 
@@ -86,12 +124,10 @@ export const useEvents = create<EventsState>()((set, get) => ({
       const list = await api.listEvents();
       set((s) => {
         const ids = new Set(list.map((e) => e.id));
-        const drafts: Record<string, EventDraft> = {};
-        for (const [k, d] of Object.entries(s.drafts)) {
-          if (k === NEW_EVENT_KEY || ids.has(k)) drafts[k] = d;
-        }
+        const keep = <T,>(rec: Record<string, T>) =>
+          Object.fromEntries(Object.entries(rec).filter(([k]) => k === NEW_EVENT_KEY || ids.has(k)));
         const selectedId = s.selectedId && ids.has(s.selectedId) ? s.selectedId : !s.creatingNew && list.length ? list[0].id : null;
-        return { list, loaded: true, drafts, selectedId };
+        return { list, loaded: true, drafts: keep(s.drafts), lastTimes: keep(s.lastTimes), lastQuota: keep(s.lastQuota), selectedId };
       });
     } catch (e) {
       set({ loaded: true });
@@ -110,16 +146,57 @@ export const useEvents = create<EventsState>()((set, get) => ({
 
   edit: (patch) =>
     set((s) => {
-      const key = s.creatingNew ? NEW_EVENT_KEY : s.selectedId;
-      if (!key) return s;
-      const saved = s.creatingNew ? null : (s.list.find((e) => e.id === key) ?? null);
-      const base = s.drafts[key] ?? (saved ? draftOf(saved) : null);
-      if (!base) return s;
-      const next = { ...base, ...patch };
-      const drafts = { ...s.drafts };
-      if (saved && !isEventDraftDirty(next, saved)) delete drafts[key];
-      else drafts[key] = next;
-      return { drafts };
+      const active = activeDraft(s);
+      if (!active) return s;
+      const next = { ...active.base, ...patch };
+      return { drafts: applyDraft(s, active.key, active.saved, next) };
+    }),
+
+  setAllDay: (allDay) =>
+    set((s) => {
+      const active = activeDraft(s);
+      if (!active) return s;
+      const { key, saved, base } = active;
+      if (allDay === base.allDay) return s;
+      if (allDay) {
+        const lastTimes = {
+          ...s.lastTimes,
+          [key]: {
+            startsTime: timePart(base.starts, "19:00"),
+            endsTime: timePart(base.ends, "23:00"),
+          },
+        };
+        const next: EventDraft = {
+          ...base,
+          allDay: true,
+          starts: base.starts.slice(0, 10),
+          ends: base.ends.slice(0, 10),
+        };
+        return { lastTimes, drafts: applyDraft(s, key, saved, next) };
+      }
+      const remembered = s.lastTimes[key];
+      const next: EventDraft = {
+        ...base,
+        allDay: false,
+        starts: combineDateAndTime(base.starts, remembered?.startsTime ?? "19:00"),
+        ends: combineDateAndTime(base.ends || base.starts, remembered?.endsTime ?? "23:00"),
+      };
+      return { drafts: applyDraft(s, key, saved, next) };
+    }),
+
+  setNoLimit: (noLimit) =>
+    set((s) => {
+      const active = activeDraft(s);
+      if (!active) return s;
+      const { key, saved, base } = active;
+      if (noLimit === (base.quota == null)) return s;
+      if (noLimit) {
+        const lastQuota = base.quota != null ? { ...s.lastQuota, [key]: base.quota } : s.lastQuota;
+        const next: EventDraft = { ...base, quota: null };
+        return { lastQuota, drafts: applyDraft(s, key, saved, next) };
+      }
+      const next: EventDraft = { ...base, quota: s.lastQuota[key] ?? 100 };
+      return { drafts: applyDraft(s, key, saved, next) };
     }),
 
   discard: () =>
@@ -127,9 +204,13 @@ export const useEvents = create<EventsState>()((set, get) => ({
       const key = s.creatingNew ? NEW_EVENT_KEY : s.selectedId;
       if (!key) return s;
       const drafts = { ...s.drafts };
+      const lastTimes = { ...s.lastTimes };
+      const lastQuota = { ...s.lastQuota };
       if (key === NEW_EVENT_KEY) drafts[NEW_EVENT_KEY] = blankEventDraft();
       else delete drafts[key];
-      return { drafts };
+      delete lastTimes[key];
+      delete lastQuota[key];
+      return { drafts, lastTimes, lastQuota };
     }),
 
   save: async () => {
@@ -144,9 +225,14 @@ export const useEvents = create<EventsState>()((set, get) => ({
       const saved = await api.saveEvent(active);
       set((s) => {
         const nextDrafts = { ...s.drafts };
-        delete nextDrafts[key];
-        delete nextDrafts[saved.id];
-        return { drafts: nextDrafts, selectedId: saved.id, creatingNew: false };
+        const nextTimes = { ...s.lastTimes };
+        const nextQuota = { ...s.lastQuota };
+        for (const k of [key, saved.id]) {
+          delete nextDrafts[k];
+          delete nextTimes[k];
+          delete nextQuota[k];
+        }
+        return { drafts: nextDrafts, lastTimes: nextTimes, lastQuota: nextQuota, selectedId: saved.id, creatingNew: false };
       });
       await get().refresh();
       toast(active.id ? `Saved “${saved.name}”` : `Created “${saved.name}”`);
@@ -187,9 +273,15 @@ export const useEvents = create<EventsState>()((set, get) => ({
       await api.deleteEvent(id);
       set((s) => {
         const drafts = { ...s.drafts };
+        const lastTimes = { ...s.lastTimes };
+        const lastQuota = { ...s.lastQuota };
         delete drafts[id];
+        delete lastTimes[id];
+        delete lastQuota[id];
         return {
           drafts,
+          lastTimes,
+          lastQuota,
           selectedId: s.selectedId === id ? null : s.selectedId,
         };
       });

@@ -4,6 +4,7 @@
 // rules (`form-fields.ts`), which agree with the Rust check. An app linked
 // to events takes seats through `simulate-events.ts`.
 import { checkAnswer, formFields, initialValue, type FieldValue } from "./form-fields";
+import { validateMiniAppFields } from "./builder";
 import { recordColumns, recordsCsv } from "./csv";
 import { summarize } from "./overview";
 import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
@@ -137,6 +138,8 @@ export async function save(draft: MiniAppDraft): Promise<MiniApp> {
   const db = load();
   const name = draft.name.trim();
   if (!name) throw "Give the mini app a name";
+  const fieldProblem = validateMiniAppFields(draft.fields);
+  if (fieldProblem) throw fieldProblem;
   if (draft.settings.event?.mode === "one" && !draft.settings.event.eventId?.trim()) {
     throw "Pick an event in Settings, or set Event to None";
   }

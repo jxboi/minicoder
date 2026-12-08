@@ -52,6 +52,8 @@ beforeEach(() => {
     selectedId: null,
     creatingNew: false,
     drafts: {},
+    lastTimes: {},
+    lastQuota: {},
     saving: false,
     changingRegistration: false,
   });
@@ -110,4 +112,65 @@ test("switching between events preserves unsaved drafts without saving or discar
   assert.ok(useEvents.getState().drafts["ev-1"]);
   useEvents.getState().edit({ name: draftOf(morning).name });
   assert.equal(useEvents.getState().drafts["ev-1"], undefined);
+});
+
+test("toggling All day on and back off restores previous event times and clears dirty state (#180)", async () => {
+  const timed = {
+    ...makeEvent("ev-1", "Evening Talk"),
+    starts: "2027-01-12T15:45",
+    ends: "2027-01-12T17:15",
+    allDay: false,
+  };
+  const other = makeEvent("ev-2", "Other Event");
+  mock.method(api, "listEvents", async () => [structuredClone(timed), structuredClone(other)]);
+  await useEvents.getState().refresh();
+
+  useEvents.getState().setAllDay(true);
+  assert.equal(useEvents.getState().drafts["ev-1"]?.allDay, true);
+  assert.equal(useEvents.getState().drafts["ev-1"]?.starts, "2027-01-12");
+  assert.equal(useEvents.getState().drafts["ev-1"]?.ends, "2027-01-12");
+
+  // Even after switching away and returning, turning All day off restores 15:45 / 17:15.
+  useEvents.getState().open("ev-2");
+  useEvents.getState().open("ev-1");
+  useEvents.getState().setAllDay(false);
+  assert.equal(useEvents.getState().drafts["ev-1"], undefined);
+
+  // Editing the date in All day mode preserves the new date while restoring the previous times.
+  useEvents.getState().setAllDay(true);
+  useEvents.getState().edit({ starts: "2027-01-20", ends: "2027-01-21" });
+  useEvents.getState().setAllDay(false);
+  assert.equal(useEvents.getState().drafts["ev-1"]?.starts, "2027-01-20T15:45");
+  assert.equal(useEvents.getState().drafts["ev-1"]?.ends, "2027-01-21T17:15");
+});
+
+test("toggling No limit on and back off restores the previous quota including zero (#181)", async () => {
+  const twelve = { ...makeEvent("ev-1", "Small Room"), quota: 12, seatsLeft: 12 };
+  const zeroQuota = { ...makeEvent("ev-2", "Waitlist Only"), quota: 0, seatsLeft: 0 };
+  const alreadyUnlimited = { ...makeEvent("ev-3", "Open Hall"), quota: null, seatsLeft: null };
+  mock.method(api, "listEvents", async () => [
+    structuredClone(twelve),
+    structuredClone(zeroQuota),
+    structuredClone(alreadyUnlimited),
+  ]);
+  await useEvents.getState().refresh();
+
+  useEvents.getState().setNoLimit(true);
+  assert.equal(useEvents.getState().drafts["ev-1"]?.quota, null);
+  useEvents.getState().open("ev-2");
+  useEvents.getState().open("ev-1");
+  useEvents.getState().setNoLimit(false);
+  assert.equal(useEvents.getState().drafts["ev-1"], undefined);
+
+  // Zero-seat quota is preserved rather than falling back to 100.
+  useEvents.getState().open("ev-2");
+  useEvents.getState().setNoLimit(true);
+  assert.equal(useEvents.getState().drafts["ev-2"]?.quota, null);
+  useEvents.getState().setNoLimit(false);
+  assert.equal(useEvents.getState().drafts["ev-2"], undefined);
+
+  // An event that started with No limit defaults to 100 when limited.
+  useEvents.getState().open("ev-3");
+  useEvents.getState().setNoLimit(false);
+  assert.equal(useEvents.getState().drafts["ev-3"]?.quota, 100);
 });

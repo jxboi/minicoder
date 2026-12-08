@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
+import { errorMessage } from "../lib/errors";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
 import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
@@ -230,7 +231,7 @@ export function MiniApps() {
                 {tab === "overview" && <MiniAppOverview app={saved} />}
                 {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
-                {tab === "records" && <RecordsPane app={saved} />}
+                {tab === "records" && <RecordsPane key={saved.id} app={saved} />}
               </div>
               {trying && <TryIt key={saved.id} app={saved} onClose={() => setTrying(false)} />}
             </div>
@@ -500,9 +501,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const [next, setNext] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const request = useRef(0);
+  const refreshRef = useRef<(() => Promise<void>) | null>(null);
+  const prevQuery = useRef<RecordQuery | null>(null);
   const [fields, setFields] = useState<RecordColumn[]>([]);
   const events = useEvents((s) => s.list);
   const linked = (app.settings.event?.mode ?? "none") !== "none" || records.some((r) => r.status);
@@ -546,8 +552,17 @@ function RecordsPane({ app }: { app: MiniApp }) {
     const r = ++request.current;
     let pending = false;
     let firstPage = "";
+    const queryChanged = prevQuery.current !== query;
+    prevQuery.current = query;
     pageLoader.reset();
-    setLoading(true);
+    setLoadError(null);
+    if (queryChanged) {
+      setLoading(true);
+      setHasLoaded(false);
+      setRecords([]);
+      setNext(null);
+      setTotal(0);
+    }
 
     const refresh = async () => {
       if (pending) return;
@@ -556,6 +571,8 @@ function RecordsPane({ app }: { app: MiniApp }) {
         const page = await api.miniAppRecords(app.id, query);
         if (r !== request.current) return;
         const received = JSON.stringify(page);
+        setLoadError(null);
+        setHasLoaded(true);
         if (received === firstPage) return; // Keep any extra pages the user opened.
         firstPage = received;
         pageLoader.reset();
@@ -564,12 +581,19 @@ function RecordsPane({ app }: { app: MiniApp }) {
         setNext(page.next);
         setTotal(page.total);
       } catch (e) {
-        if (r === request.current && !firstPage) toast(`Couldn't load records: ${e}`);
+        if (r !== request.current) return;
+        const msg = errorMessage(e, "Couldn't load records.");
+        setLoadError(msg);
+        if (!firstPage) toast(`Couldn't load records: ${msg}`);
       } finally {
         pending = false;
-        if (r === request.current) setLoading(false);
+        if (r === request.current) {
+          setLoading(false);
+          setRetrying(false);
+        }
       }
     };
+    refreshRef.current = refresh;
     const visible = () => { if (document.visibilityState === "visible") void refresh(); };
     void refresh();
     const timer = setInterval(visible, 15_000);
@@ -577,11 +601,19 @@ function RecordsPane({ app }: { app: MiniApp }) {
     document.addEventListener("visibilitychange", visible);
     return () => {
       request.current++;
+      refreshRef.current = null;
       clearInterval(timer);
       window.removeEventListener("focus", visible);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [app.id, app.revision, pageLoader, query, version]);
+
+  const retry = () => {
+    if (retrying) return;
+    setRetrying(true);
+    setLoading(true);
+    void refreshRef.current?.();
+  };
 
   const more = () => pageLoader.loadMore(next);
 
@@ -639,19 +671,35 @@ function RecordsPane({ app }: { app: MiniApp }) {
           </button>
         )}
         <span className="flex-1" />
-        <span className="text-[11.5px] text-muted tabular-nums" data-records-total>
-          {total} {total === 1 ? "record" : "records"}
-          {filtered ? (total === 1 ? " matches" : " match") : ""}
-        </span>
-        <button className="btn h-7" onClick={() => void exportCsv()} disabled={total === 0 || loading || typed.trim() !== search}>
+        {hasLoaded && (
+          <span className="text-[11.5px] text-muted tabular-nums" data-records-total>
+            {total} {total === 1 ? "record" : "records"}
+            {filtered ? (total === 1 ? " matches" : " match") : ""}
+          </span>
+        )}
+        <button className="btn h-7" onClick={() => void exportCsv()} disabled={total === 0 || loading || !!loadError || typed.trim() !== search}>
           <Download size={12} /> Export CSV
         </button>
       </div>
 
-      {records.length === 0 ? (
-        <div className="mini-app-records-empty text-muted">
-          {loading ? "Loading…" : filtered ? "No records match." : "No records yet. Use Try it to add one."}
+      {loadError && records.length > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--danger)]/40 bg-surface px-3 py-2 text-[12px]" role="alert">
+          <span className="text-danger">Couldn't refresh records: {loadError}</span>
+          <button type="button" className="btn h-7 shrink-0" disabled={retrying} onClick={retry}>
+            {retrying ? "Retrying…" : "Retry"}
+          </button>
         </div>
+      )}
+
+      {records.length === 0 ? (
+        <RecordsEmptyView
+          loading={loading}
+          hasLoaded={hasLoaded}
+          error={loadError}
+          retrying={retrying}
+          filtered={filtered}
+          onRetry={retry}
+        />
       ) : (
         <div className="mini-app-table-wrap">
           <table className="mini-app-table" aria-label="Records">
@@ -731,6 +779,40 @@ function RecordsPane({ app }: { app: MiniApp }) {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Persistent empty, loading, and load-error states for Mini App Records (#182). */
+export function RecordsEmptyView({
+  loading,
+  hasLoaded,
+  error,
+  retrying,
+  filtered,
+  onRetry,
+}: {
+  loading: boolean;
+  hasLoaded: boolean;
+  error: string | null;
+  retrying: boolean;
+  filtered: boolean;
+  onRetry: () => void;
+}) {
+  if (error && !hasLoaded) {
+    return (
+      <div className="mini-app-records-empty flex flex-col items-center gap-2 px-4 text-muted" role="alert">
+        <p className="font-medium text-text">Couldn't load records.</p>
+        <p className="max-w-[420px]">{error}</p>
+        <button type="button" className="btn mt-1" disabled={retrying} onClick={onRetry}>
+          {retrying ? "Retrying…" : "Retry"}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mini-app-records-empty text-muted">
+      {loading || !hasLoaded ? "Loading…" : filtered ? "No records match." : "No records yet. Use Try it to add one."}
     </div>
   );
 }
