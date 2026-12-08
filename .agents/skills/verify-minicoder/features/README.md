@@ -28,6 +28,7 @@ Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quot
 | Publish and stop, Notion recovery | Source-checked recipes | Runtime steps pending. Native window, Keychain, and launchd coverage pending. |
 | Published form and wait for answers | `cefdf8a`, Chrome on macOS, Rust backend and foreground CLI runner | Workshop sign-up returned a booking for three and recorded one successful revision 1 run. The signed answer link resumed a separate run with `Studio 4`. [Published run](../../../../docs/media/verification-map-form-history.jpg), [resumed run](../../../../docs/media/verification-map-form-answer.jpg) |
 | Mini App validation and CSV export | `cefdf8a`, Chrome on macOS, Rust backend with a disposable SQLite profile | The invalid email left Records empty. The valid submission produced one record and one CSV data row. [Records evidence](../../../../docs/media/verification-map-mini-app-records.jpg) |
+| Workflow and template startup, History retry, and Outlook reply approval | `942f92c`, Chrome on macOS, Rust backend and local Outlook stand-in | All six regressions passed. The latest draft reached approval once, and the stand-in recorded one send after approval. [Approval evidence](../../../../docs/media/macbook-qa-200.jpg), [walkthrough](../../../../docs/media/macbook-qa-walkthrough.mp4) |
 
 ## Maintenance
 
