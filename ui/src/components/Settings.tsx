@@ -15,6 +15,7 @@ import type {
   RoutineSettings,
 } from "../lib/types";
 import { useAi, type SettingsSection } from "../store/ai";
+import { useBundles } from "../store/bundles";
 import { useConnections } from "../store/connections";
 import { useMcp } from "../store/mcp";
 import { useApp, type ThemePref } from "../store/app";
@@ -39,6 +40,8 @@ const PROVIDERS: {
   kind: ProviderKind;
   blurb: string;
   keyHint: string;
+  keyUrl: string;
+  keyUrlLabel: string;
   modelField: keyof AiSettings;
   models: string[];
 }[] = [
@@ -46,6 +49,8 @@ const PROVIDERS: {
     kind: "openrouter",
     blurb: "One key for models from Anthropic, OpenAI, Google and more.",
     keyHint: "sk-or-…",
+    keyUrl: "https://openrouter.ai/keys",
+    keyUrlLabel: "openrouter.ai/keys",
     modelField: "openrouterModel",
     models: ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"],
   },
@@ -53,6 +58,8 @@ const PROVIDERS: {
     kind: "anthropic",
     blurb: "Claude models, direct from Anthropic.",
     keyHint: "sk-ant-…",
+    keyUrl: "https://console.anthropic.com/settings/keys",
+    keyUrlLabel: "console.anthropic.com",
     modelField: "anthropicModel",
     models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
   },
@@ -60,6 +67,8 @@ const PROVIDERS: {
     kind: "openai",
     blurb: "GPT models through the Chat Completions API.",
     keyHint: "sk-…",
+    keyUrl: "https://platform.openai.com/api-keys",
+    keyUrlLabel: "platform.openai.com/api-keys",
     modelField: "openaiModel",
     models: ["gpt-5", "gpt-5-mini"],
   },
@@ -67,6 +76,8 @@ const PROVIDERS: {
     kind: "ollama",
     blurb: "Models running locally. No key needed.",
     keyHint: "",
+    keyUrl: "https://ollama.com",
+    keyUrlLabel: "ollama.com",
     modelField: "ollamaModel",
     models: ["llama3.2", "qwen3", "mistral"],
   },
@@ -186,9 +197,46 @@ function AiSection() {
   const loaded = useAi((s) => s.loaded);
   const update = useAi((s) => s.update);
   if (!loaded) return <div className="h-40" />;
+  return (
+    <AiSectionView
+      settings={settings}
+      providers={providers}
+      update={update}
+      onTryExample={() => {
+        useAi.getState().setOpen(false);
+        void useBundles.getState().openGallery();
+      }}
+    />
+  );
+}
 
+/** Exported for SSR testing of beginner AI onboarding copy and key setup links (#214). */
+export function AiSectionView({
+  settings,
+  providers,
+  update,
+  onTryExample,
+}: {
+  settings: AiSettings;
+  providers: ProviderStatus[];
+  update: (patch: Partial<AiSettings>) => void;
+  onTryExample?: () => void;
+}) {
   return (
     <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg px-3.5 py-2.5 text-[12px]" data-ai-optional-callout>
+        <div className="min-w-0 flex-1 leading-relaxed text-muted">
+          <span className="font-medium text-text">AI providers are optional.</span>{" "}
+          A provider key is a secret API token from an AI service (like OpenRouter) used for the copilot and AI nodes. Standard
+          workflows and templates run with no key.
+        </div>
+        {onTryExample && (
+          <button type="button" className="btn h-7 shrink-0" data-try-example-no-ai onClick={onTryExample}>
+            Try an example without AI
+          </button>
+        )}
+      </div>
+
       <p className="text-[12.5px] leading-relaxed text-muted">
         {realBackend
           ? transport === "server"
@@ -258,16 +306,28 @@ function ProviderCard({
         </span>
       </div>
       <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
-        {status?.needsKey && <KeyField kind={spec.kind} hint={spec.keyHint} hasKey={ready} />}
+        {status?.needsKey && <KeyField kind={spec.kind} hint={spec.keyHint} hasKey={ready} keyUrl={spec.keyUrl} keyUrlLabel={spec.keyUrlLabel} />}
         {spec.kind === "ollama" && (
-          <Row label="Base URL">
-            <input
-              value={settings.ollamaUrl}
-              onChange={(e) => update({ ollamaUrl: e.target.value })}
-              spellCheck={false}
-              className="field font-mono text-[12px]"
-            />
-          </Row>
+          <>
+            <Row label="Base URL">
+              <input
+                value={settings.ollamaUrl}
+                onChange={(e) => update({ ollamaUrl: e.target.value })}
+                spellCheck={false}
+                className="field font-mono text-[12px]"
+              />
+            </Row>
+            <div className="grid grid-cols-[112px_1fr] gap-3">
+              <span />
+              <p className="text-[11.5px] text-subtle">
+                Runs locally with no API key. Download from{" "}
+                <a href={spec.keyUrl} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-text">
+                  {spec.keyUrlLabel}
+                </a>
+                .
+              </p>
+            </div>
+          </>
         )}
         <Row label="Default model">
           <input
@@ -288,17 +348,31 @@ function ProviderCard({
   );
 }
 
-function KeyField({ kind, hint, hasKey }: { kind: ProviderKind; hint: string; hasKey: boolean }) {
+function KeyField({ kind, hint, hasKey, keyUrl, keyUrlLabel }: { kind: ProviderKind; hint: string; hasKey: boolean; keyUrl: string; keyUrlLabel: string }) {
   const { setKey, clearKey } = useAi.getState();
   return (
-    <Row label="API key">
-      <SecretField
-        hasValue={hasKey}
-        placeholder={`Paste your key (${hint})`}
-        onSave={(v) => setKey(kind, v)}
-        onClear={() => void clearKey(kind)}
-      />
-    </Row>
+    <div className="flex flex-col gap-1.5">
+      <Row label="API key">
+        <SecretField
+          hasValue={hasKey}
+          placeholder={`Paste your key (${hint})`}
+          onSave={(v) => setKey(kind, v)}
+          onClear={() => void clearKey(kind)}
+        />
+      </Row>
+      {!hasKey && (
+        <div className="grid grid-cols-[112px_1fr] gap-3">
+          <span />
+          <p className="text-[11.5px] text-subtle">
+            Need a key? Create one at{" "}
+            <a href={keyUrl} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-text">
+              {keyUrlLabel}
+            </a>{" "}
+            and paste it above.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 

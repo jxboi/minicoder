@@ -246,6 +246,7 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
               {url}
             </span>
             <CopyButton text={url} title="Copy the form link" />
+            <span className="routine-rev shrink-0 whitespace-nowrap">This computer only</span>
             {on && (
               <a href={url} target="_blank" rel="noreferrer" className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text" title="Open the form">
                 <ExternalLink size={12} />
@@ -254,8 +255,8 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
           </div>
           <span className="text-[11.5px] text-subtle">
             {on
-              ? "Open on this computer. To share it, put a tunnel in front of this address; each submission starts a run."
-              : "Turn triggers on to open the form; each submission starts a run."}
+              ? "Works on this computer only — sending this link to someone else won't work. To share it, put a tunnel in front of this address; each submission starts a run."
+              : "Turn triggers on to open the form on this computer; each submission starts a run."}
           </span>
         </div>
       )}

@@ -10,6 +10,7 @@ import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
 import { useWorkflows } from "../store/workflows";
+import { useApp } from "../store/app";
 import { modalOpen } from "../lib/modal";
 import { toast } from "../store/toast";
 
@@ -299,6 +300,84 @@ function CheckResult({ workflowId, check, status }: { workflowId: string; check:
   );
 }
 
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/** Live Form trigger links, marking loopback URLs as local-only with a sharing next step (#217). */
+export function LiveFormLinksView({
+  forms,
+  paused,
+  onOpenMiniApps,
+}: {
+  forms: string[];
+  paused: boolean;
+  onOpenMiniApps?: () => void;
+}) {
+  if (!forms.length) return null;
+  const hasLoopback = forms.some(isLoopbackUrl);
+  return (
+    <>
+      {forms.map((url) => {
+        const local = isLoopbackUrl(url);
+        return (
+          <div key={url} className="routine-line" data-form-link>
+            <span className="text-muted">Form</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <a
+                className="min-w-0 truncate font-mono text-[11.5px] underline decoration-dotted"
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                title={paused ? "Paused: the page says it isn't taking answers" : "Served by the runner, with the editor closed too"}
+              >
+                {url}
+              </a>
+              <button
+                type="button"
+                className="routine-quiet shrink-0"
+                title="Copy the form link"
+                onClick={() =>
+                  void navigator.clipboard?.writeText(url).then(
+                    () => toast(local ? "Copied the form link — works on this computer only" : "Copied the form link"),
+                    () => toast("Couldn't copy the form link"),
+                  )
+                }
+              >
+                <Copy size={11} />
+              </button>
+              {local && (
+                <span className="routine-rev shrink-0 whitespace-nowrap" data-local-only-badge>
+                  This computer only
+                </span>
+              )}
+            </span>
+          </div>
+        );
+      })}
+      {hasLoopback && (
+        <p className="text-[11px] leading-relaxed text-subtle" data-form-local-note>
+          Sending a <code className="font-mono">127.0.0.1</code> link to someone else won&apos;t work — it opens their own device, not
+          yours. To share a form with guests, put a tunnel in front of this address or use a{" "}
+          {onOpenMiniApps ? (
+            <button type="button" className="underline hover:text-text" onClick={onOpenMiniApps}>
+              Mini app
+            </button>
+          ) : (
+            "Mini app"
+          )}
+          .
+        </p>
+      )}
+    </>
+  );
+}
+
 function Live({ workflowId, status }: { workflowId: string; status: RoutineStatus }) {
   const now = useNow();
   const busy = useRoutines((s) => s.busy[workflowId]);
@@ -348,23 +427,11 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             <span className="text-subtle">None scheduled</span>
           )}
         </div>
-        {(status.forms ?? []).map((url) => (
-          <div key={url} className="routine-line" data-form-link>
-            <span className="text-muted">Form</span>
-            <span className="flex min-w-0 items-center gap-1.5">
-              <a className="truncate font-mono text-[11.5px] underline decoration-dotted" href={url} target="_blank" rel="noreferrer" title={paused ? "Paused: the page says it isn't taking answers" : "Served by the runner, with the editor closed too"}>
-                {url}
-              </a>
-              <button
-                className="routine-quiet"
-                title="Copy the form link"
-                onClick={() => void navigator.clipboard?.writeText(url).then(() => toast("Copied the form link"), () => toast("Couldn't copy the form link"))}
-              >
-                <Copy size={11} />
-              </button>
-            </span>
-          </div>
-        ))}
+        <LiveFormLinksView
+          forms={status.forms ?? []}
+          paused={paused}
+          onOpenMiniApps={() => useApp.getState().setMiniApps(true)}
+        />
         {status.overdueSince != null && !paused && (
           <div className="routine-note" data-tone="warn">
             Due since {whenText(status.overdueSince)}: the runner wasn't there to run it.

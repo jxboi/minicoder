@@ -126,6 +126,7 @@ function RunBar() {
         <span className="tabular-nums text-subtle">{formatDuration(summary.durationMs)}</span>
       )}
       {fromName && <span className="history-tag">re-run from {fromName}</span>}
+      {summary.replayed && !opened && <span className="history-tag" data-replayed-badge>replayed</span>}
       {summary.error && status === "failed" && (
         <span className="min-w-0 truncate text-[var(--danger)]" title={summary.error}>
           {summary.error}
