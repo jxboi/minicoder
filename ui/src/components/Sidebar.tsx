@@ -144,7 +144,12 @@ export function Sidebar() {
             key={w.id}
             data-workflow-active={(w.id === currentId && !inInbox) || undefined}
             onClick={() => void open(w.id)}
-            onMouseLeave={() => confirming === w.id && setConfirming(null)}
+            onMouseLeave={(e) => {
+              if (confirming === w.id && !e.currentTarget.contains(document.activeElement)) setConfirming(null);
+            }}
+            onBlur={(e) => {
+              if (confirming === w.id && !e.currentTarget.contains(e.relatedTarget)) setConfirming(null);
+            }}
             className={clsx(
               "group flex h-7 shrink-0 items-center gap-2 rounded-md px-2 transition-colors",
               w.id === currentId && !inInbox ? "bg-active text-text" : "text-muted hover:bg-hover hover:text-text",
@@ -158,42 +163,46 @@ export function Sidebar() {
               className="flex-1"
             />
             {w.triggersEnabled && <SidebarTriggerDot id={w.id} />}
-            {confirming === w.id ? (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setConfirming(null);
-                  void remove(w.id);
-                }}
-                className="rounded bg-[var(--danger)] px-1.5 text-[11px] font-medium text-white"
-              >
-                Delete
-              </button>
-            ) : (
+            {confirming !== w.id && (
               <>
-                <span className="text-[11px] text-subtle tabular-nums group-hover:hidden">{w.nodeCount || ""}</span>
+                <span className="text-[11px] text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">{w.nodeCount || ""}</span>
                 <button
                   title="Export as a .minicoder file (saved tests stay on this machine)"
                   onClick={(e) => {
                     e.stopPropagation();
                     void useBundles.getState().exportWorkflow(w.id);
                   }}
-                  className="hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid"
+                  className="hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid group-focus-within:grid"
                 >
                   <Download size={12} />
                 </button>
-                <button
-                  title="Delete workflow"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setConfirming(w.id);
-                  }}
-                  className="hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid"
-                >
-                  <Trash2 size={12} />
-                </button>
               </>
             )}
+            <button
+              title={confirming === w.id ? undefined : "Delete workflow"}
+              aria-label={confirming === w.id ? `Confirm delete ${w.name}` : undefined}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape" || confirming !== w.id) return;
+                e.stopPropagation();
+                e.currentTarget.parentElement?.querySelector("button")?.focus();
+                setConfirming(null);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (confirming === w.id) {
+                  setConfirming(null);
+                  void remove(w.id);
+                } else {
+                  e.currentTarget.focus();
+                  setConfirming(w.id);
+                }
+              }}
+              className={confirming === w.id
+                ? "rounded bg-[var(--danger)] px-1.5 text-[11px] font-medium text-white"
+                : "hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid group-focus-within:grid"}
+            >
+              {confirming === w.id ? "Delete" : <Trash2 size={12} />}
+            </button>
           </div>
         ))}
       </nav>

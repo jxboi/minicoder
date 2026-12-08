@@ -13,6 +13,9 @@
 //! record an `event_id` and a `status`, decided in the insert's
 //! transaction; a plain app leaves both null.
 
+use std::collections::HashSet;
+
+use flow_core::form::field_key;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -417,7 +420,15 @@ fn validate_fields(fields: &Value) -> Result<()> {
     let Some(items) = fields.as_array() else {
         return Ok(());
     };
+    let mut keys = HashSet::new();
     for f in items {
+        if let Some(key) = field_key(f) {
+            if !keys.insert(key.clone()) {
+                return Err(StoreError::Invalid(format!(
+                    "Use a unique key for each field. “{key}” appears more than once."
+                )));
+            }
+        }
         let ty = f.get("type").and_then(Value::as_str).unwrap_or("").trim();
         if !matches!(ty, "select" | "multiple") {
             continue;
@@ -1873,6 +1884,27 @@ mod tests {
             deleted_err.to_string(),
             "This form's event was deleted; pick another in its Settings"
         );
+    }
+
+    #[test]
+    fn duplicate_field_keys_cannot_replace_a_saved_mini_app() {
+        let store = Store::open_in_memory().unwrap();
+        let original = json!([
+            {"name": "first_name", "label": "First name", "required": true},
+            {"name": "last_name", "label": "Last name", "required": true}
+        ]);
+        let app = store
+            .create_mini_app("Guest details", "", &original, &MiniAppSettings::default())
+            .unwrap();
+        let duplicate = json!([
+            {"name": "first_name", "label": "First name", "required": true},
+            {"label": " First name ", "required": true}
+        ]);
+        let result = store.save_mini_app(&app.id, &app.name, &app.slug, &duplicate, &app.settings);
+        assert!(
+            matches!(result, Err(StoreError::Invalid(message)) if message.contains("first_name"))
+        );
+        assert_eq!(store.mini_app(&app.id).unwrap().fields, original);
     }
 
     #[test]

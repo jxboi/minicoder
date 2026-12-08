@@ -1,9 +1,10 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { CircleAlert, FlaskConical, Play, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import type { AssertionResult, CaseDraft, CaseResult, TestCase } from "../lib/types";
 import { api, transport } from "../lib/ipc";
-import { useTests } from "../store/tests";
+import { testSnapshot, useTests } from "../store/tests";
+import { useGraph } from "../store/graph";
 import { useWorkflows } from "../store/workflows";
 import { expectationText, portName, useNodeLabel, valueText } from "./SaveTest";
 
@@ -14,13 +15,14 @@ export function Tests() {
   const tests = useTests((s) => (workflowId ? s.byWorkflow[workflowId] : undefined));
   const report = useTests((s) => (workflowId ? s.reports[workflowId] : undefined));
   const running = useTests((s) => (workflowId ? !!s.running[workflowId] : false));
+  const stale = useGraph((s) => !!report && testSnapshot(s.toWire()) !== report.snapshot);
 
   useEffect(() => {
     if (workflowId) void useTests.getState().load(workflowId);
   }, [workflowId]);
 
   if (!workflowId || !tests?.length) return null;
-  const results = new Map(report?.cases.map((c) => [c.testId, c]));
+  const results = new Map(stale ? [] : report?.cases.map((c) => [c.testId, c]));
   const failed = tests.filter((t) => results.get(t.id) && !results.get(t.id)!.passed).length;
   const passed = tests.filter((t) => results.get(t.id)?.passed).length;
   return (
@@ -29,8 +31,8 @@ export function Tests() {
         <h3 className="section-title !mb-0 flex-1">
           Tests <span className="ml-1 tabular-nums text-subtle">{tests.length}</span>
           {report && (
-            <span className={clsx("ml-2 font-normal", failed ? "text-[var(--danger)]" : "text-[var(--ok)]")}>
-              {failed ? `${failed} failed` : `${passed} passed`}
+            <span role="status" className={clsx("ml-2 font-normal", stale ? "text-muted" : failed ? "text-[var(--danger)]" : "text-[var(--ok)]")}>
+              {stale ? "Results out of date" : failed ? `${failed} failed` : `${passed} passed`}
             </span>
           )}
         </h3>
@@ -66,40 +68,49 @@ const TestRow = memo(function TestRow({
   running: boolean;
 }) {
   const label = useNodeLabel();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean | null>(null);
+  const detailId = useId();
   const failing = result && !result.passed;
   const mark = running ? "running" : !result ? "queued" : result.passed ? "done" : "failed";
-  const show = open || !!failing;
+  const show = open ?? !!failing;
   return (
     <div className={clsx("test-row", failing && "is-failing")}>
-      <div className="history-row" onClick={() => setOpen((o) => !o)} title={test.redacted.length ? `Redacted: ${test.redacted.join(", ")}` : undefined}>
-        <span className="grid size-4 shrink-0 place-items-center">
-          <span className="run-mark" data-status={mark} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium">{test.name}</div>
-          <div className="truncate text-[11px] text-subtle">
-            {result
-              ? result.passed
-                ? `Passed · ${test.expectations.length} check${test.expectations.length === 1 ? "" : "s"}`
-                : result.error
-                  ? "Couldn't run"
-                  : `${result.assertions.filter((a) => !a.passed).length} of ${result.assertions.length} checks failed`
-              : `Starts at “${label(test.triggerNode)}” · ${test.expectations.length} check${test.expectations.length === 1 ? "" : "s"}`}
-          </div>
-          {test.deletedNodes.length > 0 && (
-            <div className="test-warning" title="Update or delete this test">
-              <CircleAlert size={11} /> Names deleted node{test.deletedNodes.length === 1 ? "" : "s"}:{" "}
-              {test.deletedNodes.join(", ")}
-            </div>
-          )}
-        </div>
+      <div className="history-row">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:ring-2 focus-visible:ring-accent"
+          aria-expanded={show}
+          aria-controls={detailId}
+          onClick={() => setOpen(!show)}
+          title={test.redacted.length ? `Redacted: ${test.redacted.join(", ")}` : undefined}
+        >
+          <span className="grid size-4 shrink-0 place-items-center">
+            <span className="run-mark" data-status={mark} />
+          </span>
+          <span className="block min-w-0 flex-1">
+            <span className="block truncate font-medium">{test.name}</span>
+            <span className="block truncate text-[11px] text-subtle">
+              {result
+                ? result.passed
+                  ? `Passed · ${test.expectations.length} check${test.expectations.length === 1 ? "" : "s"}`
+                  : result.error
+                    ? "Couldn't run"
+                    : `${result.assertions.filter((a) => !a.passed).length} of ${result.assertions.length} checks failed`
+                : `Starts at “${label(test.triggerNode)}” · ${test.expectations.length} check${test.expectations.length === 1 ? "" : "s"}`}
+            </span>
+            {test.deletedNodes.length > 0 && (
+              <span className="test-warning" title="Update or delete this test">
+                <CircleAlert size={11} /> Names deleted node{test.deletedNodes.length === 1 ? "" : "s"}:{" "}
+                {test.deletedNodes.join(", ")}
+              </span>
+            )}
+          </span>
+        </button>
         <div className="history-tools">
           <button
             title="Run this test"
             disabled={running}
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={() => {
               void useTests.getState().run(workflowId, [test.id]);
             }}
           >
@@ -107,8 +118,7 @@ const TestRow = memo(function TestRow({
           </button>
           <button
             title="Delete this test"
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={() => {
               if (window.confirm(`Delete the test “${test.name}”?`)) void useTests.getState().remove(workflowId, test.id);
             }}
           >
@@ -116,18 +126,20 @@ const TestRow = memo(function TestRow({
           </button>
         </div>
       </div>
-      {show && (
-        <div className="test-detail">
-          {result?.error && <div className="test-error">{result.error}</div>}
-          {result
-            ? result.assertions.map((a, i) => <Assertion key={i} a={a} />)
-            : test.expectations.map((e, i) => (
-                <div key={i} className="test-assert">
-                  <span className="truncate">{expectationText(e, label)}</span>
-                </div>
-              ))}
-        </div>
-      )}
+      <div id={detailId} className="test-detail" hidden={!show}>
+        {show && (
+          <>
+            {result?.error && <div className="test-error">{result.error}</div>}
+            {result
+              ? result.assertions.map((a, i) => <Assertion key={i} a={a} />)
+              : test.expectations.map((e, i) => (
+                  <div key={i} className="test-assert">
+                    <span className="truncate">{expectationText(e, label)}</span>
+                  </div>
+                ))}
+          </>
+        )}
+      </div>
     </div>
   );
 });

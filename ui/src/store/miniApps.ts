@@ -22,6 +22,7 @@ const asDraft = (a: MiniApp): MiniAppDraft => ({ id: a.id, name: a.name, slug: a
 interface MiniAppsState {
   list: MiniAppSummary[];
   loaded: boolean;
+  listError: boolean;
   currentId: string | null;
   /** The open app as last loaded or saved. */
   saved: MiniApp | null;
@@ -34,7 +35,7 @@ interface MiniAppsState {
   /** What the Records tab searches for when it opens: a record picked
    * on Overview. */
   recordSearch: string | null;
-  refresh: () => Promise<void>;
+  refresh: (selectFirst?: boolean) => Promise<void>;
   open: (id: string) => Promise<boolean>;
   /** Makes a new app, blank or from a template's fields and settings, and
    * opens it on Fields. */
@@ -56,9 +57,14 @@ interface MiniAppsState {
   showRecord: (confirmation: string) => void;
 }
 
+let selection = 0;
+let listRequest = 0;
+let saving: Promise<MiniApp | null> | null = null;
+
 export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   list: [],
   loaded: false,
+  listError: false,
   currentId: null,
   saved: null,
   draft: null,
@@ -68,34 +74,47 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   recordSearch: null,
   history: {},
 
-  refresh: async () => {
+  refresh: async (selectFirst = true) => {
+    const request = ++listRequest;
+    const previousSelection = selection;
     try {
       const list = await api.listMiniApps();
-      set({ list, loaded: true });
-      const { currentId } = get();
-      if (currentId && !list.some((a) => a.id === currentId)) set({ currentId: null, saved: null, draft: null });
+      if (request !== listRequest) return;
+      set({ list, loaded: true, listError: false });
+      if (!selectFirst || previousSelection !== selection) return;
+      const { currentId, draft, saved } = get();
+      if (currentId && !list.some((a) => a.id === currentId) && !isDirty(draft, saved)) {
+        set({ currentId: null, saved: null, draft: null });
+      }
       if (!get().currentId && list.length) await get().open(list[0].id);
-    } catch (e) {
-      set({ loaded: true });
-      toast(`Couldn't load mini apps: ${e}`);
+    } catch {
+      if (request === listRequest) set({ listError: true });
     }
   },
 
   open: async (id) => {
+    const request = ++selection;
     if (id === get().currentId && get().saved) return true;
-    if (!(await flushDraft(get))) return false;
+    if (!(await flushDraft(get, request))) return false;
     try {
       const app = await api.getMiniApp(id);
-      set({ currentId: id, saved: app, draft: asDraft(app), tab: get().currentId === id ? get().tab : "overview" });
-      return true;
+      while (request === selection) {
+        if (!isDirty(get().draft, get().saved) && !saving) {
+          set({ currentId: id, saved: app, draft: asDraft(app), tab: "overview", recordSearch: null });
+          return true;
+        }
+        if (!(await flushDraft(get, request))) break;
+      }
+      return false;
     } catch (e) {
-      toast(`Couldn't open mini app: ${e}`);
+      if (request === selection) toast(`Couldn't open mini app: ${e}`);
       return false;
     }
   },
 
   create: async (from) => {
-    if (!(await flushDraft(get))) return false;
+    const request = ++selection;
+    if (!(await flushDraft(get, request))) return false;
     const taken = new Set(get().list.map((a) => a.name));
     const base = from?.name.trim() || "Untitled mini app";
     let name = base;
@@ -108,8 +127,10 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
         fields: from?.fields ?? STARTER_FIELDS,
         settings: from?.settings ?? DEFAULT_SETTINGS,
       });
-      set({ currentId: app.id, saved: app, draft: asDraft(app), tab: "fields" });
-      await get().refresh();
+      if (await flushDraft(get, request) && request === selection && !isDirty(get().draft, get().saved)) {
+        set({ currentId: app.id, saved: app, draft: asDraft(app), tab: "fields", recordSearch: null });
+      }
+      await get().refresh(false);
       return true;
     } catch (e) {
       toast(`Couldn't create mini app: ${e}`);
@@ -138,6 +159,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   setTab: (tab) => set({ tab }),
 
   save: async () => {
+    if (saving) return saving;
     const { draft, saved } = get();
     if (!draft || !saved) return null;
     if (!isDirty(draft, saved)) return saved;
@@ -148,27 +170,31 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       return null;
     }
     set({ saving: true });
-    try {
-      const app = await api.saveMiniApp(draft);
-      // Keep edits typed while the save was in flight.
-      const now = get().draft;
-      set((s) => ({
-        saved: app,
-        draft: now && JSON.stringify(now) !== JSON.stringify(draft) ? { ...now, slug: app.slug } : asDraft(app),
-        list: s.list.map((a) =>
-          a.id === app.id
-            ? { ...a, name: app.name, slug: app.slug, revision: app.revision, records: app.records, updatedAt: app.updatedAt }
-            : a,
-        ),
-      }));
-      void api.listMiniApps().then((list) => set({ list }));
+    saving = api.saveMiniApp(draft).then((app) => {
+      set((s) => {
+        const now = s.draft;
+        return {
+          ...(s.currentId === app.id && now ? {
+            saved: app,
+            draft: now === draft ? asDraft(app) : { ...now, slug: now.slug === draft.slug ? app.slug : now.slug },
+          } : {}),
+          list: s.list.map((a) =>
+            a.id === app.id
+              ? { ...a, name: app.name, slug: app.slug, revision: app.revision, records: app.records, updatedAt: app.updatedAt }
+              : a,
+          ),
+        };
+      });
+      void get().refresh(false);
       return app;
-    } catch (e) {
+    }).catch((e) => {
       toast(`Couldn't save: ${e}`);
       return null;
-    } finally {
+    }).finally(() => {
+      saving = null;
       set({ saving: false });
-    }
+    });
+    return saving;
   },
 
   remove: async (id, confirmed) => {
@@ -195,11 +221,13 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   recordsChanged: () => {
     set((s) => ({ recordsVersion: s.recordsVersion + 1 }));
     const id = get().currentId;
-    void api.listMiniApps().then((list) => set({ list }));
-    if (id)
+    void get().refresh(false);
+    if (id) {
+      const saved = get().saved;
       void api.getMiniApp(id).then((app) => {
-        if (get().currentId === id) set({ saved: { ...get().saved!, records: app.records } });
-      });
+        if (saved && get().saved === saved) set({ saved: { ...saved, records: app.records } });
+      }).catch(() => {});
+    }
   },
 }));
 
@@ -230,11 +258,11 @@ export function withEventMode(draft: MiniAppDraft): MiniAppDraft {
 
 /** Saves unsaved edits before replacing `draft` with another app; keeps
  * the open draft if saving fails. */
-async function flushDraft(get: () => MiniAppsState): Promise<boolean> {
-  while (isDirty(get().draft, get().saved)) {
+async function flushDraft(get: () => MiniAppsState, request: number): Promise<boolean> {
+  while (request === selection && (saving || isDirty(get().draft, get().saved))) {
     if (!(await get().save())) return false;
   }
-  return true;
+  return request === selection;
 }
 
 /** Checks fields and settings before saving so invalid inputs stay editable (#154, #172). */

@@ -2315,7 +2315,7 @@ select.field {
 }
 .test-check:hover { background: var(--hover); }
 .test-row.is-failing > .history-row { background: color-mix(in srgb, var(--danger) 7%, transparent); }
-.test-detail {
+.test-detail:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 4px;

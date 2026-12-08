@@ -30,12 +30,22 @@ function timeZones(): string[] {
 }
 
 export function Events() {
-  const { list, loaded, selectedId, creatingNew, drafts, saving, changingRegistration } = useEvents();
+  const { list, loaded, listError, selectedId, creatingNew, drafts, saving, changingRegistration } = useEvents();
   const [confirming, setConfirming] = useState(false);
   const now = Date.now();
 
   useEffect(() => {
-    void useEvents.getState().refresh();
+    const refresh = () => { void useEvents.getState().refresh(); };
+    const visible = () => { if (document.visibilityState === "visible") refresh(); };
+    refresh();
+    const timer = setInterval(visible, 10_000);
+    window.addEventListener("focus", visible);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", visible);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, []);
 
   const current = creatingNew ? null : (list.find((e) => e.id === selectedId) ?? null);
@@ -72,6 +82,12 @@ export function Events() {
           >
             <Plus size={13} /> New event
           </button>
+          {listError && (
+            <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
+              <p>Couldn't load events.</p>
+              <button className="btn self-start" onClick={() => void useEvents.getState().refresh()}>Retry</button>
+            </div>
+          )}
           {PHASES.map(({ phase, label }) => {
             const group = list.filter((e) => eventPhase(e, now) === phase);
             if (!group.length) return null;
@@ -97,7 +113,7 @@ export function Events() {
         {!draft ? (
           <div className="inbox-empty flex-1">
             <CalendarDays size={22} className="text-subtle" />
-            {loaded && list.length === 0 ? (
+            {listError ? null : loaded && list.length === 0 ? (
               <>
                 <p className="font-medium">No events yet.</p>
                 <p className="max-w-[440px] text-muted">
@@ -114,7 +130,7 @@ export function Events() {
           </div>
         ) : (
           <section className="min-w-0 flex-1 overflow-y-auto" aria-label={draft.name || "New event"}>
-            <div className="mini-app-head">
+            <div className="mini-app-head flex-wrap">
               <input
                 className="mini-app-name"
                 aria-label="Name"
@@ -123,54 +139,55 @@ export function Events() {
                 value={draft.name}
                 onChange={(e) => useEvents.getState().edit({ name: e.target.value })}
               />
-              <span className="flex-1" />
-              {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">{draft.id ? "Unsaved changes" : "Not created yet"}</span>}
-              {dirty && current && (
-                <button
-                  className="btn h-7 shrink-0 whitespace-nowrap"
-                  disabled={saving || changingRegistration}
-                  onClick={() => useEvents.getState().discard()}
-                  title="Discard unsaved changes"
-                >
-                  Discard
-                </button>
-              )}
-              {current && (
-                <button
-                  className="btn shrink-0 whitespace-nowrap"
-                  disabled={saving || changingRegistration}
-                  onClick={() => void useEvents.getState().setRegistration(current.id, !current.closed)}
-                  title={current.closed ? "Take sign-ups again" : "Take no more seats, whatever the dates"}
-                >
-                  {current.closed ? "Reopen" : "Close registration"}
-                </button>
-              )}
-              <button className="btn-primary h-7 shrink-0 whitespace-nowrap" onClick={() => void useEvents.getState().save()} disabled={!dirty || saving || changingRegistration}>
-                <Save size={12} className="mr-1.5" />
-                {saving ? "Saving…" : draft.id ? "Save" : "Create"}
-              </button>
-              {current &&
-                (confirming ? (
-                  <span className="flex shrink-0 items-center gap-1">
-                    <button className="btn-danger h-7" onClick={() => void remove()}>
-                      Delete
-                    </button>
-                    <button className="btn h-7" onClick={() => setConfirming(false)}>
-                      Keep
-                    </button>
-                  </span>
-                ) : (
+              <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+                {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">{draft.id ? "Unsaved changes" : "Not created yet"}</span>}
+                {(!current || dirty) && (
                   <button
-                    className="btn shrink-0"
-                    onClick={() => setConfirming(true)}
-                    title={current.records ? "An event with records can't be deleted; close it instead" : "Delete this event"}
-                    disabled={current.records > 0}
+                    className="btn h-7 shrink-0 whitespace-nowrap"
+                    disabled={!!saving || changingRegistration}
+                    onClick={() => useEvents.getState().discard()}
+                    title={current ? "Discard unsaved changes" : "Cancel new event"}
                   >
-                    <Trash2 size={12} />
+                    {current ? "Discard" : "Cancel"}
                   </button>
-                ))}
+                )}
+                {current && (
+                  <button
+                    className="btn shrink-0 whitespace-nowrap"
+                    disabled={!!saving || changingRegistration}
+                    onClick={() => void useEvents.getState().setRegistration(current.id, !current.closed)}
+                    title={current.closed ? "Take sign-ups again" : "Take no more seats, whatever the dates"}
+                  >
+                    {current.closed ? "Reopen" : "Close registration"}
+                  </button>
+                )}
+                <button className="btn-primary h-7 shrink-0 whitespace-nowrap" onClick={() => void useEvents.getState().save()} disabled={!dirty || !!saving || changingRegistration}>
+                  <Save size={12} className="mr-1.5" />
+                  {saving === (draft.id ?? NEW_EVENT_KEY) ? "Saving…" : draft.id ? "Save" : "Create"}
+                </button>
+                {current &&
+                  (confirming ? (
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button className="btn-danger h-7" disabled={!!saving || changingRegistration} onClick={() => void remove()}>
+                        Delete
+                      </button>
+                      <button className="btn h-7" onClick={() => setConfirming(false)}>
+                        Keep
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      className="btn shrink-0"
+                      onClick={() => setConfirming(true)}
+                      title={current.records ? "An event with records can't be deleted; close it instead" : "Delete this event"}
+                      disabled={current.records > 0 || !!saving || changingRegistration}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  ))}
+              </div>
             </div>
-            {current && <EventSummary event={current} />}
+            {current && <EventSummary key={current.id} event={current} />}
             <EventEditor draft={draft} onChange={(next) => useEvents.getState().edit(next)} />
           </section>
         )}
@@ -201,17 +218,20 @@ function SeatsBar({ event: e }: { event: Event }) {
 /** Where its seats stand, and whether it takes sign-ups now. */
 function EventSummary({ event: e }: { event: Event }) {
   // Its records per mini app: every form that fills its seats.
-  const [apps, setApps] = useState<EventAppCount[] | null>(null);
+  const [counts, setCounts] = useState<
+    { status: "loading" | "error" } | { status: "ready"; apps: EventAppCount[] }
+  >({ status: "loading" });
+  const [request, retry] = useState(0);
   useEffect(() => {
     let live = true;
-    api
-      .eventApps(e.id)
-      .then((a) => live && setApps(a))
-      .catch(() => live && setApps([]));
-    return () => {
-      live = false;
-    };
-  }, [e.id, e.records, e.seatsTaken]);
+    setCounts({ status: "loading" });
+    api.eventApps(e.id).then(
+      (apps) => { if (live) setCounts({ status: "ready", apps }); },
+      () => { if (live) setCounts({ status: "error" }); },
+    );
+    return () => { live = false; };
+  }, [e.id, e.records, e.seatsTaken, request]);
+  const apps = counts.status === "ready" ? counts.apps : null;
   const over = e.quota != null && e.seatsTaken > e.quota;
   const state = e.closed ? "Closed by hand" : e.open ? "Taking sign-ups" : Date.now() < (e.opensAt ?? 0) ? "Registration not open yet" : "Registration closed";
   return (
@@ -240,9 +260,15 @@ function EventSummary({ event: e }: { event: Event }) {
       <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Arrived full or closed</span>
         <span className="text-[15px] font-semibold tabular-nums" data-turned-away>
-          {apps == null ? "…" : apps.reduce((n, a) => n + a.noSeats + a.closed, 0)}
+          {apps ? apps.reduce((n, a) => n + a.noSeats + a.closed, 0) : counts.status === "error" ? "Unavailable" : "…"}
         </span>
       </div>
+      {counts.status === "error" && (
+        <div className="flex w-full flex-wrap items-center gap-2" role="alert">
+          <span>Couldn't load counts by Mini App.</span>
+          <button className="btn" onClick={() => retry((n) => n + 1)}>Retry</button>
+        </div>
+      )}
       {over && <p className="w-full text-[11.5px] text-[var(--warn)]">Over quota: the quota is below the seats already taken, so it takes no more.</p>}
       {apps && apps.length > 0 && (
         <table className="event-apps w-full" aria-label="Mini apps filling its seats" data-event-apps>

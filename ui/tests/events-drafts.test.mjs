@@ -49,14 +49,55 @@ beforeEach(() => {
   useEvents.setState({
     list: [],
     loaded: false,
+    listError: false,
     selectedId: null,
     creatingNew: false,
     drafts: {},
     lastTimes: {},
     lastQuota: {},
-    saving: false,
+    saving: null,
     changingRegistration: false,
   });
+});
+
+test("Event save keeps edits typed while pending and preserves the new selection (#171)", async () => {
+  const first = makeEvent("first", "First");
+  const second = makeEvent("second", "Second");
+  let stored = first;
+  mock.method(api, "listEvents", async () => [stored, second]);
+  const pending = Promise.withResolvers();
+  mock.method(api, "saveEvent", async (draft) => {
+    await pending.promise;
+    stored = { ...first, ...draft };
+    return stored;
+  });
+  await useEvents.getState().refresh();
+  useEvents.getState().edit({ location: "Room A" });
+  const writing = useEvents.getState().save();
+
+  // Reverting to the old saved value is still an edit relative to Room A.
+  useEvents.getState().edit({ location: "" });
+  useEvents.getState().open(second.id);
+  pending.resolve();
+  await writing;
+  assert.equal(stored.location, "Room A");
+  assert.equal(useEvents.getState().drafts[first.id].location, "");
+  assert.equal(useEvents.getState().selectedId, second.id);
+});
+
+test("Cancel clears only the unsaved new Event (#185)", async () => {
+  const event = makeEvent("first", "First");
+  mock.method(api, "listEvents", async () => [event]);
+  await useEvents.getState().refresh();
+  useEvents.getState().edit({ name: "Existing unsaved edit" });
+  useEvents.getState().startNew();
+  useEvents.getState().edit({ name: "Abandoned new draft" });
+  useEvents.getState().discard();
+  assert.equal(useEvents.getState().creatingNew, false);
+  assert.equal(useEvents.getState().drafts[NEW_EVENT_KEY], undefined);
+  assert.equal(useEvents.getState().drafts[event.id].name, "Existing unsaved edit");
+  useEvents.getState().startNew();
+  assert.equal(useEvents.getState().drafts[NEW_EVENT_KEY].name, "");
 });
 
 test("switching between events preserves unsaved drafts without saving or discarding (#153)", async () => {

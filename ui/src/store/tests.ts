@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { CaseDraft, CaseResult, Expectation, TestCase, TestReport } from "../lib/types";
+import type { CaseDraft, CaseResult, Expectation, TestCase, TestReport, Workflow } from "../lib/types";
 import { toast } from "./toast";
+import { useGraph } from "./graph";
 import { useWorkflows } from "./workflows";
 
 /** Saved workflow tests (docs/PUBLISHED-ROUTINES-PLAN.md, Phase 6): Save
@@ -11,7 +12,7 @@ interface TestsState {
   /** Saved tests by workflow id, oldest first. */
   byWorkflow: Record<string, TestCase[]>;
   /** The last report by workflow id. */
-  reports: Record<string, TestReport>;
+  reports: Record<string, TestReport & { snapshot: string }>;
   /** A run going, by workflow id. */
   running: Record<string, boolean>;
   /** The Save as test dialog: the case being reviewed. */
@@ -25,6 +26,13 @@ interface TestsState {
   save: (name: string, redact: string[], expectations: Expectation[]) => Promise<boolean>;
   remove: (workflowId: string, testId: string) => Promise<void>;
   run: (workflowId: string, testIds?: string[]) => Promise<void>;
+}
+
+export function testSnapshot({ nodes, edges }: Pick<Workflow, "nodes" | "edges">): string {
+  return JSON.stringify({
+    nodes: nodes.map(({ position: _position, ...node }) => node),
+    edges,
+  });
 }
 
 export const useTests = create<TestsState>()((set, get) => ({
@@ -106,14 +114,16 @@ export const useTests = create<TestsState>()((set, get) => ({
     try {
       // Tests run against what's saved: write pending edits first.
       if (!(await useWorkflows.getState().flush())) return;
-      const [report] = await Promise.all([api.runTests(workflowId, testIds), get().load(workflowId)]);
+      if (useWorkflows.getState().currentId !== workflowId) return;
+      const snapshot = testSnapshot(useGraph.getState().toWire());
+      const report = await api.runTests(workflowId, testIds);
       set((s) => {
         const before = s.reports[workflowId];
         // Running one case keeps the others' last results.
-        const cases = testIds && before ? mergeCases(before.cases, report.cases) : report.cases;
+        const cases = testIds && before?.snapshot === snapshot ? mergeCases(before.cases, report.cases) : report.cases;
         const passed = cases.filter((c) => c.passed).length;
         return {
-          reports: { ...s.reports, [workflowId]: { ...report, cases, passed, failed: cases.length - passed } },
+          reports: { ...s.reports, [workflowId]: { ...report, snapshot, cases, passed, failed: cases.length - passed } },
         };
       });
       await get().load(workflowId);

@@ -41,7 +41,8 @@ Preconditions: start the [Rust-backed browser](../SKILL.md#browser-with-rust-bac
      -d '{"workflowId":"cli-shout"}'
    ```
 
-   Expect a one-element array with status `succeeded`. Save a screenshot of Shouted, History and Tests together, then continue to the Greet check below or stop the server.
+   Expect a one-element array with status `succeeded`. Save a screenshot of Shouted, History and Tests together.
+5. Focus **Run tests** and press Tab to reach the saved test name. Press Enter to expand the expectation and Space to collapse it. In **Editor**, select the **Upper-case** Code step and replace the script with `throw "Synthetic regression";`. In **Preview**, expect **Results out of date** with the previous pass count hidden. Choose **Run tests** again and expect **1 failed**. Use a fresh seeded store for another passing run.
 
 For CLI coverage, follow [the existing Greet helper](#driving-it-with-scriptsgreet). The simulator has no saved-test persistence. Make a new disposable run before repeating either recipe.
 

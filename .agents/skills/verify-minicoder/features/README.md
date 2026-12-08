@@ -5,12 +5,14 @@ Start with the control or result the user named.
 | What the user sees | Recipe | Entry point |
 | --- | --- | --- |
 | **Describe a workflow**, **Preview**, **Edit this one**, **Undo** | [Draft and revise a workflow](describe.md) | Browser simulator |
-| **Inputs**, **Run**, **History**, **Save as test**, **Run tests** | [Preview and save a test](greet.md#driving-it-with-the-browser-and-script) | Browser with Rust backend |
+| **Inputs**, **Run**, **History**, **Save as test**, **Run tests**, **Results out of date** | [Preview and save a test](greet.md#driving-it-with-the-browser-and-script) | Browser with Rust backend |
 | **Publish**, **Live**, **History**, **Pause**, **Unpublish** | [Publish and stop a routine](published.md) | Browser with Rust backend and foreground CLI runner |
 | **Settings → Connections**, **Connect Notion**, **Refresh databases**, **Inbox** | [Connect and recover a read-only Notion workflow](notion.md) | Browser with Rust backend and loopback Notion stand-in |
 | **Allow approved Notion writes**, **Create Notion page**, **Approve**, **Reject** | [Write to Notion after approval](notion-writes.md) | Browser with Rust backend and loopback Notion and Outlook stand-ins |
 | **Workshop sign-up**, **Copy the form link**, **Copy answer link** | [Submit a published form and resume a waiting run](forms.md) | Browser with Rust backend and foreground CLI runner |
-| **Mini apps**, **Try it**, **Records**, **Overview**, **Export CSV**, **Delete** | [Validate Mini App submissions, exports, and deletion](mini-apps.md) | Browser with Rust backend |
+| **Mini apps**, **Try it**, **Records**, **Export CSV**, **Preview as guest** | [Validate a Mini App submission and export records](mini-apps.md) | Browser with Rust backend |
+| **Events**, **New event**, **Cancel**, **Retry**, **Arrived full or closed** | [Verify Events and Mini Apps editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |
+| Workflow sidebar **Export** and **Delete** with the keyboard | [Verify editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |
 | `run --with`, `--set`, `--input`, `list` | [Run Greet and Shout](greet.md) | CLI |
 
 Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quoted text names a visible control, field label, or exact tooltip as indicated. For duplicate controls use the named section or tooltip. Record the Git revision, entry point, browser or OS, fixture, and actual outcome. Mark blocked and unrun paths explicitly. A browser run leaves native window, keyboard, Keychain and launchd behavior pending.
