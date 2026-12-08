@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { errorMessage } from "../lib/errors";
 import { api } from "../lib/ipc";
-import type { RunRecord, RunSummary } from "../lib/types";
+import type { JsonValue, RunRecord, RunSummary } from "../lib/types";
 import { fieldError, formFields, initialValue, manualFields, typedValue, type FieldValue, type FormField } from "../lib/form-fields";
 import { useApp } from "./app";
 import { useGraph, type FlowNode, type Ports } from "./graph";
@@ -235,12 +235,38 @@ export function childRunOf(outputs: Ports | undefined | null): string | null {
   return typeof run?.runId === "string" ? run.runId : null;
 }
 
+/** Current Preview form values in run-input shape (or null with no fields). */
+export function snapshotFormInput(fields: FormField[], typed: Record<string, FieldValue> | undefined): Ports | null {
+  if (fields.length === 0) return null;
+  const out: Ports = Object.create(null);
+  for (const f of fields) out[f.name] = typedValue(f, fieldValue(f, typed));
+  return out;
+}
+
+function asFieldValue(f: FormField, raw: JsonValue | undefined): FieldValue {
+  if (raw == null) return f.type === "checkbox" ? false : f.type === "multiple" ? [] : "";
+  if (typeof raw === "boolean") return initialValue(f, raw);
+  if (Array.isArray(raw)) return initialValue(f, raw.map((x) => String(x ?? "")));
+  return initialValue(f, String(raw));
+}
+
+/** Copies a past run's inputs into Preview's editable Inputs form (#215). */
+export function applyRunInputToForm(input: JsonValue) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return;
+  const fields = fieldsOf(triggerOf(useGraph.getState().nodes));
+  const p = usePreview.getState();
+  for (const f of fields) {
+    if (!Object.hasOwn(input, f.name)) continue;
+    p.setValue(f.name, asFieldValue(f, (input as Record<string, JsonValue>)[f.name]));
+  }
+}
+
 /** Runs again with a past run's input. */
 export async function replay(id: string) {
   try {
     const record = usePreview.getState().opened?.record.id === id ? usePreview.getState().opened!.record : await api.loadRun(id);
     usePreview.setState({ opened: null, comparing: null });
-    void useRun.getState().start({ input: record.input });
+    void useRun.getState().start({ input: record.input, replayed: true });
   } catch (e) {
     toast(`Couldn't replay: ${e}`);
   }

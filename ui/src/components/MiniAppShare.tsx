@@ -20,6 +20,61 @@ import { Switch } from "./Triggers";
 
 export type ShareAddress = "local" | "network" | "public";
 
+/** Computes the next index for arrow/Home/End navigation in a radio group (#210). */
+export function nextShareAddressIndex(index: number, count: number, key: string): number | null {
+  if (count <= 0 || index < 0) return null;
+  if (key === "ArrowRight" || key === "ArrowDown") return (index + 1) % count;
+  if (key === "ArrowLeft" || key === "ArrowUp") return (index + count - 1) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
+/** Roving-tabIndex address selector supporting Left/Right/Up/Down/Home/End (#210). */
+export function ShareAddressRadioGroupView({
+  address,
+  onSelect,
+}: {
+  address: ShareAddress;
+  onSelect: (next: ShareAddress) => void;
+}) {
+  return (
+    <div
+      className="inline-flex self-start rounded-md bg-hover p-0.5"
+      role="radiogroup"
+      aria-label="Address"
+      onKeyDown={(e) => {
+        const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+        const index = radios.findIndex((button) => button === e.target);
+        const next = nextShareAddressIndex(index, radios.length, e.key);
+        if (next === null) return;
+        e.preventDefault();
+        onSelect(ADDRESSES[next].id);
+        radios[next]?.focus();
+      }}
+    >
+      {ADDRESSES.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          role="radio"
+          aria-checked={address === a.id}
+          tabIndex={address === a.id ? 0 : -1}
+          data-active={address === a.id || undefined}
+          className={clsx(
+            "flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]",
+            address === a.id ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:text-text",
+          )}
+          onClick={() => onSelect(a.id)}
+        >
+          {a.icon}
+          {a.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const ADDRESSES: { id: ShareAddress; label: string; icon: React.ReactNode }[] = [
   { id: "local", label: "This computer", icon: <Laptop size={13} /> },
   { id: "network", label: "Local network", icon: <Wifi size={13} /> },
@@ -180,27 +235,13 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
 
       <section className="flex flex-col gap-3">
         <h3 className="section-title !mb-0">Share</h3>
-        <div className="inline-flex self-start rounded-md bg-hover p-0.5" role="radiogroup" aria-label="Address">
-          {ADDRESSES.map((a) => (
-            <button
-              key={a.id}
-              role="radio"
-              aria-checked={address === a.id}
-              data-active={address === a.id || undefined}
-              className={clsx(
-                "flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-[12.5px]",
-                address === a.id ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:text-text",
-              )}
-              onClick={() => {
-                setAddress(a.id);
-                setTest(null);
-              }}
-            >
-              {a.icon}
-              {a.label}
-            </button>
-          ))}
-        </div>
+        <ShareAddressRadioGroupView
+          address={address}
+          onSelect={(next) => {
+            setAddress(next);
+            setTest(null);
+          }}
+        />
 
         {pickable.length > 0 && (
           <label className="flex items-center gap-2 self-start whitespace-nowrap text-[12px] text-muted">

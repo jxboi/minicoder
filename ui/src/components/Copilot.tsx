@@ -69,24 +69,63 @@ function stageText(job: Job, p: Progress | null): ReactNode {
   }
 }
 
+export function MissingKeyCalloutView({
+  provider,
+  compact,
+  onAddKey,
+  onTryExample,
+}: {
+  provider: string;
+  compact?: boolean;
+  onAddKey: () => void;
+  onTryExample?: () => void;
+}) {
+  if (compact) {
+    return (
+      <div className="key-callout">
+        <KeyRound size={14} className="mt-px shrink-0" />
+        <div className="flex-1">No {provider} API key.</div>
+        <button type="button" onClick={onAddKey} className="key-callout-action">
+          Add key
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="key-callout" data-missing-key-callout>
+      <KeyRound size={14} className="mt-px shrink-0" />
+      <div className="min-w-0 flex-1">
+        <p>
+          <b className="font-medium">AI drafting is optional.</b> The copilot uses a provider key (an API token from your{" "}
+          <b className="font-medium">{provider}</b> account, stored in your system keychain). You can build workflows yourself or start
+          from a ready-made template with no key.
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={onAddKey} className="key-callout-action">
+            Add key
+          </button>
+          {onTryExample && (
+            <button type="button" onClick={onTryExample} className="key-callout-action" data-try-example-no-ai>
+              Try an example without AI
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MissingKeyCallout({ provider, compact }: { provider: string; compact?: boolean }) {
   return (
-    <div className="key-callout">
-      <KeyRound size={14} className="mt-px shrink-0" />
-      <div className="flex-1">
-        {compact ? (
-          <>No {provider} API key.</>
-        ) : (
-          <>
-            The copilot uses <b className="font-medium">{provider}</b>, which has no API key yet. Keys stay in your
-            system keychain.
-          </>
-        )}
-      </div>
-      <button onClick={() => useAi.getState().setOpen(true)} className="key-callout-action">
-        Add key
-      </button>
-    </div>
+    <MissingKeyCalloutView
+      provider={provider}
+      compact={compact}
+      onAddKey={() => useAi.getState().openSettings("ai")}
+      onTryExample={() => {
+        useCopilot.getState().close();
+        void useBundles.getState().openGallery();
+      }}
+    />
   );
 }
 

@@ -2,10 +2,13 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import { Markdown } from "./Markdown";
 import { MonitorPlay } from "lucide-react";
 import { Json, CopyButton, RunError } from "../inspector/RunPanel";
+import type { FormField } from "../lib/form-fields";
 import type { JsonValue, WireNode } from "../lib/types";
-import { usePreview } from "../store/preview";
+import { useGraph } from "../store/graph";
+import { applyRunInputToForm, fieldsOf, snapshotFormInput, triggerOf, usePreview } from "../store/preview";
+import { useWorkflows } from "../store/workflows";
 import { DataTable } from "./Table";
-import { useNodeRun, useViewGraph, type ViewGraph } from "./view";
+import { useNodeRun, useViewGraph, useViewSummary, type ViewGraph } from "./view";
 
 interface DisplayValue {
   title?: string;
@@ -22,6 +25,125 @@ function displaysOf(graph: ViewGraph): { node: WireNode; source: string | null }
     .map((node) => ({ node, source: graph.edges.find((e) => e.target === node.id)?.source ?? null }));
 }
 
+function sameJsonValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
+  const left = a ?? null;
+  const right = b ?? null;
+  if (left === right) return true;
+  if (typeof left !== typeof right || left === null || right === null) return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, i) => sameJsonValue(item, right[i]));
+  }
+  if (typeof left === "object" && typeof right === "object") {
+    const lk = Object.keys(left);
+    const rk = Object.keys(right);
+    return lk.length === rk.length && lk.every((k) => Object.hasOwn(right, k) && sameJsonValue(left[k], right[k]));
+  }
+  return false;
+}
+
+function formatRunInputValue(value: JsonValue): string {
+  if (value === null) return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(", ") || "None";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+/** Displays the exact inputs that produced the shown run when it was replayed,
+ * opened from history, or differs from the editable Inputs form (#215). */
+export function RunInputsNoticeView({
+  input,
+  fields,
+  replayed,
+  opened,
+  matchesForm,
+  onUseInInputs,
+  className,
+}: {
+  input: JsonValue;
+  fields: FormField[];
+  replayed: boolean;
+  opened: boolean;
+  matchesForm: boolean;
+  onUseInInputs?: () => void;
+  className?: string;
+}) {
+  if (!replayed && !opened && matchesForm) return null;
+  const isObject = input !== null && typeof input === "object" && !Array.isArray(input);
+  const entries = isObject ? Object.entries(input) : [];
+  if (input === null && matchesForm) return null;
+  const canApply = !matchesForm && isObject && entries.some(([k]) => fields.some((f) => f.name === k));
+  const heading = replayed
+    ? "Inputs used for this replayed run"
+    : opened
+      ? "Inputs used for this run"
+      : "Inputs used for this result";
+
+  return (
+    <section
+      className={`rounded-lg border border-line bg-surface px-3.5 py-2.5 text-[12px]${className ? ` ${className}` : ""}`}
+      aria-label={heading}
+      data-run-inputs
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-text">{heading}</span>
+        {!matchesForm && <span className="text-[11px] text-subtle">Differs from the Inputs form</span>}
+        <span className="flex-1" />
+        {canApply && onUseInInputs && (
+          <button
+            type="button"
+            className="btn h-6 px-2 text-[11.5px]"
+            onClick={onUseInInputs}
+            data-use-in-inputs
+          >
+            Use in Inputs
+          </button>
+        )}
+      </div>
+      {entries.length > 0 ? (
+        <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px]">
+          {entries.map(([key, value]) => {
+            const label = fields.find((f) => f.name === key)?.label ?? key;
+            return (
+              <div key={key} className="flex items-baseline gap-1.5">
+                <dt className="text-muted">{label}:</dt>
+                <dd className="font-medium text-text">{formatRunInputValue(value)}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      ) : (
+        <p className="mt-1 text-[12px] text-muted">
+          {input === null ? "Trigger default values" : formatRunInputValue(input)}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function RunInputsNotice({ className }: { className?: string }) {
+  const summary = useViewSummary();
+  const opened = usePreview((s) => !!s.opened);
+  const trigger = useGraph((s) => triggerOf(s.nodes));
+  const fields = useMemo(() => fieldsOf(trigger), [trigger]);
+  const wf = useWorkflows((s) => s.currentId);
+  const typed = usePreview((s) => (wf ? s.values[wf] : undefined));
+  if (summary.status === "idle") return null;
+  const formInput = snapshotFormInput(fields, typed);
+  const matchesForm = sameJsonValue(summary.input, formInput);
+  return (
+    <RunInputsNoticeView
+      input={summary.input}
+      fields={fields}
+      replayed={summary.replayed}
+      opened={opened}
+      matchesForm={matchesForm}
+      onUseInInputs={() => applyRunInputToForm(summary.input)}
+      className={className}
+    />
+  );
+}
+
 /** The run panel: what the workflow's Display nodes show, live. */
 export function Outputs() {
   const graph = useViewGraph();
@@ -29,21 +151,25 @@ export function Outputs() {
 
   if (displays.length === 0) {
     return (
-      <div className="grid h-full place-items-center p-6">
-        <div className="flex max-w-[300px] flex-col items-center gap-2 text-center">
-          <div className="grid size-9 place-items-center rounded-lg border border-line bg-surface text-subtle">
-            <MonitorPlay size={16} />
+      <div className="flex h-full flex-col">
+        <RunInputsNotice className="mx-4 mt-4" />
+        <div className="grid flex-1 place-items-center p-6">
+          <div className="flex max-w-[300px] flex-col items-center gap-2 text-center">
+            <div className="grid size-9 place-items-center rounded-lg border border-line bg-surface text-subtle">
+              <MonitorPlay size={16} />
+            </div>
+            <p className="font-medium">No Display nodes</p>
+            <p className="text-muted">
+              Add a Display node in the editor to show results here. Meanwhile, click any node on the map for its outputs.
+            </p>
           </div>
-          <p className="font-medium">No Display nodes</p>
-          <p className="text-muted">
-            Add a Display node in the editor to show results here. Meanwhile, click any node on the map for its outputs.
-          </p>
         </div>
       </div>
     );
   }
   return (
     <div className="flex flex-col gap-3 p-4">
+      <RunInputsNotice />
       {displays.map(({ node, source }) => (
         <DisplayCard key={node.id} node={node} source={source} />
       ))}

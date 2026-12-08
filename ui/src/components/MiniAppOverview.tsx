@@ -3,7 +3,8 @@
 // answer, seats per linked event and the newest records, all counted by
 // the store (`mini_app_summary`) for the date range and group picked here.
 // It only reads: nothing on this tab changes a record.
-import { localDateRange } from "../lib/local-date-range";
+import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
+import { DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, X } from "lucide-react";
 import clsx from "clsx";
@@ -54,6 +55,7 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
     setGroupValue(null);
   }, [app.id]);
 
+  const invalidRange = isInvalidDateRange(from, to);
   const query = useMemo<SummaryQuery>(() => ({
     ...localDateRange(from, to), groupBy, groupValue, timeZone: localTimeZone(),
   }), [from, to, groupBy, groupValue]);
@@ -65,6 +67,7 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
   // Refresh on opening, when the query changes, every 15 s while visible
   // (4 s for a minute after a submission), and when the window comes back.
   useEffect(() => {
+    if (invalidRange) return;
     const load = () => {
       const r = ++request.current;
       api
@@ -102,7 +105,7 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", load);
     };
-  }, [app.id, query, version]);
+  }, [app.id, invalidRange, query, version]);
 
   // A record added from this window (Try it): poll fast for a minute, so
   // the run it starts and anything it adds show up.
@@ -135,14 +138,7 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
   return (
     <div className="mini-app-pane flex flex-col gap-4" data-overview>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
-          From
-          <input className="field h-7 w-[136px]" type="date" aria-label="From" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
-          To
-          <input className="field h-7 w-[136px]" type="date" aria-label="To" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
+        <DateRangeInputs from={from} to={to} onFromChange={setFrom} onToChange={setTo} />
         {filtered && (
           <button
             className="btn h-7 text-[11.5px]"
@@ -176,14 +172,20 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
           </label>
         )}
         <span className="flex-1" />
-        <button className="btn h-7" onClick={() => void exportCsv()} disabled={!data || data.totals.records === 0} title="The counts per answer, with these filters">
+        <button className="btn h-7" onClick={() => void exportCsv()} disabled={invalidRange || !data || data.totals.records === 0} title="The counts per answer, with these filters">
           <Download size={12} /> Export CSV
         </button>
       </div>
+      <DateRangeStatus from={from} to={to} />
 
-      {failed && !data && <p className="text-[12px] text-danger">Couldn't load the overview: {failed}</p>}
-      {!data ? (
-        !failed && <p className="text-[12px] text-muted">Loading…</p>
+      {invalidRange ? (
+        <p className="text-[12px] text-muted" data-overview-invalid-range>
+          Adjust the From or To date above, or clear the filters to load the overview.
+        </p>
+      ) : failed && !data ? (
+        <p className="text-[12px] text-danger">Couldn't load the overview: {failed}</p>
+      ) : !data ? (
+        <p className="text-[12px] text-muted">Loading…</p>
       ) : (
         <>
           {data.groupBy && data.groups.length > 0 && (

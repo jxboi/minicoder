@@ -56,6 +56,8 @@ export function fromTrace(t: NodeTrace): NodeRun {
 export interface StartOptions {
   /** The run's input payload; null runs with the trigger's test values. */
   input?: JsonValue;
+  /** True when launched via History/RunBar Replay (#215). */
+  replayed?: boolean;
   /** Re-run from this node, reusing `reuse` for everything upstream. */
   from?: string;
   reuse?: RunOptions["reuse"];
@@ -75,6 +77,8 @@ interface RunState {
   edges: Record<string, EdgeRun>;
   /** What the current (or last) run was started with. */
   input: JsonValue;
+  /** True when the current/last run was launched by replaying a past run (#215). */
+  replayed: boolean;
   fromNode: string | null;
   /** What the run is paused on (approvals, webhooks). */
   waits: Wait[];
@@ -110,6 +114,7 @@ export const useRun = create<RunState>()((set, get) => ({
   nodes: {},
   edges: {},
   input: null,
+  replayed: false,
   fromNode: null,
   waits: [],
 
@@ -134,6 +139,7 @@ export const useRun = create<RunState>()((set, get) => ({
       nodes: {},
       edges: {},
       input,
+      replayed: Boolean(opts.replayed),
       fromNode: opts.from ?? null,
       waits: [],
     });
@@ -170,7 +176,7 @@ export const useRun = create<RunState>()((set, get) => ({
     current++;
     starting = null;
     queue.length = 0;
-    set({ runId: null, draft: null, status: "idle", error: null, nodes: {}, edges: {}, waits: [] });
+    set({ runId: null, draft: null, status: "idle", error: null, nodes: {}, edges: {}, input: null, replayed: false, fromNode: null, waits: [] });
   },
 }));
 

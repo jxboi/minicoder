@@ -21,7 +21,8 @@ import { EventPicker } from "./MiniAppEventPicker";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
 import { ModalDialog } from "./ModalDialog";
-import { localDateRange } from "../lib/local-date-range";
+import { DateRangeInputs, DateRangeStatus } from "./DateFilters";
+import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
 import { MiniAppShare } from "./MiniAppShare";
 import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
 import { useEvents } from "../store/events";
@@ -561,6 +562,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const linked = (app.settings.event?.mode ?? "none") !== "none" || records.some((r) => r.status);
   const oneEvent = app.settings.event?.mode === "one";
 
+  const invalidRange = isInvalidDateRange(from, to);
   const query = useMemo<RecordQuery>(() => ({
     after: null, limit: PAGE, ...localDateRange(from, to), search: search || null,
   }), [from, to, search]);
@@ -603,6 +605,15 @@ function RecordsPane({ app }: { app: MiniApp }) {
     prevQuery.current = query;
     pageLoader.reset();
     setLoadError(null);
+    if (invalidRange) {
+      setLoading(false);
+      setRetrying(false);
+      setHasLoaded(true);
+      setRecords([]);
+      setNext(null);
+      setTotal(0);
+      return;
+    }
     if (queryChanged) {
       setLoading(true);
       setHasLoaded(false);
@@ -653,7 +664,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
       window.removeEventListener("focus", visible);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [app.id, app.revision, pageLoader, query, version]);
+  }, [app.id, app.revision, invalidRange, pageLoader, query, version]);
 
   const retry = () => {
     if (retrying) return;
@@ -696,14 +707,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
             onChange={(e) => setTyped(e.target.value)}
           />
         </label>
-        <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
-          From
-          <input className="field h-7 w-[136px]" type="date" aria-label="From" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
-          To
-          <input className="field h-7 w-[136px]" type="date" aria-label="To" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
+        <DateRangeInputs from={from} to={to} onFromChange={setFrom} onToChange={setTo} />
         {filtered && (
           <button
             className="btn h-7 text-[11.5px]"
@@ -718,16 +722,21 @@ function RecordsPane({ app }: { app: MiniApp }) {
           </button>
         )}
         <span className="flex-1" />
-        {hasLoaded && (
+        {invalidRange ? (
+          <span className="text-[11.5px] font-medium text-[var(--danger)]" data-records-total>
+            Invalid date range
+          </span>
+        ) : hasLoaded && (
           <span className="text-[11.5px] text-muted tabular-nums" data-records-total>
             {total} {total === 1 ? "record" : "records"}
             {filtered ? (total === 1 ? " matches" : " match") : ""}
           </span>
         )}
-        <button className="btn h-7" onClick={() => void exportCsv()} disabled={total === 0 || loading || !!loadError || typed.trim() !== search}>
+        <button className="btn h-7" onClick={() => void exportCsv()} disabled={invalidRange || total === 0 || loading || !!loadError || typed.trim() !== search}>
           <Download size={12} /> Export CSV
         </button>
       </div>
+      <DateRangeStatus from={from} to={to} />
 
       {loadError && records.length > 0 && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--danger)]/40 bg-surface px-3 py-2 text-[12px]" role="alert">
@@ -738,13 +747,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
         </div>
       )}
 
-      {records.length === 0 ? (
+      {invalidRange || records.length === 0 ? (
         <RecordsEmptyView
           loading={loading}
           hasLoaded={hasLoaded}
           error={loadError}
           retrying={retrying}
           filtered={filtered}
+          invalidRange={invalidRange}
           onRetry={retry}
         />
       ) : (
@@ -830,13 +840,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
   );
 }
 
-/** Persistent empty, loading, and load-error states for Mini App Records (#182). */
+/** Persistent empty, loading, invalid-range, and load-error states for Mini App Records (#182, #218). */
 export function RecordsEmptyView({
   loading,
   hasLoaded,
   error,
   retrying,
   filtered,
+  invalidRange,
   onRetry,
 }: {
   loading: boolean;
@@ -844,8 +855,16 @@ export function RecordsEmptyView({
   error: string | null;
   retrying: boolean;
   filtered: boolean;
+  invalidRange?: boolean;
   onRetry: () => void;
 }) {
+  if (invalidRange) {
+    return (
+      <div className="mini-app-records-empty text-muted" data-records-invalid-range>
+        Adjust the From or To date above, or clear the filters to see records.
+      </div>
+    );
+  }
   if (error && !hasLoaded) {
     return (
       <div className="mini-app-records-empty flex flex-col items-center gap-2 px-4 text-muted" role="alert">
