@@ -809,6 +809,7 @@ async fn describe_can_point_to_a_template() {
         description: "Summarizes a web page".into(),
         requires: Default::default(),
         node_count: 4,
+        outlook_message_text: false,
         sub_workflows: vec![],
     };
     let mut draft = summarize_draft();

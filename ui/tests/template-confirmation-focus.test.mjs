@@ -2,7 +2,7 @@
 // Created from template and Workflow imported use native modal <dialog> with
 // trapped Tab focus and an initial primary action (#129).
 import assert from "node:assert/strict";
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { uiServer } from "./support/vite.mjs";
@@ -22,6 +22,8 @@ const server = await uiServer();
 const { focusableControls, handleDialogKey } = await server.ssrLoadModule("/src/lib/modal.ts");
 const { ImportSummaryView, TemplateGalleryView } = await server.ssrLoadModule("/src/components/Bundles.tsx");
 
+const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");
+const { useBundles } = await server.ssrLoadModule("/src/store/bundles.ts");
 const h = React.createElement;
 
 function control(name, { disabled = false, tabIndex = 0, visible = true } = {}) {
@@ -128,4 +130,29 @@ test("both Created from template and Workflow imported render native modal dialo
   assert.match(importHtml, /^<dialog[^>]*aria-label="Import summary"/);
   assert.ok(importHtml.includes("Workflow imported"));
   assert.match(importHtml, /<button[^>]*data-modal-initial="true"[^>]*>Open workflow<\/button>/);
+});
+
+
+test("the gallery can reopen after a failed request and caches only successful results", async () => {
+  const templates = [{ id: "echo-hook" }];
+  const request = mock.method(api, "listTemplates", async () => templates);
+  request.mock.mockImplementationOnce(async () => { throw { error: "Service unavailable" }; });
+  const bundles = useBundles.getState;
+
+  try {
+    await bundles().openGallery();
+    assert.equal(bundles().templates, null);
+    assert.equal(bundles().templateError, "Service unavailable");
+
+    bundles().closeGallery();
+    await bundles().openGallery();
+    assert.deepEqual(bundles().templates, templates);
+    assert.equal(bundles().templateError, null);
+
+    bundles().closeGallery();
+    await bundles().openGallery();
+    assert.equal(request.mock.callCount(), 2);
+  } finally {
+    request.mock.restore();
+  }
 });

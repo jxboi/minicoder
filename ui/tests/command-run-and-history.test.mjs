@@ -150,3 +150,35 @@ test("HistoryRowView keeps Replay one-click and gates deletion behind explicit c
   assert.ok(confirmingHtml.includes(">Delete #2<"));
   assert.ok(confirmingHtml.includes(">Keep<"));
 });
+
+test("History reports a failed load, then recovers without reopening Preview", async () => {
+  setupShoutWorkflow("failed-history");
+  const run = { id: "saved-run", workflowId: "failed-history", status: "succeeded", input: { text: "orchid" } };
+  const list = mock.method(api, "listRuns", async () => [run]);
+  list.mock.mockImplementationOnce(async () => { throw { error: "Service unavailable" }; });
+
+  await usePreview.getState().refresh();
+  assert.equal(usePreview.getState().historyError, "Service unavailable");
+  assert.deepEqual(usePreview.getState().runs, []);
+
+  await usePreview.getState().refresh();
+  assert.equal(usePreview.getState().historyError, null);
+  assert.deepEqual(usePreview.getState().runs, [run]);
+});
+
+test("a late History failure cannot hide runs for the selected workflow", async () => {
+  setupShoutWorkflow("slow-history");
+  const pending = Promise.withResolvers();
+  const run = { id: "saved-run", workflowId: "current-history", status: "succeeded", input: { text: "orchid" } };
+  const list = mock.method(api, "listRuns", async () => [run]);
+  list.mock.mockImplementationOnce(() => pending.promise);
+
+  const previous = usePreview.getState().refresh();
+  setupShoutWorkflow("current-history");
+  await usePreview.getState().refresh();
+  pending.reject({ error: "Service unavailable" });
+  await previous;
+
+  assert.equal(usePreview.getState().historyError, null);
+  assert.deepEqual(usePreview.getState().runs, [run]);
+});

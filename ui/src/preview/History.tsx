@@ -38,6 +38,7 @@ export function inputPreview(input: JsonValue): string {
 export function History() {
   const runs = usePreview((s) => s.runs);
   const loaded = usePreview((s) => s.loaded);
+  const error = usePreview((s) => s.historyError);
   const picked = usePreview((s) => s.picked);
   const [confirming, setConfirming] = useState<string | null>(null);
   const cancelConfirm = useCallback(() => setConfirming(null), []);
@@ -86,7 +87,14 @@ export function History() {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {loaded && runs.length === 0 && (
+        {error && (
+          <div className="flex flex-col items-center gap-2 px-4 py-4 text-center text-[12px] text-muted">
+            <span role="alert">Couldn't load run history: {error}</span>
+            <button className="btn" onClick={() => void usePreview.getState().refresh()}>Retry</button>
+          </div>
+        )}
+        {!error && !loaded && <p role="status" className="px-4 py-4 text-center text-[12px] text-muted">Loading history…</p>}
+        {!error && loaded && runs.length === 0 && (
           <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center text-[12px] text-muted">
             <HistoryIcon size={16} className="text-subtle" />
             Runs show up here with their inputs, outputs and traces.

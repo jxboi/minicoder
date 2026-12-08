@@ -6,6 +6,7 @@ Start with the control or result the user named.
 | --- | --- | --- |
 | **Describe a workflow**, **Preview**, **Edit this one**, **Undo** | [Draft and revise a workflow](describe.md) | Browser simulator |
 | **Inputs**, **Run**, **History**, **Save as test**, **Run tests**, **Results out of date** | [Preview and save a test](greet.md#driving-it-with-the-browser-and-script) | Browser with Rust backend |
+| **Workflows → Retry**, **New from template**, **History → Retry**, **Draft reply**, **Send…**, **Approve and send** | [Recover editor and Outlook reply requests](editor-recovery.md) | Chrome on macOS with Rust backend and loopback Outlook stand-in |
 | **Publish**, **Live**, **History**, **Pause**, **Unpublish** | [Publish and stop a routine](published.md) | Browser with Rust backend and foreground CLI runner |
 | **Settings → Connections**, **Connect Notion**, **Refresh databases**, **Inbox** | [Connect and recover a read-only Notion workflow](notion.md) | Browser with Rust backend and loopback Notion stand-in |
 | **Allow approved Notion writes**, **Create Notion page**, **Approve**, **Reject** | [Write to Notion after approval](notion-writes.md) | Browser with Rust backend and loopback Notion and Outlook stand-ins |
@@ -27,6 +28,7 @@ Use [Launch and Doctor](../SKILL.md#launch) before driving. In the browser, quot
 | Publish and stop, Notion recovery | Source-checked recipes | Runtime steps pending. Native window, Keychain, and launchd coverage pending. |
 | Published form and wait for answers | `cefdf8a`, Chrome on macOS, Rust backend and foreground CLI runner | Workshop sign-up returned a booking for three and recorded one successful revision 1 run. The signed answer link resumed a separate run with `Studio 4`. [Published run](../../../../docs/media/verification-map-form-history.jpg), [resumed run](../../../../docs/media/verification-map-form-answer.jpg) |
 | Mini App validation and CSV export | `cefdf8a`, Chrome on macOS, Rust backend with a disposable SQLite profile | The invalid email left Records empty. The valid submission produced one record and one CSV data row. [Records evidence](../../../../docs/media/verification-map-mini-app-records.jpg) |
+| Workflow and template startup, History retry, and Outlook reply approval | `942f92c`, Chrome on macOS, Rust backend and local Outlook stand-in | All six regressions passed. The latest draft reached approval once, and the stand-in recorded one send after approval. [Approval evidence](../../../../docs/media/macbook-qa-200.jpg), [walkthrough](../../../../docs/media/macbook-qa-walkthrough.mp4) |
 
 ## Maintenance
 

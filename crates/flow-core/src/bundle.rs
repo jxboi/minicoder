@@ -128,6 +128,9 @@ pub struct Template {
     pub description: String,
     pub requires: Requirements,
     pub node_count: u32,
+    /// The Outlook reply check reads message text and uses an AI provider.
+    #[serde(default)]
+    pub outlook_message_text: bool,
     /// The names of the sub-workflows it brings along.
     pub sub_workflows: Vec<String>,
 }

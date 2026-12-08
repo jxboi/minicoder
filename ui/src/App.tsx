@@ -30,7 +30,7 @@ function Shell() {
   const inbox = useApp((s) => s.inbox);
   const miniApps = useApp((s) => s.miniApps);
   const events = useApp((s) => s.events);
-  const ready = useWorkflows((s) => s.ready);
+  const canvasReady = useWorkflows((s) => s.currentId !== null || s.startup.status === "loaded");
 
   return (
     <div className="workspace flex h-full">
@@ -49,7 +49,7 @@ function Shell() {
               {mode === "editor" ? (
                 <>
                   <Palette />
-                  {ready ? <Canvas /> : <div className="flex-1 bg-[var(--canvas)]" />}
+                  {canvasReady ? <Canvas /> : <div className="flex-1 bg-[var(--canvas)]" />}
                   <Inspector />
                 </>
               ) : (

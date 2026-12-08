@@ -84,6 +84,7 @@ export function Sidebar() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
   const list = useWorkflows((s) => s.list);
+  const startup = useWorkflows((s) => s.startup);
   const currentId = useWorkflows((s) => s.currentId);
   const inInbox = useApp((s) => s.inbox || s.miniApps || s.events);
   const { open, create, rename, remove } = useWorkflows.getState();
@@ -138,7 +139,14 @@ export function Sidebar() {
         </div>
       </div>
 
-      <nav className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
+      <nav aria-label="Workflows" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
+        {startup.status === "failed" && (
+          <div className="flex flex-col items-start gap-2 px-2 py-2 text-[12px] text-muted">
+            <span role="alert">Couldn't load workflows: {startup.message}</span>
+            <button className="btn" onClick={() => void useWorkflows.getState().retryStartup()}>Retry</button>
+          </div>
+        )}
+        {startup.status === "loading" && <span role="status" className="px-2 py-2 text-[12px] text-muted">Loading workflows…</span>}
         {list.map((w) => (
           <div
             key={w.id}
