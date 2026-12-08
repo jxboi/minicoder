@@ -12,6 +12,8 @@ Start with the control or result the user named.
 | **Allow approved Notion writes**, **Create Notion page**, **Approve**, **Reject** | [Write to Notion after approval](notion-writes.md) | Browser with Rust backend and loopback Notion and Outlook stand-ins |
 | **Workshop sign-up**, **Copy the form link**, **Copy answer link** | [Submit a published form and resume a waiting run](forms.md) | Browser with Rust backend and foreground CLI runner |
 | **Mini apps**, **Try it**, **Records**, **Export CSV**, **Preview as guest** | [Validate a Mini App submission and export records](mini-apps.md) | Browser with Rust backend |
+| Mini Apps **Share**, **Test link**, guest availability and practice sources | [Verify guest links, registration availability, and submission sources](mini-apps.md#verify-guest-links-registration-availability-and-submission-sources) | Browser with Rust backend and published runner |
+| **New from template** → Gmail reply check or **Register patron** | [Verify mail template setup](mini-apps.md#verify-guest-links-registration-availability-and-submission-sources) | Browser with Rust backend, no accounts or AI keys |
 | **Events**, **New event**, **Cancel**, **Retry**, **Arrived full or closed** | [Verify Events and Mini Apps editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |
 | Workflow sidebar **Export** and **Delete** with the keyboard | [Verify editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |
 | `run --with`, `--set`, `--input`, `list` | [Run Greet and Shout](greet.md) | CLI |

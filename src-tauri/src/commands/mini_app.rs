@@ -58,8 +58,9 @@ pub async fn mini_app_share(
 pub async fn mini_app_test_link(
     routines: State<'_, flow_app::routines::Routines>,
     id: String,
+    event_id: Option<String>,
 ) -> CmdResult<flow_app::routines::LinkTest> {
-    routines.test_app_link(&id).await
+    routines.test_app_link(&id, event_id).await
 }
 
 #[tauri::command]

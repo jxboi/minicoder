@@ -175,8 +175,10 @@ pub struct Revision {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum RecordSource {
-    /// The app's page, or **Try it**.
+    /// The published guest page, including older unclassified page records.
     Page,
+    /// An organizer submission from **Try it**.
+    Practice,
     /// **Add to mini app** in a run (Phase 3).
     Workflow,
     Import,
@@ -186,6 +188,7 @@ impl RecordSource {
     fn as_str(self) -> &'static str {
         match self {
             Self::Page => "page",
+            Self::Practice => "practice",
             Self::Workflow => "workflow",
             Self::Import => "import",
         }
@@ -193,6 +196,7 @@ impl RecordSource {
 
     fn parse(s: &str) -> Self {
         match s {
+            "practice" => Self::Practice,
             "workflow" => Self::Workflow,
             "import" => Self::Import,
             _ => Self::Page,
@@ -690,7 +694,7 @@ impl Store {
                 let seating = events::take_seats(&tx, &event, seats, now)?;
                 if seating.status == RecordStatus::Full
                     && rev.settings.event.when_full == WhenFull::Refuse
-                    && record.source == RecordSource::Page
+                    && matches!(record.source, RecordSource::Page | RecordSource::Practice)
                 {
                     return Err(StoreError::Invalid(full_message(
                         &event.name,

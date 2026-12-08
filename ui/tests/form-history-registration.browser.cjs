@@ -9,6 +9,7 @@ async function verify() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 2 });
+    page.setDefaultTimeout(10000);
     const button = (name) => page.getByRole("button", { name, exact: true });
     const name = page.locator('input[aria-label="Name"]');
     const shot = async (issue) => {
@@ -32,11 +33,18 @@ async function verify() {
       return csv;
     }
 
+    const saved = await page.request.post(`${base}/api/mini_app_save`, { data: { app: {
+      name: "QA Workshop RSVP",
+      fields: [
+        { name: "name", label: "Name", type: "text", required: true },
+        { name: "email", label: "Email", type: "email", required: true },
+      ],
+      settings: {},
+    } } });
+    assert.ok(saved.ok(), await saved.text());
     await page.goto(base);
     await button("Mini apps").click();
-    await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: "New mini app" }).click();
-    await name.fill("QA Workshop RSVP");
-    await button("Save").click();
+    await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: /^QA Workshop RSVP/ }).click();
     await button("Try it").click();
     const form = page.getByRole("complementary", { name: "Try it" });
     const formName = form.getByRole("textbox", { name: /^Name/ });
@@ -48,7 +56,9 @@ async function verify() {
     await form.getByTitle("Close", { exact: true }).click();
 
     await page.getByRole("tab", { name: "Fields" }).click();
-    await page.locator('[data-field="email"]').getByTitle("Remove this field").click();
+    const emailField = page.getByRole("option", { name: /^Email,/ });
+    await emailField.getByRole("button", { name: "Field menu" }).click();
+    await emailField.getByRole("menuitem", { name: /^Delete/ }).click();
     await button("Save").click();
     await button("Try it").click();
     await formName.waitFor();
@@ -70,7 +80,7 @@ async function verify() {
     assert.equal(await newRecord.count(), 0);
     const csv = await exportCsv();
     assert.match(csv, /^Confirmation,Name,Email \(retired\),Source,Received \(UTC\)\r\n/);
-    assert.match(csv, /,QA Visitor,qa-visitor@example\.test,page,/);
+    assert.match(csv, /,QA Visitor,qa-visitor@example\.test,practice,/);
     assert.doesNotMatch(csv, /New visitor/);
     await shot(142);
     console.log("#142: removed Email remains visible and exportable in filtered Records; new submissions leave it blank");

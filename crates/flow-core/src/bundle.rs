@@ -131,6 +131,9 @@ pub struct Template {
     /// The Outlook reply check reads message text and uses an AI provider.
     #[serde(default)]
     pub outlook_message_text: bool,
+    /// The Gmail reply check reads message text and uses an AI provider.
+    #[serde(default)]
+    pub gmail_message_text: bool,
     /// The names of the sub-workflows it brings along.
     pub sub_workflows: Vec<String>,
 }

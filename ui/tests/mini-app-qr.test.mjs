@@ -9,7 +9,7 @@ import { uiServer } from "./support/vite.mjs";
 
 const server = await uiServer();
 after(() => server.close());
-const { PNG_SIZE, choiceSlug, linkWith, qrMatrix, qrPixels } = await server.ssrLoadModule("/src/lib/qr.ts");
+const { PNG_SIZE, linkWith, qrMatrix, qrPixels } = await server.ssrLoadModule("/src/lib/qr.ts");
 
 function decode(text) {
   const m = qrMatrix(text);
@@ -40,10 +40,12 @@ test("the code reads back as the link, at 1024 px", () => {
   assert.equal(PNG_SIZE, 1024);
 });
 
-test("a preselected event goes in the query string and reads back", () => {
-  const link = linkWith("http://192.168.1.20:8788/apps/gala-rsvp", { event: choiceSlug("Gala Night") });
-  assert.equal(link, "http://192.168.1.20:8788/apps/gala-rsvp?event=gala-night");
-  assert.equal(decode(link), link);
+test("QR codes preserve the ID for each preselected event", () => {
+  const base = "http://192.168.1.20:8788/apps/gala-rsvp";
+  const ids = ["9fd1b3af-bd37-404e-82f7-f195709db88b", "9762ab6b-94d6-4d85-a126-4c25793189a7"];
+  const links = ids.map((event) => linkWith(base, { event }));
+  assert.notEqual(links[0], links[1]);
+  assert.deepEqual(links.map(decode), ids.map((event) => `${base}?event=${event}`));
 });
 
 test("the link never carries the access code", () => {

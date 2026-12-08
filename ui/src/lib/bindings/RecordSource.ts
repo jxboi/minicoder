@@ -3,4 +3,4 @@
 /**
  * Where a record came from.
  */
-export type RecordSource = "page" | "workflow" | "import";
+export type RecordSource = "page" | "practice" | "workflow" | "import";

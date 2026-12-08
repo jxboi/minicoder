@@ -30,6 +30,7 @@ const FAST_FOR_MS = 60_000;
 
 const SOURCES = [
   { key: "page", label: "Page" },
+  { key: "practice", label: "Practice" },
   { key: "workflow", label: "Workflow" },
   { key: "import", label: "Import" },
 ] as const;
@@ -307,7 +308,7 @@ const dayLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { da
  * day and counts. */
 function Chart({ series, unit }: { series: SummaryBucket[]; unit: Overview["unit"] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const totals = series.map((b) => b.page + b.workflow + b.import);
+  const totals = series.map((b) => SOURCES.reduce((total, source) => total + b[source.key], 0));
   const max = Math.max(1, ...totals);
   // A round top for the scale: 1, 2, 5, 10, 20, 50…
   const top = [1, 2, 5].flatMap((m) => [1, 10, 100, 1000, 10000].map((p) => m * p)).sort((a, b) => a - b).find((n) => n >= max) ?? max;

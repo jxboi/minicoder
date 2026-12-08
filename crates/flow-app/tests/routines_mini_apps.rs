@@ -1,7 +1,7 @@
 //! MINI-APPS-PLAN Phase 5: published mini apps. The runner serves
 //! *Gala RSVP* at `/apps/gala-rsvp` with the editor closed: the page comes
 //! from the app's current revision, with its Event field as a choice of
-//! the open events (a link can preselect one by its slug), and passes the
+//! the open events (a link preselects by ID, or by a unique legacy slug), and passes the
 //! same limit, honeypot and access code as a form. A submission adds a
 //! record with source `page` and admits a run of every published routine
 //! listening to the app, keyed by record so it's queued once. Off, the
@@ -196,10 +196,12 @@ fn published_mini_apps_take_sign_ups_with_the_editor_closed() {
         );
         // The Event field is a choice of the open events, labelled with
         // the day; the link's slug picked one.
+        let event = app.events.list().await.unwrap().remove(0);
         assert!(
-            page.contains(
-                r#"<option value="Gala Night" selected>Gala Night · Tue 12 Jan 2027</option>"#
-            ),
+            page.contains(&format!(
+                r#"<option value="{}" selected>Gala Night · Tue 12 Jan 2027</option>"#,
+                event.id
+            )),
             "{page}"
         );
         assert!(
@@ -486,5 +488,151 @@ fn mini_app_routines_publish_with_their_bindings() {
             .await
             .unwrap_err();
         assert!(err.contains("To must be one of"), "{err}");
+    });
+}
+
+#[test]
+fn guest_links_check_the_intended_app_and_event() {
+    let dir = scratch("guest-link-status");
+    session(async || {
+        let app = services(&dir.join("minicoder.db"), Arc::new(Host::default()));
+        let gala = load_gala(&app, |draft| {
+            draft.settings.event.when_full = flow_store::events::WhenFull::Refuse;
+        })
+        .await;
+        let first = app.events.list().await.unwrap().remove(0);
+        let mut other = EventDraft::of(&first);
+        other.id = None;
+        other.name.push('!');
+        let second = app.events.save(other).await.unwrap();
+        let current = app.mini_apps.get(&gala).await.unwrap();
+        let mut draft = MiniAppDraft {
+            id: Some(gala.clone()),
+            name: current.name,
+            slug: current.slug,
+            fields: current.fields,
+            settings: current.settings,
+        };
+        draft.settings.event.event_ids.push(second.id.clone());
+        app.mini_apps.save(draft).await.unwrap();
+        app.routines.publish_app(&gala, true).await.unwrap();
+
+        let runner = runner(&app, settings());
+        let cancel = start(&runner);
+        runner.serve_webhooks().await;
+        let port = runner.webhook_port().await.unwrap();
+        let mut config = settings();
+        config.public_url = format!("http://127.0.0.1:{port}");
+        app.routines.save_settings(config.clone()).unwrap();
+        for event in [&first, &second] {
+            let (_, _, page) = get(port, &format!("/apps/gala-rsvp?event={}", event.id)).await;
+            assert!(
+                page.contains(&format!(r#"value="{}" selected"#, event.id)),
+                "{page}"
+            );
+            assert!(
+                app.routines
+                    .test_app_link(&gala, Some(event.id.clone()))
+                    .await
+                    .unwrap()
+                    .ok
+            );
+        }
+        let (_, _, old) = get(port, "/apps/gala-rsvp?event=gala-night").await;
+        assert!(old.contains("select an available event"), "{old}");
+        for event in [&first, &second] {
+            assert!(
+                !old.contains(&format!(r#"value="{}" selected"#, event.id)),
+                "{old}"
+            );
+        }
+
+        let (_, _, page) = post(
+            port,
+            "/apps/gala-rsvp",
+            &format!(
+                "patron_name=Guest&email=guest%40example.test&event={}",
+                second.id
+            ),
+        )
+        .await;
+        assert!(page.contains("Your confirmation number"), "{page}");
+        let trial = app
+            .mini_apps
+            .submit(
+                &gala,
+                serde_json::from_value(json!({
+                    "patron_name":"Practice", "email":"practice@example.test", "event": first.id,
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(trial.record.source, RecordSource::Practice);
+        let saved = records(&app, &gala).await;
+        let guest = saved
+            .iter()
+            .find(|row| row.source == RecordSource::Page)
+            .unwrap();
+        assert_eq!(guest.event_id.as_deref(), Some(second.id.as_str()));
+        let csv = app
+            .mini_apps
+            .records_csv(&gala, RecordQuery::default())
+            .await
+            .unwrap();
+        assert!(
+            csv.contains("confirmed,practice,") && csv.contains("confirmed,page,"),
+            "{csv}"
+        );
+
+        app.events.set_closed(&second.id, true).await.unwrap();
+        let test = app
+            .routines
+            .test_app_link(&gala, Some(second.id.clone()))
+            .await
+            .unwrap();
+        assert!(
+            !test.ok && test.message.contains("preselected event is unavailable"),
+            "{test:?}"
+        );
+
+        // The only event still open fills to capacity. Refuse mode hides it.
+        let mut full = EventDraft::of(&app.events.get(&first.id).await.unwrap());
+        full.quota = Some(1);
+        app.events.save(full).await.unwrap();
+        let (_, _, closed) = get(port, "/apps/gala-rsvp").await;
+        assert!(
+            closed.contains("No events are available for registration"),
+            "{closed}"
+        );
+        assert!(!closed.contains("<form"), "{closed}");
+        let share = app.routines.app_share(&gala).await.unwrap();
+        assert!(
+            share
+                .registration_note
+                .unwrap()
+                .contains("No events are available")
+        );
+        let test = app.routines.test_app_link(&gala, None).await.unwrap();
+        assert!(
+            !test.ok && test.message.contains("registration is unavailable"),
+            "{test:?}"
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        config.public_url = format!("http://{}", listener.local_addr().unwrap());
+        app.routines.save_settings(config).unwrap();
+        let placeholder = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await.unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nPlaceholder").await.unwrap();
+        });
+        let test = app.routines.test_app_link(&gala, None).await.unwrap();
+        assert!(
+            !test.ok && test.status == Some(200) && test.message.contains("did not serve"),
+            "{test:?}"
+        );
+        placeholder.await.unwrap();
+        cancel.cancel();
     });
 }

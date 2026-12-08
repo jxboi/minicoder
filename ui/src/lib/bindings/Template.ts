@@ -14,6 +14,10 @@ id: string, name: string, description: string, requires: Requirements, nodeCount
  */
 outlookMessageText: boolean, 
 /**
+ * The Gmail reply check reads message text and uses an AI provider.
+ */
+gmailMessageText: boolean, 
+/**
  * The names of the sub-workflows it brings along.
  */
 subWorkflows: Array<string>, };

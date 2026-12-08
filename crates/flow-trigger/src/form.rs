@@ -337,14 +337,50 @@ pub(crate) async fn handle(
 /// The form for a `GET`, filled with the values the link gives that pass
 /// their rules.
 pub(crate) fn prefilled_page(cfg: &FormConfig, uri: &Uri) -> Response {
-    prefilled(cfg, uri, false)
+    prefilled(cfg, prefill_query(uri), &[])
 }
 
-/// [`prefilled_page`] for a mini app's page: a Choice's value in the link
-/// may also be written as its slug or in another case, so a QR code for
-/// one event can say `?event=gala-night` for **Gala Night**.
-pub(crate) fn app_prefilled_page(cfg: &FormConfig, uri: &Uri) -> Response {
-    prefilled(cfg, uri, true)
+/// Guest links use event IDs. Older name/slug links can preselect an event
+/// when they identify one linked session and that session can take answers.
+pub(crate) fn app_prefilled_page(
+    cfg: &FormConfig,
+    uri: &Uri,
+    event: Option<&crate::admission::AppEventChoices>,
+) -> (Response, &'static str, Option<String>) {
+    let mut query = prefill_query(uri);
+    for f in cfg.fields.iter().filter(|f| f.ty == "select") {
+        if event.is_some_and(|e| e.field == f.name) {
+            continue;
+        }
+        if let Some(Value::String(v)) = query.get(&f.name)
+            && let Some(o) = choice_named(&f.options, v)
+        {
+            query.insert(f.name.clone(), Value::String(o.clone()));
+        }
+    }
+    if let Some(event) = event
+        && let Some(given) = query.remove(&event.field)
+    {
+        let selected = given
+            .as_str()
+            .and_then(|given| event.resolve(given, true))
+            .filter(|id| {
+                cfg.fields
+                    .iter()
+                    .any(|f| f.name == event.field && f.options.iter().any(|option| option == id))
+            });
+        if let Some(id) = selected {
+            query.insert(event.field.clone(), Value::String(id.to_owned()));
+            return (prefilled(cfg, query, &[]), "open", Some(id.to_owned()));
+        } else {
+            let warning = (
+                event.field.clone(),
+                "This link couldn't select an available event. Choose an event below.".into(),
+            );
+            return (prefilled(cfg, query, &[warning]), "event-unavailable", None);
+        }
+    }
+    (prefilled(cfg, query, &[]), "open", None)
 }
 
 /// `Gala Night!` → `gala-night`.
@@ -376,20 +412,18 @@ fn choice_named<'a>(options: &'a [String], given: &str) -> Option<&'a String> {
         })
 }
 
-fn prefilled(cfg: &FormConfig, uri: &Uri, loose: bool) -> Response {
+fn prefill_query(uri: &Uri) -> Map<String, Value> {
     // A key repeated in the link (`?days=Mon&days=Tue`) ticks each choice.
-    let mut query = axum::extract::Query::<Vec<(String, String)>>::try_from_uri(uri)
+    axum::extract::Query::<Vec<(String, String)>>::try_from_uri(uri)
         .map(|q| gather(q.0))
-        .unwrap_or_default();
-    if loose {
-        for f in cfg.fields.iter().filter(|f| f.ty == "select") {
-            if let Some(Value::String(v)) = query.get(&f.name)
-                && let Some(o) = choice_named(&f.options, v)
-            {
-                query.insert(f.name.clone(), Value::String(o.clone()));
-            }
-        }
-    }
+        .unwrap_or_default()
+}
+
+fn prefilled(
+    cfg: &FormConfig,
+    mut query: Map<String, Value>,
+    warnings: &[(String, String)],
+) -> Response {
     // The access code never comes from a link.
     query.remove(CODE_FIELD);
     let mut start = form::prefill(&cfg.fields, &query);
@@ -400,7 +434,7 @@ fn prefilled(cfg: &FormConfig, uri: &Uri, loose: bool) -> Response {
             start.insert(f.name.clone(), f.value.clone());
         }
     }
-    form_page(cfg, &start, &[])
+    form_page(cfg, &start, warnings)
 }
 
 /// The "Send another response" line, back to `link` (`/forms/<path>` or

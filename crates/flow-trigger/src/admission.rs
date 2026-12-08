@@ -93,6 +93,39 @@ pub struct PublishedForm {
     pub paused: bool,
 }
 
+/// Identifies the app and its registration state on guest GET responses.
+pub const APP_ID_HEADER: &str = "x-minicoder-app-id";
+pub const APP_STATUS_HEADER: &str = "x-minicoder-app-status";
+pub const APP_EVENT_HEADER: &str = "x-minicoder-app-event";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppEventChoices {
+    pub field: String,
+    /// Include unavailable events so an old ambiguous link never selects
+    /// a different session just because one of the matches closed.
+    pub names_by_id: Vec<(String, String)>,
+}
+
+impl AppEventChoices {
+    pub(crate) fn resolve(&self, given: &str, allow_slug: bool) -> Option<&str> {
+        let given = given.trim();
+        if let Some((id, _)) = self.names_by_id.iter().find(|(id, _)| id == given) {
+            return Some(id);
+        }
+        if given.is_empty() {
+            return None;
+        }
+        let slug = form::slug(given);
+        let given = given.to_lowercase();
+        let mut matches = self.names_by_id.iter().filter(|(_, name)| {
+            name.trim().to_lowercase() == given
+                || (allow_slug && !slug.is_empty() && form::slug(name) == slug)
+        });
+        let (id, _) = matches.next()?;
+        matches.next().is_none().then_some(id)
+    }
+}
+
 /// A mini app's page, as the runner serves it at `/apps/<slug>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublishedApp {
@@ -103,8 +136,8 @@ pub struct PublishedApp {
     pub config: Value,
     /// Its **Published** switch is on.
     pub published: bool,
-    /// Shown in place of the form, when it takes no answers whatever is
-    /// typed (its one event is full, and full refuses before submitting).
+    pub event_choices: Option<AppEventChoices>,
+    /// Shown in place of the form when there is no eligible event.
     pub closed: Option<String>,
 }
 
@@ -525,16 +558,41 @@ async fn handle_app(
             "There's no page at this link. Check it with whoever gave it to you.",
         );
     };
+    let cfg = FormConfig::new(&app.config);
+    let link = format!("/apps/{slug}");
+    if method == Method::GET || method == Method::HEAD {
+        let (mut response, state, event_id) = if !app.published {
+            (not_taking_answers(false), "unpublished", None)
+        } else if let Some(closed) = &app.closed {
+            (
+                form::notice(StatusCode::OK, cfg.title(), closed),
+                "closed",
+                None,
+            )
+        } else {
+            form::app_prefilled_page(&cfg, &uri, app.event_choices.as_ref())
+        };
+        if let Ok(id) = HeaderValue::from_str(&app.app_id) {
+            response.headers_mut().insert(APP_ID_HEADER, id);
+        }
+        response
+            .headers_mut()
+            .insert(APP_STATUS_HEADER, HeaderValue::from_static(state));
+        if let Some(event_id) = event_id
+            && let Ok(event) = HeaderValue::from_str(&event_id)
+        {
+            response.headers_mut().insert(APP_EVENT_HEADER, event);
+        }
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return response;
+    }
     if !app.published {
         return not_taking_answers(method == Method::POST);
     }
-    let cfg = FormConfig::new(&app.config);
-    let link = format!("/apps/{slug}");
     if let Some(closed) = &app.closed {
         return form::notice(StatusCode::OK, cfg.title(), closed);
-    }
-    if method == Method::GET || method == Method::HEAD {
-        return form::app_prefilled_page(&cfg, &uri);
     }
     if method != Method::POST {
         return form::notice(
@@ -543,7 +601,13 @@ async fn handle_app(
             "Use the form to submit.",
         );
     }
-    let given = form::body(&headers, &body);
+    let mut given = form::body(&headers, &body);
+    if let Some(choices) = &app.event_choices
+        && let Some(Value::String(answer)) = given.get_mut(&choices.field)
+        && let Some(id) = choices.resolve(answer, false)
+    {
+        *answer = id.to_owned();
+    }
     let answers = match form::submit(&cfg, &format!("apps/{slug}"), &limits, &given) {
         Submitted::Answers(a) => a,
         Submitted::Page(p) => return p,

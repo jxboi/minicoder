@@ -92,6 +92,8 @@ pub struct SummaryBucket {
     #[ts(type = "number")]
     pub page: i64,
     #[ts(type = "number")]
+    pub practice: i64,
+    #[ts(type = "number")]
     pub workflow: i64,
     #[ts(type = "number")]
     pub import: i64,
@@ -394,6 +396,7 @@ impl Store {
                     continue;
                 };
                 match source.as_str() {
+                    "practice" => bar.practice += n,
                     "workflow" => bar.workflow += n,
                     "import" => bar.import += n,
                     _ => bar.page += n,

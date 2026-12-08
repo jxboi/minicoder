@@ -321,7 +321,7 @@ export function httpApi(base: string): Api {
     deleteMiniAppRecord: (id) => call("mini_app_record_delete", { id }),
     publishMiniApp: (id, published) => call("mini_app_publish", { id, published }),
     miniAppShare: (id) => call("mini_app_share", { id }),
-    testMiniAppLink: (id) => call("mini_app_test_link", { id }),
+    testMiniAppLink: (id, eventId) => call("mini_app_test_link", { id, eventId }),
     exportMiniAppQr: async (name, png) => {
       const file = `${fileStem(name)} QR code.png`;
       downloadBlob(file, new Blob([png as BlobPart], { type: "image/png" }));

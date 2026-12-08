@@ -333,7 +333,7 @@ export interface Api {
    * the user's own public address. */
   miniAppShare(id: string): Promise<AppShare>;
   /** **Test link**: fetches the page at the user's own public address. */
-  testMiniAppLink(id: string): Promise<LinkTest>;
+  testMiniAppLink(id: string, eventId?: string): Promise<LinkTest>;
   /** **Download PNG**: saves the QR code (a dialog, or a download);
    * resolves with where it went, or null if cancelled. */
   exportMiniAppQr(name: string, png: Uint8Array): Promise<string | null>;
@@ -516,7 +516,7 @@ const tauriApi: Api = {
   deleteMiniAppRecord: (id) => invoke("mini_app_record_delete", { id }),
   publishMiniApp: (id, published) => invoke("mini_app_publish", { id, published }),
   miniAppShare: (id) => invoke("mini_app_share", { id }),
-  testMiniAppLink: (id) => invoke("mini_app_test_link", { id }),
+  testMiniAppLink: (id, eventId) => invoke("mini_app_test_link", { id, eventId }),
   exportMiniAppQr: (name, png) => invoke("mini_app_qr_png_file", { name, png: Array.from(png) }),
   miniAppSummary: (id, query) => invoke("mini_app_summary", { id, query }),
   importMiniAppRecords: (id, records) => invoke("mini_app_import", { id, records }),

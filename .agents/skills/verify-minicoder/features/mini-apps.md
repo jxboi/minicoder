@@ -4,8 +4,8 @@ Use the [Rust-backed browser launch](../SKILL.md#browser-with-rust-backend) in a
 
 1. Open **Mini apps** in the sidebar. Choose **New mini app → Blank**, enter `Workshop RSVP verification`, and choose **Create blank**. In **Fields**, add required **Name** (Short text) and **Email** (Email) fields, then choose **Save**. Open **Records** and confirm it has zero records.
 2. Choose **Try it**. Fill **Name** with `Invalid Visitor` and **Email** with `invalid-email`, then choose **Submit**. Confirm the browser rejects the email and the form stays open. Close **Try it** and confirm **Records** is still empty.
-3. Reopen **Try it**, enter `QA Visitor` and `qa-visitor@example.test`, and submit. Confirm **Thanks, your answers were sent**. Close **Try it**, open **Records**, and confirm it has exactly one row with the valid name and email.
-4. Choose **Export CSV** from **Records**. Confirm the download has a header and one data row containing `QA Visitor` and `qa-visitor@example.test`. Keep the CSV, a screenshot of **Records**, and an accessibility snapshot with the run evidence.
+3. Reopen **Try it**, enter `QA Visitor` and `qa-visitor@example.test`, and submit. Confirm **Thanks, your answers were sent**. Close **Try it**, open **Records**, and confirm it has exactly one row with the valid name and email and a source of `practice`.
+4. Choose **Export CSV** from **Records**. Confirm the download has a header and one data row containing `QA Visitor`, `qa-visitor@example.test`, and source `practice`. Keep the CSV, a screenshot of **Records**, and an accessibility snapshot with the run evidence.
 
 **Try it** writes to the Mini App's records, so use a fresh app and disposable store for each run. Close the browser context and follow [verification cleanup](../SKILL.md#cleanup).
 
@@ -41,3 +41,26 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright node ui/tests/open-issues.browser
 - **Keyboard actions**. Tab through a focused workflow row to **Export** and **Delete**. Press Enter to show the delete confirmation and Escape to return focus to the row. In Mini Apps, press Left, Right, Home, and End to select and focus tabs. In the saved Tests panel, use Enter and Space to toggle the expectation details.
 
 Keep the screenshots and results, then follow [verification cleanup](../SKILL.md#cleanup).
+
+
+## Verify guest links, registration availability, and submission sources
+
+Use the [Rust-backed browser launch](../SKILL.md#browser-with-rust-backend) with a new disposable data directory and `--no-keychain`, so the preview and the published runner share the same fixtures. Keep `MINICODER_LAUNCH_AGENTS=off` and use the same clean environment for both processes. Save a free loopback port in the disposable profile under **Settings → Routines**, then launch the runner in another terminal.
+
+```bash
+"$map_cli" --data-dir "$map_dir" --no-keychain serve --published
+```
+
+Open the preview and run the browser regression with the preview URL and runner URL. The runner listens on the configured port, shown on startup. The following assumes the preview is on port 15317 and the runner is on 15318. An optional third argument is an existing evidence directory outside the disposable profile.
+
+```bash
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright node ui/tests/guest-forms-followups.browser.cjs http://127.0.0.1:15317 http://127.0.0.1:15318
+```
+
+- **Share → Preselect event**. Publish a Guest picks form with two similarly named events and verify each link opens with the corresponding event selected.
+- **Guest picks availability**. Close both events. The guest link should explain that no events are available and have no submit form. Share should show that the runner is online and separately explain the lack of events.
+- **Share → Test link**. With a loopback **Your own address**, check an open form, a closed event, and an unrelated HTTP 200 response. Each result must report the corresponding condition. Use the test's temporary loopback placeholder for the unrelated response.
+- **Try it → Records → Export CSV**. Submit one practice record and one published guest record. The rows and CSV should show `practice` and `page` respectively.
+- **New from template**. In the fresh profile, the Gmail reply template should show the AI provider requirement and explain **Also read message text**. Its Connections shortcut opens **Connect Gmail** with permission unchecked. **Register patron** should explain how to create and link Gala Night and Gala RSVP, then open **Connect Outlook** with **Also send mail** unchecked. New copies require approval for each email. Stop at the sign-in controls, using no accounts or provider keys.
+
+Stop both services during [verification cleanup](../SKILL.md#cleanup).

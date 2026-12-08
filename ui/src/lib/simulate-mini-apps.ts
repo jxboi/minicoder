@@ -210,6 +210,7 @@ export function share(app: MiniApp, settings: Partial<RoutineSettings>): AppShar
     published: app.published,
     publishedWebhooks: settings.publishedWebhooks ?? true,
     runnerOnline: false,
+    registrationNote: null,
     localUrl: `http://127.0.0.1:${port}${path}`,
     localNetwork: !!settings.localNetwork,
     // The browser can't see the computer's network address.
@@ -238,7 +239,7 @@ export async function remove(id: string, confirmed: MiniAppDeleteState): Promise
   return { status: "deleted", records: current.records };
 }
 
-export async function submit(id: string, values: Record<string, JsonValue>, source: RecordSource = "page", at = Date.now()): Promise<Submitted> {
+export async function submit(id: string, values: Record<string, JsonValue>, source: RecordSource = "practice", at = Date.now()): Promise<Submitted> {
   const db = load();
   const app = find(db, id);
   const rev = current(app);
@@ -287,7 +288,7 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     if (!event.open) [status, reason] = ["full", "closed"];
     else if (event.quota != null && event.seatsTaken + want > event.quota) [status, reason] = ["full", "no_seats"];
     else [status, seats] = ["confirmed", want];
-    if (status === "full" && link.whenFull === "refuse" && source === "page") throw fullMessage(event.name, reason);
+    if (status === "full" && link.whenFull === "refuse" && (source === "page" || source === "practice")) throw fullMessage(event.name, reason);
   }
 
   const { prefix, style } = rev.settings.confirmation;

@@ -3,4 +3,4 @@
 /**
  * One bar of the chart: records received in `[start, end)`, by source.
  */
-export type SummaryBucket = { start: number, end: number, page: number, workflow: number, import: number, };
+export type SummaryBucket = { start: number, end: number, page: number, practice: number, workflow: number, import: number, };

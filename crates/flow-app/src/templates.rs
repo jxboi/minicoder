@@ -76,11 +76,15 @@ pub fn list() -> Vec<Template> {
         .filter(|e| e.description.is_some())
         .filter_map(|e| {
             let b = bundle(&e.id).ok()?;
-            let outlook_message_text = std::iter::once(&b.workflow).chain(&b.workflows).any(|w| {
-                w.nodes.iter().any(|node| {
-                    node.kind == flow_nodes::nodes::outlook::KIND && node.config["replies"] == true
+            let reads_message_text = |kind: &str| {
+                std::iter::once(&b.workflow).chain(&b.workflows).any(|w| {
+                    w.nodes
+                        .iter()
+                        .any(|node| node.kind == kind && node.config["replies"] == true)
                 })
-            });
+            };
+            let outlook_message_text = reads_message_text(flow_nodes::nodes::outlook::KIND);
+            let gmail_message_text = reads_message_text(flow_nodes::nodes::gmail::KIND);
             Some(Template {
                 id: e.id.clone(),
                 name: b.name,
@@ -88,6 +92,7 @@ pub fn list() -> Vec<Template> {
                 requires: b.requires,
                 node_count: b.workflow.nodes.len() as u32,
                 outlook_message_text,
+                gmail_message_text,
                 sub_workflows: b.workflows.into_iter().map(|w| w.name).collect(),
             })
         })
@@ -140,6 +145,36 @@ mod tests {
             .collect();
         assert_eq!(reply_check, ["outlook-replies"]);
         assert!(templates.iter().any(|t| t.id == "morning-mail"));
+    }
+
+    #[test]
+    fn mail_templates_use_their_service_sign_in() {
+        use flow_core::ConnectionKind;
+        let templates = list();
+        let gmail = templates.iter().find(|t| t.id == "gmail-replies").unwrap();
+        assert!(gmail.gmail_message_text);
+        assert_eq!(
+            gmail.requires.connections[0].kind,
+            Some(ConnectionKind::Google)
+        );
+        let outlook = templates
+            .iter()
+            .find(|t| t.id == "register-patron")
+            .unwrap();
+        assert!(!outlook.outlook_message_text);
+        assert_eq!(
+            outlook.requires.connections[0].kind,
+            Some(ConnectionKind::Microsoft)
+        );
+        let patron = bundle("register-patron").unwrap();
+        let email: Vec<_> = patron
+            .workflow
+            .nodes
+            .iter()
+            .filter(|node| node.kind == flow_nodes::kinds::MINI_APP_EMAIL)
+            .collect();
+        assert_eq!(email.len(), 2);
+        assert!(email.iter().all(|node| node.config["approve"] == true));
     }
 
     /// Every example parses, ids are unique, and every template bundles
