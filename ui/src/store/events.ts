@@ -72,6 +72,7 @@ const combineDateAndTime = (dateStr: string, time: string) => {
 interface EventsState {
   list: Event[];
   loaded: boolean;
+  listError: boolean;
   selectedId: string | null;
   creatingNew: boolean;
   drafts: Record<string, EventDraft>;
@@ -79,7 +80,7 @@ interface EventsState {
   lastTimes: Record<string, EventTimes>;
   /** Last limited seat quota per draft key so toggling No limit on and back off preserves it (#181). */
   lastQuota: Record<string, number>;
-  saving: boolean;
+  saving: string | null;
   changingRegistration: boolean;
   refresh: () => Promise<void>;
   open: (id: string) => void;
@@ -103,35 +104,39 @@ function activeDraft(s: EventsState): { key: string; saved: Event | null; base: 
 
 function applyDraft(s: EventsState, key: string, saved: Event | null, next: EventDraft): Record<string, EventDraft> {
   const drafts = { ...s.drafts };
-  if (saved && !isEventDraftDirty(next, saved)) delete drafts[key];
+  if (key !== s.saving && saved && !isEventDraftDirty(next, saved)) delete drafts[key];
   else drafts[key] = next;
   return drafts;
 }
 
+let listRequest = 0;
+
 export const useEvents = create<EventsState>()((set, get) => ({
   list: [],
   loaded: false,
+  listError: false,
   selectedId: null,
   creatingNew: false,
   drafts: {},
   lastTimes: {},
   lastQuota: {},
-  saving: false,
+  saving: null,
   changingRegistration: false,
 
   refresh: async () => {
+    const request = ++listRequest;
     try {
       const list = await api.listEvents();
+      if (request !== listRequest) return;
       set((s) => {
         const ids = new Set(list.map((e) => e.id));
         const keep = <T,>(rec: Record<string, T>) =>
           Object.fromEntries(Object.entries(rec).filter(([k]) => k === NEW_EVENT_KEY || ids.has(k)));
         const selectedId = s.selectedId && ids.has(s.selectedId) ? s.selectedId : !s.creatingNew && list.length ? list[0].id : null;
-        return { list, loaded: true, drafts: keep(s.drafts), lastTimes: keep(s.lastTimes), lastQuota: keep(s.lastQuota), selectedId };
+        return { list, loaded: true, listError: false, drafts: keep(s.drafts), lastTimes: keep(s.lastTimes), lastQuota: keep(s.lastQuota), selectedId };
       });
-    } catch (e) {
-      set({ loaded: true });
-      toast(`Couldn't load events: ${e}`);
+    } catch {
+      if (request === listRequest) set({ listError: true });
     }
   },
 
@@ -202,37 +207,50 @@ export const useEvents = create<EventsState>()((set, get) => ({
   discard: () =>
     set((s) => {
       const key = s.creatingNew ? NEW_EVENT_KEY : s.selectedId;
-      if (!key) return s;
+      if (!key || s.saving === key) return s;
       const drafts = { ...s.drafts };
       const lastTimes = { ...s.lastTimes };
       const lastQuota = { ...s.lastQuota };
-      if (key === NEW_EVENT_KEY) drafts[NEW_EVENT_KEY] = blankEventDraft();
-      else delete drafts[key];
+      delete drafts[key];
       delete lastTimes[key];
       delete lastQuota[key];
-      return { drafts, lastTimes, lastQuota };
+      return { drafts, lastTimes, lastQuota, creatingNew: false, selectedId: key === NEW_EVENT_KEY ? s.list[0]?.id ?? null : s.selectedId };
     }),
 
   save: async () => {
-    const { creatingNew, selectedId, list, drafts } = get();
-    const key = creatingNew ? NEW_EVENT_KEY : selectedId;
-    if (!key) return null;
-    const current = creatingNew ? null : (list.find((e) => e.id === key) ?? null);
-    const active = drafts[key] ?? (current ? draftOf(current) : null);
-    if (!active) return null;
-    set({ saving: true });
+    const state = get();
+    if (state.saving || state.changingRegistration) return null;
+    const pending = activeDraft(state);
+    if (!pending) return null;
+    const { key, base: active } = pending;
+    set({ saving: key });
     try {
       const saved = await api.saveEvent(active);
       set((s) => {
         const nextDrafts = { ...s.drafts };
         const nextTimes = { ...s.lastTimes };
         const nextQuota = { ...s.lastQuota };
-        for (const k of [key, saved.id]) {
-          delete nextDrafts[k];
-          delete nextTimes[k];
-          delete nextQuota[k];
+        delete nextDrafts[key];
+        delete nextTimes[key];
+        delete nextQuota[key];
+        const latest = s.drafts[key];
+        if (latest && latest !== active) {
+          const savedDraft = draftOf(saved);
+          for (const field of Object.keys(active) as (keyof EventDraft)[]) {
+            if (active[field] !== latest[field]) Object.assign(savedDraft, { [field]: latest[field] });
+          }
+          if (isEventDraftDirty(savedDraft, saved)) nextDrafts[saved.id] = savedDraft;
+          if (s.lastTimes[key]) nextTimes[saved.id] = s.lastTimes[key];
+          if (s.lastQuota[key] !== undefined) nextQuota[saved.id] = s.lastQuota[key];
         }
-        return { drafts: nextDrafts, lastTimes: nextTimes, lastQuota: nextQuota, selectedId: saved.id, creatingNew: false };
+        const list = active.id
+          ? s.list.map((event) => event.id === saved.id ? saved : event)
+          : [...s.list, saved];
+        const stillSelected = (s.creatingNew ? NEW_EVENT_KEY : s.selectedId) === key;
+        return {
+          list, drafts: nextDrafts, lastTimes: nextTimes, lastQuota: nextQuota,
+          ...(stillSelected ? { selectedId: saved.id, creatingNew: false } : {}),
+        };
       });
       await get().refresh();
       toast(active.id ? `Saved “${saved.name}”` : `Created “${saved.name}”`);
@@ -241,7 +259,7 @@ export const useEvents = create<EventsState>()((set, get) => ({
       toast(`Couldn't save: ${e}`);
       return null;
     } finally {
-      set({ saving: false });
+      set({ saving: null });
     }
   },
 
@@ -251,6 +269,7 @@ export const useEvents = create<EventsState>()((set, get) => ({
     set({ changingRegistration: true });
     try {
       const saved = await api.setEventClosed(id, closed);
+      listRequest++;
       set((s) => {
         const drafts = { ...s.drafts };
         if (drafts[saved.id]) drafts[saved.id] = { ...drafts[saved.id], closed: saved.closed };
@@ -282,6 +301,7 @@ export const useEvents = create<EventsState>()((set, get) => ({
           drafts,
           lastTimes,
           lastQuota,
+          list: s.list.filter((event) => event.id !== id),
           selectedId: s.selectedId === id ? null : s.selectedId,
         };
       });
