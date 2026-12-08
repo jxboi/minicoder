@@ -182,7 +182,8 @@ impl NodeExecutor for EventAvailability {
 pub const CONFIRMED_SUBJECT: &str =
     "You're registered{% if event %} for {{ event.name }}{% endif %}";
 pub const CONFIRMED_BODY: &str = "Hi,\n\nYou're registered{% if event %} for **{{ event.name }}** on {{ event.starts }}{% endif %}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.";
-pub const FULL_SUBJECT: &str = "Sorry, {% if event %}{{ event.name }}{% else %}it{% endif %} is full";
+pub const FULL_SUBJECT: &str =
+    "Sorry, {% if event %}{{ event.name }}{% else %}it{% endif %} is full";
 pub const FULL_BODY: &str = "Hi,\n\nSorry, {% if event %}{{ event.name }}{% else %}the event{% endif %} is full, so we couldn't register you.";
 
 /// `output.mini_app_email`'s `onFailure`: fail the step (default), or send
@@ -271,7 +272,11 @@ impl NodeExecutor for MiniAppEmail {
         let app = app_of(config)?.to_string();
         let record = match inputs.get("record") {
             Some(r) => r,
-            None => return failed("Connect a record (from Mini app submitted or Add to mini app)".into()),
+            None => {
+                return failed(
+                    "Connect a record (from Mini app submitted or Add to mini app)".into(),
+                );
+            }
         };
         // A whole record, or Mini app submitted's output with it inside.
         let id = record["id"]
@@ -288,7 +293,13 @@ impl NodeExecutor for MiniAppEmail {
         if cfg.connection.trim().is_empty() {
             return Err(NodeError("Pick the Outlook connection to send with".into()));
         }
-        let or = |s: String, d: &str| if s.trim().is_empty() { d.to_string() } else { s };
+        let or = |s: String, d: &str| {
+            if s.trim().is_empty() {
+                d.to_string()
+            } else {
+                s
+            }
+        };
         let req = EmailRequest {
             app,
             record: id,
@@ -738,13 +749,22 @@ mod tests {
         let record = json!({ "values": { "patron_name": "<b>**Bo**</b>" }, "confirmation": "GALA-7K3QX", "source": "page", "status": "confirmed" });
         let event = json!({ "name": "Gala Night", "starts": "Tue 12 Jan 2027, 19:00 +08" });
         let sub = crate::mini_apps::submission(&record, event);
-        let confirmed = ("Hi {{ patron_name }}: {{ event.name }}", "Dear {{ patron_name }}, **{{ confirmation }}**.");
+        let confirmed = (
+            "Hi {{ patron_name }}: {{ event.name }}",
+            "Dear {{ patron_name }}, **{{ confirmation }}**.",
+        );
         let full = (FULL_SUBJECT, FULL_BODY);
         let (subject, body) = compose(&sub, confirmed, full).unwrap();
-        assert_eq!(subject, "Hi <b>**Bo**</b>: Gala Night", "the subject is plain text");
+        assert_eq!(
+            subject, "Hi <b>**Bo**</b>: Gala Night",
+            "the subject is plain text"
+        );
         assert_eq!(body, "Dear <b>\\*\\*Bo\\*\\*</b>, **GALA-7K3QX**.");
         let html = crate::nodes::outlook::send::markdown_html(&body);
-        assert_eq!(html, "<div><p>Dear &lt;b&gt;**Bo**&lt;/b&gt;, <strong>GALA-7K3QX</strong>.</p></div>");
+        assert_eq!(
+            html,
+            "<div><p>Dear &lt;b&gt;**Bo**&lt;/b&gt;, <strong>GALA-7K3QX</strong>.</p></div>"
+        );
 
         let mut gone = record.clone();
         gone["status"] = json!("full");
@@ -767,7 +787,12 @@ mod tests {
             async fn summary(&self, _: &str, _: &str) -> Result<Value, String> {
                 unreachable!()
             }
-            async fn add(&self, _: &str, _: Map<String, Value>, _: RunRef) -> Result<Value, AddError> {
+            async fn add(
+                &self,
+                _: &str,
+                _: Map<String, Value>,
+                _: RunRef,
+            ) -> Result<Value, AddError> {
                 unreachable!()
             }
             async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
@@ -789,15 +814,28 @@ mod tests {
         let book = Arc::new(Outbox::default());
         let node = MiniAppEmail(book.clone());
         let mut inputs = Ports::new();
-        inputs.insert("record".into(), json!({ "id": "rec-1", "status": "confirmed" }));
+        inputs.insert(
+            "record".into(),
+            json!({ "id": "rec-1", "status": "confirmed" }),
+        );
         let config = json!({ "miniApp": "gala-rsvp", "connection": "outlook" });
         let mut c = ctx(json!({}));
         c.node_id = "email_confirmed".into();
         let got = node.execute(inputs.clone(), &config, &c).await.unwrap();
         assert_eq!(got["sent"]["state"], "accepted");
         let req = book.0.lock().unwrap()[0].clone();
-        assert_eq!((req.record.as_str(), req.node_id.as_str(), req.run.run_id.as_str()), ("rec-1", "email_confirmed", "run-1"));
-        assert_eq!((req.subject.as_str(), req.approve), (CONFIRMED_SUBJECT, false));
+        assert_eq!(
+            (
+                req.record.as_str(),
+                req.node_id.as_str(),
+                req.run.run_id.as_str()
+            ),
+            ("rec-1", "email_confirmed", "run-1")
+        );
+        assert_eq!(
+            (req.subject.as_str(), req.approve),
+            (CONFIRMED_SUBJECT, false)
+        );
         let err = node.execute(inputs.clone(), &config, &c).await.unwrap_err();
         assert!(err.0.contains("may not send"), "{}", err.0);
         let mut carry_on = config.clone();

@@ -188,9 +188,7 @@ impl Outbox {
             .into_iter()
             .find(|c| c.name == name && c.kind == ConnectionKind::Microsoft)
             .ok_or_else(|| {
-                format!(
-                    "the routine's Outlook connection `{name}` is gone; connect Outlook again"
-                )
+                format!("the routine's Outlook connection `{name}` is gone; connect Outlook again")
             })?;
         let grant = self
             .vault
@@ -406,7 +404,9 @@ impl Outbox {
     /// Mini app emails about record `record_id`, oldest first.
     pub async fn for_record(&self, record_id: &str) -> AppResult<Vec<OutboxEmail>> {
         let id = record_id.to_string();
-        self.db.call(move |s| s.emails_from(FROM_MINI_APP, &id)).await
+        self.db
+            .call(move |s| s.emails_from(FROM_MINI_APP, &id))
+            .await
     }
 
     /// If mini app email `e` is over a limit now, holds it until a slot
@@ -422,7 +422,8 @@ impl Outbox {
         let counts = self
             .db
             .call(move |s| {
-                let minute = s.sends_since(FROM_MINI_APP, Some(&connection), None, now - MINUTE_MS)?;
+                let minute =
+                    s.sends_since(FROM_MINI_APP, Some(&connection), None, now - MINUTE_MS)?;
                 let day = s.sends_since(FROM_MINI_APP, Some(&connection), None, now - DAY_MS)?;
                 let to = match &address {
                     Some(a) => s.sends_since(FROM_MINI_APP, None, Some(a), now - DAY_MS)?,

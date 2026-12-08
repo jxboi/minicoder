@@ -297,9 +297,17 @@ pub fn markdown_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 64);
     out.push_str("<div>");
     let text = text.replace("\r\n", "\n");
-    for block in text.split("\n\n").map(|b| b.trim_matches('\n')).filter(|b| !b.trim().is_empty()) {
+    for block in text
+        .split("\n\n")
+        .map(|b| b.trim_matches('\n'))
+        .filter(|b| !b.trim().is_empty())
+    {
         let lines: Vec<&str> = block.lines().collect();
-        let item = |l: &str| l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).map(str::to_string);
+        let item = |l: &str| {
+            l.strip_prefix("- ")
+                .or_else(|| l.strip_prefix("* "))
+                .map(str::to_string)
+        };
         if lines.iter().all(|l| item(l).is_some()) {
             out.push_str("<ul>");
             for l in &lines {

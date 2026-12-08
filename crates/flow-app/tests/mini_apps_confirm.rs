@@ -220,7 +220,10 @@ fn each_patron_gets_exactly_one_email_and_a_rerun_sends_none() {
         let bo = workflow(&app, "Bo <b>Chen</b> **x**", "bo@example.test").await;
         let cy = page(&app, &gala, "Cy Tan", "cy@example.test").await;
         let done = runs(&app, 3).await;
-        assert!(done.iter().all(|r| r.status == RunStatus::Succeeded), "{done:?}");
+        assert!(
+            done.iter().all(|r| r.status == RunStatus::Succeeded),
+            "{done:?}"
+        );
         (ada, bo, cy)
     });
 
@@ -305,8 +308,10 @@ fn a_crash_right_after_outlook_accepts_leaves_one_uncertain_row_and_no_resend() 
     // Inbox, and never sent again by itself, by a pump or by a re-run.
     session(async || {
         let app = w.app();
-        let later = Outbox::new(app.db.clone(), &app.vault, w.ms.microsoft())
-            .with_clock(Arc::new(|| Utc::now().timestamp_millis() + LEASE_MS + 1_000));
+        let later =
+            Outbox::new(app.db.clone(), &app.vault, w.ms.microsoft()).with_clock(Arc::new(|| {
+                Utc::now().timestamp_millis() + LEASE_MS + 1_000
+            }));
         later.attention().await.unwrap();
         let page = app.routines.inbox(None, None).await.unwrap();
         let shown: Vec<_> = page
@@ -361,7 +366,13 @@ fn four_sign_ups_from_one_address_send_three_and_hold_one() {
         let held: Vec<_> = states.iter().filter(|e| e.state == "queued").collect();
         assert_eq!(held.len(), 1, "{states:?}");
         assert_eq!(held[0].source_id.as_deref(), Some(ids[3].as_str()));
-        assert!(held[0].outcome.as_deref().unwrap().starts_with("Held: 3 emails went to SAME@example.test"));
+        assert!(
+            held[0]
+                .outcome
+                .as_deref()
+                .unwrap()
+                .starts_with("Held: 3 emails went to SAME@example.test")
+        );
         let first = states[0].sending_at.unwrap();
         assert_eq!(held[0].not_before, Some(first + 24 * 60 * 60 * 1000));
         // A pump before then sends nothing; the Inbox lists it as waiting.
@@ -375,10 +386,11 @@ fn four_sign_ups_from_one_address_send_three_and_hold_one() {
     // slot a minute after the first.
     session(async || {
         let app = w.app();
-        let outbox = Outbox::new(app.db.clone(), &app.vault, w.ms.microsoft()).with_limits(Limits {
-            per_minute: 2,
-            ..Limits::default()
-        });
+        let outbox =
+            Outbox::new(app.db.clone(), &app.vault, w.ms.microsoft()).with_limits(Limits {
+                per_minute: 2,
+                ..Limits::default()
+            });
         let mut rows = Vec::new();
         for n in 0..3 {
             let to = format!("p{n}@example.test");
@@ -388,7 +400,10 @@ fn four_sign_ups_from_one_address_send_three_and_hold_one() {
                         key: format!("test:{n}"),
                         connection: "outlook".into(),
                         record_id: format!("r{n}"),
-                        to: Recipient { name: String::new(), address: to },
+                        to: Recipient {
+                            name: String::new(),
+                            address: to,
+                        },
                         subject: "Hi".into(),
                         body: "Hello.".into(),
                         workflow_id: None,
@@ -402,7 +417,13 @@ fn four_sign_ups_from_one_address_send_three_and_hold_one() {
         // Guests 1–3 went out a moment ago, on the same connection.
         let states: Vec<_> = rows.iter().map(|e| e.state.as_str()).collect();
         assert_eq!(states, ["queued", "queued", "queued"], "{rows:?}");
-        assert!(rows[0].outcome.as_deref().unwrap().contains("in the last minute"));
+        assert!(
+            rows[0]
+                .outcome
+                .as_deref()
+                .unwrap()
+                .contains("in the last minute")
+        );
         assert!(rows[2].not_before.unwrap() <= Utc::now().timestamp_millis() + 60_000);
     });
     assert_eq!(w.sends().len(), 3);
@@ -443,7 +464,13 @@ fn approve_each_email_in_the_inbox_approve_edit_and_skip() {
         // edited text, still only to Bo.
         let edited = app
             .routines
-            .edit_email(&b.id, "See you at the gala", "Hi Bo,\n\nYour number is **{}**.".replace("{}", &bo.1).as_str())
+            .edit_email(
+                &b.id,
+                "See you at the gala",
+                "Hi Bo,\n\nYour number is **{}**."
+                    .replace("{}", &bo.1)
+                    .as_str(),
+            )
             .await
             .unwrap();
         assert_ne!(edited.approval, b.approval);
@@ -461,7 +488,10 @@ fn approve_each_email_in_the_inbox_approve_edit_and_skip() {
             .unwrap();
         assert_eq!(sent.state, "accepted");
         assert_eq!(sent.recipients[0].address, "bo@example.test");
-        assert!(app.routines.edit_email(&b.id, "x", "y").await.is_err(), "sent: no more edits");
+        assert!(
+            app.routines.edit_email(&b.id, "x", "y").await.is_err(),
+            "sent: no more edits"
+        );
 
         // Skip Cy's: never sent, and a re-run doesn't propose it again.
         let skipped = app.routines.reject_email(&c.id).await.unwrap();

@@ -721,29 +721,49 @@ mod tests {
             source_id: Some(key.into()),
             ..NewEmail::default()
         };
-        for (i, (key, to)) in [("a", "ada@example.test"), ("b", "ADA@example.test"), ("c", "bo@example.test")]
-            .into_iter()
-            .enumerate()
+        for (i, (key, to)) in [
+            ("a", "ada@example.test"),
+            ("b", "ADA@example.test"),
+            ("c", "bo@example.test"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let Enqueued::Now(e) = store.enqueue_email(&confirmation(key, to), 1_000).unwrap() else {
+            let Enqueued::Now(e) = store.enqueue_email(&confirmation(key, to), 1_000).unwrap()
+            else {
                 panic!("queued twice");
             };
             assert!(store.start_sending(&e.id, 2_000 + i as i64).unwrap());
         }
-        let count = |conn, addr, since| store.sends_since(FROM_MINI_APP, conn, addr, since).unwrap();
+        let count =
+            |conn, addr, since| store.sends_since(FROM_MINI_APP, conn, addr, since).unwrap();
         assert_eq!(count(None, None, 0), (3, Some(2_000)));
-        assert_eq!(count(Some("conn-1"), Some("ada@EXAMPLE.test"), 0), (2, Some(2_000)));
+        assert_eq!(
+            count(Some("conn-1"), Some("ada@EXAMPLE.test"), 0),
+            (2, Some(2_000))
+        );
         assert_eq!(count(Some("conn-2"), None, 0), (0, None));
         assert_eq!(count(None, None, 2_001), (2, Some(2_001)));
-        assert_eq!(store.sends_since(FROM_REPLY_ITEM, None, None, 0).unwrap().0, 0);
+        assert_eq!(
+            store.sends_since(FROM_REPLY_ITEM, None, None, 0).unwrap().0,
+            0
+        );
 
-        let Enqueued::Now(d) = store.enqueue_email(&confirmation("d", "ada@example.test"), 3_000).unwrap() else {
+        let Enqueued::Now(d) = store
+            .enqueue_email(&confirmation("d", "ada@example.test"), 3_000)
+            .unwrap()
+        else {
             panic!("queued twice");
         };
         assert!(store.hold_email(&d.id, 90_000, "Held", 3_000).unwrap());
         assert!(store.due_emails(3_000).unwrap().is_empty());
         assert_eq!(store.due_emails(90_000).unwrap().len(), 1);
-        assert_eq!(store.emails_from(FROM_MINI_APP, "d").unwrap()[0].outcome.as_deref(), Some("Held"));
+        assert_eq!(
+            store.emails_from(FROM_MINI_APP, "d").unwrap()[0]
+                .outcome
+                .as_deref(),
+            Some("Held")
+        );
     }
 
     #[test]

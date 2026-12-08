@@ -21,9 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use flow_core::Workflow;
 use flow_nodes::kinds::{MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL};
-use flow_nodes::mini_apps::{
-    AddError, EmailRequest, FieldError, MiniAppData, RunRef, submission,
-};
+use flow_nodes::mini_apps::{AddError, EmailRequest, FieldError, MiniAppData, RunRef, submission};
 use flow_nodes::nodes::form;
 use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
 use flow_store::Store;
@@ -196,12 +194,13 @@ impl MiniApps {
         // from there.
         let emails = Self::email_fields(&current.fields);
         let field = match req.to.as_str() {
-            "" => emails.first().ok_or_else(|| {
-                format!("“{}” has no Email field to send to", app.name)
-            })?,
-            key => emails.iter().find(|f| f.name == key).ok_or_else(|| {
-                format!("To: “{}” has no Email field `{key}`", app.name)
-            })?,
+            "" => emails
+                .first()
+                .ok_or_else(|| format!("“{}” has no Email field to send to", app.name))?,
+            key => emails
+                .iter()
+                .find(|f| f.name == key)
+                .ok_or_else(|| format!("To: “{}” has no Email field `{key}`", app.name))?,
         };
         let address = record.values[&field.name]
             .as_str()
