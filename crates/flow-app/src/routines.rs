@@ -1616,6 +1616,17 @@ impl Routines {
         self.outbox()?.send_again(id, attempts).await
     }
 
+    /// Edits mini app email `id`, waiting for approval, to `subject` and
+    /// `body`; see [`crate::outbox::Outbox::edit`].
+    pub async fn edit_email(
+        &self,
+        id: &str,
+        subject: &str,
+        body: &str,
+    ) -> AppResult<flow_store::outbox::OutboxEmail> {
+        self.outbox()?.edit(id, subject, body).await
+    }
+
     /// Looks in Sent Items for uncertain email `id`.
     pub async fn check_sent_items(&self, id: &str) -> AppResult<flow_store::outbox::OutboxEmail> {
         self.outbox()?.check_sent_items(id).await

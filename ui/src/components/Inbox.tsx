@@ -10,7 +10,7 @@ import { useConnections } from "../store/connections";
 import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
-import { EmailCard } from "./EmailCard";
+import { EmailCard, FROM_MINI_APP } from "./EmailCard";
 import { AnswerFields } from "../preview/AnswerFields";
 import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, OutboxEmail, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
@@ -403,7 +403,9 @@ function EmailRow({ email }: { email: OutboxEmail }) {
   return (
     <li className="inbox-row label-proposal inbox-reply">
       <div className="inbox-row-meta">
-        <span className="font-medium text-text">Reply to {to}</span>
+        <span className="font-medium text-text">
+          {email.source === FROM_MINI_APP ? `Email to ${to}` : `Reply to ${to}`}
+        </span>
         <span>·</span>
         <span>Outlook {email.account}</span>
         <span className="flex-1" />

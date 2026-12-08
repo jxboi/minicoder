@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 
 use super::{out, scope_with_input};
-use crate::mini_apps::{AddError, MiniAppData, RunRef};
+use crate::mini_apps::{AddError, EmailRequest, MiniAppData, RunRef};
 use crate::{NodeContext, NodeError, NodeExecutor, Ports, template};
 
 /// The trigger's outputs besides one per field.
@@ -177,6 +177,147 @@ impl NodeExecutor for EventAvailability {
     }
 }
 
+/// **Email the patron**'s templates when the node is added: a confirmed
+/// record (or one with no event) and one that got no seat.
+pub const CONFIRMED_SUBJECT: &str =
+    "You're registered{% if event %} for {{ event.name }}{% endif %}";
+pub const CONFIRMED_BODY: &str = "Hi,\n\nYou're registered{% if event %} for **{{ event.name }}** on {{ event.starts }}{% endif %}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.";
+pub const FULL_SUBJECT: &str = "Sorry, {% if event %}{{ event.name }}{% else %}it{% endif %} is full";
+pub const FULL_BODY: &str = "Hi,\n\nSorry, {% if event %}{{ event.name }}{% else %}the event{% endif %} is full, so we couldn't register you.";
+
+/// `output.mini_app_email`'s `onFailure`: fail the step (default), or send
+/// the reason to `error`.
+pub const ON_FAILURE_FAIL: &str = "fail";
+pub const ON_FAILURE_CONTINUE: &str = "continue";
+
+/// `v` with every text in it Markdown-escaped, so a patron's answer is
+/// shown as typed and never formats the email.
+fn escaped(v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(super::outlook::send::markdown_escape(s)),
+        Value::Array(a) => Value::Array(a.iter().map(escaped).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), escaped(v))).collect()),
+        v => v.clone(),
+    }
+}
+
+/// The subject and body of the email for `submission` (a record as **Mini
+/// app submitted** emits it): the full templates when its status is
+/// `full`, else the confirmed ones. Each template can use the record's
+/// fields by key, `confirmation`, `status`, `source` and `event` (`name`,
+/// `starts`, `ends`, `location`, …). The subject is one line of plain
+/// text; in the body (simple Markdown) every value is escaped, so what a
+/// patron typed is never formatting, and the send escapes it into HTML.
+pub fn compose(
+    submission: &Value,
+    confirmed: (&str, &str),
+    full: (&str, &str),
+) -> Result<(String, String), NodeError> {
+    let (subject, body) = if submission["status"] == "full" {
+        full
+    } else {
+        confirmed
+    };
+    let mut scope = submission.clone();
+    if let Some(o) = scope.as_object_mut() {
+        o.remove("record");
+    }
+    let subject = template::render(subject, &scope)?
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let body = template::render(body, &escaped(&scope))?;
+    Ok((subject, body))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MiniAppEmailConfig {
+    pub mini_app: String,
+    pub connection: String,
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    pub full_subject: String,
+    pub full_body: String,
+    pub approve: bool,
+    pub on_failure: String,
+}
+
+/// **Email the patron**: one email about the `record` it's given, to the
+/// record's own Email field and nowhere else, at most once per record and
+/// node. Sent automatically (default) or put in the Inbox to approve.
+pub struct MiniAppEmail(pub Arc<dyn MiniAppData>);
+
+#[async_trait]
+impl NodeExecutor for MiniAppEmail {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let cfg: MiniAppEmailConfig = crate::config::parse(config)?;
+        let carry_on = cfg.on_failure == ON_FAILURE_CONTINUE;
+        let failed = |message: String| -> Result<Ports, NodeError> {
+            if carry_on {
+                Ok(out("error", Value::String(message)))
+            } else {
+                Err(NodeError(message))
+            }
+        };
+        let app = app_of(config)?.to_string();
+        let record = match inputs.get("record") {
+            Some(r) => r,
+            None => return failed("Connect a record (from Mini app submitted or Add to mini app)".into()),
+        };
+        // A whole record, or Mini app submitted's output with it inside.
+        let id = record["id"]
+            .as_str()
+            .or_else(|| record["record"]["id"].as_str())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() {
+            return failed(
+                "Record should be a mini app record (from Mini app submitted or Add to mini app)"
+                    .into(),
+            );
+        }
+        if cfg.connection.trim().is_empty() {
+            return Err(NodeError("Pick the Outlook connection to send with".into()));
+        }
+        let or = |s: String, d: &str| if s.trim().is_empty() { d.to_string() } else { s };
+        let req = EmailRequest {
+            app,
+            record: id,
+            to: cfg.to.trim().to_string(),
+            connection: cfg.connection.trim().to_string(),
+            subject: or(cfg.subject, CONFIRMED_SUBJECT),
+            body: or(cfg.body, CONFIRMED_BODY),
+            full_subject: or(cfg.full_subject, FULL_SUBJECT),
+            full_body: or(cfg.full_body, FULL_BODY),
+            approve: cfg.approve,
+            run: RunRef {
+                run_id: ctx.run_id.clone(),
+                workflow_id: ctx.workflow_id.clone(),
+            },
+            node_id: ctx.node_id.clone(),
+        };
+        match self.0.email(req).await {
+            Ok(row) if row["state"] == "failed" => failed(
+                row["outcome"]
+                    .as_str()
+                    .unwrap_or("Outlook didn't send it")
+                    .to_string(),
+            ),
+            Ok(row) => Ok(out("sent", row)),
+            Err(e) => failed(e),
+        }
+    }
+}
+
 /// **Mini app summary**.
 pub const SUMMARY_KIND: &str = "data.mini_app_summary";
 
@@ -213,7 +354,7 @@ impl NodeExecutor for MiniAppSummary {
 
 pub(super) fn builtins() -> Vec<crate::Builtin> {
     use crate::Builtin;
-    use crate::kinds::{EVENT_AVAILABILITY, MINI_APP, MINI_APP_ADD};
+    use crate::kinds::{EVENT_AVAILABILITY, MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL};
     use crate::schema::*;
     use flow_core::NodeCategory::*;
     use flow_core::PortType::*;
@@ -288,6 +429,86 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
             .summary("miniApp")
             .inputs_from("fields", "", Any),
             |deps| Arc::new(MiniAppAdd(deps.mini_apps.clone())),
+        ),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        MINI_APP_EMAIL,
+                        "Email the patron",
+                        Output,
+                        "Email a record's own address once through Outlook: confirmed, or full",
+                        "mail-check",
+                    ),
+                    vec![port("record", "Record", Object)],
+                    vec![port("sent", "Sent", Object), port("error", "Error", Text)],
+                ),
+                vec![
+                    ("miniApp", app()),
+                    (
+                        "connection",
+                        about(
+                            placeholder(text("Outlook connection", "", Some("connection")), "Choose"),
+                            "An Outlook connection with Also send mail (Settings → Connections). It sends only to the record's own address: no CC, BCC or attachments.",
+                        ),
+                    ),
+                    (
+                        "to",
+                        about(
+                            json!({ "type": "string", "title": "To", "default": "", "x-widget": "mini_app_email_field" }),
+                            "One of the mini app's Email fields. Empty: its first.",
+                        ),
+                    ),
+                    (
+                        "approve",
+                        about(
+                            boolean("Approve each email in the Inbox", false),
+                            "Off: Send automatically, at most once per record. On: each email waits in the Inbox with its recipient, subject and text, and an edit needs a new approval.",
+                        ),
+                    ),
+                    (
+                        "subject",
+                        about(
+                            text("Subject (confirmed)", CONFIRMED_SUBJECT, Some("template")),
+                            "Sent when the record got a seat, or has no event. Use the record's fields by key, {{ confirmation }} and {{ event.name }}, {{ event.starts }}.",
+                        ),
+                    ),
+                    (
+                        "body",
+                        about(
+                            text("Message (confirmed)", CONFIRMED_BODY, Some("textarea")),
+                            "Plain text or simple Markdown (**bold**, *italic*, [links](https://…), - lists). Values are escaped.",
+                        ),
+                    ),
+                    (
+                        "fullSubject",
+                        about(
+                            text("Subject (full)", FULL_SUBJECT, Some("template")),
+                            "Sent when the event was full: the record's status is full.",
+                        ),
+                    ),
+                    (
+                        "fullBody",
+                        about(
+                            text("Message (full)", FULL_BODY, Some("textarea")),
+                            "No confirmation number: the patron isn't registered.",
+                        ),
+                    ),
+                    (
+                        "onFailure",
+                        about(
+                            choice(
+                                "On failure",
+                                &[ON_FAILURE_FAIL, ON_FAILURE_CONTINUE],
+                                ON_FAILURE_FAIL,
+                            ),
+                            "fail: the step fails with the reason. continue: the reason goes to Error.",
+                        ),
+                    ),
+                ],
+            )
+            .summary("miniApp"),
+            |deps| Arc::new(MiniAppEmail(deps.mini_apps.clone())),
         ),
         Builtin::runs(
             cfg(
@@ -510,6 +731,81 @@ mod tests {
             .await
             .unwrap_err();
         assert!(none.0.contains("no records yet"), "{}", none.0);
+    }
+
+    #[test]
+    fn compose_picks_the_template_by_status_and_escapes_values() {
+        let record = json!({ "values": { "patron_name": "<b>**Bo**</b>" }, "confirmation": "GALA-7K3QX", "source": "page", "status": "confirmed" });
+        let event = json!({ "name": "Gala Night", "starts": "Tue 12 Jan 2027, 19:00 +08" });
+        let sub = crate::mini_apps::submission(&record, event);
+        let confirmed = ("Hi {{ patron_name }}: {{ event.name }}", "Dear {{ patron_name }}, **{{ confirmation }}**.");
+        let full = (FULL_SUBJECT, FULL_BODY);
+        let (subject, body) = compose(&sub, confirmed, full).unwrap();
+        assert_eq!(subject, "Hi <b>**Bo**</b>: Gala Night", "the subject is plain text");
+        assert_eq!(body, "Dear <b>\\*\\*Bo\\*\\*</b>, **GALA-7K3QX**.");
+        let html = crate::nodes::outlook::send::markdown_html(&body);
+        assert_eq!(html, "<div><p>Dear &lt;b&gt;**Bo**&lt;/b&gt;, <strong>GALA-7K3QX</strong>.</p></div>");
+
+        let mut gone = record.clone();
+        gone["status"] = json!("full");
+        let sub = crate::mini_apps::submission(&gone, json!({ "name": "Gala Night" }));
+        let (subject, body) = compose(&sub, (CONFIRMED_SUBJECT, CONFIRMED_BODY), full).unwrap();
+        assert_eq!(subject, "Sorry, Gala Night is full");
+        assert!(!body.contains("GALA-"), "{body}");
+        let none = crate::mini_apps::submission(&record, Value::Null);
+        let (subject, body) = compose(&none, (CONFIRMED_SUBJECT, CONFIRMED_BODY), full).unwrap();
+        assert_eq!(subject, "You're registered");
+        assert!(body.contains("**GALA-7K3QX**"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn email_names_the_record_node_and_run_and_can_carry_on() {
+        #[derive(Default)]
+        struct Outbox(Mutex<Vec<EmailRequest>>);
+        #[async_trait]
+        impl MiniAppData for Outbox {
+            async fn summary(&self, _: &str, _: &str) -> Result<Value, String> {
+                unreachable!()
+            }
+            async fn add(&self, _: &str, _: Map<String, Value>, _: RunRef) -> Result<Value, AddError> {
+                unreachable!()
+            }
+            async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
+                unreachable!()
+            }
+            async fn availability(&self, _: &str) -> Result<Value, String> {
+                unreachable!()
+            }
+            async fn email(&self, req: EmailRequest) -> Result<Value, String> {
+                let n = self.0.lock().unwrap().len();
+                self.0.lock().unwrap().push(req);
+                if n == 0 {
+                    Ok(json!({ "state": "accepted" }))
+                } else {
+                    Err("connection `outlook` may not send mail".into())
+                }
+            }
+        }
+        let book = Arc::new(Outbox::default());
+        let node = MiniAppEmail(book.clone());
+        let mut inputs = Ports::new();
+        inputs.insert("record".into(), json!({ "id": "rec-1", "status": "confirmed" }));
+        let config = json!({ "miniApp": "gala-rsvp", "connection": "outlook" });
+        let mut c = ctx(json!({}));
+        c.node_id = "email_confirmed".into();
+        let got = node.execute(inputs.clone(), &config, &c).await.unwrap();
+        assert_eq!(got["sent"]["state"], "accepted");
+        let req = book.0.lock().unwrap()[0].clone();
+        assert_eq!((req.record.as_str(), req.node_id.as_str(), req.run.run_id.as_str()), ("rec-1", "email_confirmed", "run-1"));
+        assert_eq!((req.subject.as_str(), req.approve), (CONFIRMED_SUBJECT, false));
+        let err = node.execute(inputs.clone(), &config, &c).await.unwrap_err();
+        assert!(err.0.contains("may not send"), "{}", err.0);
+        let mut carry_on = config.clone();
+        carry_on["onFailure"] = json!("continue");
+        let got = node.execute(inputs, &carry_on, &c).await.unwrap();
+        assert!(got["error"].as_str().unwrap().contains("may not send"));
+        let none = node.execute(Ports::new(), &config, &c).await.unwrap_err();
+        assert!(none.0.contains("Connect a record"), "{}", none.0);
     }
 
     #[tokio::test]

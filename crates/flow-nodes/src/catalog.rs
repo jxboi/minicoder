@@ -96,6 +96,10 @@ mod tests {
                 // The record it added and its status, or what was wrong.
                 let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
                 assert_eq!(ids, ["record", "status", "errors"], "{}", n.kind);
+            } else if n.kind == crate::kinds::MINI_APP_EMAIL {
+                // Its outbox row, or why it wasn't sent.
+                let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ids, ["sent", "error"], "{}", n.kind);
             } else if let Some(port) = expected_output {
                 assert_eq!(n.outputs.len(), 1, "{}: outputs", n.kind);
                 assert_eq!(n.outputs[0].id, port, "{}: output port", n.kind);

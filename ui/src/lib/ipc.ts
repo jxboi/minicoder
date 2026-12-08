@@ -285,6 +285,9 @@ export interface Api {
   sendEmailAgain(id: string, attempts: number): Promise<OutboxEmail>;
   /** Looks in Sent Items for an uncertain email. */
   checkSentItems(id: string): Promise<OutboxEmail>;
+  /** Edits a mini app email waiting for approval (docs/MINI-APPS-PLAN.md,
+   * Phase 3b): it needs a new approval. */
+  editEmail(id: string, subject: string, body: string): Promise<OutboxEmail>;
   /** Queues an interrupted run again on its revision. */
   rerunRoutine(runId: string): Promise<QueueItem>;
   runnerStatus(): Promise<RunnerStatus>;
@@ -478,6 +481,7 @@ const tauriApi: Api = {
   rejectEmail: (id) => invoke("email_reject", { id }),
   sendEmailAgain: (id, attempts) => invoke("email_send_again", { id, attempts }),
   checkSentItems: (id) => invoke("email_check_sent", { id }),
+  editEmail: (id, subject, body) => invoke("email_edit", { id, subject, body }),
   rerunRoutine: (runId) => invoke("routine_rerun", { runId }),
   runnerStatus: () => invoke("runner_status"),
   repairRunner: () => invoke("runner_repair"),
@@ -534,6 +538,7 @@ function browserRoutines(): Pick<
   | "rejectEmail"
   | "sendEmailAgain"
   | "checkSentItems"
+  | "editEmail"
   | "rerunRoutine"
   | "runnerStatus"
   | "repairRunner"
@@ -582,6 +587,7 @@ function browserRoutines(): Pick<
     rejectEmail: refuse,
     sendEmailAgain: refuse,
     checkSentItems: refuse,
+    editEmail: refuse,
     runnerStatus: async () => runner,
     repairRunner: async () => runner,
     routineSettings: async () => {

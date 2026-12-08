@@ -11,9 +11,11 @@
 //!   (asked for only when the user ticks **Also send mail**), signed in as
 //!   the account the email is bound to.
 //! - The message goes to exactly the recipients given: no CC, BCC or
-//!   attachments, at most [`MAX_RECIPIENTS`]. The subject is one line, the
-//!   body plain text that's escaped into HTML ([`text_html`]), so nothing in
-//!   it is markup.
+//!   attachments, at most [`MAX_RECIPIENTS`]. The subject is one line. A
+//!   reply's body is plain text that's escaped into HTML ([`text_html`]); a
+//!   new message's (mini apps' **Email the patron**) is simple Markdown
+//!   ([`markdown_html`]), escaped the same way first, so nothing in either
+//!   is markup that the text didn't ask for.
 //! - [`Sent::Accepted`] means Graph took the message (`202`), not that it
 //!   arrived. [`Sent::Uncertain`] means the request may have reached Graph
 //!   but no answer came back; it must never be sent again by itself.
@@ -187,11 +189,149 @@ pub fn text_html(text: &str) -> String {
     out
 }
 
+fn escape_into(out: &mut String, c: char) {
+    match c {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\'' => out.push_str("&#39;"),
+        c => out.push(c),
+    }
+}
+
+/// Characters [`markdown_escape`] puts a backslash before.
+const MARKDOWN_MARKS: &[char] = &['\\', '*', '_', '[', ']', '`'];
+
+/// `text` with its Markdown marks backslash-escaped, so [`markdown_html`]
+/// shows it exactly as typed: what a patron typed is a value, never
+/// formatting.
+pub fn markdown_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if MARKDOWN_MARKS.contains(&c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// One line of simple Markdown as HTML: `**bold**`, `*italic*` or
+/// `_italic_`, `[text](https://…)` links (http, https and mailto only) and
+/// backslash escapes. Every other character is escaped.
+fn inline_html(line: &str, out: &mut String) {
+    let chars: Vec<char> = line.chars().collect();
+    let (mut bold, mut italic) = (false, None::<char>);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match c {
+            '\\' if next.is_some_and(|n| MARKDOWN_MARKS.contains(&n)) => {
+                escape_into(out, next.unwrap_or_default());
+                i += 2;
+                continue;
+            }
+            '*' if next == Some('*')
+                && (bold || chars[i + 2..].windows(2).any(|w| w == ['*', '*'])) =>
+            {
+                out.push_str(if bold { "</strong>" } else { "<strong>" });
+                bold = !bold;
+                i += 2;
+                continue;
+            }
+            '*' | '_' if italic == Some(c) => {
+                out.push_str("</em>");
+                italic = None;
+            }
+            '*' | '_'
+                if italic.is_none()
+                    && next.is_some_and(|n| !n.is_whitespace())
+                    && chars[i + 1..].contains(&c) =>
+            {
+                out.push_str("<em>");
+                italic = Some(c);
+            }
+            '[' => {
+                // [text](url) with a safe url, else the characters as typed.
+                let close = chars[i..].iter().position(|&x| x == ']').map(|p| p + i);
+                let link = close.and_then(|close| {
+                    (chars.get(close + 1) == Some(&'(')).then_some(())?;
+                    let end = chars[close..].iter().position(|&x| x == ')')? + close;
+                    let url: String = chars[close + 2..end].iter().collect();
+                    let safe = ["https://", "http://", "mailto:"]
+                        .iter()
+                        .any(|p| url.to_ascii_lowercase().starts_with(p))
+                        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+                    safe.then(|| (chars[i + 1..close].iter().collect::<String>(), url, end))
+                });
+                if let Some((text, url, end)) = link {
+                    out.push_str("<a href=\"");
+                    url.chars().for_each(|c| escape_into(out, c));
+                    out.push_str("\">");
+                    inline_html(&text, out);
+                    out.push_str("</a>");
+                    i = end + 1;
+                    continue;
+                }
+                escape_into(out, c);
+            }
+            c => escape_into(out, c),
+        }
+        i += 1;
+    }
+    if italic.is_some() {
+        out.push_str("</em>");
+    }
+    if bold {
+        out.push_str("</strong>");
+    }
+}
+
+/// Simple Markdown as HTML: paragraphs split by blank lines, line breaks
+/// kept, `- ` or `* ` lines as a list, and [`inline_html`]'s marks. Every
+/// character that means something in HTML is escaped first, so the text
+/// (and any value filled into it) can't add markup of its own.
+pub fn markdown_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    out.push_str("<div>");
+    let text = text.replace("\r\n", "\n");
+    for block in text.split("\n\n").map(|b| b.trim_matches('\n')).filter(|b| !b.trim().is_empty()) {
+        let lines: Vec<&str> = block.lines().collect();
+        let item = |l: &str| l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).map(str::to_string);
+        if lines.iter().all(|l| item(l).is_some()) {
+            out.push_str("<ul>");
+            for l in &lines {
+                out.push_str("<li>");
+                inline_html(&item(l).unwrap_or_default(), &mut out);
+                out.push_str("</li>");
+            }
+            out.push_str("</ul>");
+            continue;
+        }
+        out.push_str("<p>");
+        for (n, l) in lines.iter().enumerate() {
+            if n > 0 {
+                out.push_str("<br>");
+            }
+            inline_html(l, &mut out);
+        }
+        out.push_str("</p>");
+    }
+    out.push_str("</div>");
+    out
+}
+
 /// The JSON body of the request for `m`.
 pub fn payload(m: &Outgoing) -> Value {
+    let content = match m.kind {
+        Kind::Reply { .. } => text_html(&m.body),
+        Kind::New => markdown_html(&m.body),
+    };
     let message = json!({
         "subject": m.subject,
-        "body": { "contentType": "HTML", "content": text_html(&m.body) },
+        "body": { "contentType": "HTML", "content": content },
         "toRecipients": m.to.iter().map(|(name, address)| json!({
             "emailAddress": { "name": name, "address": address }
         })).collect::<Vec<_>>(),
@@ -502,6 +642,35 @@ mod tests {
         assert!(p.get("saveToSentItems").is_none());
         assert!(p["message"].get("ccRecipients").is_none());
         assert!(p["message"].get("bccRecipients").is_none());
+    }
+
+    #[test]
+    fn markdown_is_simple_and_escaped() {
+        let html = markdown_html(
+            "Hi **Ada**, see *you* there.\n\n- one\n- [map](https://example.test/a?b=1&c=2)\n\n<script>x</script> [bad](javascript:alert(1)) 2 * 3",
+        );
+        assert_eq!(
+            html,
+            "<div><p>Hi <strong>Ada</strong>, see <em>you</em> there.</p><ul><li>one</li><li><a href=\"https://example.test/a?b=1&amp;c=2\">map</a></li></ul><p>&lt;script&gt;x&lt;/script&gt; [bad](javascript:alert(1)) 2 * 3</p></div>"
+        );
+        let name = markdown_escape("<b>**Bo**</b> [x](https://e.test) a_b \\");
+        let html = markdown_html(&format!("Dear {name},"));
+        assert_eq!(
+            html,
+            "<div><p>Dear &lt;b&gt;**Bo**&lt;/b&gt; [x](https://e.test) a_b \\,</p></div>"
+        );
+        let new = Outgoing {
+            kind: Kind::New,
+            to: vec![("".into(), "ada@example.test".into())],
+            subject: "Hi".into(),
+            body: "**x** <i>".into(),
+        };
+        let p = payload(&new);
+        assert_eq!(
+            p["message"]["body"]["content"],
+            "<div><p><strong>x</strong> &lt;i&gt;</p></div>"
+        );
+        assert_eq!(p["saveToSentItems"], true);
     }
 
     #[test]

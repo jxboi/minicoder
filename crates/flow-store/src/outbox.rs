@@ -81,6 +81,9 @@ pub const NEW: &str = "new";
 
 /// Where a row came from: **Draft reply** on an Inbox item.
 pub const FROM_REPLY_ITEM: &str = "reply_item";
+/// Where a row came from: **Email the patron** for a mini app record
+/// (docs/MINI-APPS-PLAN.md, Phase 3b). Its `source_id` is the record's id.
+pub const FROM_MINI_APP: &str = "mini_app_record";
 
 /// States a person needs to look at: waiting for approval, failed, or
 /// uncertain.
@@ -607,6 +610,52 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Requests made since `since` for email from `source`: on
+    /// `connection` if given, to `address` (case ignored) if given. Counts
+    /// every request that may have sent something (sending, accepted or
+    /// uncertain), and answers the oldest one's start, so a caller over a
+    /// limit knows when a slot frees up.
+    pub fn sends_since(
+        &self,
+        source: &str,
+        connection: Option<&str>,
+        address: Option<&str>,
+        since: i64,
+    ) -> Result<(i64, Option<i64>)> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*), MIN(sending_at) FROM outbox
+             WHERE source = ?1 AND sending_at >= ?2
+               AND state IN ('sending', 'accepted', 'uncertain')
+               AND (?3 IS NULL OR connection = ?3)
+               AND (?4 IS NULL OR EXISTS (
+                     SELECT 1 FROM json_each(outbox.recipients)
+                     WHERE lower(json_extract(value, '$.address')) = lower(?4)))",
+            params![source, since, connection, address],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    /// Holds queued email `id` until `not_before`, saying why (a sending
+    /// limit). Returns whether it moved.
+    pub fn hold_email(&self, id: &str, not_before: i64, outcome: &str, now: i64) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE outbox SET not_before = ?2, outcome = ?3, updated_at = ?4
+             WHERE id = ?1 AND state = 'queued'",
+            params![id, not_before, outcome, now],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Emails from `source` `source_id`, oldest first.
+    pub fn emails_from(&self, source: &str, source_id: &str) -> Result<Vec<OutboxEmail>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM outbox WHERE source = ?1 AND source_id = ?2
+             ORDER BY created_at, id"
+        ))?;
+        let rows = stmt.query_map(params![source, source_id], row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The latest email from `source` `source_id`, if any.
     pub fn latest_email_from(&self, source: &str, source_id: &str) -> Result<Option<OutboxEmail>> {
         Ok(self
@@ -652,6 +701,49 @@ mod tests {
             Enqueued::Now(row) => row,
             Enqueued::Already(row) => panic!("already {}", row.state),
         }
+    }
+
+    #[test]
+    fn sends_are_counted_per_connection_and_address_and_held() {
+        let store = Store::open_in_memory().unwrap();
+        let confirmation = |key: &str, to: &str| NewEmail {
+            key: key.into(),
+            connection: "conn-1".into(),
+            account: "sam@contoso.test".into(),
+            kind: NEW.into(),
+            recipients: vec![Recipient {
+                name: String::new(),
+                address: to.into(),
+            }],
+            subject: "You're registered".into(),
+            body: "See you there.".into(),
+            source: FROM_MINI_APP.into(),
+            source_id: Some(key.into()),
+            ..NewEmail::default()
+        };
+        for (i, (key, to)) in [("a", "ada@example.test"), ("b", "ADA@example.test"), ("c", "bo@example.test")]
+            .into_iter()
+            .enumerate()
+        {
+            let Enqueued::Now(e) = store.enqueue_email(&confirmation(key, to), 1_000).unwrap() else {
+                panic!("queued twice");
+            };
+            assert!(store.start_sending(&e.id, 2_000 + i as i64).unwrap());
+        }
+        let count = |conn, addr, since| store.sends_since(FROM_MINI_APP, conn, addr, since).unwrap();
+        assert_eq!(count(None, None, 0), (3, Some(2_000)));
+        assert_eq!(count(Some("conn-1"), Some("ada@EXAMPLE.test"), 0), (2, Some(2_000)));
+        assert_eq!(count(Some("conn-2"), None, 0), (0, None));
+        assert_eq!(count(None, None, 2_001), (2, Some(2_001)));
+        assert_eq!(store.sends_since(FROM_REPLY_ITEM, None, None, 0).unwrap().0, 0);
+
+        let Enqueued::Now(d) = store.enqueue_email(&confirmation("d", "ada@example.test"), 3_000).unwrap() else {
+            panic!("queued twice");
+        };
+        assert!(store.hold_email(&d.id, 90_000, "Held", 3_000).unwrap());
+        assert!(store.due_emails(3_000).unwrap().is_empty());
+        assert_eq!(store.due_emails(90_000).unwrap().len(), 1);
+        assert_eq!(store.emails_from(FROM_MINI_APP, "d").unwrap()[0].outcome.as_deref(), Some("Held"));
     }
 
     #[test]

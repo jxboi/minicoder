@@ -274,6 +274,7 @@ export function httpApi(base: string): Api {
     rejectEmail: (id) => call("email_reject", { id }),
     sendEmailAgain: (id, attempts) => call("email_send_again", { id, attempts }),
     checkSentItems: (id) => call("email_check_sent", { id }),
+    editEmail: (id, subject, body) => call("email_edit", { id, subject, body }),
     rerunRoutine: (runId) => call("routine_rerun", { runId }),
     runnerStatus: () => call("runner_status"),
     repairRunner: () => call("runner_repair"),

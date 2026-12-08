@@ -187,6 +187,17 @@ pub async fn email_send_again(
     routines.send_email_again(&id, attempts).await
 }
 
+/// Edits a mini app email waiting for approval: it needs a new approval.
+#[tauri::command]
+pub async fn email_edit(
+    routines: State<'_, Routines>,
+    id: String,
+    subject: String,
+    body: String,
+) -> CmdResult<flow_store::outbox::OutboxEmail> {
+    routines.edit_email(&id, &subject, &body).await
+}
+
 /// Looks in Sent Items for an uncertain email.
 #[tauri::command]
 pub async fn email_check_sent(

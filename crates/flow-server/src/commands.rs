@@ -182,6 +182,14 @@ struct ReplyReview {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct EmailEdit {
+    id: String,
+    subject: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct EmailApprove {
     id: String,
     approval: String,
@@ -695,6 +703,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         "email_send_again" => {
             let EmailSendAgain { id, attempts } = args(body)?;
             ok(s.routines.send_email_again(&id, attempts).await?)
+        }
+        "email_edit" => {
+            let EmailEdit { id, subject, body } = args(body)?;
+            ok(s.routines.edit_email(&id, &subject, &body).await?)
         }
         "email_check_sent" => {
             let Id { id } = args(body)?;

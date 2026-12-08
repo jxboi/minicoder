@@ -62,12 +62,22 @@ async fn runs_of(app: &AppServices, workflow: &str, n: usize) -> Vec<RunRecord> 
     .await
 }
 
-/// What a run's Display nodes showed, as text.
-fn shown(record: &RunRecord) -> Vec<String> {
-    flow_runtime::shown(record)
-        .into_iter()
-        .map(|s| s.value.as_str().unwrap_or_default().to_string())
-        .collect()
+/// What *Register patron* emailed once the stand-in has `n` sends: each
+/// subject and HTML body.
+async fn sends(ms: &FakeMicrosoft, n: usize) -> Vec<(String, String)> {
+    until(|| {
+        let sent = ms.state.lock().unwrap().sent.clone();
+        (sent.len() >= n).then(|| {
+            sent.iter()
+                .map(|(_, p)| {
+                    let m = &p["message"];
+                    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+                    (text(&m["subject"]), text(&m["body"]["content"]))
+                })
+                .collect()
+        })
+    })
+    .await
 }
 
 async fn run_by_hand(app: &AppServices, wf: Workflow, trigger: &str) -> RunRecord {
@@ -104,6 +114,8 @@ fn rsvp_example_release_check() {
 
     rt.block_on(async {
         connect(&app).await;
+        // Register patron emails each patron (Phase 3b).
+        reconnect_to_send(&app, true).await;
         let gala = load_gala(&app).await;
         let patron = example("register-patron.json");
         let mut email = example("rsvp-from-email.json");
@@ -130,14 +142,16 @@ fn rsvp_example_release_check() {
             .unwrap()
             .record;
         assert_eq!((ada.source, ada.status), (RecordSource::Page, Some(RecordStatus::Confirmed)));
-        let first = runs_of(&app, PATRON, 1).await;
-        let text = shown(&first[0]).join("\n");
-        assert_eq!(
-            text,
-            format!(
-                "Registered Ada Lovelace for Gala Night on Tue 12 Jan 2027, 19:00 +08, confirmation {}",
+        runs_of(&app, PATRON, 1).await;
+        let sent = sends(&ms, 1).await;
+        assert_eq!(sent[0].0, "You're registered for Gala Night");
+        assert!(
+            sent[0].1.contains(&format!(
+                "on Tue 12 Jan 2027, 19:00 +08. Your confirmation number is <strong>{}</strong>",
                 ada.confirmation
-            )
+            )),
+            "{}",
+            sent[0].1
         );
 
         // Three stand-in emails: Bo takes the last seat, Cy finds the
@@ -174,15 +188,19 @@ fn rsvp_example_release_check() {
         }
         assert_eq!(page.records[1].values["event"], "Gala Night", "matched by name, case ignored");
 
-        // Three Register patron runs in History; the full one took the
-        // second branch.
+        // Three Register patron runs in History, and one email each; the
+        // full one took the second branch.
         let runs = runs_of(&app, PATRON, 3).await;
-        let mut said: Vec<String> = runs.iter().flat_map(shown).collect();
+        let mut said: Vec<String> = sends(&ms, 3)
+            .await
+            .into_iter()
+            .map(|(subject, html)| format!("{subject} | {html}"))
+            .collect();
         said.sort();
-        assert_eq!(said.len(), 3, "{said:?}");
-        assert!(said[0].starts_with("Gala Night is full, Cy Tan not registered"), "{said:?}");
-        assert!(said[1].starts_with("Registered Ada Lovelace"), "{said:?}");
-        assert!(said[2].starts_with("Registered Bo Chen for Gala Night"), "{said:?}");
+        assert!(said[0].starts_with("Sorry, Gala Night is full | <div><p>Hi Cy Tan,"), "{said:?}");
+        assert!(!said[0].contains("GALA-"), "{said:?}");
+        assert!(said[1].contains("Hi Ada Lovelace,"), "{said:?}");
+        assert!(said[2].contains("Hi Bo Chen,"), "{said:?}");
         for r in &runs {
             let by = r.trigger.as_ref().unwrap();
             assert_eq!((by.kind.as_str(), by.node.as_str()), ("trigger.mini_app", "submitted"));
