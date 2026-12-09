@@ -616,6 +616,7 @@ pub(crate) fn form_page(
             label: "Access code".into(),
             ty: "text".into(),
             required: true,
+            nonnegative_integer: false,
             options: Vec::new(),
             option_labels: Vec::new(),
             placeholder: String::new(),

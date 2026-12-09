@@ -1712,7 +1712,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     "connection",
                     about(
                         placeholder(text("Connection", "", Some("connection")), "Choose"),
-                        "A Notion connection (Settings → Connections → Connect Notion). It reaches only the pages shared with the integration; this step reads only the database below, and never page bodies.",
+                        "Choose a Notion connection or connect one below. This step reads properties from the selected shared database.",
                     ),
                 ),
                 (

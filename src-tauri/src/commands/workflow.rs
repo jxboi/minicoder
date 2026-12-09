@@ -46,6 +46,15 @@ pub async fn workflow_rename(db: State<'_, Db>, id: String, name: String) -> Cmd
 }
 
 #[tauri::command]
+pub async fn workflow_duplicate(
+    db: State<'_, Db>,
+    plugins: State<'_, flow_app::Plugins>,
+    id: String,
+) -> CmdResult<Workflow> {
+    flow_app::bundle::duplicate(&db, id, plugins.catalog()).await
+}
+
+#[tauri::command]
 pub async fn workflow_delete(
     db: State<'_, Db>,
     triggers: State<'_, Triggers>,

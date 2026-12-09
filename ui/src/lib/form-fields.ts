@@ -38,6 +38,7 @@ export interface FormField {
   label: string;
   type: FieldType;
   required: boolean;
+  nonnegativeInteger?: boolean;
   options: string[];
   placeholder: string;
   help: string;
@@ -87,6 +88,7 @@ export function formFields(raw: JsonValue | undefined): FormField[] {
       type,
       // No one can fill in a hidden field, so it can't be required.
       required: type !== "hidden" && (o.required === true || (typeof o.required === "string" && truthyText(o.required))),
+      nonnegativeInteger: o.nonnegativeInteger === true,
       options: optionList(o.options),
       placeholder: str(o.placeholder),
       help: str(o.help),
@@ -167,7 +169,12 @@ export function fieldError(f: FormField, v: FieldValue): string | null {
   }
   const s = (Array.isArray(v) ? v.join("\n") : String(v)).trim();
   if (!s) return f.required ? "Required" : null;
-  if (f.type === "number" && !isNumber(s)) return "Enter a number";
+  if (f.type === "number") {
+    if (f.nonnegativeInteger && (!isNumber(s) || !Number.isSafeInteger(Number(s)) || Number(s) < 0 || Number(s) >= Number.MAX_SAFE_INTEGER)) {
+      return "Enter a whole number of zero or more";
+    }
+    if (!isNumber(s)) return "Enter a number";
+  }
   if (f.type === "rating" && !(/^[+-]?\d+$/.test(s) && Number(s) >= 1 && Number(s) <= RATING_MAX)) return RATING_ERROR;
   if (f.type === "url" && !isUrl(s)) return URL_ERROR;
   if (f.type === "email" && !isEmail(s)) return "Enter an email address";

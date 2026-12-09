@@ -45,13 +45,13 @@ async function verify() {
     await page.goto(base);
     await button("Mini apps").click();
     await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: /^QA Workshop RSVP/ }).click();
-    await button("Try it").click();
-    const form = page.getByRole("complementary", { name: "Try it" });
+    await button("Test form").click();
+    const form = page.getByRole("complementary", { name: "Test form" });
     const formName = form.getByRole("textbox", { name: /^Name/ });
     const email = form.getByRole("textbox", { name: /^Email/ });
     await formName.fill("QA Visitor");
     await email.fill("qa-visitor@example.test");
-    await form.getByRole("button", { name: "Submit", exact: true }).click();
+    await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
     await form.getByText(/Thanks, your answers were sent/).waitFor();
     await form.getByTitle("Close", { exact: true }).click();
 
@@ -60,11 +60,11 @@ async function verify() {
     await emailField.getByRole("button", { name: "Field menu" }).click();
     await emailField.getByRole("menuitem", { name: /^Delete/ }).click();
     await button("Save").click();
-    await button("Try it").click();
+    await button("Test form").click();
     await formName.waitFor();
     assert.equal(await email.count(), 0);
     await formName.fill("New visitor");
-    await form.getByRole("button", { name: "Submit", exact: true }).click();
+    await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
     await form.getByText(/Thanks, your answers were sent/).waitFor();
     await form.getByTitle("Close", { exact: true }).click();
 

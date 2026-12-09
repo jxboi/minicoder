@@ -17,7 +17,6 @@ import {
   CircleDot,
   Copy,
   Ellipsis,
-  Eye,
   EyeOff,
   GripVertical,
   Hash,
@@ -36,7 +35,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
-import { FIELD_TYPES, fieldError, formFields, initialValue, nameFromLabel, optionList, typedValue, type FieldValue, type FormField } from "../lib/form-fields";
+import { FIELD_TYPES, formFields, initialValue, nameFromLabel, optionList, type FormField } from "../lib/form-fields";
 import { EVENT_FIELD_TYPE, eventWhen, pickOptions, seatsText } from "../lib/events";
 import {
   PALETTE,
@@ -119,7 +118,6 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
     const invalid = fields.findIndex((f) => fieldChoiceError(f) !== null);
     return invalid !== -1 ? invalid : fields.length ? 0 : null;
   });
-  const [guest, setGuest] = useState(false);
   const [slot, setSlot] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [saveAs, setSaveAs] = useState(false);
@@ -252,8 +250,8 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
               key={p.type}
               type="button"
               className="builder-type"
-              draggable={ok && !guest}
-              disabled={!ok || guest}
+              draggable={ok}
+              disabled={!ok}
               data-type={p.type}
               title={ok ? `${p.hint}. Click to add at the end, or drag onto the form.` : "This form has its Event field"}
               onClick={() => add(p.type)}
@@ -278,19 +276,6 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
           </button>
           <button type="button" className="builder-tool" onClick={() => useMiniApps.getState().redoFields()} disabled={!canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">
             <Redo2 size={13} />
-          </button>
-          <span className="mx-1 h-4 w-px bg-[var(--line)]" />
-          <button
-            type="button"
-            className={clsx("builder-tool gap-1.5 px-2", guest && "is-on")}
-            aria-pressed={guest}
-            onClick={() => {
-              setGuest((g) => !g);
-              setMenu(null);
-            }}
-            title="Check the draft's fields and answers"
-          >
-            <Eye size={13} /> Preview as guest
           </button>
           <span className="flex-1" />
           <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setDrafting(true)} title="Describe the form and let the copilot suggest its fields" aria-label="Draft with copilot">
@@ -325,73 +310,65 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
           <div className="builder-page">
             <h2 className="text-[15px] font-semibold">{draft.name || "Untitled"}</h2>
             {draft.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{draft.settings.description}</p>}
-            {guest ? (
-              <GuestPreview fields={fields} options={options} />
-            ) : (
-              <>
-                <div
-                  ref={list}
-                  role="listbox"
-                  aria-label="Form fields"
-                  tabIndex={fields.length ? -1 : 0}
-                  className="builder-fields"
-                  onDragOver={onDragOver}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSlot(null);
-                  }}
-                  onDrop={onDrop}
-                >
-                  {fields.length === 0 && (
-                    <div className="builder-empty" data-drop-empty>
-                      {slot != null ? "Drop it here" : "No fields yet. Drag a field type here, or click one on the left."}
-                    </div>
-                  )}
-                  {fields.map((f, i) => (
-                    <div key={i} className="contents">
-                      {slot === i && <div className="builder-drop" data-drop-slot={i} />}
-                      <FieldCard
-                        field={f}
-                        index={i}
-                        count={fields.length}
-                        duplicateKey={fields.some((other, j) => j !== i && fieldKey(other) === fieldKey(f))}
-                        selected={sel === i}
-                        focusable={sel === i || (sel == null && i === 0)}
-                        menu={menu === i}
-                        options={options}
-                        onSelect={() => setSelected(i)}
-                        onKeyDown={(e) => onFieldKey(e, i)}
-                        onMenu={(open) => setMenu(open ? i : null)}
-                        onAction={(a) => {
-                          setMenu(null);
-                          if (a === "up" || a === "down") apply(moveBy(fields, i, a === "up" ? -1 : 1), true);
-                          else if (a === "duplicate") apply(duplicateField(fields, i), true);
-                          else apply(removeField(fields, i), true);
-                        }}
-                        onDragStart={(e) => {
-                          dragging.current = { index: i };
-                          e.dataTransfer.setData(FIELD_MIME, String(i));
-                          e.dataTransfer.effectAllowed = "move";
-                          setSelected(i);
-                        }}
-                        onDragEnd={endDrag}
-                      />
-                    </div>
-                  ))}
-                  {fields.length > 0 && slot === fields.length && <div className="builder-drop" data-drop-slot={fields.length} />}
+            <div
+              ref={list}
+              role="listbox"
+              aria-label="Form fields"
+              tabIndex={fields.length ? -1 : 0}
+              className="builder-fields"
+              onDragOver={onDragOver}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSlot(null);
+              }}
+              onDrop={onDrop}
+            >
+              {fields.length === 0 && (
+                <div className="builder-empty" data-drop-empty>
+                  {slot != null ? "Drop it here" : "No fields yet. Drag a field type here, or click one on the left."}
                 </div>
-                <div className="mt-4">
-                  <button type="button" className="btn-primary pointer-events-none" tabIndex={-1}>
-                    {draft.settings.submitLabel || "Submit"}
-                  </button>
+              )}
+              {fields.map((f, i) => (
+                <div key={i} className="contents">
+                  {slot === i && <div className="builder-drop" data-drop-slot={i} />}
+                  <FieldCard
+                    field={f}
+                    index={i}
+                    count={fields.length}
+                    duplicateKey={fields.some((other, j) => j !== i && fieldKey(other) === fieldKey(f))}
+                    selected={sel === i}
+                    focusable={sel === i || (sel == null && i === 0)}
+                    menu={menu === i}
+                    options={options}
+                    onSelect={() => setSelected(i)}
+                    onKeyDown={(e) => onFieldKey(e, i)}
+                    onMenu={(open) => setMenu(open ? i : null)}
+                    onAction={(a) => {
+                      setMenu(null);
+                      if (a === "up" || a === "down") apply(moveBy(fields, i, a === "up" ? -1 : 1), true);
+                      else if (a === "duplicate") apply(duplicateField(fields, i), true);
+                      else apply(removeField(fields, i), true);
+                    }}
+                    onDragStart={(e) => {
+                      dragging.current = { index: i };
+                      e.dataTransfer.setData(FIELD_MIME, String(i));
+                      e.dataTransfer.effectAllowed = "move";
+                      setSelected(i);
+                    }}
+                    onDragEnd={endDrag}
+                  />
                 </div>
-              </>
-            )}
+              ))}
+              {fields.length > 0 && slot === fields.length && <div className="builder-drop" data-drop-slot={fields.length} />}
+            </div>
+            <div className="mt-4">
+              <button type="button" className="btn-primary pointer-events-none" tabIndex={-1}>
+                {draft.settings.submitLabel || "Submit"}
+              </button>
+            </div>
           </div>
-          {!guest && (
             <p className="mt-3 text-center text-[11px] text-subtle">
               ↑↓ pick a field · Alt+↑↓ move it · ⌘D duplicate · Delete remove · ⌘Z undo
             </p>
-          )}
         </div>
       </section>
 
@@ -699,73 +676,6 @@ function EventChoices() {
         ))
       )}
     </div>
-  );
-}
-
-/** Field validation for the unsaved draft. */
-function GuestPreview({ fields, options }: { fields: Field[]; options: ReturnType<typeof pickOptions> }) {
-  const all = useMemo(() => formFields(fields as JsonValue), [fields]);
-  const shown = all.filter((f) => f.type !== "hidden");
-  const events = new Set(fields.filter(isEventField).map(fieldKey));
-  const [typed, setTyped] = useState<Record<string, FieldValue>>({});
-  const [tried, setTried] = useState(false);
-  const [checked, setChecked] = useState(false);
-  const value = (f: FormField) => initialValue(f, Object.hasOwn(typed, f.name) ? typed[f.name] : f.type === "checkbox" ? false : "");
-  const errors = shown.map((f) => fieldError(f, value(f)));
-  return (
-    <form
-      className="mt-4 flex flex-col gap-3"
-      noValidate
-      data-guest-preview
-      onSubmit={(e) => {
-        e.preventDefault();
-        setTried(true);
-        setChecked(!errors.some(Boolean));
-      }}
-    >
-      <p className="text-[12px] text-muted">Checks field answers only. Event availability is checked in Try it.</p>
-      {shown.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet.</p>}
-      {shown.map((f, i) =>
-        events.has(f.name) ? (
-          <EventPicker
-            key={f.name}
-            id={`guest-${f.name}`}
-            label={f.label}
-            required={f.required}
-            options={options}
-            value={String(value(f) ?? "")}
-            error={tried ? errors[i] : null}
-            onChange={(v) => {
-              setChecked(false);
-              setTyped((t) => ({ ...t, [f.name]: v }));
-            }}
-          />
-        ) : (
-          <FieldInput
-            key={f.name}
-            idPrefix="guest"
-            field={f}
-            value={value(f)}
-            error={tried ? errors[i] : null}
-            onChange={(v) => {
-              setChecked(false);
-              setTyped((t) => ({ ...t, [f.name]: v }));
-            }}
-          />
-        ),
-      )}
-      {checked && (
-        <p className="mini-app-thanks mt-0 text-[12.5px]" role="status">
-          Field answers pass validation: {shown.map((f) => `${f.label} ${JSON.stringify(typedValue(f, value(f)))}`).join(", ")}.
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        <button type="submit" className="btn-primary">
-          Check answers
-        </button>
-        <span className="text-[11px] text-subtle">Preview: nothing is saved.</span>
-      </div>
-    </form>
   );
 }
 

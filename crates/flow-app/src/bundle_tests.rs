@@ -85,7 +85,7 @@ async fn export_then_import_gives_the_same_graphs_and_runs() {
         .await
         .unwrap();
     assert_eq!(bundle.format, "minicoder-bundle");
-    assert_eq!(bundle.version, BUNDLE_VERSION);
+    assert_eq!(bundle.version, flow_core::bundle::WORKFLOW_BUNDLE_VERSION);
     assert_eq!(bundle.name, "Greet");
     assert_eq!(bundle.description, "Says hello, loudly");
     assert_eq!(bundle.workflows.len(), 1);

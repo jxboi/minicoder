@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { Canvas } from "./canvas/Canvas";
-import { ImportSummary, TemplateGallery } from "./components/Bundles";
+import { ExportTestReview, ImportSummary, TemplateGallery } from "./components/Bundles";
 import { CommandPalette } from "./components/CommandPalette";
 import { Inbox, useInboxPoll } from "./components/Inbox";
 import { MiniApps } from "./components/MiniApps";
@@ -65,6 +65,7 @@ function Shell() {
       <EditTestDialog />
       <TemplateGallery />
       <ImportSummary />
+      <ExportTestReview />
       <Toasts />
     </div>
   );

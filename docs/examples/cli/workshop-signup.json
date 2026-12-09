@@ -19,7 +19,7 @@
           { "label": "Your name", "name": "name", "type": "text", "required": true, "placeholder": "Ada Lovelace", "value": "Ada Lovelace" },
           { "label": "Email", "name": "email", "type": "email", "required": true, "value": "ada@example.com" },
           { "label": "Session", "name": "session", "type": "select", "required": true, "options": "Morning (9–12)\nAfternoon (1–4)", "value": "Morning (9–12)" },
-          { "label": "Guests", "name": "guests", "type": "number", "required": false, "help": "People coming with you", "value": "1" },
+          { "label": "Guests", "name": "guests", "type": "number", "nonnegativeInteger": true, "required": false, "help": "People coming with you", "value": "1" },
           { "label": "Anything we should know?", "name": "notes", "type": "long_text", "required": false, "placeholder": "Dietary needs, accessibility…", "value": "" },
           { "label": "Send me future workshops", "name": "newsletter", "type": "checkbox", "required": false, "value": "true" }
         ]

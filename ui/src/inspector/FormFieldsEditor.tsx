@@ -159,6 +159,12 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
           <span />
         </button>,
       )}
+      {type === "number" && (
+        <label className="flex items-center gap-2 text-[11.5px] text-muted">
+          <input type="checkbox" checked={item.nonnegativeInteger === true} onChange={(event) => onPatch({ nonnegativeInteger: event.target.checked })} />
+          Whole numbers, zero or more
+        </label>
+      )}
       {(type === "select" || type === "multiple") &&
         row(
           "Options",

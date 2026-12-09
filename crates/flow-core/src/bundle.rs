@@ -10,6 +10,7 @@
 //! version. See `docs/PHASE-7-BUNDLES.md`.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 
 use crate::{ConnectionKind, Issue, Workflow};
@@ -17,8 +18,11 @@ use crate::{ConnectionKind, Issue, Workflow};
 /// The value of every bundle's `format` field.
 pub const BUNDLE_FORMAT: &str = "minicoder-bundle";
 
-/// The newest bundle version this build reads and the one it writes.
-pub const BUNDLE_VERSION: u32 = 1;
+/// The version of bundles that contain only workflows.
+pub const WORKFLOW_BUNDLE_VERSION: u32 = 1;
+
+/// The newest bundle version this build reads.
+pub const BUNDLE_VERSION: u32 = 2;
 
 /// The file extension for bundles.
 pub const BUNDLE_EXTENSION: &str = "minicoder";
@@ -44,6 +48,22 @@ pub struct Bundle {
     pub workflows: Vec<Workflow>,
     #[serde(default)]
     pub requires: Requirements,
+    /// Tests explicitly selected for the main workflow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BundleTest>>", optional)]
+    pub tests: Vec<BundleTest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BundleTest {
+    pub name: String,
+    pub trigger_node: String,
+    pub input: Value,
+    pub redacted: Vec<String>,
+    pub expectations: Vec<Value>,
+    pub recorded: Value,
 }
 
 /// What a bundle's workflows need from the machine that imports them.

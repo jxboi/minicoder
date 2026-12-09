@@ -84,7 +84,13 @@ export function SchemaForm({
           }
           name={key}
           value={value[key] ?? schema.properties![key].default ?? null}
-          onChange={(v) => onChange(key, v)}
+          onChange={(v) => {
+            onChange(key, v);
+            if (key === "connection" && schema.properties?.dataSource?.["x-widget"] === "notion_data_source") {
+              for (const field of ["dataSource", "dataSourceName", "workspace", "workspaceName"]) onChange(field, "");
+            }
+          }}
+          notionRead={schema.properties?.dataSource?.["x-widget"] === "notion_data_source"}
           onPatch={(patch) => Object.entries(patch).forEach(([k, v]) => onChange(k, v))}
           siblings={value}
         />
@@ -101,6 +107,7 @@ export function Field({
   compact,
   siblings,
   onPatch,
+  notionRead,
 }: {
   schema: FieldSchema;
   name: string;
@@ -111,11 +118,12 @@ export function Field({
   siblings?: Obj;
   /** Sets several config fields at once (a picker that fills hidden ones). */
   onPatch?: (patch: Record<string, JsonValue>) => void;
+  notionRead?: boolean;
 }) {
   const id = useId();
   const label = schema.title ?? name;
   const control = (
-    <Control id={id} schema={schema} value={value} onChange={onChange} label={label} siblings={siblings} onPatch={onPatch} />
+    <Control id={id} schema={schema} value={value} onChange={onChange} label={label} siblings={siblings} onPatch={onPatch} notionRead={notionRead} />
   );
   if (compact) return control;
   if (schema.type === "boolean") {
@@ -150,6 +158,7 @@ function Control({
   label,
   siblings,
   onPatch,
+  notionRead,
 }: {
   id: string;
   schema: FieldSchema;
@@ -158,6 +167,7 @@ function Control({
   label: string;
   siblings?: Obj;
   onPatch?: (patch: Record<string, JsonValue>) => void;
+  notionRead?: boolean;
 }) {
   const server = typeof siblings?.server === "string" ? siblings.server : "";
   if (schema["x-widget"] === "notion_rules") {
@@ -203,7 +213,7 @@ function Control({
       }
       const widget = schema["x-widget"];
       if (widget === "secret") return <SecretInput id={id} value={text} onChange={onChange} placeholder={schema["x-placeholder"]} />;
-      if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "connection") return <ConnectionPicker id={id} value={text} onChange={onChange} notionOnly={notionRead} />;
       if (widget === "mail_folder")
         return (
           <MailFolderPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.folder ?? ""))} />
@@ -424,8 +434,9 @@ function ArrayControl({
 
 /** Picks a connection by name (Settings → Connections). A name that no
  * longer exists stays selected, flagged, so a run's error makes sense. */
-function ConnectionPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
-  const list = useConnections((s) => s.list);
+function ConnectionPicker({ id, value, onChange, notionOnly }: { id: string; value: string; onChange: (v: JsonValue) => void; notionOnly?: boolean }) {
+  const connections = useConnections((s) => s.list);
+  const list = notionOnly ? connections.filter((connection) => connection.kind === "notion") : connections;
   const loaded = useConnections((s) => s.loaded);
   useEffect(() => {
     if (!loaded) void useConnections.getState().load();
@@ -449,7 +460,7 @@ function ConnectionPicker({ id, value, onChange }: { id: string; value: string; 
         ))}
         {missing && <option value={value}>{value} (missing)</option>}
       </select>
-      {(missing || (loaded && list.length === 0)) && (
+      {!notionOnly && (missing || (loaded && list.length === 0)) && (
         <button
           type="button"
           onClick={() => useAi.getState().openSettings("connections")}

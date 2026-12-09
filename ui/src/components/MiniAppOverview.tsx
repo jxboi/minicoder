@@ -457,7 +457,7 @@ export function LatestView({
           </p>
         ) : (
           <p className="text-[12px] text-muted" data-latest-empty="empty">
-            No records yet. Use Try it to add one.
+            No records yet. Use Test form to add one.
           </p>
         )
       ) : (

@@ -18,8 +18,15 @@ pub async fn bundle_export(
     db: State<'_, Db>,
     id: String,
     description: Option<String>,
+    include_tests: Option<bool>,
 ) -> CmdResult<Bundle> {
-    flow_app::bundle::export(&db, &id, description.as_deref().unwrap_or_default()).await
+    flow_app::bundle::export_with_tests(
+        &db,
+        &id,
+        description.as_deref().unwrap_or_default(),
+        include_tests.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -52,6 +59,18 @@ pub async fn bundle_export_file<R: Runtime>(
 ) -> CmdResult<Option<String>> {
     let bundle =
         flow_app::bundle::export(&db, &id, description.as_deref().unwrap_or_default()).await?;
+    save_bundle(app, bundle).await
+}
+
+#[tauri::command]
+pub async fn bundle_save_reviewed<R: Runtime>(
+    app: AppHandle<R>,
+    bundle: Bundle,
+) -> CmdResult<Option<String>> {
+    save_bundle(app, bundle).await
+}
+
+async fn save_bundle<R: Runtime>(app: AppHandle<R>, bundle: Bundle) -> CmdResult<Option<String>> {
     let name = format!("{}.{BUNDLE_EXTENSION}", file_stem(&bundle.name));
     let Some(path) = pick(move || {
         app.dialog()

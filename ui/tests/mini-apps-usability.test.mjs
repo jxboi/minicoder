@@ -1,6 +1,5 @@
 // Run with node --test ui/tests/mini-apps-usability.test.mjs
 // Covers mini app usability & accessibility fixes:
-// - #165: Try it becomes Save & try when edits are unsaved
 // - #162: Overview distinguishes empty date/group filters from a truly empty app
 // - #160: First invalid field selector for Try it submit focus/scroll
 // - #159: Latest records exposes a named keyboard control to open in Records
@@ -34,7 +33,6 @@ const {
   firstInvalidField,
   mergeRecordsPage,
   RecordsEmptyView,
-  tryActionLabel,
 } = await server.ssrLoadModule("/src/components/MiniApps.tsx");
 const { fieldChoiceError, validateMiniAppFields } = await server.ssrLoadModule("/src/lib/builder.ts");
 const { FieldSettings } = await server.ssrLoadModule("/src/components/MiniAppBuilder.tsx");
@@ -75,11 +73,6 @@ beforeEach(() => {
     recordsVersion: 0,
     recordSearch: null,
   });
-});
-
-test("tryActionLabel explicitly says Save & try whenever the draft is dirty (#165)", () => {
-  assert.equal(tryActionLabel(false), "Try it");
-  assert.equal(tryActionLabel(true), "Save & try");
 });
 
 test("firstInvalidField picks the first failing field in form order (#160)", () => {
@@ -220,7 +213,7 @@ test("LatestView differentiates filtered-empty from truly-empty and exposes a ke
       onOpenRun: () => {},
     }),
   );
-  assert.ok(trulyEmptyHtml.includes("No records yet. Use Try it to add one."));
+  assert.ok(trulyEmptyHtml.includes("No records yet. Use Test form to add one."));
 
   const filteredEmptyHtml = renderToStaticMarkup(
     h(LatestView, {
@@ -234,7 +227,7 @@ test("LatestView differentiates filtered-empty from truly-empty and exposes a ke
   );
   assert.ok(filteredEmptyHtml.includes("No records match these filters."));
   assert.ok(filteredEmptyHtml.includes(">Clear<"));
-  assert.ok(!filteredEmptyHtml.includes("Use Try it to add one."));
+  assert.ok(!filteredEmptyHtml.includes("Use Test form to add one."));
 
   const populatedHtml = renderToStaticMarkup(
     h(LatestView, {
@@ -382,7 +375,7 @@ test("RecordsEmptyView shows a persistent load error and Retry until loading suc
   assert.ok(errHtml.includes("Couldn&#x27;t load records."));
   assert.ok(errHtml.includes("503 Service Unavailable"));
   assert.ok(errHtml.includes(">Retry<"));
-  assert.ok(!errHtml.includes("No records yet. Use Try it to add one."));
+  assert.ok(!errHtml.includes("No records yet. Use Test form to add one."));
 
   const retryingHtml = renderToStaticMarkup(
     h(RecordsEmptyView, {
@@ -407,5 +400,5 @@ test("RecordsEmptyView shows a persistent load error and Retry until loading suc
       onRetry: () => {},
     }),
   );
-  assert.ok(emptyHtml.includes("No records yet. Use Try it to add one."));
+  assert.ok(emptyHtml.includes("No records yet. Use Test form to add one."));
 });

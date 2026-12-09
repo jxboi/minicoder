@@ -173,6 +173,7 @@ export function httpApi(base: string): Api {
     nodeCatalog: () => call("node_catalog"),
     listWorkflows: () => call("workflow_list"),
     createWorkflow: (name) => call("workflow_create", { name }),
+    duplicateWorkflow: (id) => call("workflow_duplicate", { id }),
     loadWorkflow: (id) => call("workflow_load", { id }),
     saveWorkflow: (workflow) => call("workflow_save", { workflow }),
     renameWorkflow: (id, name) => call("workflow_rename", { id, name }),
@@ -180,6 +181,12 @@ export function httpApi(base: string): Api {
     exportWorkflow: async (id, name) => {
       const bundle = await call<Bundle>("bundle_export", { id, description: null });
       const file = `${fileStem(name)}.minicoder`;
+      download(file, JSON.stringify(bundle, null, 2) + "\n");
+      return file;
+    },
+    reviewBundleTests: (id) => call("bundle_export", { id, description: null, includeTests: true }),
+    saveReviewedBundle: async (bundle) => {
+      const file = `${fileStem(bundle.name)}.minicoder`;
       download(file, JSON.stringify(bundle, null, 2) + "\n");
       return file;
     },

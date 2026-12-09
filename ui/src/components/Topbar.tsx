@@ -209,6 +209,19 @@ function OverflowActions({
             <Download size={13} />
             <span className="flex-1 text-left">Export .minicoder…</span>
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!currentId}
+            onClick={() => {
+              setOpen(false);
+              if (currentId) void useBundles.getState().reviewTests(currentId);
+            }}
+            className="topbar-menu-item"
+          >
+            <Download size={13} />
+            <span className="flex-1 text-left">Export with saved tests…</span>
+          </button>
         </div>
       )}
     </div>

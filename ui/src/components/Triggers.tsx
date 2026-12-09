@@ -186,11 +186,19 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
   const [preview, setPreview] = useState<TriggerPreview | null>(null);
   const now = useNow();
   const key = JSON.stringify(config);
+  const [previewKey, setPreviewKey] = useState("");
   useEffect(() => {
     if (!workflowId) return;
     let stale = false;
     const t = setTimeout(() => {
-      void api.triggerPreview(workflowId, kind, config).then((p) => !stale && setPreview(p));
+      void api.triggerPreview(workflowId, kind, config).then((p) => {
+        if (!stale) {
+          setPreview(p);
+          setPreviewKey(key);
+        }
+      }).catch(() => {
+        if (!stale) setPreview(null);
+      });
     }, 150);
     return () => {
       stale = true;
@@ -203,7 +211,18 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
   const failedForm = live ? formRegistrationFailed(live) : false;
   const busy = useTriggers((s) => !!(workflowId && s.busy[workflowId]));
   const error = live?.state === "error" ? live.error : (preview?.error ?? live?.error);
-  const nextRuns = live?.nextRuns.length ? live.nextRuns : (preview?.nextRuns ?? []);
+  const zone = typeof config.timezone === "string" && config.timezone.trim() ? config.timezone.trim() : "local";
+  const nextRuns = kind === "trigger.schedule" && previewKey === key ? preview?.nextRuns ?? [] : [];
+  const formatRun = (at: number) => {
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        timeZone: zone === "local" ? undefined : zone,
+        weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).format(at);
+    } catch {
+      return whenText(at);
+    }
+  };
   const url = failedForm ? undefined : live?.url ?? preview?.url;
   const folder = live?.folder ?? preview?.folder;
   const secret = typeof config.secret === "string" ? config.secret : "";
@@ -234,10 +253,10 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
 
       {kind === "trigger.schedule" && nextRuns.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <span className="mb-1 text-[11.5px] text-subtle">{on ? "Next runs" : "Would run at"}</span>
+          <span className="mb-1 text-[11.5px] text-subtle">Next run times · {zone === "local" ? "Local time" : zone}</span>
           {nextRuns.map((at, i) => (
             <div key={at} className="trigger-time" data-first={i === 0 || undefined}>
-              <span className="tabular-nums">{whenText(at)}</span>
+              <span className="tabular-nums">{formatRun(at)}</span>
               <span className="tabular-nums text-subtle">{untilText(at, now)}</span>
             </div>
           ))}

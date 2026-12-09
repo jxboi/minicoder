@@ -274,6 +274,16 @@ export function CommandPalette() {
                 Rename workflow…
               </Item>
               {currentId && (
+                <Item value="Duplicate as draft" icon={icon(Copy)} onSelect={run(() => void useBundles.getState().duplicateDraft(currentId))}>
+                  Duplicate as draft
+                </Item>
+              )}
+              {currentId && (
+                <Item value="Export with saved tests" icon={icon(Download)} onSelect={run(() => void useBundles.getState().reviewTests(currentId))}>
+                  Export with saved tests…
+                </Item>
+              )}
+              {currentId && (
                 <Item
                   value="Export workflow"
                   keywords={["bundle", "minicoder", "share", "save as", "file"]}

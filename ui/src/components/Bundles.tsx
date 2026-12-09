@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Check, CircleAlert, LayoutTemplate, Link2, Plug, Puzzle, Search, Workflow, X } from "lucide-react";
 import clsx from "clsx";
-import { transport } from "../lib/ipc";
+import { api, transport } from "../lib/ipc";
 import { nodeIcon } from "../lib/icons";
 import { ModalDialog } from "./ModalDialog";
-import type { NeededConnection, NeededMcpServer, Template } from "../lib/types";
+import type { Bundle, NeededConnection, NeededMcpServer, Template } from "../lib/types";
 import { useWorkflows } from "../store/workflows";
 import { useGraph } from "../store/graph";
 import { replyCheckMailService, workflowNeedsProvider } from "../lib/template-review";
@@ -12,6 +12,7 @@ import { MODEL_KINDS, useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { describe } from "../store/catalog";
 import { useApp } from "../store/app";
+import { toast } from "../store/toast";
 
 function Dialog({ label, width, onClose, children }: { label: string; width: number; onClose: () => void; children: ReactNode }) {
   return (
@@ -479,6 +480,67 @@ export function ImportSummaryView({
       <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
         <button onClick={onClose} className="btn-primary" autoFocus data-modal-initial>
           Open workflow
+        </button>
+      </footer>
+    </Dialog>
+  );
+}
+
+export function ExportTestReview() {
+  const bundle = useBundles((state) => state.exportReview);
+  if (!bundle) return null;
+  return <ExportTestReviewDialog key={bundle.workflow.id} bundle={bundle} onClose={() => useBundles.setState({ exportReview: null })} />;
+}
+
+function ExportTestReviewDialog({ bundle, onClose }: { bundle: Bundle; onClose: () => void }) {
+  const [selected, setSelected] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tests = bundle.tests ?? [];
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.saveReviewedBundle({ ...bundle, tests: tests.filter((_, index) => selected.includes(index)) });
+      if (file) {
+        toast(`Exported “${bundle.name}” with ${selected.length} saved test(s).`);
+        onClose();
+      }
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog label="Review saved tests" width={620} onClose={onClose}>
+      <Header icon={<Check size={15} />} title="Review saved tests" onClose={onClose} />
+      <div className="min-h-0 space-y-3 overflow-auto p-5 text-[12.5px]">
+        <p className="text-muted">Review and select the tests to include from “{bundle.name}”. Inputs, expectations and recorded outputs may contain sensitive examples.</p>
+        {tests.map((test, index) => (
+          <div className="rounded-md border border-line p-3" key={index}>
+            <details>
+              <summary className="cursor-pointer font-medium">{test.name}</summary>
+              <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words text-[11.5px]">{JSON.stringify({
+                input: test.input,
+                expectations: test.expectations,
+                recorded: test.recorded,
+              }, null, 2)}</pre>
+            </details>
+            <label className="mt-2 flex items-center gap-2">
+              <input type="checkbox" checked={selected.includes(index)} onChange={(event) => {
+                setSelected(event.target.checked ? [...selected, index] : selected.filter((item) => item !== index));
+              }} />
+              Include {test.name}
+            </label>
+          </div>
+        ))}
+        {error && <p role="alert" className="text-danger">{error}</p>}
+      </div>
+      <footer className="flex justify-end gap-2 border-t border-line p-3">
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn-primary" disabled={busy || !selected.length} onClick={() => void save()}>
+          Export selected tests
         </button>
       </footer>
     </Dialog>
