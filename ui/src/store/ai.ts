@@ -7,6 +7,7 @@ import { toast } from "./toast";
 export const MODEL_KINDS = new Set(["ai.prompt", "ai.agent", "ai.classify", "ai.extract", "ai.summarize"]);
 
 export type SettingsSection = "ai" | "connections" | "mcp" | "plugins" | "triggers" | "routines" | "appearance";
+export type SettingsFocus = "localNetwork";
 
 interface AiState {
   settings: AiSettings;
@@ -20,7 +21,9 @@ interface AiState {
   /** A name to start a new connection or MCP server with (from an
    * import's "not set up here" list). */
   prefill: { name: string; kind?: ConnectionKind | null } | null;
-  openSettings: (section: SettingsSection, prefill?: NonNullable<AiState["prefill"]>) => void;
+  /** Optional control to scroll into view and focus when opening a section (#250). */
+  focus: SettingsFocus | null;
+  openSettings: (section: SettingsSection, prefill?: NonNullable<AiState["prefill"]>, focus?: SettingsFocus) => void;
   load: () => Promise<void>;
   update: (patch: Partial<AiSettings>) => void;
   setKey: (provider: ProviderKind, key: string) => Promise<boolean>;
@@ -35,13 +38,14 @@ export const useAi = create<AiState>()((set, get) => ({
   loaded: false,
   open: false,
   setOpen: (open) => {
-    set(open ? { open } : { open, prefill: null });
+    set(open ? { open } : { open, prefill: null, focus: null });
     if (open) void get().load();
   },
   section: "ai",
   prefill: null,
-  openSettings: (section, prefill) => {
-    set({ section, prefill: prefill ?? null });
+  focus: null,
+  openSettings: (section, prefill, focus) => {
+    set({ section, prefill: prefill ?? null, focus: focus ?? null });
     get().setOpen(true);
   },
 

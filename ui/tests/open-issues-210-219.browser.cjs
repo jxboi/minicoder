@@ -156,10 +156,10 @@ async function verify() {
       await page.getByTitle("New from template").click();
       const gallery = page.getByRole("dialog", { name: "New from template" });
       await gallery.locator('[data-template="workshop-signup"]').click();
-      const report = page.getByRole("dialog", { name: "Import summary" });
-      await report.waitFor();
-      await report.getByRole("button", { name: "Open workflow", exact: true }).click();
-      await report.waitFor({ state: "hidden" });
+      await gallery.waitFor({ state: "hidden" });
+      assert.equal(await page.getByRole("dialog", { name: "Import summary" }).count(), 0);
+      await page.locator("[data-template-created]").waitFor();
+      await page.locator("[data-template-editor-link]").click();
       await page.getByTitle("Fit view (F)", { exact: true }).click();
       await button("Publish").click();
       await page.locator(".routine-popover").getByRole("button", { name: "Publish", exact: true }).click();

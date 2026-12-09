@@ -24,7 +24,7 @@ import { ModalDialog } from "./ModalDialog";
 import { DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
 import { MiniAppShare } from "./MiniAppShare";
-import { DEFAULT_SETTINGS, isDirty, useMiniApps, type MiniAppTab } from "../store/miniApps";
+import { DEFAULT_SETTINGS, EMPTY_RECORD_FILTERS, isDirty, useMiniApps, type MiniAppTab, type RecordFilters } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
 import { toast } from "../store/toast";
@@ -590,14 +590,97 @@ const RECORD_SOURCES: [NonNullable<RecordQuery["source"]> | "", string][] = [
   ["import", "Import"],
 ];
 
+export function RecordsFiltersBarView({
+  typed,
+  from,
+  to,
+  source,
+  filtered,
+  invalidRange,
+  hasLoaded,
+  total,
+  exportDisabled,
+  onTypedChange,
+  onFromChange,
+  onToChange,
+  onSourceChange,
+  onClear,
+  onExport,
+}: {
+  typed: string;
+  from: string;
+  to: string;
+  source: RecordQuery["source"];
+  filtered: boolean;
+  invalidRange: boolean;
+  hasLoaded: boolean;
+  total: number;
+  exportDisabled: boolean;
+  onTypedChange: (value: string) => void;
+  onFromChange: (value: string) => void;
+  onToChange: (value: string) => void;
+  onSourceChange: (value: RecordQuery["source"]) => void;
+  onClear: () => void;
+  onExport: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="mini-app-search">
+        <Search size={13} className="text-subtle" />
+        <input
+          aria-label="Search records"
+          placeholder="Confirmation number or any answer"
+          value={typed}
+          onChange={(e) => onTypedChange(e.target.value)}
+        />
+      </label>
+      <DateRangeInputs from={from} to={to} onFromChange={onFromChange} onToChange={onToChange} />
+      <label className="flex items-center gap-2 text-[12px] text-muted">
+        Source
+        <select
+          className="field"
+          value={source ?? ""}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            onSourceChange(RECORD_SOURCES.find(([key]) => key === value)?.[0] || null);
+          }}
+        >
+          {RECORD_SOURCES.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {filtered && (
+        <button type="button" className="btn h-7 text-[11.5px]" onClick={onClear}>
+          <X size={11} /> Clear
+        </button>
+      )}
+      <span className="flex-1" />
+      {invalidRange ? (
+        <span className="text-[11.5px] font-medium text-[var(--danger)]" data-records-total>
+          Invalid date range
+        </span>
+      ) : hasLoaded && (
+        <span className="text-[11.5px] text-muted tabular-nums" data-records-total>
+          {total} {total === 1 ? "record" : "records"}
+          {filtered ? (total === 1 ? " matches" : " match") : ""}
+        </span>
+      )}
+      <button type="button" className="btn h-7" onClick={onExport} disabled={exportDisabled}>
+        <Download size={12} /> Export CSV
+      </button>
+    </div>
+  );
+}
+
 function RecordsPane({ app }: { app: MiniApp }) {
   const version = useMiniApps((s) => s.recordsVersion);
   const asked = useMiniApps((s) => s.recordSearch);
-  const [search, setSearch] = useState(asked ?? "");
-  const [typed, setTyped] = useState(asked ?? "");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [source, setSource] = useState<RecordQuery["source"]>(null);
+  const filters = useMiniApps((s) => s.recordFilters[app.id] ?? EMPTY_RECORD_FILTERS);
+  const { typed, search, from, to, source } = filters;
+  const setFilters = (patch: Partial<RecordFilters>) => useMiniApps.getState().setRecordFilters(app.id, patch);
   const [records, setRecords] = useState<MiniAppRecord[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
@@ -640,18 +723,21 @@ function RecordsPane({ app }: { app: MiniApp }) {
   // A record picked on Overview or Try it: search for it once.
   useEffect(() => {
     if (asked == null) return;
-    setTyped(asked);
-    setSearch(asked);
-    setFrom("");
-    setTo("");
-    setSource(null);
+    useMiniApps.getState().setRecordFilters(app.id, {
+      typed: asked,
+      search: asked,
+      from: "",
+      to: "",
+      source: null,
+    });
     useMiniApps.setState({ recordSearch: null });
-  }, [asked]);
+  }, [app.id, asked]);
 
   useEffect(() => {
-    const t = setTimeout(() => setSearch(typed.trim()), 200);
+    if (typed.trim() === search) return;
+    const t = setTimeout(() => useMiniApps.getState().setRecordFilters(app.id, { search: typed.trim() }), 200);
     return () => clearTimeout(t);
-  }, [typed]);
+  }, [app.id, search, typed]);
 
   useEffect(() => {
     const r = ++request.current;
@@ -753,55 +839,23 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const filtered = !!(search || from || to || source);
   return (
     <div className="mini-app-pane flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="mini-app-search">
-          <Search size={13} className="text-subtle" />
-          <input
-            aria-label="Search records"
-            placeholder="Confirmation number or any answer"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-        </label>
-        <DateRangeInputs from={from} to={to} onFromChange={setFrom} onToChange={setTo} />
-        <label className="flex items-center gap-2 text-[12px] text-muted">
-          Source
-          <select className="field" value={source ?? ""} onChange={(e) => {
-            const value = e.currentTarget.value;
-            setSource(RECORD_SOURCES.find(([key]) => key === value)?.[0] || null);
-          }}>
-            {RECORD_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        {filtered && (
-          <button
-            className="btn h-7 text-[11.5px]"
-            onClick={() => {
-              setTyped("");
-              setSearch("");
-              setFrom("");
-              setTo("");
-              setSource(null);
-            }}
-          >
-            <X size={11} /> Clear
-          </button>
-        )}
-        <span className="flex-1" />
-        {invalidRange ? (
-          <span className="text-[11.5px] font-medium text-[var(--danger)]" data-records-total>
-            Invalid date range
-          </span>
-        ) : hasLoaded && (
-          <span className="text-[11.5px] text-muted tabular-nums" data-records-total>
-            {total} {total === 1 ? "record" : "records"}
-            {filtered ? (total === 1 ? " matches" : " match") : ""}
-          </span>
-        )}
-        <button className="btn h-7" onClick={() => void exportCsv()} disabled={invalidRange || total === 0 || loading || !!loadError || typed.trim() !== search || prevQuery.current !== query}>
-          <Download size={12} /> Export CSV
-        </button>
-      </div>
+      <RecordsFiltersBarView
+        typed={typed}
+        from={from}
+        to={to}
+        source={source}
+        filtered={filtered}
+        invalidRange={invalidRange}
+        hasLoaded={hasLoaded}
+        total={total}
+        exportDisabled={invalidRange || total === 0 || loading || !!loadError || typed.trim() !== search || prevQuery.current !== query}
+        onTypedChange={(value) => setFilters({ typed: value })}
+        onFromChange={(value) => setFilters({ from: value })}
+        onToChange={(value) => setFilters({ to: value })}
+        onSourceChange={(value) => setFilters({ source: value })}
+        onClear={() => useMiniApps.getState().clearRecordFilters(app.id)}
+        onExport={() => void exportCsv()}
+      />
       <DateRangeStatus from={from} to={to} />
 
       {loadError && records.length > 0 && (
