@@ -1,9 +1,66 @@
 import { create } from "zustand";
 import { errorMessage } from "../lib/errors";
-import { api } from "../lib/ipc";
-import type { ImportReport, Template } from "../lib/types";
+import { api, transport } from "../lib/ipc";
+import type { ImportReport, Template, WireEdge, WireNode } from "../lib/types";
+import { useApp } from "./app";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
+
+export const SAMPLE_TEMPLATE_ID = "shift-brief";
+
+const SAMPLE_WORKFLOW: { name: string; nodes: WireNode[]; edges: WireEdge[] } = {
+  name: "Singapore Shift Brief",
+  nodes: [
+    {
+      id: "clock",
+      kind: "trigger.schedule",
+      label: "Singapore minute tick",
+      position: { x: 60, y: 80 },
+      config: { cron: "* * * * *", timezone: "Asia/Singapore" },
+    },
+    {
+      id: "brief",
+      kind: "data.transform",
+      label: "Format scheduled brief",
+      position: { x: 380, y: 80 },
+      config: { template: "Shift pulse at {{ input.time }} ({{ input.timezone }})" },
+    },
+    {
+      id: "scheduled",
+      kind: "output.display",
+      label: "Scheduled shift pulse",
+      position: { x: 700, y: 80 },
+      config: { title: "Scheduled shift pulse" },
+    },
+    {
+      id: "desk",
+      kind: "trigger.manual",
+      label: "Handover form",
+      position: { x: 60, y: 260 },
+      config: { fields: [{ name: "note", type: "text", value: "Night shift handed over" }] },
+    },
+    {
+      id: "handover",
+      kind: "data.transform",
+      label: "Format desk handover",
+      position: { x: 380, y: 260 },
+      config: { template: "Desk handover: {{ input.note }}" },
+    },
+    {
+      id: "manual",
+      kind: "output.display",
+      label: "Manual handover",
+      position: { x: 700, y: 260 },
+      config: { title: "Manual handover" },
+    },
+  ],
+  edges: [
+    { id: "clock.out-brief", source: "clock", sourcePort: "out", target: "brief", targetPort: "in" },
+    { id: "brief.out-scheduled", source: "brief", sourcePort: "out", target: "scheduled", targetPort: "in" },
+    { id: "desk.out-handover", source: "desk", sourcePort: "out", target: "handover", targetPort: "in" },
+    { id: "handover.out-manual", source: "handover", sourcePort: "out", target: "manual", targetPort: "in" },
+  ],
+};
 
 interface BundlesState {
   /** The "New from template" gallery. */
@@ -22,6 +79,8 @@ interface BundlesState {
   exportWorkflow: (id: string) => Promise<void>;
   importFile: () => Promise<void>;
   useTemplate: (id: string) => Promise<void>;
+  /** Opens a ready-to-run sample workflow directly without AI or an account (#233). */
+  useSampleWorkflow: () => Promise<void>;
   closeReport: () => void;
 }
 
@@ -91,6 +150,38 @@ export const useBundles = create<BundlesState>()((set, get) => ({
       await imported(await api.useTemplate(id), "template", id);
     } catch (e) {
       toast(`Couldn't use the template: ${e}`, 6000);
+    } finally {
+      set({ busy: false });
+    }
+  },
+
+  useSampleWorkflow: async () => {
+    if (get().busy) return;
+    set({ busy: true });
+    try {
+      if (!(await useWorkflows.getState().flush())) return;
+      let workflowId: string;
+      let workflowName = SAMPLE_WORKFLOW.name;
+      if (transport === "simulator") {
+        const wf = await api.createWorkflow(SAMPLE_WORKFLOW.name);
+        await api.saveWorkflow({ id: wf.id, name: wf.name, nodes: SAMPLE_WORKFLOW.nodes, edges: SAMPLE_WORKFLOW.edges });
+        workflowId = wf.id;
+        workflowName = wf.name;
+      } else {
+        const report = await api.useTemplate(SAMPLE_TEMPLATE_ID);
+        workflowId = report.workflowId;
+        workflowName = report.name;
+      }
+      await useWorkflows.getState().refresh();
+      await useWorkflows.getState().open(workflowId);
+      if (useWorkflows.getState().currentId !== workflowId) return;
+      toast(
+        useApp.getState().mode === "preview"
+          ? `Opened sample workflow “${workflowName}” — click Run to try it.`
+          : `Opened sample workflow “${workflowName}”.`,
+      );
+    } catch (e) {
+      toast(`Couldn't open sample workflow: ${e}`, 6000);
     } finally {
       set({ busy: false });
     }

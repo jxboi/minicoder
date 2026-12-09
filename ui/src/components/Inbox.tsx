@@ -12,7 +12,7 @@ import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
 import { EmailCard, FROM_MINI_APP } from "./EmailCard";
 import { AnswerFields } from "../preview/AnswerFields";
-import { isNotionDestinationWait, NotionDestinationChoices } from "../preview/NotionDestinationChoices";
+import { isNotionDestinationWait, NotionDestinationChoicesView, waitOptionLabel } from "../preview/NotionDestinationChoices";
 import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, OutboxEmail, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
@@ -196,9 +196,33 @@ export function useApprovals(): OpenWait[] {
 function ApprovalRow({ w }: { w: OpenWait }) {
   const busy = useWaits((s) => !!s.busy[waitId(w)]);
   const workflow = useWorkflows((s) => s.list.find((x) => x.id === w.workflowId)?.name);
+  return (
+    <ApprovalRowView
+      w={w}
+      workflow={workflow}
+      busy={busy}
+      onOpenRun={() => void openRun(w.runId)}
+      onAnswer={(choice) => void useWaits.getState().answer(w, choice)}
+    />
+  );
+}
+
+export function ApprovalRowView({
+  w,
+  workflow,
+  busy,
+  onOpenRun,
+  onAnswer,
+}: {
+  w: OpenWait;
+  workflow?: string;
+  busy: boolean;
+  onOpenRun: () => void;
+  onAnswer: (choice: string) => void;
+}) {
   const destination = isNotionDestinationWait(w);
   const open = (
-    <button className="inbox-run" onClick={() => void openRun(w.runId)} title="Open the run in Preview">
+    <button className="inbox-run" onClick={onOpenRun} title="Open the run in Preview">
       <ExternalLink size={11} /> Open run
     </button>
   );
@@ -207,7 +231,7 @@ function ApprovalRow({ w }: { w: OpenWait }) {
       <div className="inbox-row-meta">
         <span className="font-medium text-text">{workflow ?? "Workflow"}</span>
         <span>·</span>
-        <span>{destination ? "Waiting for a Notion destination" : "Waiting for your approval"}</span>
+        <span>{destination ? "Choose destination" : "Waiting for your approval"}</span>
         <span className="flex-1" />
         <span title={new Date(w.wait.since).toLocaleString()}>paused {relativeTime(w.wait.since)}</span>
       </div>
@@ -216,7 +240,7 @@ function ApprovalRow({ w }: { w: OpenWait }) {
         <span className="min-w-0 whitespace-pre-wrap break-words">{w.wait.message}</span>
       </div>
       {destination ? (
-        <NotionDestinationChoices w={w}>{open}</NotionDestinationChoices>
+        <NotionDestinationChoicesView w={w} busy={busy} onAnswer={onAnswer}>{open}</NotionDestinationChoicesView>
       ) : (
         <div className="label-proposal-actions flex-wrap">
           {open}
@@ -232,9 +256,9 @@ function ApprovalRow({ w }: { w: OpenWait }) {
                 key={o}
                 className={i === 0 ? "label-approve" : "routine-quiet"}
                 disabled={busy}
-                onClick={() => void useWaits.getState().answer(w, o)}
+                onClick={() => onAnswer(o)}
               >
-                {i === 0 && <Check size={12} />} {busy && i === 0 ? "Working…" : o}
+                {i === 0 && <Check size={12} />} {busy && i === 0 ? "Working…" : waitOptionLabel(w, o)}
               </button>
             ))
             .reverse()}

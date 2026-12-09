@@ -597,11 +597,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
     [],
   );
 
-  // A record picked on Overview: search for it once.
+  // A record picked on Overview or Try it: search for it once.
   useEffect(() => {
     if (asked == null) return;
     setTyped(asked);
     setSearch(asked);
+    setFrom("");
+    setTo("");
+    setSource(null);
     useMiniApps.setState({ recordSearch: null });
   }, [asked]);
 
@@ -906,8 +909,48 @@ export function RecordsEmptyView({
   );
 }
 
+export function TryConfirmationView({
+  done,
+  onViewRecord,
+  onAgain,
+}: {
+  done: Submitted;
+  onViewRecord: (confirmation: string) => void;
+  onAgain: () => void;
+}) {
+  const full = done.record.status === "full";
+  return (
+    <div className="mt-4 flex flex-col gap-3" data-try-result>
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[12px]"
+        data-try-practice-banner
+      >
+        <div className="min-w-0">
+          <p className="font-medium text-text">Practice submission saved</p>
+          <p className="text-[11.5px] text-muted">Saved in Records as practice. Below is what guests see:</p>
+        </div>
+        <button
+          type="button"
+          className="btn h-7 shrink-0 text-[11.5px]"
+          onClick={() => onViewRecord(done.record.confirmation)}
+          data-view-practice-record
+        >
+          View practice record
+        </button>
+      </div>
+      <div className={clsx(full ? "mini-app-full" : "mini-app-thanks", "!mt-0")} data-try-thanks data-status={done.record.status ?? undefined}>
+        <p className="whitespace-pre-wrap">{done.message}</p>
+        <p className="mt-2 font-mono text-[12px] text-muted">{done.record.confirmation}</p>
+        <button className="btn mt-3" onClick={onAgain}>
+          Submit another
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** **Try it**: the form as people will see it. A valid submission adds a
- * record with source `page`. With events linked it shows the event (**One
+ * record with source `practice`. With events linked it shows the event (**One
  * event**) or lets the guest pick one (**Guest picks**), with seats left
  * when few are, and says so when one is full. */
 function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
@@ -982,7 +1025,6 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
     setProblem(null);
   };
 
-  const full = done?.record.status === "full";
   return (
     <aside className="mini-app-try" aria-label="Try it">
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
@@ -1015,13 +1057,11 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
           </div>
         )}
         {done ? (
-          <div className={full ? "mini-app-full" : "mini-app-thanks"} data-try-thanks data-status={done.record.status ?? undefined}>
-            <p className="whitespace-pre-wrap">{done.message}</p>
-            <p className="mt-2 font-mono text-[12px] text-muted">{done.record.confirmation}</p>
-            <button className="btn mt-3" onClick={again}>
-              Submit another
-            </button>
-          </div>
+          <TryConfirmationView
+            done={done}
+            onViewRecord={(confirmation) => useMiniApps.getState().showRecord(confirmation)}
+            onAgain={again}
+          />
         ) : refused ? (
           <div className="mini-app-full" data-try-refused>
             <p>{refused}</p>

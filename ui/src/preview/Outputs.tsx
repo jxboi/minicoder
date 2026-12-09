@@ -1,9 +1,11 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { Markdown } from "./Markdown";
-import { MonitorPlay } from "lucide-react";
+import { MonitorPlay, Pencil, Play } from "lucide-react";
 import { Json, CopyButton, RunError } from "../inspector/RunPanel";
 import type { FormField } from "../lib/form-fields";
 import type { JsonValue, WireNode } from "../lib/types";
+import { useApp } from "../store/app";
+import { useBundles } from "../store/bundles";
 import { useGraph } from "../store/graph";
 import { applyRunInputToForm, fieldsOf, snapshotFormInput, triggerOf, usePreview } from "../store/preview";
 import { useWorkflows } from "../store/workflows";
@@ -144,26 +146,62 @@ function RunInputsNotice({ className }: { className?: string }) {
   );
 }
 
+export function OutputsEmptyView({
+  emptyWorkflow,
+  busy,
+  onOpenEditor,
+  onTrySample,
+}: {
+  emptyWorkflow: boolean;
+  busy: boolean;
+  onOpenEditor: () => void;
+  onTrySample: () => void;
+}) {
+  return (
+    <div className="grid flex-1 place-items-center p-6">
+      <div className="flex max-w-[340px] flex-col items-center gap-2 text-center">
+        <div className="grid size-9 place-items-center rounded-lg border border-line bg-surface text-subtle">
+          <MonitorPlay size={16} />
+        </div>
+        <p className="font-medium">{emptyWorkflow ? "Empty workflow" : "No Display nodes"}</p>
+        <p className="text-muted">
+          {emptyWorkflow
+            ? "Add nodes in the editor, or try a sample workflow that runs without an account."
+            : "Add a Display node in the editor to show results here. Meanwhile, click any node on the map for its outputs."}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          {emptyWorkflow && (
+            <button type="button" className="btn-primary" disabled={busy} onClick={onTrySample} data-try-sample-workflow>
+              <Play size={12} className="mr-1.5" />
+              Try a sample workflow
+            </button>
+          )}
+          <button type="button" className="btn" onClick={onOpenEditor} data-open-editor>
+            <Pencil size={12} />
+            Open editor
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** The run panel: what the workflow's Display nodes show, live. */
 export function Outputs() {
   const graph = useViewGraph();
   const displays = useMemo(() => displaysOf(graph), [graph]);
+  const busy = useBundles((s) => s.busy);
 
   if (displays.length === 0) {
     return (
       <div className="flex h-full flex-col">
         <RunInputsNotice className="mx-4 mt-4" />
-        <div className="grid flex-1 place-items-center p-6">
-          <div className="flex max-w-[300px] flex-col items-center gap-2 text-center">
-            <div className="grid size-9 place-items-center rounded-lg border border-line bg-surface text-subtle">
-              <MonitorPlay size={16} />
-            </div>
-            <p className="font-medium">No Display nodes</p>
-            <p className="text-muted">
-              Add a Display node in the editor to show results here. Meanwhile, click any node on the map for its outputs.
-            </p>
-          </div>
-        </div>
+        <OutputsEmptyView
+          emptyWorkflow={graph.nodes.length === 0}
+          busy={busy}
+          onOpenEditor={() => useApp.getState().setMode("editor")}
+          onTrySample={() => void useBundles.getState().useSampleWorkflow()}
+        />
       </div>
     );
   }

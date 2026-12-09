@@ -45,7 +45,8 @@ export const useWaits = create<WaitsState>()((set) => ({
     const id = waitId(w);
     set((s) => ({ busy: { ...s.busy, [id]: true } }));
     try {
-      if (choice === "Approve" && w.wait.key.split("/").at(-1)?.startsWith("notion-write:") && !(await useWorkflows.getState().flush()))
+      const key = w.wait.key.split("/").at(-1);
+      if (choice !== "Reject" && choice !== "Cancel" && key?.startsWith("notion-write:") && !key.startsWith("notion-write:destination:") && !(await useWorkflows.getState().flush()))
         throw new Error("Save the draft before approving this Notion write.");
       await api.answerWait(w.runId, w.wait.key, { choice, comment });
     } catch (e) {
