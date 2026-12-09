@@ -589,6 +589,7 @@ function browserRoutines(): Pick<
       queue: [],
       runner,
       forms: [],
+      webhooks: [],
     }),
     routineHistory: async () => [],
     labelProposals: async () => [],

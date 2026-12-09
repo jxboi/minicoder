@@ -24,6 +24,10 @@ thanks: string,
  */
 respond: string, 
 /**
+ * Optional organizer contact shown when a run fails after receiving answers.
+ */
+contact?: string, 
+/**
  * When set, the page asks for it (Phase 5).
  */
 accessCode: string, 

@@ -321,6 +321,104 @@ pub struct RunRecord {
     pub waits: Vec<Wait>,
 }
 
+/// Log marker written by Notion write nodes immediately after an explicit Approve choice.
+pub const NOTION_WRITE_APPROVED_LOG: &str = "Approved Notion write.";
+/// Log marker written when destination discovery is cancelled before write review.
+pub const NOTION_DESTINATION_CANCELLED_LOG: &str =
+    "Destination selection cancelled. Nothing was written to Notion.";
+
+/// Summarizes Notion write approval outcomes in plain language for Preview and History.
+pub fn notion_write_outcome(record: &RunRecord) -> Option<String> {
+    let mut outcomes: Vec<(String, String)> = Vec::new();
+    for node in &record.workflow.nodes {
+        let is_create = node.kind == "output.notion_create_page";
+        let is_update = node.kind == "output.notion_update_page";
+        if !is_create && !is_update {
+            continue;
+        }
+        let Some(trace) = record.nodes.get(&node.id) else {
+            continue;
+        };
+        let label = node
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(if is_create {
+                "Create Notion page"
+            } else {
+                "Update Notion page"
+            })
+            .to_string();
+        let outcome = match trace.status {
+            NodeStatus::Done => {
+                let status = trace
+                    .outputs
+                    .as_ref()
+                    .and_then(|o| o.get("out"))
+                    .and_then(|v| v.get("status"))
+                    .and_then(Value::as_str);
+                match status {
+                    Some("written") => Some(if is_create {
+                        "Approved · Notion page created".to_string()
+                    } else {
+                        "Approved · Notion page updated".to_string()
+                    }),
+                    Some("rejected") => {
+                        if trace
+                            .logs
+                            .iter()
+                            .any(|l| l == NOTION_DESTINATION_CANCELLED_LOG)
+                        {
+                            Some("Cancelled · nothing was written".to_string())
+                        } else {
+                            Some("Rejected · nothing was written".to_string())
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            NodeStatus::Failed => {
+                let was_approved = trace.logs.iter().any(|l| l == NOTION_WRITE_APPROVED_LOG);
+                if was_approved {
+                    if trace
+                        .error
+                        .as_deref()
+                        .is_some_and(|e| e.contains("delivery is uncertain"))
+                    {
+                        Some("Approved · delivery uncertain".to_string())
+                    } else {
+                        Some("Approved · write failed".to_string())
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
+            outcomes.push((label, outcome));
+        }
+    }
+    match outcomes.len() {
+        0 => None,
+        1 => Some(outcomes.remove(0).1),
+        _ => {
+            if outcomes.windows(2).all(|w| w[0].1 == w[1].1) {
+                Some(outcomes.remove(0).1)
+            } else {
+                Some(
+                    outcomes
+                        .into_iter()
+                        .map(|(label, outcome)| format!("{label}: {outcome}"))
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            }
+        }
+    }
+}
+
 impl RunRecord {
     /// Input plus output tokens over every node.
     pub fn total_tokens(&self) -> u64 {
@@ -343,6 +441,7 @@ impl RunRecord {
             from_node: self.from_node.clone(),
             tokens: self.total_tokens(),
             trigger: self.trigger.clone(),
+            outcome: notion_write_outcome(self),
         }
     }
 }
@@ -371,4 +470,182 @@ pub struct RunSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trigger: Option<RunTrigger>,
+    /// Plain-language outcome of any Notion write approval in this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outcome: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Node, Position};
+    use serde_json::json;
+
+    fn notion_record(nodes: Vec<(&str, &str, Option<&str>, NodeTrace)>) -> RunRecord {
+        let mut traces = BTreeMap::new();
+        let wf_nodes = nodes
+            .into_iter()
+            .map(|(id, kind, label, trace)| {
+                traces.insert(id.to_string(), trace);
+                Node {
+                    id: id.to_string(),
+                    kind: kind.to_string(),
+                    label: label.map(String::from),
+                    position: Position { x: 0.0, y: 0.0 },
+                    config: Value::Null,
+                    pinned: None,
+                }
+            })
+            .collect();
+        RunRecord {
+            id: "run-1".into(),
+            workflow_id: "wf-1".into(),
+            started_at: 100,
+            duration_ms: 50,
+            status: RunStatus::Succeeded,
+            error: None,
+            input: Value::Null,
+            from_node: None,
+            trigger: None,
+            workflow: Workflow {
+                id: "wf-1".into(),
+                name: "Test".into(),
+                nodes: wf_nodes,
+                ..Default::default()
+            },
+            nodes: traces,
+            waits: Vec::new(),
+        }
+    }
+
+    fn written_trace() -> NodeTrace {
+        let mut outputs = Ports::new();
+        outputs.insert("out".into(), json!({ "status": "written", "pageId": "p1" }));
+        NodeTrace {
+            status: NodeStatus::Done,
+            outputs: Some(outputs),
+            ..Default::default()
+        }
+    }
+
+    fn rejected_trace(logs: Vec<&str>) -> NodeTrace {
+        let mut outputs = Ports::new();
+        outputs.insert("out".into(), json!({ "status": "rejected" }));
+        NodeTrace {
+            status: NodeStatus::Done,
+            outputs: Some(outputs),
+            logs: logs.into_iter().map(String::from).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn notion_write_outcome_distinguishes_reject_cancel_write_and_failures() {
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_create_page",
+                None,
+                written_trace()
+            )]))
+            .as_deref(),
+            Some("Approved · Notion page created")
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_update_page",
+                None,
+                written_trace()
+            )]))
+            .as_deref(),
+            Some("Approved · Notion page updated")
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_create_page",
+                None,
+                rejected_trace(vec![
+                    "Rejected Notion write. Nothing was written to Notion."
+                ])
+            )]))
+            .as_deref(),
+            Some("Rejected · nothing was written")
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_create_page",
+                None,
+                rejected_trace(vec![NOTION_DESTINATION_CANCELLED_LOG])
+            )]))
+            .as_deref(),
+            Some("Cancelled · nothing was written")
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_create_page",
+                None,
+                NodeTrace {
+                    status: NodeStatus::Failed,
+                    logs: vec![NOTION_WRITE_APPROVED_LOG.into()],
+                    error: Some("delivery is uncertain: timed out".into()),
+                    ..Default::default()
+                }
+            )]))
+            .as_deref(),
+            Some("Approved · delivery uncertain")
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_create_page",
+                None,
+                NodeTrace {
+                    status: NodeStatus::Failed,
+                    logs: vec![NOTION_WRITE_APPROVED_LOG.into()],
+                    error: Some("403 Forbidden".into()),
+                    ..Default::default()
+                }
+            )]))
+            .as_deref(),
+            Some("Approved · write failed")
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![(
+                "n1",
+                "output.notion_create_page",
+                None,
+                NodeTrace {
+                    status: NodeStatus::Failed,
+                    error: Some("Select a parent first".into()),
+                    ..Default::default()
+                }
+            )])),
+            None
+        );
+        assert_eq!(
+            notion_write_outcome(&notion_record(vec![
+                (
+                    "n1",
+                    "output.notion_create_page",
+                    Some("Create summary"),
+                    written_trace(),
+                ),
+                (
+                    "n2",
+                    "output.notion_update_page",
+                    Some("Archive old"),
+                    rejected_trace(vec![]),
+                ),
+            ]))
+            .as_deref(),
+            Some(
+                "Create summary: Approved · Notion page created; Archive old: Rejected · nothing was written"
+            )
+        );
+    }
 }

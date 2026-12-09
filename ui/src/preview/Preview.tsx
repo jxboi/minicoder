@@ -4,6 +4,7 @@ import { ArrowLeft, CornerLeftUp, Play } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { openRun, replay, usePreview } from "../store/preview";
 import { useGraph } from "../store/graph";
+import { notionOutcomeTone, notionWriteOutcomeFromNodes } from "../lib/notion-outcome";
 import { Compare } from "./Compare";
 import { ExecutionMap } from "./ExecutionMap";
 import { History } from "./History";
@@ -11,7 +12,7 @@ import { InputForm } from "./InputForm";
 import { ReviewTestAction, Tests } from "./Tests";
 import { Outputs } from "./Outputs";
 import { TracePanel } from "./Trace";
-import { useViewGraph, useViewSummary } from "./view";
+import { useAllNodeRuns, useViewGraph, useViewSummary } from "./view";
 import { Waits } from "./Waits";
 
 /** The Preview page: run the workflow the way its user would (a form in,
@@ -77,7 +78,9 @@ function RunBar() {
   const runs = usePreview((s) => s.runs);
   const summary = useViewSummary();
   const graph = useViewGraph();
+  const allNodeRuns = useAllNodeRuns();
   const hasNodes = useGraph((s) => s.nodes.length > 0);
+  const notionOutcome = notionWriteOutcomeFromNodes(graph.nodes, allNodeRuns);
   const fromName = summary.fromNode
     ? (graph.nodes.find((n) => n.id === summary.fromNode)?.label ?? "a node")
     : null;
@@ -127,6 +130,15 @@ function RunBar() {
       )}
       {fromName && <span className="history-tag">re-run from {fromName}</span>}
       {summary.replayed && !opened && <span className="history-tag" data-replayed-badge>replayed</span>}
+      {notionOutcome && (
+        <span
+          className="history-tag"
+          data-notion-outcome={notionOutcomeTone(notionOutcome)}
+          title="Notion write approval outcome"
+        >
+          {notionOutcome}
+        </span>
+      )}
       {summary.error && status === "failed" && (
         <span className="min-w-0 truncate text-[var(--danger)]" title={summary.error}>
           {summary.error}

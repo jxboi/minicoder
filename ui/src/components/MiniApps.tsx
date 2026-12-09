@@ -86,7 +86,7 @@ const PAGE = 50;
 const MINI_APP_TABS: MiniAppTab[] = ["overview", "fields", "settings", "share", "records"];
 
 export function MiniApps() {
-  const { list, loaded, listError, currentId, draft, saved, tab, saving } = useMiniApps();
+  const { list, loaded, listError, currentId, draft, saved, tab, saving, galleryPreset } = useMiniApps();
   const [tryId, setTryId] = useState<string | null>(null);
   const trying = !!currentId && tryId === currentId;
   const [deleting, setDeleting] = useState(false);
@@ -96,6 +96,13 @@ export function MiniApps() {
   useEffect(() => {
     void useMiniApps.getState().refresh();
   }, []);
+
+  useEffect(() => {
+    if (galleryPreset) {
+      setTryId(null);
+      setGallery(true);
+    }
+  }, [galleryPreset]);
 
   // ⌘S saves the open app.
   useEffect(() => {
@@ -272,7 +279,17 @@ export function MiniApps() {
         )}
       </div>
       {deleting && saved && <DeleteDialog key={saved.id} app={saved} onClose={() => setDeleting(false)} />}
-      {gallery && <MiniAppGallery onClose={() => setGallery(false)} />}
+      {gallery && (
+        <MiniAppGallery
+          key={galleryPreset ? `${galleryPreset.picked}:${galleryPreset.eventId}` : "gallery"}
+          initialPicked={galleryPreset?.picked}
+          initialEventId={galleryPreset?.eventId ?? null}
+          onClose={() => {
+            setGallery(false);
+            useMiniApps.getState().clearGalleryPreset();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -284,6 +301,28 @@ function Labeled({ label, hint, children }: { label: string; hint?: string; chil
       {children}
       {hint && <span className="text-[11px] text-subtle">{hint}</span>}
     </label>
+  );
+}
+
+export function OrganizerContactFieldView({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Labeled
+      label="Organizer contact"
+      hint="Optional. Shown to guests with their reference if a connected workflow fails after submitting."
+    >
+      <input
+        className="field"
+        placeholder="Optional (email, phone, or URL)"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </Labeled>
   );
 }
 
@@ -372,6 +411,7 @@ function SettingsPane() {
             <option value="with the result">With the result</option>
           </select>
         </Labeled>
+        <OrganizerContactFieldView value={s.contact ?? ""} onChange={(contact) => set({ contact })} />
         <p className="text-[11px] text-subtle">
           Publish the page and get its link and QR code on the{" "}
           <button className="underline hover:text-text" onClick={() => useMiniApps.getState().setTab("share")}>

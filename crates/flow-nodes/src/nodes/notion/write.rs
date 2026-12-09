@@ -624,6 +624,7 @@ impl NodeExecutor for WritePage {
         let (connection, token, client) = authorized()?;
         let (id, target_kind) = if discover {
             let Some(parent) = discover_parent(&client, &token, ctx).await? else {
+                ctx.log(flow_core::run::NOTION_DESTINATION_CANCELLED_LOG);
                 return Ok(super::super::out("out", json!({"status":"rejected"})));
             };
             (parent.id, parent.kind)
@@ -688,8 +689,10 @@ impl NodeExecutor for WritePage {
             })
             .await;
         if answer.and_then(|answer| answer.choice).as_deref() != Some("Approve") {
+            ctx.log("Rejected Notion write. Nothing was written.");
             return Ok(super::super::out("out", json!({"status":"rejected"})));
         }
+        ctx.log(flow_core::run::NOTION_WRITE_APPROVED_LOG);
 
         let _dispatch = DISPATCH.lock().await;
         let (current, credential, client) = authorized()?;
@@ -782,6 +785,11 @@ impl NodeExecutor for WritePage {
             .finish(&delivery, result.clone())
             .await
             .map_err(NodeError)?;
+        ctx.log(if self.create {
+            "Notion page created."
+        } else {
+            "Notion page updated."
+        });
         Ok(super::super::out("out", result))
     }
 

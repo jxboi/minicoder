@@ -3,9 +3,9 @@ import type { Expectation } from "./Expectation";
 import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
- * A case to save: a reviewed [`CaseDraft`].
+ * A case to save: a reviewed [`CaseDraft`] (or an existing test's id to update in place).
  */
-export type NewCase = { workflowId: string, name: string, triggerNode: string, input: JsonValue, 
+export type NewCase = { id?: string, workflowId: string, name: string, triggerNode: string, input: JsonValue, 
 /**
  * JSON pointers into `input` to redact before saving.
  */

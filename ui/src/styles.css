@@ -1089,6 +1089,9 @@ select.field {
 }
 .history-status[data-status="failed"] { color: var(--danger); }
 .history-status[data-status="waiting"] { color: var(--cat-logic); }
+[data-notion-outcome="ok"] { color: var(--ok); }
+[data-notion-outcome="muted"] { color: var(--muted); }
+[data-notion-outcome="danger"] { color: var(--danger); }
 
 /* Paused runs, in Preview. */
 .waits {

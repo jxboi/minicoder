@@ -3,6 +3,7 @@ import { Markdown } from "./Markdown";
 import { MonitorPlay, Pencil, Play } from "lucide-react";
 import { Json, CopyButton, RunError } from "../inspector/RunPanel";
 import type { FormField } from "../lib/form-fields";
+import { notionOutcomeTone, notionWriteOutcomeFromNodes } from "../lib/notion-outcome";
 import type { JsonValue, WireNode } from "../lib/types";
 import { useApp } from "../store/app";
 import { useBundles } from "../store/bundles";
@@ -10,7 +11,7 @@ import { useGraph } from "../store/graph";
 import { applyRunInputToForm, fieldsOf, snapshotFormInput, triggerOf, usePreview } from "../store/preview";
 import { useWorkflows } from "../store/workflows";
 import { DataTable } from "./Table";
-import { useNodeRun, useViewGraph, useViewSummary, type ViewGraph } from "./view";
+import { useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary, type ViewGraph } from "./view";
 
 interface DisplayValue {
   title?: string;
@@ -186,6 +187,39 @@ export function OutputsEmptyView({
   );
 }
 
+export function RunOutcomeNoticeView({
+  outcome,
+  className,
+}: {
+  outcome: string | undefined;
+  className?: string;
+}) {
+  if (!outcome) return null;
+  const tone = notionOutcomeTone(outcome);
+  const borderClass =
+    tone === "danger"
+      ? "border-[var(--danger)]/40 text-[var(--danger)]"
+      : tone === "ok"
+        ? "border-[var(--ok)]/40 text-[var(--ok)]"
+        : "border-line text-muted";
+  return (
+    <section
+      className={`rounded-lg border bg-surface px-3.5 py-2 text-[12px] font-medium ${borderClass}${className ? ` ${className}` : ""}`}
+      aria-label="Notion write outcome"
+      data-run-outcome={tone}
+    >
+      {outcome}
+    </section>
+  );
+}
+
+function RunOutcomeNotice({ className }: { className?: string }) {
+  const graph = useViewGraph();
+  const nodeRuns = useAllNodeRuns();
+  const outcome = notionWriteOutcomeFromNodes(graph.nodes, nodeRuns);
+  return <RunOutcomeNoticeView outcome={outcome} className={className} />;
+}
+
 /** The run panel: what the workflow's Display nodes show, live. */
 export function Outputs() {
   const graph = useViewGraph();
@@ -196,6 +230,7 @@ export function Outputs() {
     return (
       <div className="flex h-full flex-col">
         <RunInputsNotice className="mx-4 mt-4" />
+        <RunOutcomeNotice className="mx-4 mt-3" />
         <OutputsEmptyView
           emptyWorkflow={graph.nodes.length === 0}
           busy={busy}
@@ -208,6 +243,7 @@ export function Outputs() {
   return (
     <div className="flex flex-col gap-3 p-4">
       <RunInputsNotice />
+      <RunOutcomeNotice />
       {displays.map(({ node, source }) => (
         <DisplayCard key={node.id} node={node} source={source} />
       ))}

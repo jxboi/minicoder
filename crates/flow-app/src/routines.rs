@@ -1725,6 +1725,55 @@ pub struct RoutineStatus {
     /// The active revision's Form triggers' links on the runner's port,
     /// while it serves published webhooks and forms.
     pub forms: Vec<String>,
+    /// The active revision's Webhook triggers' endpoints on the runner's port,
+    /// while it serves published webhooks and forms (secrets omitted).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub webhooks: Vec<PublishedWebhook>,
+    /// Summary of changes between the active revision and the draft when
+    /// `unpublished_edits` is true (secrets masked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unpublished_changes: Option<RevisionChanges>,
+}
+
+/// A published Webhook trigger's endpoint on the runner's port, without secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PublishedWebhook {
+    pub node: String,
+    pub label: String,
+    pub method: String,
+    pub url: String,
+    pub has_secret: bool,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_id_header: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_body: Option<String>,
+}
+
+/// One difference between the active revision and the saved draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RevisionChange {
+    /// `trigger`, `step`, `output`, `connection`, or `wiring`.
+    pub kind: String,
+    /// `added`, `removed`, or `changed`.
+    pub change: String,
+    pub target: String,
+    pub details: Vec<String>,
+}
+
+/// Summary of what changed between the active revision and the draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RevisionChanges {
+    pub items: Vec<RevisionChange>,
+    pub layout_only: bool,
 }
 
 /// What **Publish** did: the routine's status after it, and how its
@@ -2467,6 +2516,16 @@ impl Routines {
                         .collect(),
                     _ => Vec::new(),
                 };
+                let webhooks = match &revision {
+                    Some(r) if settings.published_webhooks => r
+                        .workflow
+                        .nodes
+                        .iter()
+                        .filter(|n| n.kind == WEBHOOK)
+                        .map(|n| published_webhook(&id, settings.webhook_port, n))
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let mut problems: Vec<String> = match check(&engine, &draft, &settings) {
                     Ok(()) => Vec::new(),
                     Err(e) => e.lines().map(String::from).collect(),
@@ -2486,6 +2545,7 @@ impl Routines {
                     last_run: history.into_iter().next(),
                     runner,
                     forms,
+                    webhooks,
                     now: Utc::now(),
                 }))
             })
@@ -2660,7 +2720,435 @@ struct LiveParts {
     last_run: Option<RoutineRun>,
     runner: RunnerStatus,
     forms: Vec<String>,
+    webhooks: Vec<PublishedWebhook>,
     now: DateTime<Utc>,
+}
+
+fn node_catalog() -> &'static HashMap<String, flow_core::NodeDescriptor> {
+    static CATALOG: std::sync::OnceLock<HashMap<String, flow_core::NodeDescriptor>> =
+        std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        flow_nodes::catalog()
+            .into_iter()
+            .map(|d| (d.kind.clone(), d))
+            .collect()
+    })
+}
+
+fn is_sensitive_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    [
+        "secret",
+        "accesscode",
+        "access_code",
+        "token",
+        "password",
+        "apikey",
+        "api_key",
+        "authorization",
+        "cookie",
+        "signature",
+        "privatekey",
+        "private_key",
+    ]
+    .iter()
+    .any(|word| k.contains(word))
+}
+
+fn mask_json_secrets(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| {
+                    let next = if is_sensitive_key(k) {
+                        Value::String("[masked]".into())
+                    } else {
+                        mask_json_secrets(v)
+                    };
+                    (k.clone(), next)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(mask_json_secrets).collect()),
+        Value::String(s) if s.contains("secrets.") => Value::String("<secret>".into()),
+        other => other.clone(),
+    }
+}
+
+fn published_webhook(workflow_id: &str, port: u16, node: &flow_core::Node) -> PublishedWebhook {
+    let method = node.config["method"]
+        .as_str()
+        .unwrap_or("POST")
+        .trim()
+        .to_uppercase();
+    let method = if method.is_empty() {
+        "POST".to_string()
+    } else {
+        method
+    };
+    let path = webhook_path(workflow_id, &node.config);
+    let has_secret = !node.config["secret"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .is_empty();
+    let delivery_id_header = node.config["deliveryIdHeader"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let sample_body = if method == "GET" {
+        None
+    } else {
+        node.config["testBody"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|raw| match serde_json::from_str::<Value>(raw) {
+                Ok(val) => serde_json::to_string(&mask_json_secrets(&val)).unwrap_or_default(),
+                Err(_) if raw.contains("secrets.") => "{\"sample\": \"<masked>\"}".to_string(),
+                Err(_) => raw.split_whitespace().collect::<Vec<_>>().join(" "),
+            })
+    };
+    let label = node
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Webhook")
+        .to_string();
+    PublishedWebhook {
+        node: node.id.clone(),
+        label,
+        method,
+        url: flow_trigger::webhook_url(port, &path),
+        has_secret,
+        delivery_id_header,
+        sample_body,
+    }
+}
+
+fn node_category(kind: &str) -> &'static str {
+    if kind.starts_with("trigger.") {
+        "trigger"
+    } else if kind.starts_with("output.") {
+        "output"
+    } else {
+        "step"
+    }
+}
+
+fn node_title(node: &flow_core::Node) -> String {
+    node.label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| node_catalog().get(&node.kind).map(|d| d.label.clone()))
+        .unwrap_or_else(|| node.kind.clone())
+}
+
+fn preview_value(v: &Value) -> String {
+    let masked = mask_json_secrets(v);
+    let raw = match &masked {
+        Value::Null => "(empty)".into(),
+        Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => {
+            let clean = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            if clean.is_empty() {
+                "(empty)".into()
+            } else {
+                format!("“{clean}”")
+            }
+        }
+        other => other.to_string(),
+    };
+    if raw.chars().count() > 56 {
+        format!("{}…", raw.chars().take(55).collect::<String>())
+    } else {
+        raw
+    }
+}
+
+fn is_empty_secret(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn humanize_key(key: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in key.chars().enumerate() {
+        if ch == '_' || ch == '-' {
+            out.push(' ');
+        } else if ch.is_uppercase() && i > 0 {
+            out.push(' ');
+            out.extend(ch.to_lowercase());
+        } else if i == 0 {
+            out.extend(ch.to_uppercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn diff_revision(published: &Workflow, draft: &Workflow) -> RevisionChanges {
+    let mut items = Vec::new();
+    if published.name != draft.name {
+        items.push(RevisionChange {
+            kind: "step".into(),
+            change: "changed".into(),
+            target: "Workflow name".into(),
+            details: vec![format!("“{}” → “{}”", published.name, draft.name)],
+        });
+    }
+
+    // Bindings / connection permission changes.
+    let pub_bindings = bindings(published);
+    let draft_bindings = bindings(draft);
+    let pub_bmap: HashMap<(&str, &str), &Binding> = pub_bindings
+        .iter()
+        .map(|b| ((b.node.as_str(), b.service.as_str()), b))
+        .collect();
+    let draft_bmap: HashMap<(&str, &str), &Binding> = draft_bindings
+        .iter()
+        .map(|b| ((b.node.as_str(), b.service.as_str()), b))
+        .collect();
+    for b in &draft_bindings {
+        match pub_bmap.get(&(b.node.as_str(), b.service.as_str())) {
+            None => items.push(RevisionChange {
+                kind: "connection".into(),
+                change: "added".into(),
+                target: format!("{} ({})", b.service, b.connection),
+                details: vec![format!("{} · {} ({})", b.label, b.resource, b.permission)],
+            }),
+            Some(old) if *old != b => {
+                let mut details = Vec::new();
+                if old.connection != b.connection {
+                    details.push(format!(
+                        "Connection: `{}` → `{}`",
+                        old.connection, b.connection
+                    ));
+                }
+                if old.resource != b.resource {
+                    details.push(format!("Resource: {} → {}", old.resource, b.resource));
+                }
+                if old.permission != b.permission {
+                    details.push(format!("Permission: {} → {}", old.permission, b.permission));
+                }
+                if details.is_empty() {
+                    details.push(format!("{} updated", b.label));
+                }
+                items.push(RevisionChange {
+                    kind: "connection".into(),
+                    change: "changed".into(),
+                    target: format!("{} ({})", b.service, b.connection),
+                    details,
+                });
+            }
+            _ => {}
+        }
+    }
+    for b in &pub_bindings {
+        if !draft_bmap.contains_key(&(b.node.as_str(), b.service.as_str())) {
+            items.push(RevisionChange {
+                kind: "connection".into(),
+                change: "removed".into(),
+                target: format!("{} ({})", b.service, b.connection),
+                details: vec![format!("{} · {}", b.label, b.resource)],
+            });
+        }
+    }
+
+    // Node changes (triggers, steps, outputs).
+    let pub_nodes: HashMap<&str, &flow_core::Node> =
+        published.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let draft_nodes: HashMap<&str, &flow_core::Node> =
+        draft.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let catalog = node_catalog();
+
+    for n in &draft.nodes {
+        match pub_nodes.get(n.id.as_str()) {
+            None => items.push(RevisionChange {
+                kind: node_category(&n.kind).into(),
+                change: "added".into(),
+                target: node_title(n),
+                details: vec![
+                    catalog
+                        .get(&n.kind)
+                        .map(|d| d.label.clone())
+                        .unwrap_or_else(|| n.kind.clone()),
+                ],
+            }),
+            Some(old) => {
+                let mut details = Vec::new();
+                if old.kind != n.kind {
+                    let old_k = catalog
+                        .get(&old.kind)
+                        .map(|d| d.label.as_str())
+                        .unwrap_or(&old.kind);
+                    let new_k = catalog
+                        .get(&n.kind)
+                        .map(|d| d.label.as_str())
+                        .unwrap_or(&n.kind);
+                    details.push(format!("Type: {old_k} → {new_k}"));
+                }
+                if old.label != n.label {
+                    details.push(format!(
+                        "Name: {} → {}",
+                        old.label.as_deref().unwrap_or("(default)"),
+                        n.label.as_deref().unwrap_or("(default)")
+                    ));
+                }
+                if old.pinned != n.pinned {
+                    details.push("Pinned data updated".into());
+                }
+                let props = catalog
+                    .get(&n.kind)
+                    .and_then(|d| d.config_schema["properties"].as_object());
+                let old_cfg = old.config.as_object();
+                let new_cfg = n.config.as_object();
+                let mut keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+                if let Some(m) = old_cfg {
+                    keys.extend(m.keys().map(String::as_str));
+                }
+                if let Some(m) = new_cfg {
+                    keys.extend(m.keys().map(String::as_str));
+                }
+                for key in keys {
+                    let ov = old_cfg.and_then(|m| m.get(key)).unwrap_or(&Value::Null);
+                    let nv = new_cfg.and_then(|m| m.get(key)).unwrap_or(&Value::Null);
+                    if ov == nv {
+                        continue;
+                    }
+                    let prop = props.and_then(|p| p.get(key));
+                    let field_label = prop
+                        .and_then(|p| p["title"].as_str())
+                        .map(String::from)
+                        .unwrap_or_else(|| humanize_key(key));
+                    let is_secret =
+                        prop.is_some_and(|p| p["x-widget"] == "secret") || is_sensitive_key(key);
+                    if is_secret {
+                        let status = match (is_empty_secret(ov), is_empty_secret(nv)) {
+                            (true, false) => "set (masked)",
+                            (false, true) => "cleared (masked)",
+                            _ => "updated (masked)",
+                        };
+                        details.push(format!("{field_label}: {status}"));
+                    } else {
+                        details.push(format!(
+                            "{field_label}: {} → {}",
+                            preview_value(ov),
+                            preview_value(nv)
+                        ));
+                    }
+                }
+                if !details.is_empty() {
+                    items.push(RevisionChange {
+                        kind: node_category(&n.kind).into(),
+                        change: "changed".into(),
+                        target: node_title(n),
+                        details,
+                    });
+                }
+            }
+        }
+    }
+    for old in &published.nodes {
+        if !draft_nodes.contains_key(old.id.as_str()) {
+            items.push(RevisionChange {
+                kind: node_category(&old.kind).into(),
+                change: "removed".into(),
+                target: node_title(old),
+                details: vec![
+                    catalog
+                        .get(&old.kind)
+                        .map(|d| d.label.clone())
+                        .unwrap_or_else(|| old.kind.clone()),
+                ],
+            });
+        }
+    }
+
+    // Wiring / edge changes.
+    let edge_label = |wf: &Workflow, node_id: &str| {
+        wf.nodes
+            .iter()
+            .find(|n| n.id == node_id)
+            .map(node_title)
+            .unwrap_or_else(|| node_id.to_string())
+    };
+    let pub_edges: HashSet<(&str, &str, &str, &str)> = published
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.source.as_str(),
+                e.source_port.as_str(),
+                e.target.as_str(),
+                e.target_port.as_str(),
+            )
+        })
+        .collect();
+    let draft_edges: HashSet<(&str, &str, &str, &str)> = draft
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.source.as_str(),
+                e.source_port.as_str(),
+                e.target.as_str(),
+                e.target_port.as_str(),
+            )
+        })
+        .collect();
+    for e in &draft.edges {
+        let key = (
+            e.source.as_str(),
+            e.source_port.as_str(),
+            e.target.as_str(),
+            e.target_port.as_str(),
+        );
+        if !pub_edges.contains(&key) {
+            items.push(RevisionChange {
+                kind: "wiring".into(),
+                change: "added".into(),
+                target: format!(
+                    "{} → {}",
+                    edge_label(draft, &e.source),
+                    edge_label(draft, &e.target)
+                ),
+                details: vec![format!("{} → {}", e.source_port, e.target_port)],
+            });
+        }
+    }
+    for e in &published.edges {
+        let key = (
+            e.source.as_str(),
+            e.source_port.as_str(),
+            e.target.as_str(),
+            e.target_port.as_str(),
+        );
+        if !draft_edges.contains(&key) {
+            items.push(RevisionChange {
+                kind: "wiring".into(),
+                change: "removed".into(),
+                target: format!(
+                    "{} → {}",
+                    edge_label(published, &e.source),
+                    edge_label(published, &e.target)
+                ),
+                details: vec![format!("{} → {}", e.source_port, e.target_port)],
+            });
+        }
+    }
+
+    let layout_only = items.is_empty();
+    RevisionChanges { items, layout_only }
 }
 
 fn live(p: LiveParts) -> RoutineStatus {
@@ -2688,6 +3176,11 @@ fn live(p: LiveParts) -> RoutineStatus {
         }
     }
     let unpublished_edits = p.revision.as_ref().is_some_and(|r| r.workflow != p.draft);
+    let unpublished_changes = p
+        .revision
+        .as_ref()
+        .filter(|r| r.workflow != p.draft)
+        .map(|r| diff_revision(&r.workflow, &p.draft));
     RoutineStatus {
         workflow_id: p.draft.id.clone(),
         revision: p.published.as_ref().map(|x| RevisionInfo {
@@ -2710,5 +3203,152 @@ fn live(p: LiveParts) -> RoutineStatus {
         queue: p.queue,
         runner: p.runner,
         forms: p.forms,
+        webhooks: p.webhooks,
+        unpublished_changes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flow_core::{Edge, Frame, Node, Position};
+    use serde_json::json;
+
+    #[test]
+    fn published_webhook_omits_secrets_and_masks_sample_body() {
+        let node = Node {
+            id: "hook-1".into(),
+            kind: WEBHOOK.into(),
+            label: Some("Order hook".into()),
+            position: Position { x: 0.0, y: 0.0 },
+            config: json!({
+                "method": "post",
+                "path": "orders",
+                "secret": "whsec_top_secret",
+                "deliveryIdHeader": "X-Delivery-Id",
+                "testBody": "{\"event\":\"paid\",\"token\":\"tok_123\"}"
+            }),
+            pinned: None,
+        };
+        let info = published_webhook("wf-1", 4321, &node);
+        assert_eq!(info.node, "hook-1");
+        assert_eq!(info.label, "Order hook");
+        assert_eq!(info.method, "POST");
+        assert!(info.url.ends_with(":4321/hooks/orders"), "{}", info.url);
+        assert!(info.has_secret);
+        assert_eq!(info.delivery_id_header.as_deref(), Some("X-Delivery-Id"));
+        let sample = info.sample_body.as_deref().unwrap();
+        assert!(!sample.contains("tok_123"), "{sample}");
+        assert!(!sample.contains("whsec_top_secret"), "{sample}");
+        assert!(sample.contains("[masked]"), "{sample}");
+    }
+
+    #[test]
+    fn diff_revision_reports_layout_only_vs_semantic_changes_and_masks_secrets() {
+        let published = Workflow {
+            id: "wf-1".into(),
+            name: "Order flow".into(),
+            nodes: vec![
+                Node {
+                    id: "t1".into(),
+                    kind: WEBHOOK.into(),
+                    label: Some("Incoming hook".into()),
+                    position: Position { x: 0.0, y: 0.0 },
+                    config: json!({
+                        "path": "orders",
+                        "secret": "whsec_old"
+                    }),
+                    pinned: None,
+                },
+                Node {
+                    id: "d1".into(),
+                    kind: DISPLAY.into(),
+                    label: Some("Reply".into()),
+                    position: Position { x: 240.0, y: 0.0 },
+                    config: json!({ "title": "Old title" }),
+                    pinned: None,
+                },
+            ],
+            edges: vec![Edge {
+                id: "e1".into(),
+                source: "t1".into(),
+                source_port: "out".into(),
+                target: "d1".into(),
+                target_port: "in".into(),
+            }],
+            ..Default::default()
+        };
+
+        let mut layout_draft = published.clone();
+        layout_draft.frames.push(Frame {
+            id: "f1".into(),
+            title: "Inputs".into(),
+            color: "slate".into(),
+            position: Position { x: 10.0, y: 10.0 },
+            width: 320.0,
+            height: 220.0,
+        });
+        layout_draft.nodes[0].position = Position { x: 40.0, y: 20.0 };
+        let layout_diff = diff_revision(&published, &layout_draft);
+        assert!(layout_diff.layout_only);
+        assert!(layout_diff.items.is_empty());
+
+        let mut semantic_draft = published.clone();
+        semantic_draft.name = "Order flow v2".into();
+        semantic_draft.nodes[0].config = json!({
+            "path": "orders-v2",
+            "secret": "whsec_new"
+        });
+        semantic_draft.nodes[1].config = json!({ "title": "New title" });
+        semantic_draft.nodes.push(Node {
+            id: "g1".into(),
+            kind: GITHUB_ISSUES.into(),
+            label: Some("List issues".into()),
+            position: Position { x: 360.0, y: 0.0 },
+            config: json!({ "connection": "gh", "repository": "acme/repo" }),
+            pinned: None,
+        });
+        semantic_draft.nodes.push(Node {
+            id: "d2".into(),
+            kind: DISPLAY.into(),
+            label: Some("Audit".into()),
+            position: Position { x: 480.0, y: 0.0 },
+            config: json!({}),
+            pinned: None,
+        });
+        semantic_draft.edges.push(Edge {
+            id: "e2".into(),
+            source: "d1".into(),
+            source_port: "out".into(),
+            target: "d2".into(),
+            target_port: "in".into(),
+        });
+
+        let diff = diff_revision(&published, &semantic_draft);
+        assert!(!diff.layout_only);
+        let serialized = serde_json::to_string(&diff).unwrap();
+        assert!(!serialized.contains("whsec_old"), "{serialized}");
+        assert!(!serialized.contains("whsec_new"), "{serialized}");
+        assert!(serialized.contains("updated (masked)"), "{serialized}");
+        assert!(
+            diff.items
+                .iter()
+                .any(|c| c.kind == "connection" && c.change == "added")
+        );
+        assert!(
+            diff.items
+                .iter()
+                .any(|c| c.kind == "trigger" && c.change == "changed")
+        );
+        assert!(
+            diff.items
+                .iter()
+                .any(|c| c.kind == "output" && c.change == "added")
+        );
+        assert!(
+            diff.items
+                .iter()
+                .any(|c| c.kind == "wiring" && c.change == "added")
+        );
     }
 }

@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useState } from "react";
-import { CircleAlert, FlaskConical, Play, Trash2 } from "lucide-react";
+import { CircleAlert, FlaskConical, Pencil, Play, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import type { AssertionResult, CaseDraft, CaseResult, TestCase } from "../lib/types";
 import { api, transport } from "../lib/ipc";
@@ -71,8 +71,50 @@ const TestRow = memo(function TestRow({
   const [open, setOpen] = useState<boolean | null>(null);
   const detailId = useId();
   const failing = result && !result.passed;
-  const mark = running ? "running" : !result ? "queued" : result.passed ? "done" : "failed";
   const show = open ?? !!failing;
+  return (
+    <TestRowView
+      test={test}
+      result={result}
+      running={running}
+      show={show}
+      detailId={detailId}
+      label={label}
+      onToggle={() => setOpen(!show)}
+      onRun={() => void useTests.getState().run(workflowId, [test.id])}
+      onEdit={() => useTests.getState().openEdit(test)}
+      onDelete={() => {
+        if (window.confirm(`Delete the test “${test.name}”?`)) void useTests.getState().remove(workflowId, test.id);
+      }}
+    />
+  );
+});
+
+export function TestRowView({
+  test,
+  result,
+  running,
+  show,
+  detailId,
+  label,
+  onToggle,
+  onRun,
+  onEdit,
+  onDelete,
+}: {
+  test: TestCase;
+  result: CaseResult | undefined;
+  running: boolean;
+  show: boolean;
+  detailId: string;
+  label: (id: string) => string;
+  onToggle: () => void;
+  onRun: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const failing = result && !result.passed;
+  const mark = running ? "running" : !result ? "queued" : result.passed ? "done" : "failed";
   return (
     <div className={clsx("test-row", failing && "is-failing")}>
       <div className="history-row">
@@ -81,7 +123,7 @@ const TestRow = memo(function TestRow({
           className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:ring-2 focus-visible:ring-accent"
           aria-expanded={show}
           aria-controls={detailId}
-          onClick={() => setOpen(!show)}
+          onClick={onToggle}
           title={test.redacted.length ? `Redacted: ${test.redacted.join(", ")}` : undefined}
         >
           <span className="grid size-4 shrink-0 place-items-center">
@@ -108,19 +150,26 @@ const TestRow = memo(function TestRow({
         </button>
         <div className="history-tools">
           <button
-            title="Run this test"
+            title="Edit test"
+            aria-label={`Edit test ${test.name}`}
             disabled={running}
-            onClick={() => {
-              void useTests.getState().run(workflowId, [test.id]);
-            }}
+            onClick={onEdit}
+            data-edit-test={test.id}
+          >
+            <Pencil size={11} />
+          </button>
+          <button
+            title="Run this test"
+            aria-label={`Run test ${test.name}`}
+            disabled={running}
+            onClick={onRun}
           >
             <Play size={11} />
           </button>
           <button
             title="Delete this test"
-            onClick={() => {
-              if (window.confirm(`Delete the test “${test.name}”?`)) void useTests.getState().remove(workflowId, test.id);
-            }}
+            aria-label={`Delete test ${test.name}`}
+            onClick={onDelete}
           >
             <Trash2 size={11} />
           </button>
@@ -137,12 +186,23 @@ const TestRow = memo(function TestRow({
                     <span className="truncate">{expectationText(e, label)}</span>
                   </div>
                 ))}
+            <div className="mt-1.5 flex items-center gap-2">
+              <button
+                type="button"
+                className="btn h-6 px-2 text-[11px]"
+                disabled={running}
+                onClick={onEdit}
+                data-edit-test-detail={test.id}
+              >
+                <Pencil size={10} /> Edit test
+              </button>
+            </div>
           </>
         )}
       </div>
     </div>
   );
-});
+}
 
 function Assertion({ a }: { a: AssertionResult }) {
   if (a.passed)

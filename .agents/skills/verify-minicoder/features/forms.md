@@ -7,6 +7,7 @@ Use the [Rust-backed browser launch](../SKILL.md#browser-with-rust-backend) and 
 1. Open **Workshop sign-up**. Choose **Publish** in the top bar and **Publish** inside the panel. In **Live**, confirm revision `r1` and runner status **Online**. Copy the form link ending in `:15349/forms/workshop`, then open **History** and confirm **No runs yet**.
 2. Open the form link in another tab. Enter **Your name** as `Grace Example`, **Email** as `grace@example.test`, **Session** as **Afternoon (1–4)**, and **Guests** as `2`. Choose **Save my seat**. Confirm **Booking** shows `Grace Example <grace@example.test> booked Afternoon (1–4) for 3 people.`
 3. Back in the editor, confirm exactly one successful `r1` entry labeled **Form /forms/workshop**. Use **Open this run in Preview** and verify the same booking. Capture the booking and History entry.
+4. On a form configured with **Respond: With the result** (and optional **Organizer contact**) whose downstream workflow fails, submitting shows `The workflow could not finish, so no result or booking was confirmed`, the run reference, guidance to contact the organizer without submitting again, no `Send another response` button, and no raw internal error.
 
 ## Wait for answers
 

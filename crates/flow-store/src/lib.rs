@@ -411,7 +411,8 @@ impl Store {
     /// A workflow's runs, newest first, without their traces.
     pub fn list_runs(&self, workflow_id: &str) -> Result<Vec<RunSummary>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, trigger
+            "SELECT id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, trigger,
+                    CASE WHEN record LIKE '%notion_%_page%' THEN record ELSE NULL END
              FROM runs WHERE workflow_id = ?1 ORDER BY started_at DESC, rowid DESC",
         )?;
         let rows = stmt.query_map([workflow_id], |r| {
@@ -427,16 +428,22 @@ impl Store {
                     from_node: r.get(7)?,
                     tokens: r.get::<_, i64>(8)? as u64,
                     trigger: None,
+                    outcome: None,
                 },
                 r.get::<_, String>(6)?,
                 r.get::<_, Option<String>>(9)?,
+                r.get::<_, Option<String>>(10)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (mut summary, input, trigger) = row?;
+            let (mut summary, input, trigger, notion_record) = row?;
             summary.input = serde_json::from_str(&input)?;
             summary.trigger = trigger.as_deref().map(serde_json::from_str).transpose()?;
+            if let Some(raw) = notion_record {
+                let record: RunRecord = serde_json::from_str(&raw)?;
+                summary.outcome = flow_core::run::notion_write_outcome(&record);
+            }
             out.push(summary);
         }
         Ok(out)
@@ -1056,5 +1063,80 @@ mod tests {
             store.delete_connection("c2"),
             Err(StoreError::ConnectionNotFound(_))
         ));
+    }
+
+    #[test]
+    fn list_runs_surfaces_notion_outcome_only_for_notion_write_runs() {
+        use flow_core::Position;
+        use flow_core::run::{NodeStatus, NodeTrace, Ports, RunRecord, RunStatus};
+        use std::collections::BTreeMap;
+
+        let store = Store::open_in_memory().unwrap();
+        let mut wf_notion = store.create("Notion note").unwrap();
+        wf_notion.nodes.push(Node {
+            id: "write".into(),
+            kind: "output.notion_create_page".into(),
+            label: Some("Create page".into()),
+            position: Position { x: 0.0, y: 0.0 },
+            config: json!({}),
+            pinned: None,
+        });
+        store.save(&wf_notion).unwrap();
+
+        let mut outputs = Ports::new();
+        outputs.insert("out".into(), json!({ "status": "written" }));
+        let mut nodes = BTreeMap::new();
+        nodes.insert(
+            "write".into(),
+            NodeTrace {
+                status: NodeStatus::Done,
+                outputs: Some(outputs),
+                ..Default::default()
+            },
+        );
+        store
+            .save_run(&RunRecord {
+                id: "run-notion".into(),
+                workflow_id: wf_notion.id.clone(),
+                started_at: 100,
+                duration_ms: 25,
+                status: RunStatus::Succeeded,
+                error: None,
+                input: json!({}),
+                from_node: None,
+                trigger: None,
+                workflow: wf_notion.clone(),
+                nodes,
+                waits: Vec::new(),
+            })
+            .unwrap();
+
+        let mut wf_plain = store.create("Plain workflow").unwrap();
+        sample(&mut wf_plain);
+        store.save(&wf_plain).unwrap();
+        store
+            .save_run(&RunRecord {
+                id: "run-plain".into(),
+                workflow_id: wf_plain.id.clone(),
+                started_at: 200,
+                duration_ms: 10,
+                status: RunStatus::Succeeded,
+                error: None,
+                input: json!({}),
+                from_node: None,
+                trigger: None,
+                workflow: wf_plain.clone(),
+                nodes: BTreeMap::new(),
+                waits: Vec::new(),
+            })
+            .unwrap();
+
+        assert_eq!(
+            store.list_runs(&wf_notion.id).unwrap()[0]
+                .outcome
+                .as_deref(),
+            Some("Approved · Notion page created")
+        );
+        assert_eq!(store.list_runs(&wf_plain.id).unwrap()[0].outcome, None);
     }
 }
