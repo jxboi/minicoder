@@ -5,12 +5,13 @@ Show a copy-ready, synthetic Outlook attention digest in Preview. Review the exa
 ## Sub-features
 
 - `notion-write-create` creates one child page or database entry after approval.
+- `notion-write-discover` finds destinations when a create has no saved target and asks you to choose if there are several.
 - `notion-write-update` checks the page revision before changing one property or appending content.
 - `notion-write-recover` rejects stale approvals and reconciles an ambiguous create without a second write.
 
 ## How to get to it (user POV)
 
-In **Settings → Connections → Connect Notion**, enter a token and select **Allow approved Notion writes** before **Check and save**. Use a Notion integration shared only to the intended target. From the canvas add **Create Notion page** or **Update Notion page**, choose the write-enabled connection, and paste a Notion link or ID under **Notion target**. Select **Resolve**, review the target name, type, and workspace, then select **Use this target**. For database creation, use a database with a single data source or provide the exact data source ID. **Display** exposes **Displayed result** so the digest can render before the Notion step runs.
+In **Settings → Connections → Connect Notion**, enter a token and select **Allow approved Notion writes** before **Check and save**. From the canvas add **Create Notion page** and choose the write-enabled connection. With **Notion target** empty, the run looks for pages and databases shared with that integration. A single result goes straight to the approval prompt. For multiple results, choose where to create the page, then review the write. To pin a destination or configure **Update Notion page**, paste a Notion link or ID under **Notion target**, select **Resolve**, and select **Use this target**. For a database with several data sources, pin the exact data source ID. **Display** exposes **Displayed result** so the digest can render before the Notion step runs.
 
 Open **Preview → Run**, inspect **Waiting for your approval**, and choose **Approve** or **Reject**. The same wait is visible in **Inbox**. Use **History** to open the completed run and inspect the Notion step result in **Run trace**.
 
@@ -42,10 +43,11 @@ env -i HOME="$profile" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
    node scripts/verify-notion-writes.mjs http://127.0.0.1:15717 http://127.0.0.1:15718 http://127.0.0.1:15719
    ```
 
-   The script seeds the [synthetic workflow](../../../../docs/examples/verification/notion-attention-digest.json) and uses the real Rust runtime. It asserts zero mutations for a read-only connection, rejection and stale approvals, one create across repeated approval and replay with recomputed content, handling of a 403 and a subsequent approved status change, and recovery of a database entry following a dropped create response. Every Graph request is a read.
-2. In the disposable browser context at `http://127.0.0.1:15717`, open **Outlook attention digest → Notion (synthetic)**. In **Editor**, select **Create Notion page**, enter `5ce2251e-c831-4878-9df0-885c5888197c` in **Notion target**, select **Resolve**, confirm **Private digest archive · Page · Acme**, and select **Use this target**. Set **Title** to `Browser verification digest`. Open **Preview**, then use **Run with these inputs (⌘↵)** by tooltip.
-3. Expect **Attention digest**, “Release checklist needs a decision”, and **Waiting for your approval** naming **Acme**, **Private digest archive**, and the new title and content. Check `curl -fsS http://127.0.0.1:15718/_standin/writes` before and after **Approve**. Expect exactly one additional mutation and one additional page. Save the Preview screenshot and History outcome.
-4. Stop only these three foreground processes, close the browser context, and discard the temporary profile. Keep screenshots and test logs outside the profile.
+   The script seeds the [synthetic workflow](../../../../docs/examples/verification/notion-attention-digest.json) and uses the real Rust runtime. It checks discovery with zero, one, and multiple destinations, zero mutations before approval or after rejection, one create across repeated approval and replay with recomputed content, stale approvals, a 403 followed by an approved status change, and recovery after a dropped create response. Every Graph request is a read.
+2. In the disposable browser context at `http://127.0.0.1:15717`, open **Outlook attention digest → Notion (synthetic)**. In **Editor**, select **Create Notion page**, click **Find at run time** to clear the saved target, and set **Title** to `Browser verification digest`. Open **Preview**, then use **Run with these inputs (⌘↵)** by tooltip.
+3. Expect **Attention digest**, “Release checklist needs a decision”, and **Waiting for your approval** naming **Acme**, **Customer Feedback**, and the new title and content. Check `curl -fsS http://127.0.0.1:15718/_standin/writes` before and after **Approve**. Expect exactly one additional mutation and one additional database entry. Save the Preview screenshot and History outcome.
+4. Share a second destination in the stand-in with `curl -fsS -X POST 'http://127.0.0.1:15718/_standin/share?id=7c3d1b2a-4e5f-4a6b-8c7d-9e0f1a2b3c4d'` and run again. Check **Notion destinations** in Preview and Inbox. Each choice should fit inside the card with its name and type visible, and **Cancel** should be separate. Select **Roadmap** from Inbox. Expect the approval prompt to name **Roadmap** and the write count to stay the same. Select **Reject** and confirm the count still stays the same.
+5. Stop only these three foreground processes, close the browser context, and discard the temporary profile. Keep screenshots and test logs outside the profile.
 
 ## Gotchas
 

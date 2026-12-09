@@ -8,6 +8,7 @@ import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { useRelativeTime } from "./History";
 import { AnswerFields } from "./AnswerFields";
+import { isNotionDestinationWait, NotionDestinationChoices } from "./NotionDestinationChoices";
 
 /** What this workflow's runs are paused on: approvals and Wait for answers
  * nodes to answer here (or with their link), and webhook waits with the
@@ -45,6 +46,7 @@ function WaitCard({ w }: { w: OpenWait }) {
   const index = runs.findIndex((r) => r.id === w.runId);
   const number = index >= 0 ? runs.length - index : null;
   const approval = w.wait.kind === "approval";
+  const destination = isNotionDestinationWait(w);
   const form = w.wait.kind === "form";
   const deadline = w.wait.deadline
     ? new Date(w.wait.deadline).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
@@ -60,7 +62,7 @@ function WaitCard({ w }: { w: OpenWait }) {
         ) : (
           <Webhook size={13} className="text-[var(--cat-logic)]" />
         )}
-        <span className="font-medium">{approval ? "Waiting for your approval" : form ? "Waiting for your answers" : "Waiting for a webhook"}</span>
+        <span className="font-medium">{destination ? "Waiting for a Notion destination" : approval ? "Waiting for your approval" : form ? "Waiting for your answers" : "Waiting for a webhook"}</span>
         <span className="text-subtle">
           {number ? `Run #${number} · ` : ""}
           {since}
@@ -76,6 +78,8 @@ function WaitCard({ w }: { w: OpenWait }) {
       <p className="wait-message">{w.wait.message}</p>
       {form ? (
         <AnswerFields w={w} idPrefix="wait" />
+      ) : destination ? (
+        <NotionDestinationChoices w={w} />
       ) : approval ? (
         <>
           <textarea
