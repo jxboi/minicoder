@@ -285,6 +285,7 @@ fn a_published_digest_reads_one_repository_and_replays_offline() {
         let saved = app
             .routines
             .save_test(NewCase {
+                id: None,
                 workflow_id: draft.workflow_id,
                 name: "Three open issues".into(),
                 trigger_node: draft.trigger_node,
@@ -340,6 +341,7 @@ fn a_published_digest_reads_one_repository_and_replays_offline() {
         let draft = app.routines.capture_test(&run_id).await.unwrap();
         app.routines
             .save_test(NewCase {
+                id: None,
                 workflow_id: draft.workflow_id,
                 name: "No recording".into(),
                 trigger_node: draft.trigger_node,
@@ -472,6 +474,7 @@ fn a_summary_links_only_fetched_issues_and_falls_back_to_the_list() {
         let saved = app
             .routines
             .save_test(NewCase {
+                id: None,
                 workflow_id: draft.workflow_id,
                 name: "Picks #12".into(),
                 trigger_node: draft.trigger_node,

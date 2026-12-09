@@ -98,6 +98,7 @@ async fn save_test(app: &AppServices, id: &str, name: &str) {
     let draft = app.routines.capture_test(&run_id).await.unwrap();
     app.routines
         .save_test(NewCase {
+            id: None,
             recorded: None,
             workflow_id: draft.workflow_id,
             name: name.into(),

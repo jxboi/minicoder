@@ -18,6 +18,7 @@ import clsx from "clsx";
 import { Pin, RotateCcw } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { nodeIcon } from "../lib/icons";
+import { notionWriteNodeOutcome } from "../lib/notion-outcome";
 import { inputsOf, useCatalog } from "../store/catalog";
 import type { JsonValue } from "../lib/types";
 import { usePreview } from "../store/preview";
@@ -39,6 +40,7 @@ function MapNodeCard({ id, data }: NodeProps<MapNode>) {
   const selected = usePreview((s) => s.selected === id);
   const Icon = nodeIcon(d?.icon ?? "box");
   const decision = approvalDecision(data.kind, run);
+  const notionOutcome = notionWriteNodeOutcome(data.kind, run);
   const status = run?.status;
   return (
     <div
@@ -63,7 +65,7 @@ function MapNodeCard({ id, data }: NodeProps<MapNode>) {
               <RotateCcw size={9} /> Last run
             </span>
           ) : (
-            <span className="truncate">{decision ? `Decision: ${decision}` : subtitle(run)}</span>
+            <span className="truncate">{decision ? `Decision: ${decision}` : notionOutcome ?? subtitle(run)}</span>
           )}
         </span>
       </span>

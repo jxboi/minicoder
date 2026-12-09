@@ -43,12 +43,20 @@ export function pickGalleryTemplate(
   return { picked: nextId, name: null };
 }
 
-export function MiniAppGallery({ onClose }: { onClose: () => void }) {
+export function MiniAppGallery({
+  onClose,
+  initialPicked = "rsvp",
+  initialEventId = null,
+}: {
+  onClose: () => void;
+  initialPicked?: string;
+  initialEventId?: string | null;
+}) {
   const [yours, setYours] = useState<MiniAppTemplate[]>([]);
-  const [picked, setPicked] = useState("rsvp");
+  const [picked, setPicked] = useState(initialPicked);
   const [name, setName] = useState<string | null>(null);
-  const [eventIds, setEventIds] = useState<string[]>([]);
-  const [eventId, setEventId] = useState<string | null>(null);
+  const [eventIds, setEventIds] = useState<string[]>(() => (initialEventId ? [initialEventId] : []));
+  const [eventId, setEventId] = useState<string | null>(initialEventId);
   const [eventError, setEventError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const events = useEvents((s) => s.list);

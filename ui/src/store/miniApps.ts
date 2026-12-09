@@ -36,6 +36,10 @@ interface MiniAppsState {
   /** What the Records tab searches for when it opens: a record picked
    * on Overview. */
   recordSearch: string | null;
+  /** Preselected template and event when opening New mini app from an Event (#235). */
+  galleryPreset: { picked: string; eventId: string } | null;
+  openGalleryForEvent: (eventId: string) => void;
+  clearGalleryPreset: () => void;
   refresh: (selectFirst?: boolean) => Promise<void>;
   open: (id: string) => Promise<boolean>;
   /** Makes a new app, blank or from a template's fields and settings, and
@@ -76,7 +80,11 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   saving: false,
   recordsVersion: 0,
   recordSearch: null,
+  galleryPreset: null,
   history: {},
+
+  openGalleryForEvent: (eventId) => set({ galleryPreset: { picked: "event_signup", eventId } }),
+  clearGalleryPreset: () => set({ galleryPreset: null }),
 
   refresh: async (selectFirst = true) => {
     const request = ++listRequest;

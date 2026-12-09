@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
-import type { CaseDraft, CaseResult, Expectation, TestCase, TestReport, Workflow } from "../lib/types";
+import type { CaseDraft, CaseResult, Expectation, JsonValue, TestCase, TestReport, Workflow } from "../lib/types";
 import { toast } from "./toast";
 import { useGraph } from "./graph";
 import { useWorkflows } from "./workflows";
@@ -17,13 +17,21 @@ interface TestsState {
   running: Record<string, boolean>;
   /** The Save as test dialog: the case being reviewed. */
   draft: CaseDraft | null;
+  /** The Edit test dialog: the existing saved test being revised (#243). */
+  editing: TestCase | null;
   capturing: string | null;
 
   load: (workflowId: string) => Promise<void>;
   /** Opens Save as test for a History run. */
   capture: (runId: string) => Promise<void>;
   closeDraft: () => void;
+  openEdit: (test: TestCase) => void;
+  closeEdit: () => void;
   save: (name: string, redact: string[], expectations: Expectation[]) => Promise<boolean>;
+  update: (
+    test: TestCase,
+    next: { name: string; input: JsonValue; redact: string[]; expectations: Expectation[] },
+  ) => Promise<boolean>;
   remove: (workflowId: string, testId: string) => Promise<void>;
   run: (workflowId: string, testIds?: string[]) => Promise<void>;
 }
@@ -40,6 +48,7 @@ export const useTests = create<TestsState>()((set, get) => ({
   reports: {},
   running: {},
   draft: null,
+  editing: null,
   capturing: null,
 
   load: async (workflowId) => {
@@ -64,6 +73,8 @@ export const useTests = create<TestsState>()((set, get) => ({
   },
 
   closeDraft: () => set({ draft: null }),
+  openEdit: (editing) => set({ editing }),
+  closeEdit: () => set({ editing: null }),
 
   save: async (name, redact, expectations) => {
     const draft = get().draft;
@@ -84,6 +95,34 @@ export const useTests = create<TestsState>()((set, get) => ({
         byWorkflow: { ...s.byWorkflow, [saved.workflowId]: [...(s.byWorkflow[saved.workflowId] ?? []), saved] },
       }));
       toast(`Saved test “${saved.name}”.`);
+      return true;
+    } catch (e) {
+      toast(String(e), 7000);
+      return false;
+    }
+  },
+
+  update: async (test, next) => {
+    try {
+      const saved = await api.saveTest({
+        id: test.id,
+        workflowId: test.workflowId,
+        name: next.name,
+        triggerNode: test.triggerNode,
+        input: next.input,
+        redact: next.redact,
+        expectations: next.expectations,
+        sourceRunId: test.sourceRunId,
+      });
+      set((s) => ({
+        editing: null,
+        byWorkflow: {
+          ...s.byWorkflow,
+          [saved.workflowId]: (s.byWorkflow[saved.workflowId] ?? []).map((t) => (t.id === saved.id ? saved : t)),
+        },
+      }));
+      toast(`Updated test “${saved.name}”.`);
+      await get().run(saved.workflowId, [saved.id]);
       return true;
     } catch (e) {
       toast(String(e), 7000);

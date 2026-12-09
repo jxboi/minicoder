@@ -419,6 +419,13 @@ cfg(
                     ),
                 ),
                 (
+                    "contact",
+                    about(
+                        placeholder(text("Organizer contact", "", None), "Optional (email, phone, or URL)"),
+                        "Optional. Shown to guests with their run reference if the workflow fails after receiving their answers.",
+                    ),
+                ),
+                (
                     "accessCode",
                     about(
                         placeholder(text("Access code", "", Some("secret")), "None"),

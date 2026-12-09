@@ -347,6 +347,7 @@ async fn schedules_fire_through_the_engine_on_the_paused_clock() {
             detail: String::new(),
             parent: None,
         }),
+        outcome: None,
     };
     let status = hub.enable(wf, &[earlier]).await.unwrap();
     let tick = &status.triggers[0];

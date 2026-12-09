@@ -89,6 +89,10 @@ impl<'a> FormConfig<'a> {
     pub(crate) fn thanks(&self) -> &'a str {
         self.text("thanks", "Thanks — your answers were sent.")
     }
+
+    pub(crate) fn contact(&self) -> &'a str {
+        self.config["contact"].as_str().unwrap_or("").trim()
+    }
 }
 
 /// Submissions each form took in the last minute, to hold it to its
@@ -473,19 +477,50 @@ pub(crate) fn follow_up_page(cfg: &FormConfig, link: &str) -> Response {
     )
 }
 
+fn contact_html(contact: &str) -> String {
+    let escaped = escape(contact);
+    if !contact.chars().any(char::is_whitespace)
+        && (contact.starts_with("https://") || contact.starts_with("http://"))
+    {
+        return format!(r#"<a href="{escaped}" rel="noreferrer">{escaped}</a>"#);
+    }
+    if !contact.chars().any(char::is_whitespace)
+        && let Some((user, domain)) = contact.split_once('@')
+        && !user.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+    {
+        return format!(r#"<a href="mailto:{escaped}">{escaped}</a>"#);
+    }
+    escaped
+}
+
 /// "With the result": what the run's Display nodes showed, as text and
 /// tables, never as HTML. A run that didn't succeed shows a generic line
 /// and its id, not its error, which can carry internal details.
 pub(crate) fn result_page(cfg: &FormConfig, link: &str, record: &RunRecord) -> Response {
     if record.status != RunStatus::Succeeded {
+        let contact_guidance = if cfg.contact().is_empty() {
+            "Contact the organizer and share this reference so they can check what happened."
+                .to_string()
+        } else {
+            format!(
+                "Contact {} and share this reference so they can check what happened.",
+                contact_html(cfg.contact())
+            )
+        };
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             page(
                 "Something went wrong",
                 &format!(
-                    "<h1>Something went wrong; your answers were received</h1><p class=muted>Reference: run <code>{}</code></p>{}",
+                    "<h1>Something went wrong; your answers were received</h1>\
+                     <p>The workflow could not finish, so no result or booking was confirmed.</p>\
+                     <p class=muted>Reference: run <code>{}</code></p>\
+                     <p>{contact_guidance}</p>\
+                     <p class=muted>Please do not submit the form again unless the organizer asks you to — your first answers have already been received.</p>",
                     escape(&record.id),
-                    another(link)
                 ),
             ),
         )
@@ -814,6 +849,91 @@ mod tests {
         assert_eq!(
             html,
             "<table><thead><tr><th>a</th><th>b</th><th>c</th></tr></thead><tbody><tr><td>&lt;b&gt;</td><td>1</td><td></td></tr><tr><td></td><td></td><td>true</td></tr></tbody></table>"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_result_page_omits_confirmation_and_resubmit_and_shows_contact_safely() {
+        use axum::body::to_bytes;
+        use std::collections::BTreeMap;
+
+        let failed = RunRecord {
+            id: "run_fail_42".into(),
+            workflow_id: "wf-1".into(),
+            started_at: 1,
+            duration_ms: 2,
+            status: RunStatus::Failed,
+            error: Some("SQLITE_BUSY /Users/alice/secret.db".into()),
+            input: Value::Null,
+            from_node: None,
+            trigger: None,
+            workflow: Default::default(),
+            nodes: BTreeMap::new(),
+            waits: Vec::new(),
+        };
+
+        let raw_cfg = json!({ "title": "Workshop", "respond": "with the result" });
+        let cfg = FormConfig::new(&raw_cfg);
+        let resp = result_page(&cfg, "workshop", &failed);
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = String::from_utf8(
+            to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            body.contains("no result or booking was confirmed"),
+            "{body}"
+        );
+        assert!(body.contains("run_fail_42"), "{body}");
+        assert!(body.contains("Contact the organizer"), "{body}");
+        assert!(body.contains("do not submit the form again"), "{body}");
+        assert!(!body.contains("Send another response"), "{body}");
+        assert!(!body.contains("SQLITE_BUSY"), "{body}");
+        assert!(!body.contains("/Users/alice/secret.db"), "{body}");
+
+        let email_cfg = json!({
+            "respond": "with the result",
+            "contact": "events@example.org",
+        });
+        let email_body = String::from_utf8(
+            to_bytes(
+                result_page(&FormConfig::new(&email_cfg), "workshop", &failed).into_body(),
+                usize::MAX,
+            )
+            .await
+            .unwrap()
+            .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            email_body.contains(r#"<a href="mailto:events@example.org">events@example.org</a>"#),
+            "{email_body}"
+        );
+
+        let unsafe_cfg = json!({
+            "respond": "with the result",
+            "contact": "<script>alert(1)</script>",
+        });
+        let safe_body = String::from_utf8(
+            to_bytes(
+                result_page(&FormConfig::new(&unsafe_cfg), "workshop", &failed).into_body(),
+                usize::MAX,
+            )
+            .await
+            .unwrap()
+            .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            safe_body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{safe_body}"
+        );
+        assert!(
+            !safe_body.contains("<script>alert(1)</script>"),
+            "{safe_body}"
         );
     }
 }

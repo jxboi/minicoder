@@ -134,11 +134,14 @@ pub struct CaseDraft {
     pub recorded: Value,
 }
 
-/// A case to save: a reviewed [`CaseDraft`].
+/// A case to save: a reviewed [`CaseDraft`] (or an existing test's id to update in place).
 #[derive(Debug, Clone, PartialEq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct NewCase {
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
     pub workflow_id: String,
     pub name: String,
     pub trigger_node: String,
@@ -496,6 +499,7 @@ fn redact_outputs(value: &mut Value, secrets: &[Value]) {
         Value::String(text) => {
             for secret in secrets {
                 if let Value::String(secret) = secret
+                    && secret != REDACTED
                     && secret.chars().count() >= 3
                     && text.contains(secret.as_str())
                 {
@@ -507,9 +511,11 @@ fn redact_outputs(value: &mut Value, secrets: &[Value]) {
     }
 }
 
-/// Saves a reviewed case, with its redacted values replaced first.
+/// Saves a reviewed case (or updates an existing test in place when `id` is set),
+/// with its redacted values replaced first and any existing redactions preserved.
 pub async fn save(db: &Db, case: NewCase) -> AppResult<TestCase> {
     let NewCase {
+        id: existing_id,
         workflow_id,
         name,
         trigger_node,
@@ -519,9 +525,9 @@ pub async fn save(db: &Db, case: NewCase) -> AppResult<TestCase> {
         source_run_id,
         recorded,
     } = case;
-    let recorded = match recorded {
-        None | Some(Value::Null) => Value::Object(Default::default()),
-        Some(v @ Value::Object(_)) => v,
+    let recorded_explicit = match recorded {
+        None | Some(Value::Null) => None,
+        Some(v @ Value::Object(_)) => Some(v),
         Some(_) => return Err("`recorded` must map node ids to their outputs".into()),
     };
     let name = name.trim().to_string();
@@ -531,33 +537,75 @@ pub async fn save(db: &Db, case: NewCase) -> AppResult<TestCase> {
     if expectations.is_empty() {
         return Err("Keep at least one thing for the test to check".into());
     }
-    let (redacted, secrets) = redact(&mut input, &paths)?;
-    for e in &mut expectations {
-        if let Expectation::Shown { title, value, .. } = e {
-            redact_outputs(title, &secrets);
-            redact_outputs(value, &secrets);
-        }
-    }
+    let existing_id = existing_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let now = Utc::now().timestamp_millis();
-    let stored = StoredCase {
-        id: uuid::Uuid::new_v4().to_string(),
-        workflow_id,
-        name,
-        trigger_node,
-        input,
-        redacted,
-        expectations: serde_json::to_value(&expectations).map_err(|e| e.to_string())?,
-        source_run_id,
-        recorded,
-        created_at: now,
-        updated_at: now,
-    };
     db.call(move |s| {
-        let draft = s.load(&stored.workflow_id)?;
+        let draft = s.load(&workflow_id)?;
+        let existing = match &existing_id {
+            Some(id) => {
+                let found = s.case(id)?;
+                if found.workflow_id != workflow_id {
+                    return Err(flow_store::StoreError::Invalid(format!(
+                        "test `{id}` belongs to another workflow"
+                    )));
+                }
+                Some(found)
+            }
+            None => None,
+        };
+        let mut all_paths = Vec::new();
+        if let Some(prev) = &existing {
+            for ptr in &prev.redacted {
+                if let Some(slot) = input.pointer_mut(ptr) {
+                    *slot = Value::String(REDACTED.into());
+                } else {
+                    return Err(flow_store::StoreError::Invalid(format!(
+                        "the input must keep redacted path `{ptr}`"
+                    )));
+                }
+                all_paths.push(ptr.clone());
+            }
+        }
+        all_paths.extend(paths);
+        let (redacted, secrets) =
+            redact(&mut input, &all_paths).map_err(flow_store::StoreError::Invalid)?;
+        let fresh_secrets: Vec<Value> = secrets
+            .into_iter()
+            .filter(|v| v != &Value::String(REDACTED.into()))
+            .collect();
+        if !fresh_secrets.is_empty() {
+            for e in &mut expectations {
+                if let Expectation::Shown { title, value, .. } = e {
+                    redact_outputs(title, &fresh_secrets);
+                    redact_outputs(value, &fresh_secrets);
+                }
+            }
+        }
+        let stored = StoredCase {
+            id: existing
+                .as_ref()
+                .map(|c| c.id.clone())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            workflow_id,
+            name,
+            trigger_node,
+            input,
+            redacted,
+            expectations: serde_json::to_value(&expectations)?,
+            source_run_id: source_run_id
+                .or_else(|| existing.as_ref().and_then(|c| c.source_run_id.clone())),
+            recorded: recorded_explicit
+                .or_else(|| existing.as_ref().map(|c| c.recorded.clone()))
+                .unwrap_or_else(|| Value::Object(Default::default())),
+            created_at: existing.as_ref().map(|c| c.created_at).unwrap_or(now),
+            updated_at: now,
+        };
         s.save_case(&stored)?;
-        Ok(test_case(stored, &draft))
+        test_case(stored, &draft).map_err(flow_store::StoreError::Invalid)
     })
-    .await?
+    .await
 }
 
 fn expectations_of(stored: &StoredCase) -> AppResult<Vec<Expectation>> {
@@ -942,5 +990,137 @@ mod tests {
             "id SH-42, weightKg 20"
         );
         assert_eq!(suggested_name(&Value::Null), "Saved run");
+    }
+
+    #[tokio::test]
+    async fn save_updates_in_place_preserving_redactions_and_source_metadata() {
+        use flow_core::{Node, Position};
+        use flow_store::Store;
+
+        let store = Store::open_in_memory().unwrap();
+        let mut wf = store.create("Signup check").unwrap();
+        wf.nodes = vec![
+            Node {
+                id: "form".into(),
+                kind: MANUAL.into(),
+                label: Some("Start".into()),
+                position: Position { x: 0.0, y: 0.0 },
+                config: json!({}),
+                pinned: None,
+            },
+            Node {
+                id: "out".into(),
+                kind: DISPLAY.into(),
+                label: Some("Reply".into()),
+                position: Position { x: 200.0, y: 0.0 },
+                config: json!({}),
+                pinned: None,
+            },
+        ];
+        store.save(&wf).unwrap();
+        let other = store.create("Other workflow").unwrap();
+        let db = Db::new(store);
+
+        let created = save(
+            &db,
+            NewCase {
+                id: None,
+                workflow_id: wf.id.clone(),
+                name: "Wrong test label".into(),
+                trigger_node: "form".into(),
+                input: json!({ "apiKey": "secret-123", "name": "Ada" }),
+                redact: vec!["/apiKey".into()],
+                expectations: vec![Expectation::Shown {
+                    node: "out".into(),
+                    title: "Hi".into(),
+                    value: json!("Hello secret-123"),
+                }],
+                source_run_id: Some("run-1".into()),
+                recorded: Some(json!({ "lookup": { "rows": ["r1"] } })),
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(created.input["apiKey"], REDACTED);
+        assert_eq!(created.redacted, vec!["/apiKey"]);
+        assert_eq!(
+            created.expectations,
+            vec![Expectation::Shown {
+                node: "out".into(),
+                title: "Hi".into(),
+                value: json!("Hello [redacted]"),
+            }]
+        );
+
+        let updated = save(
+            &db,
+            NewCase {
+                id: Some(created.id.clone()),
+                workflow_id: wf.id.clone(),
+                name: "Updated label".into(),
+                trigger_node: "form".into(),
+                input: json!({ "apiKey": "different-val", "name": "Grace" }),
+                redact: vec![],
+                expectations: vec![Expectation::Shown {
+                    node: "out".into(),
+                    title: "Hi".into(),
+                    value: json!("Welcome Grace"),
+                }],
+                source_run_id: None,
+                recorded: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.created_at, created.created_at);
+        assert_eq!(updated.name, "Updated label");
+        assert_eq!(updated.input["name"], "Grace");
+        assert_eq!(updated.input["apiKey"], REDACTED);
+        assert_eq!(updated.redacted, vec!["/apiKey"]);
+        assert_eq!(updated.source_run_id.as_deref(), Some("run-1"));
+        assert_eq!(
+            db.with(|s| s.case(&created.id)).unwrap().recorded,
+            json!({ "lookup": { "rows": ["r1"] } })
+        );
+        assert_eq!(db.with(|s| s.cases(&wf.id)).unwrap().len(), 1);
+
+        // Dropping an existing redacted path is refused.
+        let dropped = save(
+            &db,
+            NewCase {
+                id: Some(created.id.clone()),
+                workflow_id: wf.id.clone(),
+                name: "Missing redact".into(),
+                trigger_node: "form".into(),
+                input: json!({ "name": "Grace" }),
+                redact: vec![],
+                expectations: updated.expectations.clone(),
+                source_run_id: None,
+                recorded: None,
+            },
+        )
+        .await;
+        assert!(dropped.is_err());
+
+        // Editing across workflows is refused.
+        let wrong_wf = save(
+            &db,
+            NewCase {
+                id: Some(created.id.clone()),
+                workflow_id: other.id,
+                name: "Wrong workflow".into(),
+                trigger_node: "form".into(),
+                input: json!({ "apiKey": REDACTED, "name": "Grace" }),
+                redact: vec![],
+                expectations: updated.expectations,
+                source_run_id: None,
+                recorded: None,
+            },
+        )
+        .await;
+        assert!(wrong_wf.is_err());
     }
 }

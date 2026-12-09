@@ -24,7 +24,7 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
      "$map_cli" --data-dir "$map_dir" --no-keychain serve --published
    ```
 
-2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1 and an active runner. Open **History** and check **No runs yet** before sending.
+2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1, an active runner, and the published `POST` Webhook endpoint URL with **This computer only**, **Copy URL**, **Copy sample POST**, and loopback note without exposing any secret. Open **History** and check **No runs yet** before sending.
 3. Deliver to the runner, using its loopback port rather than the editor or Vite port.
 
    ```bash
@@ -32,7 +32,7 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
      -d '{"msg":"map verification"}' http://127.0.0.1:15319/hooks/echo
    ```
 
-   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result.
+   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result. In the Editor, modify the webhook secret and Display title, reopen **Live**, and select **Review changes** to verify secrets are masked (`set (masked)`) and step/output diffs appear before clicking **Publish r2**.
 4. In **Live**, choose **Pause**. Verify **Paused** and **Resume**. Repeat the delivery with `curl -i` in place of `curl -fsS`; confirm HTTP 503 with `Retry-After` and no new History row. Choose **Unpublish**, confirm, and check the top bar returns to **Publish**. Confirm the historical run remains available in Preview and the route no longer accepts the delivery.
 5. Save the Live and History evidence and the HTTP statuses. Stop both foreground processes before removing the disposable directory.
 

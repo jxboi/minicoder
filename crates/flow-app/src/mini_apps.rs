@@ -794,6 +794,7 @@ pub fn page(s: &Store, app: &MiniApp) -> flow_store::Result<flow_trigger::admiss
             "submitLabel": settings.submit_label,
             "thanks": settings.thanks,
             "respond": settings.respond,
+            "contact": settings.contact.as_deref().unwrap_or(""),
             "accessCode": settings.access_code,
             "maxPerMinute": settings.max_per_minute,
         }),

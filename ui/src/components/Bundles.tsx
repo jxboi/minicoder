@@ -1,5 +1,6 @@
-import { type ReactNode } from "react";
-import { ArrowRight, Check, CircleAlert, LayoutTemplate, Link2, Plug, Puzzle, Workflow, X } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowRight, Check, CircleAlert, LayoutTemplate, Link2, Plug, Puzzle, Search, Workflow, X } from "lucide-react";
+import clsx from "clsx";
 import { transport } from "../lib/ipc";
 import { nodeIcon } from "../lib/icons";
 import { ModalDialog } from "./ModalDialog";
@@ -59,6 +60,69 @@ function Needs({ connections, servers, needsModel }: { needsModel: boolean; conn
   );
 }
 
+export type TemplateCategory = "all" | "forms" | "email" | "webhooks" | "github" | "notion" | "ai";
+
+export const TEMPLATE_CATEGORIES: { id: TemplateCategory; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "forms", label: "Forms" },
+  { id: "email", label: "Email" },
+  { id: "webhooks", label: "Webhooks" },
+  { id: "github", label: "GitHub" },
+  { id: "notion", label: "Notion" },
+  { id: "ai", label: "AI" },
+];
+
+export function templateNeedsModel(t: Template): boolean {
+  return t.outlookMessageText || t.gmailMessageText || t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind));
+}
+
+export function templateNeedsSetup(t: Template): boolean {
+  return templateNeedsModel(t) || t.requires.connections.length > 0 || t.requires.mcpServers.length > 0;
+}
+
+export function matchesTemplateCategory(t: Template, category: TemplateCategory): boolean {
+  const kinds = new Set(t.requires.nodeKinds);
+  switch (category) {
+    case "all":
+      return true;
+    case "forms":
+      return (
+        kinds.has("trigger.form") ||
+        kinds.has("trigger.mini_app") ||
+        kinds.has("output.mini_app_add") ||
+        kinds.has("output.mini_app_email")
+      );
+    case "email":
+      return kinds.has("data.outlook_mail") || kinds.has("data.gmail_mail") || kinds.has("output.mini_app_email");
+    case "webhooks":
+      return kinds.has("trigger.webhook");
+    case "github":
+      return (
+        kinds.has("data.github_issues") ||
+        kinds.has("ai.issue_summary") ||
+        kinds.has("ai.issue_labels") ||
+        /\bgithub\b/i.test(`${t.name} ${t.description}`)
+      );
+    case "notion":
+      return kinds.has("data.notion_query") || kinds.has("output.notion_create_page") || kinds.has("output.notion_update_page");
+    case "ai":
+      return templateNeedsModel(t);
+  }
+}
+
+export function filterTemplates(
+  templates: Template[],
+  { query, category, noSetup }: { query: string; category: TemplateCategory; noSetup: boolean },
+): Template[] {
+  const q = query.trim().toLowerCase();
+  return templates.filter((t) => {
+    if (noSetup && templateNeedsSetup(t)) return false;
+    if (!matchesTemplateCategory(t, category)) return false;
+    if (!q) return true;
+    return t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
+  });
+}
+
 function TemplateCard({ t }: { t: Template }) {
   const busy = useBundles((s) => s.busy);
   const kinds = t.requires.nodeKinds.filter((k) => describe(k)).slice(0, 6);
@@ -86,7 +150,7 @@ function TemplateCard({ t }: { t: Template }) {
         <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{t.description}</p>
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-1.5">
-        <Needs needsModel={t.outlookMessageText || t.gmailMessageText || t.requires.nodeKinds.some((kind) => MODEL_KINDS.has(kind))} connections={t.requires.connections} servers={t.requires.mcpServers} />
+        <Needs needsModel={templateNeedsModel(t)} connections={t.requires.connections} servers={t.requires.mcpServers} />
         {t.subWorkflows.map((w) => (
           <span key={w} className="bundle-chip" title="Brings this workflow along, for its Call workflow node">
             <Workflow size={11} />
@@ -110,11 +174,26 @@ export function TemplateGallery() {
 }
 
 export function TemplateGalleryView({ templates, error, onClose }: { templates: Template[] | null; error?: string | null; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<TemplateCategory>("all");
+  const [noSetup, setNoSetup] = useState(false);
+
+  const filtered = useMemo(
+    () => (templates ? filterTemplates(templates, { query, category, noSetup }) : []),
+    [templates, query, category, noSetup],
+  );
+  const hasFilters = query.trim() !== "" || category !== "all" || noSetup;
+  const resetFilters = () => {
+    setQuery("");
+    setCategory("all");
+    setNoSetup(false);
+  };
+
   return (
     <Dialog label="New from template" width={760} onClose={onClose}>
       <Header icon={<LayoutTemplate size={15} />} title="New from template" onClose={onClose} />
       <div className="min-h-0 overflow-y-auto px-5 py-4">
-        <p className="mb-4 text-[12.5px] leading-relaxed text-muted">
+        <p className="mb-3 text-[12.5px] leading-relaxed text-muted">
           Each template becomes a new workflow you can change. The chips show the connections and MCP servers it uses; if you don't
           have them yet, you can add them after.
         </p>
@@ -131,11 +210,89 @@ export function TemplateGalleryView({ templates, error, onClose }: { templates: 
             <button className="btn" onClick={() => { onClose(); void useWorkflows.getState().create(); }}>Start from scratch</button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3">
-            {templates.map((t) => (
-              <TemplateCard key={t.id} t={t} />
-            ))}
-          </div>
+          <>
+            <div className="mb-4 flex flex-col gap-2.5" data-template-filters>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="mini-app-search min-w-[220px] flex-1">
+                  <Search size={13} className="shrink-0 text-subtle" />
+                  <input
+                    aria-label="Search templates"
+                    placeholder="Search templates by name or task…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    data-template-search
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="Clear template search"
+                      onClick={() => setQuery("")}
+                      className="grid size-5 shrink-0 place-items-center rounded text-subtle hover:text-text"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </label>
+                <button
+                  type="button"
+                  aria-pressed={noSetup}
+                  className={clsx("chip h-8 px-2.5 text-[12px]", noSetup && "is-on")}
+                  style={
+                    noSetup
+                      ? { borderColor: "var(--accent)", color: "var(--text)", background: "color-mix(in srgb, var(--accent) 10%, transparent)" }
+                      : undefined
+                  }
+                  onClick={() => setNoSetup((v) => !v)}
+                  data-template-no-setup
+                >
+                  No setup needed
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter templates by task">
+                  {TEMPLATE_CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      aria-pressed={category === c.id}
+                      className={clsx("chip h-6 px-2 text-[11.5px]", category === c.id && "is-on")}
+                      style={
+                        category === c.id
+                          ? { borderColor: "var(--accent)", color: "var(--text)", background: "color-mix(in srgb, var(--accent) 10%, transparent)" }
+                          : undefined
+                      }
+                      onClick={() => setCategory(c.id)}
+                      data-template-category={c.id}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="ml-auto text-[11.5px] tabular-nums text-subtle" data-template-count>
+                  {hasFilters ? `${filtered.length} of ${templates.length}` : `${templates.length} templates`}
+                </span>
+                {hasFilters && (
+                  <button type="button" className="btn h-6 px-2 text-[11px]" onClick={resetFilters} data-template-clear>
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            {filtered.length === 0 ? (
+              <div className="grid justify-items-center gap-2.5 rounded-lg border border-line py-10 text-center text-[12.5px] text-muted" data-template-empty>
+                <span>No templates match your search or filters.</span>
+                <button type="button" className="btn h-7" onClick={resetFilters}>
+                  Clear filters
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                {filtered.map((t) => (
+                  <TemplateCard key={t.id} t={t} />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     </Dialog>

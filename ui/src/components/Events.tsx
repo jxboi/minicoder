@@ -3,13 +3,26 @@
 // editor sets dates in a time zone, the quota and how seats are counted,
 // when registration opens and closes, and closes an event by hand.
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, Plus, Save, Trash2 } from "lucide-react";
+import { CalendarDays, ExternalLink, FilePlus2, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { eventPhase, eventWhen, seatsText, type EventPhase } from "../lib/events";
 import { formFields } from "../lib/form-fields";
-import type { Event, EventAppCount, EventDraft } from "../lib/types";
+import type { Event, EventAppCount, EventDraft, MiniApp } from "../lib/types";
+import { useApp } from "../store/app";
 import { draftOf, isEventDraftDirty, NEW_EVENT_KEY, useEvents } from "../store/events";
+import { useMiniApps } from "../store/miniApps";
+
+/** Mini apps currently linked to `eventId` via One event or Guest picks (#235). */
+export function linkedMiniAppsForEvent(apps: MiniApp[], eventId: string): MiniApp[] {
+  return apps.filter((a) => {
+    const ev = a.settings.event;
+    if (!ev) return false;
+    if (ev.mode === "one") return ev.eventId === eventId;
+    if (ev.mode === "guest_picks") return ev.eventIds.includes(eventId);
+    return false;
+  });
+}
 
 const PHASES: { phase: EventPhase; label: string }[] = [
   { phase: "running", label: "Running" },
@@ -29,8 +42,40 @@ function timeZones(): string[] {
   return zones;
 }
 
+/** Loads all Mini Apps so Events can both suggest numeric fields and show linked forms (#235). */
+function useMiniAppsIndex() {
+  const [state, setState] = useState<
+    { status: "loading" } | { status: "error" } | { status: "ready"; apps: MiniApp[] }
+  >({ status: "loading" });
+
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      try {
+        const summaries = await api.listMiniApps();
+        const apps = await Promise.all(summaries.map((a) => api.getMiniApp(a.id)));
+        if (live) setState({ status: "ready", apps });
+      } catch {
+        if (live) setState((prev) => (prev.status === "ready" ? prev : { status: "error" }));
+      }
+    };
+    const visible = () => { if (document.visibilityState === "visible") void load(); };
+    void load();
+    window.addEventListener("focus", visible);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", visible);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
+
+  return state;
+}
+
 export function Events() {
   const { list, loaded, listError, selectedId, creatingNew, drafts, saving, changingRegistration } = useEvents();
+  const appsIndex = useMiniAppsIndex();
   const [confirming, setConfirming] = useState(false);
   const now = Date.now();
 
@@ -187,8 +232,22 @@ export function Events() {
                   ))}
               </div>
             </div>
-            {current && <EventSummary key={current.id} event={current} />}
-            <EventEditor draft={draft} onChange={(next) => useEvents.getState().edit(next)} />
+            {current && (
+              <EventSummary
+                key={current.id}
+                event={current}
+                appsState={appsIndex}
+                onCreateForm={() => {
+                  useMiniApps.getState().openGalleryForEvent(current.id);
+                  useApp.getState().setMiniApps(true);
+                }}
+                onOpenApp={async (appId) => {
+                  const opened = await useMiniApps.getState().open(appId);
+                  if (opened) useApp.getState().setMiniApps(true);
+                }}
+              />
+            )}
+            <EventEditor draft={draft} apps={appsIndex.status === "ready" ? appsIndex.apps : []} onChange={(next) => useEvents.getState().edit(next)} />
           </section>
         )}
       </div>
@@ -215,8 +274,85 @@ function SeatsBar({ event: e }: { event: Event }) {
   );
 }
 
+export function EventLinkedFormsView({
+  appsState,
+  linkedApps,
+  onCreateForm,
+  onOpenApp,
+}: {
+  appsState: "loading" | "error" | "ready";
+  linkedApps: MiniApp[];
+  onCreateForm: () => void;
+  onOpenApp: (appId: string) => void;
+}) {
+  return (
+    <div className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-2.5 text-[12px]" data-event-forms>
+      {appsState === "loading" ? (
+        <span className="text-muted">Checking linked sign-up forms…</span>
+      ) : appsState === "error" ? (
+        <span className="text-muted">Couldn't check linked sign-up forms.</span>
+      ) : linkedApps.length === 0 ? (
+        <>
+          <span className="text-muted">No sign-up form is linked to this event yet. Create one to share a guest link.</span>
+          <button
+            type="button"
+            className="btn-primary ml-auto h-7 shrink-0 whitespace-nowrap"
+            onClick={onCreateForm}
+            data-create-signup-form
+          >
+            <FilePlus2 size={12} className="mr-1.5" />
+            Create sign-up form
+          </button>
+        </>
+      ) : (
+        <div className="flex w-full flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-subtle">Linked sign-up {linkedApps.length === 1 ? "form" : "forms"}</span>
+            <button
+              type="button"
+              className="btn ml-auto h-7 shrink-0 whitespace-nowrap"
+              onClick={onCreateForm}
+              data-create-signup-form
+            >
+              <FilePlus2 size={12} className="mr-1" />
+              Create sign-up form
+            </button>
+          </div>
+          <ul className="flex flex-wrap gap-2">
+            {linkedApps.map((app) => (
+              <li key={app.id}>
+                <button
+                  type="button"
+                  className="btn h-7 gap-1.5 text-[12px]"
+                  onClick={() => onOpenApp(app.id)}
+                  data-open-linked-form={app.id}
+                >
+                  <ExternalLink size={11} className="text-subtle" />
+                  <span className="font-medium">{app.name}</span>
+                  <span className="font-mono text-[11px] text-subtle">/apps/{app.slug}</span>
+                  <span className="event-tag">{app.published ? "Published" : "Draft"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Where its seats stand, and whether it takes sign-ups now. */
-function EventSummary({ event: e }: { event: Event }) {
+function EventSummary({
+  event: e,
+  appsState,
+  onCreateForm,
+  onOpenApp,
+}: {
+  event: Event;
+  appsState: { status: "loading" } | { status: "error" } | { status: "ready"; apps: MiniApp[] };
+  onCreateForm: () => void;
+  onOpenApp: (appId: string) => void;
+}) {
   // Its records per mini app: every form that fills its seats.
   const [counts, setCounts] = useState<
     { status: "loading" | "error" } | { status: "ready"; apps: EventAppCount[] }
@@ -232,6 +368,10 @@ function EventSummary({ event: e }: { event: Event }) {
     return () => { live = false; };
   }, [e.id, e.records, e.seatsTaken, request]);
   const apps = counts.status === "ready" ? counts.apps : null;
+  const linkedApps = useMemo(
+    () => (appsState.status === "ready" ? linkedMiniAppsForEvent(appsState.apps, e.id) : []),
+    [appsState, e.id],
+  );
   const over = e.quota != null && e.seatsTaken > e.quota;
   const state = e.closed ? "Closed by hand" : e.open ? "Taking sign-ups" : Date.now() < (e.opensAt ?? 0) ? "Registration not open yet" : "Registration closed";
   return (
@@ -258,11 +398,31 @@ function EventSummary({ event: e }: { event: Event }) {
         <span className={clsx("event-state", e.open ? "is-open" : "is-closed")}>{state}</span>
       </div>
       <div className="flex flex-col gap-0.5">
+        <span className="text-[11px] text-subtle">Sign-up form</span>
+        {appsState.status === "loading" ? (
+          <span className="text-[13px] text-muted">Checking…</span>
+        ) : appsState.status === "error" ? (
+          <span className="text-[13px] text-muted">Unavailable</span>
+        ) : linkedApps.length === 0 ? (
+          <span className="event-state is-closed" data-no-linked-form>No sign-up form linked</span>
+        ) : (
+          <span className="event-state is-open" data-linked-form-count>
+            {linkedApps.length} {linkedApps.length === 1 ? "form" : "forms"} linked
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Arrived full or closed</span>
         <span className="text-[15px] font-semibold tabular-nums" data-turned-away>
           {apps ? apps.reduce((n, a) => n + a.noSeats + a.closed, 0) : counts.status === "error" ? "Unavailable" : "…"}
         </span>
       </div>
+      <EventLinkedFormsView
+        appsState={appsState.status}
+        linkedApps={linkedApps}
+        onCreateForm={onCreateForm}
+        onOpenApp={onOpenApp}
+      />
       {counts.status === "error" && (
         <div className="flex w-full flex-wrap items-center gap-2" role="alert">
           <span>Couldn't load counts by Mini App.</span>
@@ -310,31 +470,17 @@ function Labeled({ label, hint, children, className }: { label: string; hint?: s
   );
 }
 
-/** Number fields across every mini app, for **Counts seats by**. */
-function useNumberFields(): { key: string; label: string }[] {
-  const [found, setFound] = useState<{ key: string; label: string }[]>([]);
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      try {
-        const apps = await Promise.all((await api.listMiniApps()).map((a) => api.getMiniApp(a.id)));
-        const seen = new Map<string, string>();
-        for (const a of apps) for (const f of formFields(a.fields)) if (f.type === "number" && !seen.has(f.name)) seen.set(f.name, f.label);
-        if (live) setFound([...seen].map(([key, label]) => ({ key, label })));
-      } catch {
-        // Only suggestions: a key can still be typed.
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
-  return found;
-}
-
-function EventEditor({ draft, onChange }: { draft: EventDraft; onChange: (d: EventDraft) => void }) {
+function EventEditor({ draft, apps, onChange }: { draft: EventDraft; apps: MiniApp[]; onChange: (d: EventDraft) => void }) {
   const set = (patch: Partial<EventDraft>) => onChange({ ...draft, ...patch });
-  const numberFields = useNumberFields();
+  const numberFields = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const a of apps) {
+      for (const f of formFields(a.fields)) {
+        if (f.type === "number" && !seen.has(f.name)) seen.set(f.name, f.label);
+      }
+    }
+    return [...seen].map(([key, label]) => ({ key, label }));
+  }, [apps]);
   const zoneList = useMemo(timeZones, []);
   const seatsBy = draft.seatsBy ?? "";
   return (

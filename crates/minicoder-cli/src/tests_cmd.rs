@@ -65,6 +65,7 @@ pub async fn test(services: &AppServices, args: TestArgs) -> Result<Exit, Fail> 
         redact.extend(args.redact.iter().cloned());
         let saved = routines
             .save_test(NewCase {
+                id: None,
                 workflow_id: wf.id.clone(),
                 name: args.name.clone().unwrap_or(draft.name),
                 trigger_node: draft.trigger_node,

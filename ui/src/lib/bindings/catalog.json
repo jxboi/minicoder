@@ -230,6 +230,13 @@
           "x-placeholder": "None",
           "x-widget": "secret"
         },
+        "contact": {
+          "default": "",
+          "description": "Optional. Shown to guests with their run reference if the workflow fails after receiving their answers.",
+          "title": "Organizer contact",
+          "type": "string",
+          "x-placeholder": "Optional (email, phone, or URL)"
+        },
         "description": {
           "default": "",
           "description": "Shown under the title.",
@@ -369,6 +376,7 @@
         "submitLabel",
         "respond",
         "thanks",
+        "contact",
         "accessCode",
         "maxPerMinute",
         "path"

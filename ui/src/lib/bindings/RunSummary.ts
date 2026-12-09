@@ -6,4 +6,8 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * A history row: a run without its traces.
  */
-export type RunSummary = { id: string, workflowId: string, startedAt: number, durationMs: number, status: RunStatus, error?: string, input: JsonValue, fromNode?: string, tokens: number, trigger?: RunTrigger, };
+export type RunSummary = { id: string, workflowId: string, startedAt: number, durationMs: number, status: RunStatus, error?: string, input: JsonValue, fromNode?: string, tokens: number, trigger?: RunTrigger, 
+/**
+ * Plain-language outcome of any Notion write approval in this run.
+ */
+outcome?: string, };

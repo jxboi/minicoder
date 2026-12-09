@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { Block, ChildRunLink, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
 import { nodeIcon } from "../lib/icons";
+import { notionOutcomeTone, notionWriteNodeOutcome } from "../lib/notion-outcome";
 import { estimateCost, formatCost, formatTokens } from "../lib/pricing";
 import type { JsonValue, TokenUsage } from "../lib/types";
 import { useCatalog } from "../store/catalog";
@@ -41,6 +42,7 @@ function NodeTrace({ id }: { id: string }) {
   const run = useNodeRun(id);
   const Icon = nodeIcon(d?.icon ?? "box");
   const decision = approvalDecision(node.kind, run);
+  const notionOutcome = notionWriteNodeOutcome(node.kind, run);
   const display = run?.outputs?.display as { title?: string; value?: JsonValue } | undefined;
 
   return (
@@ -74,6 +76,11 @@ function NodeTrace({ id }: { id: string }) {
           <>
             <Metrics run={run} />
             {decision && <p>Decision: {decision}</p>}
+            {notionOutcome && (
+              <p className="rounded-md border border-line bg-bg px-2.5 py-1.5 text-[12px] font-medium" data-notion-outcome={notionOutcomeTone(notionOutcome)}>
+                {notionOutcome}
+              </p>
+            )}
             {run.origin && (
               <p className="trace-note" data-kind={run.origin}>
                 {run.origin === "pinned" ? <Pin size={12} /> : <RotateCcw size={12} />}

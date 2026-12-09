@@ -1,6 +1,7 @@
 // Mirrors `flow_engine::Recorder`: folds a run's events into a RunRecord.
 // The desktop app records in Rust; the browser dev build uses this.
 import type { JsonValue, NodeTrace, RunEvent, RunRecord, RunSummary, RunTrigger, Workflow } from "./types";
+import { notionWriteOutcomeFromNodes } from "./notion-outcome";
 
 const blank = (): NodeTrace => ({ status: "skipped", retries: 0, logs: [], tokens: "" });
 
@@ -112,6 +113,7 @@ export const totalTokens = (nodes: Record<string, NodeTrace | { usage?: NodeTrac
   Object.values(nodes).reduce((sum, n) => sum + (n.usage ? n.usage.inputTokens + n.usage.outputTokens : 0), 0);
 
 export function summarize(r: RunRecord): RunSummary {
+  const outcome = notionWriteOutcomeFromNodes(r.workflow.nodes, r.nodes);
   return {
     id: r.id,
     workflowId: r.workflowId,
@@ -123,5 +125,6 @@ export function summarize(r: RunRecord): RunSummary {
     fromNode: r.fromNode,
     tokens: totalTokens(r.nodes),
     ...(r.trigger ? { trigger: r.trigger } : {}),
+    ...(outcome ? { outcome } : {}),
   };
 }

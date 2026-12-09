@@ -3,7 +3,7 @@ import { Check, ChevronDown, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
-import type { Binding, JsonValue, LabelProposal, PublishCheck, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
+import type { Binding, JsonValue, LabelProposal, PublishCheck, PublishedWebhook, RevisionChanges, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
 import { Markdown } from "../preview/Markdown";
 import { SaveTestButton } from "../preview/Tests";
@@ -54,6 +54,12 @@ export function RoutineButton() {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   usePoll(id, open);
+  useEffect(() => {
+    if (!open || !id) return;
+    void useWorkflows.getState().flush().then((ok) => {
+      if (ok) void useRoutines.getState().load(id, true);
+    });
+  }, [open, id]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
@@ -378,6 +384,210 @@ export function LiveFormLinksView({
   );
 }
 
+export function webhookSampleCurl(w: PublishedWebhook): string {
+  const method = w.method === "ANY" ? "POST" : w.method;
+  const lines = [`curl -X ${method} '${w.url}'`];
+  if (w.hasSecret) lines.push("  -H 'x-webhook-secret: <your-secret>'");
+  if (w.deliveryIdHeader) lines.push(`  -H '${w.deliveryIdHeader}: <unique-id>'`);
+  if (method !== "GET") {
+    lines.push("  -H 'content-type: application/json'");
+    lines.push(`  -d '${w.sampleBody || '{"hello": "world"}'}'`);
+  }
+  return lines.join(" \\\n");
+}
+
+/** Live Webhook trigger endpoints, matching LiveFormLinksView without exposing secrets (#237). */
+export function LiveWebhookLinksView({
+  webhooks,
+  paused,
+  online,
+}: {
+  webhooks: PublishedWebhook[];
+  paused: boolean;
+  online: boolean;
+}) {
+  if (!webhooks.length) return null;
+  const hasLoopback = webhooks.some((w) => isLoopbackUrl(w.url));
+  const copyText = (text: string, message: string, failMessage: string) => {
+    void navigator.clipboard?.writeText(text).then(
+      () => toast(message),
+      () => toast(failMessage),
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 pt-0.5" data-live-webhooks>
+      {webhooks.map((w) => {
+        const local = isLoopbackUrl(w.url);
+        const sampleMethod = w.method === "ANY" ? "POST" : w.method;
+        const curl = webhookSampleCurl(w);
+        return (
+          <div key={w.node} className="flex flex-col gap-1.5 rounded-md border border-line bg-bg px-2.5 py-2" data-webhook-endpoint={w.node}>
+            <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
+              <span className="rounded bg-hover px-1.5 py-px font-mono text-[10.5px] font-semibold text-text">
+                {w.method}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-medium" title={w.label}>
+                {w.label}
+              </span>
+              {local && (
+                <span className="routine-rev shrink-0 whitespace-nowrap" data-local-only-badge>
+                  This computer only
+                </span>
+              )}
+            </div>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <code
+                className="min-w-0 flex-1 truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text"
+                title={paused ? "Paused: calls receive 503 until resumed" : w.url}
+              >
+                {w.url}
+              </code>
+              <button
+                type="button"
+                className="routine-quiet shrink-0 whitespace-nowrap"
+                title="Copy the webhook URL"
+                onClick={() =>
+                  copyText(
+                    w.url,
+                    local ? "Copied the webhook URL — works on this computer only" : "Copied the webhook URL",
+                    "Couldn't copy the webhook URL",
+                  )
+                }
+                data-copy-webhook-url
+              >
+                <Copy size={11} /> Copy URL
+              </button>
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-subtle">
+                <span>
+                  Sample {sampleMethod}
+                  {w.hasSecret ? " · requires secret header (hidden)" : ""}
+                </span>
+                <button
+                  type="button"
+                  className="routine-quiet shrink-0 whitespace-nowrap"
+                  title={`Copy sample ${sampleMethod} curl command`}
+                  onClick={() => copyText(curl, `Copied sample ${sampleMethod} command`, "Couldn't copy sample request")}
+                  data-copy-webhook-sample
+                >
+                  <Copy size={11} /> Copy sample {sampleMethod}
+                </button>
+              </div>
+              <pre className="overflow-x-auto rounded bg-surface px-2 py-1.5 font-mono text-[10.5px] leading-snug text-muted" data-webhook-sample>
+                {curl}
+              </pre>
+            </div>
+            {!online && (
+              <p className="text-[11px] text-subtle">Runner offline: start or repair the runner to receive requests.</p>
+            )}
+          </div>
+        );
+      })}
+      {hasLoopback && (
+        <p className="text-[11px] leading-relaxed text-subtle" data-webhook-local-note>
+          Loopback <code className="font-mono">127.0.0.1</code> endpoints work on this computer only.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const CHANGE_KIND_LABEL: Record<string, string> = {
+  trigger: "Trigger",
+  step: "Step",
+  output: "Output",
+  connection: "Connection",
+  wiring: "Wiring",
+};
+
+const CHANGE_VERB: Record<string, string> = {
+  added: "Added",
+  removed: "Removed",
+  changed: "Changed",
+};
+
+/** Summarizes differences between the active revision and the draft before republishing (#245). */
+export function LiveUnpublishedChangesView({
+  nextRevision,
+  changes,
+  busy,
+  canPublish,
+  onPublish,
+  defaultOpen = false,
+}: {
+  nextRevision: number;
+  changes?: RevisionChanges;
+  busy: boolean;
+  canPublish: boolean;
+  onPublish: () => void;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const count = changes?.items.length ?? 0;
+  const summaryLabel = changes?.layoutOnly
+    ? "Layout moved"
+    : count > 0
+      ? `${count} change${count === 1 ? "" : "s"}`
+      : null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="routine-note flex-wrap gap-y-1.5" data-tone="edits">
+        <span className="min-w-0 flex-1">
+          The draft has edits that aren&apos;t published{summaryLabel ? ` (${summaryLabel})` : ""}.
+        </span>
+        {changes && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            data-review-changes
+          >
+            {open ? "Hide changes" : "Review changes"}
+          </button>
+        )}
+        <button disabled={busy || !canPublish} onClick={onPublish} data-publish-next>
+          {busy ? "Publishing…" : `Publish r${nextRevision}`}
+        </button>
+      </div>
+      {open && changes && (
+        <div className="rounded-md border border-line bg-bg px-2.5 py-2 text-[11.5px]" data-review-changes-panel>
+          {changes.layoutOnly || changes.items.length === 0 ? (
+            <p className="text-muted">Only node positions moved on the canvas; no steps, triggers, connections, or outputs changed.</p>
+          ) : (
+            <ul className="flex flex-col gap-1.5">
+              {changes.items.map((item, i) => (
+                <li key={i} className="flex flex-col gap-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="routine-rev shrink-0">
+                      {CHANGE_KIND_LABEL[item.kind] ?? item.kind}
+                    </span>
+                    <span className="text-[11px] font-medium text-muted">
+                      {CHANGE_VERB[item.change] ?? item.change}
+                    </span>
+                    <span className="min-w-0 truncate font-medium text-text">{item.target}</span>
+                  </div>
+                  {item.details.length > 0 && (
+                    <ul className="pl-2 text-[11px] text-muted">
+                      {item.details.map((d, j) => (
+                        <li key={j} className="break-words">
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Live({ workflowId, status }: { workflowId: string; status: RoutineStatus }) {
   const now = useNow();
   const busy = useRoutines((s) => s.busy[workflowId]);
@@ -401,12 +611,13 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
         {testing ? null : check ? (
           <CheckResult workflowId={workflowId} check={check} status={status} />
         ) : status.unpublishedEdits && (
-          <div className="routine-note" data-tone="edits">
-            <span>The draft has edits that aren't published.</span>
-            <button disabled={!!busy || status.problems.length > 0} onClick={() => void useRoutines.getState().publish(workflowId)}>
-              {busy === "publish" ? "Publishing…" : `Publish r${rev.number + 1}`}
-            </button>
-          </div>
+          <LiveUnpublishedChangesView
+            nextRevision={rev.number + 1}
+            changes={status.unpublishedChanges}
+            busy={busy === "publish" || !!busy}
+            canPublish={status.problems.length === 0}
+            onPublish={() => void useRoutines.getState().publish(workflowId)}
+          />
         )}
         {status.unpublishedEdits && status.problems.length > 0 && (
           <ul className="routine-problems">
@@ -431,6 +642,11 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
           forms={status.forms ?? []}
           paused={paused}
           onOpenMiniApps={() => useApp.getState().setMiniApps(true)}
+        />
+        <LiveWebhookLinksView
+          webhooks={status.webhooks ?? []}
+          paused={paused}
+          online={status.runner.online}
         />
         {status.overdueSince != null && !paused && (
           <div className="routine-note" data-tone="warn">

@@ -57,6 +57,10 @@ pub struct MiniAppSettings {
     /// `right away` or `with the result`, as the Form trigger takes it
     /// (with the result needs a listening workflow, Phase 5).
     pub respond: String,
+    /// Optional organizer contact shown when a run fails after receiving answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contact: Option<String>,
     /// When set, the page asks for it (Phase 5).
     pub access_code: String,
     /// Submissions a minute the page takes; 0 for no limit (Phase 5).
@@ -78,6 +82,7 @@ impl Default for MiniAppSettings {
             thanks: "Thanks, your answers were sent. Your confirmation number is {{confirmation}}."
                 .into(),
             respond: "right away".into(),
+            contact: None,
             access_code: String::new(),
             max_per_minute: 0,
             confirmation: ConfirmationFormat::default(),

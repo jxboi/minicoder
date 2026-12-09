@@ -115,6 +115,7 @@ async fn save(app: &AppServices, run_id: &str, name: &str) -> flow_app::cases::T
     assert!(!draft.fields.iter().any(|f| f.path.contains("secret")));
     app.routines
         .save_test(NewCase {
+            id: None,
             recorded: None,
             workflow_id: draft.workflow_id,
             name: name.into(),
@@ -311,6 +312,7 @@ fn editor_runs_save_and_unsupported_kinds_refuse() {
         let saved = app
             .routines
             .save_test(NewCase {
+                id: None,
                 recorded: None,
                 workflow_id: wf.id.clone(),
                 name: "  ".into(),
@@ -324,6 +326,7 @@ fn editor_runs_save_and_unsupported_kinds_refuse() {
         assert!(saved.is_err(), "a test needs a name");
         app.routines
             .save_test(NewCase {
+                id: None,
                 recorded: None,
                 workflow_id: wf.id.clone(),
                 name: draft.name.clone(),
@@ -394,6 +397,7 @@ fn a_run_of_several_triggers_saves_a_passing_single_trigger_test() {
 
         app.routines
             .save_test(NewCase {
+                id: None,
                 recorded: None,
                 workflow_id: wf.id.clone(),
                 name: draft.name.clone(),
