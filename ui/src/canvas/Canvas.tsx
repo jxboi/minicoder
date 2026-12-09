@@ -14,8 +14,9 @@ import {
   type OnConnectEnd,
   type XYPosition,
 } from "@xyflow/react";
-import { MousePointerClick, Sparkles } from "lucide-react";
+import { LayoutTemplate, MousePointerClick, Play, Sparkles } from "lucide-react";
 import { useResolvedTheme } from "../lib/theme";
+import { useBundles } from "../store/bundles";
 import { useEditor } from "../store/editor";
 import { useGraph, type FlowEdge, type FlowNode, type FrameNode } from "../store/graph";
 import { useWorkflows } from "../store/workflows";
@@ -101,6 +102,58 @@ function LodFlag({ target }: { target: React.RefObject<HTMLDivElement | null> })
   return null;
 }
 
+export function EmptyCanvasView({
+  busy,
+  onDescribe,
+  onTrySample,
+  onBrowseTemplates,
+}: {
+  busy: boolean;
+  onDescribe: () => void;
+  onTrySample: () => void;
+  onBrowseTemplates: () => void;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-0 grid place-items-center">
+      <div className="flex flex-col items-center gap-2 text-center">
+        <div className="grid size-10 place-items-center rounded-lg border border-line bg-surface text-subtle shadow-pop">
+          <MousePointerClick size={18} />
+        </div>
+        <p className="font-medium">Empty canvas</p>
+        <p className="max-w-[300px] text-muted">
+          Drag a node from the palette, press <kbd className="kbd">/</kbd> to add one, or describe what you want.
+        </p>
+        <div className="pointer-events-auto mt-2 flex flex-wrap items-center justify-center gap-2">
+          <button type="button" className="describe-cta" onClick={onDescribe}>
+            <Sparkles size={14} />
+            Describe a workflow
+            <kbd className="kbd">⌘J</kbd>
+          </button>
+          <button
+            type="button"
+            className="btn h-[34px] px-3"
+            disabled={busy}
+            onClick={onTrySample}
+            data-try-sample-workflow
+          >
+            <Play size={13} />
+            Try a sample workflow
+          </button>
+        </div>
+        <button
+          type="button"
+          className="pointer-events-auto mt-1 inline-flex items-center gap-1.5 text-[12px] text-subtle underline-offset-2 hover:text-text hover:underline"
+          onClick={onBrowseTemplates}
+          data-browse-templates
+        >
+          <LayoutTemplate size={12} />
+          Browse templates
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Canvas() {
   const theme = useResolvedTheme();
   const workflowId = useWorkflows((s) => s.currentId);
@@ -110,6 +163,7 @@ export function Canvas() {
   const review = useCopilot((s) => s.review);
   const composing = useCopilot((s) => s.open);
   const fitRequest = useCopilot((s) => s.fitRequest);
+  const sampleBusy = useBundles((s) => s.busy);
   // While a proposal is under review the canvas shows it, read-only.
   const { nodes, edges } = useMemo(() => {
     const g = review ? reviewGraph(review, graphNodes, graphEdges) : { nodes: graphNodes, edges: graphEdges };
@@ -409,22 +463,12 @@ export function Canvas() {
       {showFps && <FpsMeter />}
 
       {isEmpty && !composing && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center">
-          <div className="flex flex-col items-center gap-2 text-center">
-            <div className="grid size-10 place-items-center rounded-lg border border-line bg-surface text-subtle shadow-pop">
-              <MousePointerClick size={18} />
-            </div>
-            <p className="font-medium">Empty canvas</p>
-            <p className="max-w-[280px] text-muted">
-              Drag a node from the palette, press <kbd className="kbd">/</kbd> to add one, or describe what you want.
-            </p>
-            <button className="describe-cta pointer-events-auto mt-2" onClick={() => useCopilot.getState().openComposer("describe")}>
-              <Sparkles size={14} />
-              Describe a workflow
-              <kbd className="kbd">⌘J</kbd>
-            </button>
-          </div>
-        </div>
+        <EmptyCanvasView
+          busy={sampleBusy}
+          onDescribe={() => useCopilot.getState().openComposer("describe")}
+          onTrySample={() => void useBundles.getState().useSampleWorkflow()}
+          onBrowseTemplates={() => void useBundles.getState().openGallery()}
+        />
       )}
 
       <IssuesPill />

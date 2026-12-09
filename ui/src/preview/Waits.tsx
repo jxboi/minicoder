@@ -8,7 +8,7 @@ import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { useRelativeTime } from "./History";
 import { AnswerFields } from "./AnswerFields";
-import { isNotionDestinationWait, NotionDestinationChoices } from "./NotionDestinationChoices";
+import { isNotionDestinationWait, NotionDestinationChoicesView, waitOptionLabel } from "./NotionDestinationChoices";
 
 /** What this workflow's runs are paused on: approvals and Wait for answers
  * nodes to answer here (or with their link), and webhook waits with the
@@ -36,7 +36,6 @@ function copy(text: string, what: string) {
 }
 
 function WaitCard({ w }: { w: OpenWait }) {
-  const [comment, setComment] = useState("");
   const busy = useWaits((s) => !!s.busy[waitId(w)]);
   const shownRun = usePreview((s) => s.opened?.record.id ?? null);
   const liveRun = useRun((s) => s.runId);
@@ -45,6 +44,41 @@ function WaitCard({ w }: { w: OpenWait }) {
   const isShown = (shownRun ?? liveRun) === w.runId;
   const index = runs.findIndex((r) => r.id === w.runId);
   const number = index >= 0 ? runs.length - index : null;
+
+  return (
+    <WaitCardView
+      w={w}
+      busy={busy}
+      since={since}
+      number={number}
+      isShown={isShown}
+      onOpenRun={() => void usePreview.getState().open(w.runId)}
+      onAnswer={(choice, comment) => void useWaits.getState().answer(w, choice, comment)}
+      onCopy={copy}
+    />
+  );
+}
+
+export function WaitCardView({
+  w,
+  busy,
+  since,
+  number,
+  isShown,
+  onOpenRun,
+  onAnswer,
+  onCopy,
+}: {
+  w: OpenWait;
+  busy: boolean;
+  since: string;
+  number: number | null;
+  isShown: boolean;
+  onOpenRun: () => void;
+  onAnswer: (choice: string, comment?: string) => void;
+  onCopy?: (text: string, what: string) => void;
+}) {
+  const [comment, setComment] = useState("");
   const approval = w.wait.kind === "approval";
   const destination = isNotionDestinationWait(w);
   const form = w.wait.kind === "form";
@@ -62,7 +96,7 @@ function WaitCard({ w }: { w: OpenWait }) {
         ) : (
           <Webhook size={13} className="text-[var(--cat-logic)]" />
         )}
-        <span className="font-medium">{destination ? "Waiting for a Notion destination" : approval ? "Waiting for your approval" : form ? "Waiting for your answers" : "Waiting for a webhook"}</span>
+        <span className="font-medium">{destination ? "Choose destination" : approval ? "Waiting for your approval" : form ? "Waiting for your answers" : "Waiting for a webhook"}</span>
         <span className="text-subtle">
           {number ? `Run #${number} · ` : ""}
           {since}
@@ -70,7 +104,7 @@ function WaitCard({ w }: { w: OpenWait }) {
         </span>
         <span className="flex-1" />
         {!isShown && (
-          <button className="btn h-6 text-[11.5px]" onClick={() => void usePreview.getState().open(w.runId)} title="Show this run">
+          <button className="btn h-6 text-[11.5px]" onClick={onOpenRun} title="Show this run">
             <ExternalLink size={11} /> Open run
           </button>
         )}
@@ -79,7 +113,7 @@ function WaitCard({ w }: { w: OpenWait }) {
       {form ? (
         <AnswerFields w={w} idPrefix="wait" />
       ) : destination ? (
-        <NotionDestinationChoices w={w} />
+        <NotionDestinationChoicesView w={w} busy={busy} onAnswer={(choice) => onAnswer(choice)} />
       ) : approval ? (
         <>
           <textarea
@@ -95,14 +129,14 @@ function WaitCard({ w }: { w: OpenWait }) {
                 key={o}
                 disabled={busy}
                 className={i === 0 ? "btn-primary h-7" : "btn h-7"}
-                onClick={() => void useWaits.getState().answer(w, o, comment)}
+                onClick={() => onAnswer(o, comment)}
               >
-                {o}
+                {waitOptionLabel(w, o)}
               </button>
             ))}
             <span className="flex-1" />
             {w.link && (
-              <button className="btn h-7 text-[11.5px]" onClick={() => copy(w.link!, "approval link")} title={w.link}>
+              <button className="btn h-7 text-[11.5px]" onClick={() => onCopy?.(w.link!, "approval link")} title={w.link}>
                 <Link2 size={11} /> Copy approval link
               </button>
             )}
@@ -115,7 +149,7 @@ function WaitCard({ w }: { w: OpenWait }) {
               <code className="wait-url" title="POST (or GET) here to resume the run; the request becomes the node's output">
                 {w.url}
               </code>
-              <button className="btn h-7" onClick={() => copy(w.url!, "URL")} title="Copy the URL">
+              <button className="btn h-7" onClick={() => onCopy?.(w.url!, "URL")} title="Copy the URL">
                 <Copy size={11} />
               </button>
             </>

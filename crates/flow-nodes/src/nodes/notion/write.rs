@@ -403,7 +403,7 @@ async fn discover_parent(
             iteration: None,
             kind: WaitKind::Approval,
             message: format!(
-                "Choose where to create the new page in {}.",
+                "Choose where to create the new page in {}. You'll review the write next.",
                 token.workspace_name
             ),
             options,

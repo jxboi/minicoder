@@ -11,7 +11,7 @@ Start on an empty canvas, generate a draft, run it with sample input, and undo a
 
 ## How to get to it (user POV)
 
-In the workflow sidebar use the button titled **New workflow (⌘N)**. On the empty canvas choose **Describe a workflow**. On an existing workflow choose **Command menu → Describe a workflow… → Edit this one**.
+In the workflow sidebar use the button titled **New workflow (⌘N)**. On the empty canvas choose **Describe a workflow**, **Try a sample workflow** (opens **Singapore Shift Brief** with no AI key or account), or **Browse templates**. In an empty Preview, use **Try a sample workflow** or **Open editor**. On an existing workflow choose **Command menu → Describe a workflow… → Edit this one**.
 
 ## Driving it with the browser simulator
 
