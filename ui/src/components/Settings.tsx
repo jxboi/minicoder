@@ -1030,6 +1030,8 @@ function RoutinesSection() {
   const localNetworkRef = useRef<HTMLDivElement>(null);
   const localNetworkSwitchRef = useRef<HTMLButtonElement>(null);
   const didFocus = useRef<string | null>(null);
+  const publishedRef = useRef<HTMLDivElement>(null);
+  const publishedSwitchRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     void api.routineSettings().then((s) => {
       setSettings(s);
@@ -1039,14 +1041,15 @@ function RoutinesSection() {
     });
   }, []);
   useEffect(() => {
-    if (!settings || focus !== "localNetwork") {
-      if (focus !== "localNetwork") didFocus.current = null;
+    if (!settings || !focus) {
+      if (!focus) didFocus.current = null;
       return;
     }
-    if (didFocus.current === "localNetwork") return;
-    didFocus.current = "localNetwork";
-    localNetworkRef.current?.scrollIntoView({ block: "center", behavior: "instant" });
-    localNetworkSwitchRef.current?.focus({ preventScroll: true });
+    if (didFocus.current === focus) return;
+    didFocus.current = focus;
+    const [box, button] = focus === "localNetwork" ? [localNetworkRef, localNetworkSwitchRef] : [publishedRef, publishedSwitchRef];
+    box.current?.scrollIntoView({ block: "center", behavior: "instant" });
+    button.current?.focus({ preventScroll: true });
   }, [settings, focus]);
   if (!settings) return <div className="h-40" />;
   const portValue = Number(port);
@@ -1084,10 +1087,11 @@ function RoutinesSection() {
       <p className="text-[12.5px] leading-relaxed text-muted">
         How the background runner serves published routines. It reads these within a few seconds.
       </p>
-      <div>
+      <div ref={publishedRef} data-setting-published-webhooks>
         <div className="flex items-center justify-between gap-4">
           <h3 className="section-title !mb-0">Published webhooks</h3>
           <Switch
+            buttonRef={publishedSwitchRef}
             on={settings.publishedWebhooks}
             title={settings.publishedWebhooks ? "Turn published webhooks off" : "Turn published webhooks on"}
             onClick={() =>
@@ -1099,7 +1103,8 @@ function RoutinesSection() {
           />
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-subtle">
-          Lets a workflow with a Webhook trigger be published. The runner saves each request before answering it, so it runs even if
+          Lets the runner serve published pages: workflow webhooks, workflow forms and published Mini App forms. Off, none of
+          their links open. Lets a workflow with a Webhook trigger be published. The runner saves each request before answering it, so it runs even if
           the runner stops first, and answers 429 when the routine's queue is full. Give the Webhook a{" "}
           <span className="font-medium text-muted">Delivery ID header</span> (such as X-Delivery-Id) and a retried request is answered
           with its first run instead of running again, for 7 days.

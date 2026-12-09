@@ -230,10 +230,10 @@ async function verify() {
       await button("Test form").click();
       const form = page.getByRole("complementary", { name: "Test form" });
       await form.getByRole("textbox", { name: /^Name/ }).fill("Synthetic visitor");
-      await button("Check only (no record)", form).click();
-      await text(/Field answers pass validation/, form).waitFor();
+      await button("Check answers", form).click();
+      await text(/The answers look good/, form).waitFor();
       await page.locator("[data-try-refused]").waitFor();
-      assert.equal(await button("Submit practice record", form).isDisabled(), true);
+      assert.equal(await button("Save practice submission", form).isDisabled(), true);
       await shot();
     });
 
@@ -359,7 +359,7 @@ async function verify() {
         await second.getByRole("button", { name: "Test form", exact: true }).click();
         const form = second.getByRole("complementary", { name: "Test form" });
         await form.getByRole("textbox", { name: /^Name/ }).fill("Second window visitor");
-        await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
+        await form.getByRole("button", { name: "Save practice submission", exact: true }).click();
         await form.locator('[data-try-thanks][data-status="confirmed"]').waitFor();
         await page.bringToFront();
         await summary.getByText("1 of 2 seats", { exact: true }).waitFor({ timeout: 15_000 });

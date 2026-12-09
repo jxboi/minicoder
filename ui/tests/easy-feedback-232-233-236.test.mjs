@@ -206,7 +206,7 @@ test("#233 empty canvas and empty Preview offer Try a sample workflow and Open e
       onTrySample: () => {},
     }),
   );
-  assert.ok(noDisplayHtml.includes(">No Display nodes<"));
+  assert.ok(noDisplayHtml.includes(">No results are shown here yet<"));
   assert.ok(noDisplayHtml.includes("Open editor"));
   assert.ok(!noDisplayHtml.includes("Try a sample workflow"));
 

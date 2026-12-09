@@ -596,6 +596,14 @@ select.field {
 }
 .cmd-item[data-selected="true"] { background: var(--hover); }
 .cmd-item[data-disabled="true"] { opacity: 0.4; }
+.cmd-type {
+  margin-right: 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
 
 @keyframes pop-in {
   from { opacity: 0; transform: translateY(-4px) scale(0.985); }

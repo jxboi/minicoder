@@ -7,7 +7,7 @@ import { toast } from "./toast";
 export const MODEL_KINDS = new Set(["ai.prompt", "ai.agent", "ai.classify", "ai.extract", "ai.summarize"]);
 
 export type SettingsSection = "ai" | "connections" | "mcp" | "plugins" | "triggers" | "routines" | "appearance";
-export type SettingsFocus = "localNetwork";
+export type SettingsFocus = "localNetwork" | "publishedWebhooks";
 
 interface AiState {
   settings: AiSettings;

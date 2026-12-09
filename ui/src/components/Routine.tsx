@@ -3,7 +3,7 @@ import { Check, ChevronDown, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
-import type { Binding, JsonValue, LabelProposal, PublishCheck, PublishedWebhook, RevisionChanges, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
+import type { Binding, JsonValue, LabelProposal, LinkTest, PublishCheck, PublishedWebhook, RevisionChanges, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
 import { Markdown } from "../preview/Markdown";
 import { SaveTestButton } from "../preview/Tests";
@@ -11,6 +11,9 @@ import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
 import { useWorkflows } from "../store/workflows";
 import { useApp } from "../store/app";
+import { api } from "../lib/ipc";
+import { errorMessage } from "../lib/errors";
+import { useTests } from "../store/tests";
 import { modalOpen } from "../lib/modal";
 import { toast } from "../store/toast";
 
@@ -236,6 +239,13 @@ function PublishProgress({ workflowId }: { workflowId: string }) {
   );
 }
 
+/** **Review failed test**: open Preview's Tests with this check's results and
+ * the named test expanded (expected vs actual). Publishing still needs an explicit retry (#257). */
+export function reviewFailedTest(workflowId: string, report: PublishCheck["report"], testId: string) {
+  useApp.getState().setMode("preview");
+  void useTests.getState().reviewFailed(workflowId, report, testId);
+}
+
 /** A publish that its saved tests stopped (Phase 7): which test failed,
  * or what changed while they ran, and a retry. */
 function CheckResult({ workflowId, check, status }: { workflowId: string; check: PublishCheck; status: RoutineStatus }) {
@@ -266,7 +276,17 @@ function CheckResult({ workflowId, check, status }: { workflowId: string; check:
             .filter((c) => !c.passed)
             .map((c) => (
               <li key={c.testId}>
-                <span className="font-medium">{c.name}</span>
+                <span className="flex items-center gap-2">
+                  <span className="font-medium">{c.name}</span>
+                  <button
+                    type="button"
+                    className="ml-auto text-[11.5px] underline hover:text-text"
+                    onClick={() => reviewFailedTest(workflowId, report, c.testId)}
+                    data-review-failed-test={c.testId}
+                  >
+                    Review failed test
+                  </button>
+                </span>
                 {c.error && <span className="routine-check-why">{c.error}</span>}
                 {c.assertions
                   .filter((a) => !a.passed)
@@ -291,7 +311,7 @@ function CheckResult({ workflowId, check, status }: { workflowId: string; check:
       <p className="text-subtle">
         {active}{" "}
         {check.outcome === "failed"
-          ? "Fix the draft, or save a new test from a run if the new behavior is right, then try again."
+          ? "Fix the draft, or review the failed test and edit its expectation in place if the new behavior is right, then try again."
           : "Check again to test what's there now."}
       </p>
       <button
@@ -316,14 +336,53 @@ export function isLoopbackUrl(url: string): boolean {
 }
 
 /** Live Form trigger links, marking loopback URLs as local-only with a sharing next step (#217). */
+/** **Test link** for one published Form link: reads the page, never submits (#259). */
+function FormLinkTest({ url, onTest }: { url: string; onTest: (url: string) => Promise<LinkTest> }) {
+  const [result, setResult] = useState<LinkTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="routine-quiet shrink-0 whitespace-nowrap"
+        disabled={testing}
+        title="Check that this exact link serves the published form and takes answers. Nothing is submitted."
+        data-test-form-link
+        onClick={async () => {
+          setResult(null);
+          setTesting(true);
+          try {
+            setResult(await onTest(url));
+          } catch (e) {
+            setResult({ ok: false, status: null, message: errorMessage(e) });
+          } finally {
+            setTesting(false);
+          }
+        }}
+      >
+        {testing ? "Testing…" : "Test link"}
+      </button>
+      {result && (
+        <p className={clsx("basis-full text-[11.5px]", result.ok ? "text-muted" : "text-[var(--danger)]")} role="status" data-form-link-test={result.ok ? "ok" : "failed"}>
+          {result.ok && <Check size={11} className="mr-1 inline" />}
+          {result.message}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function LiveFormLinksView({
   forms,
   paused,
   onOpenMiniApps,
+  onTestLink,
 }: {
   forms: string[];
   paused: boolean;
   onOpenMiniApps?: () => void;
+  /** **Test link**: checks a link without submitting (#259). */
+  onTestLink?: (url: string) => Promise<LinkTest>;
 }) {
   if (!forms.length) return null;
   const hasLoopback = forms.some(isLoopbackUrl);
@@ -334,7 +393,7 @@ export function LiveFormLinksView({
         return (
           <div key={url} className="routine-line" data-form-link>
             <span className="text-muted">Form</span>
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               <a
                 className="min-w-0 truncate font-mono text-[11.5px] underline decoration-dotted"
                 href={url}
@@ -362,6 +421,7 @@ export function LiveFormLinksView({
                   This computer only
                 </span>
               )}
+              {onTestLink && <FormLinkTest url={url} onTest={onTestLink} />}
             </span>
           </div>
         );
@@ -588,6 +648,16 @@ export function LiveUnpublishedChangesView({
   );
 }
 
+/** What starts a live workflow that has no scheduled time (#268). */
+export function liveStartText(status: Pick<RoutineStatus, "webhooks" | "forms">): string {
+  const hooks = status.webhooks?.length ?? 0;
+  const forms = status.forms?.length ?? 0;
+  if (hooks && !forms) return `When ${hooks === 1 ? "this link receives" : "one of these links receives"} a request`;
+  if (forms && !hooks) return `When a guest submits ${forms === 1 ? "its form" : "one of its forms"}`;
+  if (forms && hooks) return `When a form is submitted or a link receives a request`;
+  return "When its trigger fires";
+}
+
 function Live({ workflowId, status }: { workflowId: string; status: RoutineStatus }) {
   const now = useNow();
   const busy = useRoutines((s) => s.busy[workflowId]);
@@ -626,22 +696,31 @@ function Live({ workflowId, status }: { workflowId: string; status: RoutineStatu
             ))}
           </ul>
         )}
-        <div className="routine-line">
-          <span className="text-muted">Next run</span>
+        <div className="routine-line" data-live-start>
           {paused ? (
-            <span className="text-subtle">Paused {relativeTime(status.pausedAt!)}</span>
+            <>
+              <span className="text-muted">Next run</span>
+              <span className="text-subtle">Paused {relativeTime(status.pausedAt!)}</span>
+            </>
           ) : status.nextRun != null ? (
-            <span className="tabular-nums">
-              {whenText(status.nextRun)} <span className="text-subtle">· {untilText(status.nextRun, now)}</span>
-            </span>
+            <>
+              <span className="text-muted">Next scheduled run</span>
+              <span className="tabular-nums">
+                {whenText(status.nextRun)} <span className="text-subtle">· {untilText(status.nextRun, now)}</span>
+              </span>
+            </>
           ) : (
-            <span className="text-subtle">None scheduled</span>
+            <>
+              <span className="text-muted">Starts</span>
+              <span className="text-subtle">{liveStartText(status)}</span>
+            </>
           )}
         </div>
         <LiveFormLinksView
           forms={status.forms ?? []}
           paused={paused}
           onOpenMiniApps={() => useApp.getState().setMiniApps(true)}
+          onTestLink={(url) => api.testFormLink(workflowId, url)}
         />
         <LiveWebhookLinksView
           webhooks={status.webhooks ?? []}

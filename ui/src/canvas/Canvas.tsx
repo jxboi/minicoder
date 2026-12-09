@@ -6,6 +6,7 @@ import {
   ReactFlow,
   SelectionMode,
   ViewportPortal,
+  useNodesInitialized,
   useReactFlow,
   useStore,
   useStoreApi,
@@ -191,6 +192,25 @@ export function Canvas() {
     carried: Map<string, string[]>;
   } | null>(null);
   const altDown = useRef(false);
+
+  // **Edit this step** (#256): center the step once the canvas has measured
+  // its nodes, after its own fit-on-open.
+  const focusRequest = useEditor((s) => s.focusRequest);
+  const nodesReady = useNodesInitialized();
+  useEffect(() => {
+    if (!focusRequest || !nodesReady) return;
+    const t = setTimeout(() => {
+      const node = rf.getInternalNode(focusRequest.id);
+      if (node) {
+        const { x, y } = node.internals.positionAbsolute;
+        const w = node.measured.width ?? 0;
+        const h = node.measured.height ?? 0;
+        void rf.setCenter(x + w / 2, y + h / 2, { zoom: 1, duration: 360 });
+      }
+      useEditor.setState({ focusRequest: null });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [focusRequest, nodesReady, rf]);
 
   useEffect(() => {
     if (!fitRequest) return;

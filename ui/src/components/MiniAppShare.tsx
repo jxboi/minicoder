@@ -102,6 +102,63 @@ function rememberAddress(appId: string, address: string) {
   }
 }
 
+export type ShareReachability = "off" | "blocked" | "starting" | "ready" | "unpublished";
+
+/** One state for whether the guest page opens, at the point of sharing (#260). */
+export function shareReachability(share: Pick<AppShare, "published" | "publishedWebhooks" | "runnerOnline">): ShareReachability {
+  if (!share.publishedWebhooks) return share.published ? "blocked" : "off";
+  if (!share.published) return "unpublished";
+  return share.runnerOnline ? "ready" : "starting";
+}
+
+/** Says whether the published page opens now, and how to fix it when the
+ * global published-pages setting blocks it. Never turns a setting on (#260). */
+export function ShareReachabilityView({
+  state,
+  onOpenSettings,
+  actionRef,
+}: {
+  state: ShareReachability;
+  onOpenSettings: () => void;
+  actionRef?: React.Ref<HTMLButtonElement>;
+}) {
+  if (state === "unpublished") return null;
+  if (state === "ready") {
+    return (
+      <li className="flex items-center gap-1.5" data-share-reachability="ready">
+        <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,#16a34a)]" />
+        Ready to open on this computer: the background runner is serving the page.
+      </li>
+    );
+  }
+  if (state === "starting") {
+    return (
+      <li className="flex items-center gap-1.5" data-share-reachability="starting">
+        <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--warning,#d97706)]" />
+        <span>
+          <span className="font-medium text-text">Not reachable yet.</span> The background runner isn't going yet. It starts on its
+          own; until then the link doesn't open.
+        </span>
+      </li>
+    );
+  }
+  return (
+    <li className="flex flex-col items-start gap-1.5 text-[var(--danger)]" data-share-reachability={state}>
+      <span className="flex items-start gap-1.5">
+        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+        <span>
+          <span className="font-medium">{state === "blocked" ? "Not reachable yet." : "Published pages are off."}</span> The Published
+          webhooks setting in Settings → Routines is off. It controls both published forms and webhooks, so the runner serves no
+          pages{state === "blocked" ? " and this link won't open" : ""}.
+        </span>
+      </span>
+      <button type="button" ref={actionRef} className="btn h-7" onClick={onOpenSettings} data-open-published-settings>
+        Open published-page settings
+      </button>
+    </li>
+  );
+}
+
 /** The link for `address`, or why there's none. */
 export function addressLink(share: AppShare, address: ShareAddress): { link: string | null; why: string | null } {
   if (address === "local") return { link: share.localUrl, why: null };
@@ -169,6 +226,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const settingsOpen = useAi((s) => s.open);
   const wasSettingsOpen = useRef(false);
   const openedFromShareRef = useRef(false);
+  const servingButtonRef = useRef<HTMLButtonElement>(null);
   const actionButtonRef = useRef<HTMLButtonElement>(null);
   const shareSectionRef = useRef<HTMLElement>(null);
 
@@ -207,7 +265,9 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
     void load().then(() => {
       if (!restoreFocus) return;
       requestAnimationFrame(() => {
-        if (actionButtonRef.current?.isConnected) {
+        if (servingButtonRef.current?.isConnected) {
+          servingButtonRef.current.focus();
+        } else if (actionButtonRef.current?.isConnected) {
           actionButtonRef.current.focus();
         } else {
           shareSectionRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
@@ -302,17 +362,14 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           />
         </div>
         <ul className="flex flex-col gap-1 text-[12px] text-muted" data-share-status>
-          {!share.publishedWebhooks && (
-            <li className="flex items-center gap-1.5 text-[var(--danger)]">
-              <AlertTriangle size={12} /> Published webhooks are off in Settings → Routines, so the runner serves no pages.
-            </li>
-          )}
-          {share.published && share.publishedWebhooks && (
-            <li className="flex items-center gap-1.5">
-              <span className={clsx("inline-block h-1.5 w-1.5 rounded-full", share.runnerOnline ? "bg-[var(--success,#16a34a)]" : "bg-[var(--warning,#d97706)]")} />
-              {share.runnerOnline ? "The background runner is online." : "The runner isn't going yet. It starts on its own; until then the link doesn't open."}
-            </li>
-          )}
+          <ShareReachabilityView
+            state={shareReachability(share)}
+            actionRef={servingButtonRef}
+            onOpenSettings={() => {
+              openedFromShareRef.current = true;
+              useAi.getState().openSettings("routines", undefined, "publishedWebhooks");
+            }}
+          />
           {share.published && share.publishedWebhooks && share.registrationNote && (
             <li>{share.registrationNote}</li>
           )}

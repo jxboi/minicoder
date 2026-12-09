@@ -19,13 +19,20 @@ interface TestsState {
   draft: CaseDraft | null;
   /** The Edit test dialog: the existing saved test being revised (#243). */
   editing: TestCase | null;
+  /** **Use actual as expected**: the check to prefill in Edit test (#258). */
+  editPreset: Expectation | null;
+  /** The saved test to open and scroll to in Preview's Tests (#257). */
+  focusTest: string | null;
   capturing: string | null;
 
   load: (workflowId: string) => Promise<void>;
   /** Opens Save as test for a History run. */
   capture: (runId: string) => Promise<void>;
   closeDraft: () => void;
-  openEdit: (test: TestCase) => void;
+  openEdit: (test: TestCase, preset?: Expectation) => void;
+  /** Show a publish check's results in Tests and open the named test (#257). */
+  reviewFailed: (workflowId: string, report: TestReport, testId: string) => Promise<void>;
+  clearFocus: () => void;
   closeEdit: () => void;
   save: (name: string, redact: string[], expectations: Expectation[]) => Promise<boolean>;
   update: (
@@ -49,6 +56,8 @@ export const useTests = create<TestsState>()((set, get) => ({
   running: {},
   draft: null,
   editing: null,
+  editPreset: null,
+  focusTest: null,
   capturing: null,
 
   load: async (workflowId) => {
@@ -73,8 +82,14 @@ export const useTests = create<TestsState>()((set, get) => ({
   },
 
   closeDraft: () => set({ draft: null }),
-  openEdit: (editing) => set({ editing }),
-  closeEdit: () => set({ editing: null }),
+  openEdit: (editing, preset) => set({ editing, editPreset: preset ?? null }),
+  closeEdit: () => set({ editing: null, editPreset: null }),
+  reviewFailed: async (workflowId, report, testId) => {
+    if (!get().byWorkflow[workflowId]) await get().load(workflowId);
+    const snapshot = testSnapshot(useGraph.getState().toWire());
+    set((s) => ({ reports: { ...s.reports, [workflowId]: { ...report, snapshot } }, focusTest: testId }));
+  },
+  clearFocus: () => set({ focusTest: null }),
 
   save: async (name, redact, expectations) => {
     const draft = get().draft;
@@ -116,6 +131,7 @@ export const useTests = create<TestsState>()((set, get) => ({
       });
       set((s) => ({
         editing: null,
+        editPreset: null,
         byWorkflow: {
           ...s.byWorkflow,
           [saved.workflowId]: (s.byWorkflow[saved.workflowId] ?? []).map((t) => (t.id === saved.id ? saved : t)),

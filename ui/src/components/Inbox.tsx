@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Check, CircleAlert, ClipboardPen, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck } from "lucide-react";
+import { Check, CircleAlert, ClipboardPen, ExternalLink, Flag, Inbox as InboxIcon, KeyRound, Mail, PartyPopper, PenLine, Tag, UserCheck, X } from "lucide-react";
 import { relativeTime } from "../preview/History";
 import { openRun } from "../store/preview";
 import { useInbox } from "../store/inbox";
@@ -7,7 +7,7 @@ import { useApp } from "../store/app";
 import { whenText } from "../store/triggers";
 import { useAi } from "../store/ai";
 import { useConnections } from "../store/connections";
-import { useWaits, waitId } from "../store/waits";
+import { decisionWord, useWaits, waitId, type DecisionReceipt } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
 import { EmailCard, FROM_MINI_APP } from "./EmailCard";
@@ -121,6 +121,7 @@ export function InboxView({
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        <InboxReceipts />
         {unavailable ? (
           <div className="inbox-empty" role="alert">
             <CircleAlert size={22} className="text-danger" />
@@ -191,6 +192,17 @@ export function useApprovals(): OpenWait[] {
   return useMemo(() => list.filter((w) => w.wait.kind === "approval" || w.wait.kind === "form"), [list]);
 }
 
+function InboxReceipts() {
+  const receipts = useWaits((s) => s.receipts);
+  return (
+    <DecisionReceiptsView
+      receipts={receipts}
+      onViewRun={(runId) => void openRun(runId)}
+      onDismiss={(id) => useWaits.getState().dismissReceipt(id)}
+    />
+  );
+}
+
 /** A paused **Approve** step: answer it here, or open its run to see what
  * led up to it. */
 function ApprovalRow({ w }: { w: OpenWait }) {
@@ -202,8 +214,49 @@ function ApprovalRow({ w }: { w: OpenWait }) {
       workflow={workflow}
       busy={busy}
       onOpenRun={() => void openRun(w.runId)}
-      onAnswer={(choice) => void useWaits.getState().answer(w, choice)}
+      onAnswer={(choice) => void answerInInbox(w, choice, workflow)}
     />
+  );
+}
+
+/** Answers a wait from Inbox and keeps a receipt with a link to its run (#263). */
+async function answerInInbox(w: OpenWait, choice: string, workflow?: string) {
+  if (await useWaits.getState().answer(w, choice)) {
+    useWaits.getState().addReceipt({ runId: w.runId, workflow, decision: decisionWord(choice, w.wait.options) });
+  }
+}
+
+/** Decisions just made here: what was recorded, and **View run** for the
+ * exact run. Recording a decision isn't the run's outcome (#263). */
+export function DecisionReceiptsView({
+  receipts,
+  onViewRun,
+  onDismiss,
+}: {
+  receipts: DecisionReceipt[];
+  onViewRun: (runId: string) => void;
+  onDismiss: (id: string) => void;
+}) {
+  if (!receipts.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5 px-4 pt-3" role="status" aria-label="Decisions you just made">
+      {receipts.map((r) => (
+        <div key={r.id} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[12px]" data-decision-receipt>
+          <Check size={13} className="shrink-0 text-[var(--ok)]" />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">{r.decision}</span>
+            {r.workflow && <span className="text-muted"> · {r.workflow}</span>}
+            <span className="text-muted"> — your decision was recorded. The run's own outcome shows in the run.</span>
+          </span>
+          <button type="button" className="inbox-run" onClick={() => onViewRun(r.runId)} data-view-run={r.runId}>
+            <ExternalLink size={11} /> View run
+          </button>
+          <button type="button" className="grid size-6 place-items-center rounded text-subtle hover:bg-hover" title="Dismiss" aria-label="Dismiss" onClick={() => onDismiss(r.id)}>
+            <X size={12} />
+          </button>
+        </div>
+      ))}
+    </div>
   );
 }
 

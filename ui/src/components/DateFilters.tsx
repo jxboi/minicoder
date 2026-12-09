@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { CalendarDays, CircleAlert } from "lucide-react";
-import { formatDateFilterSummary, invalidDateRangeMessage, isInvalidDateRange } from "../lib/local-date-range";
+import { datePresetOf, datePresetRange, formatDateFilterSummary, invalidDateRangeMessage, isInvalidDateRange, type DatePreset } from "../lib/local-date-range";
 
 /** Shared From/To native calendar inputs preserving exact accessible labels and invalid-range flags (#218, #219). */
 export function DateRangeInputs({
@@ -40,6 +40,43 @@ export function DateRangeInputs({
         />
       </label>
     </>
+  );
+}
+
+/** Quick **Today** / **Last 7 days** presets beside the Custom From/To inputs (#264).
+ * Sets both dates at once; never touches the other filters. */
+export function DatePresetSelect({
+  from,
+  to,
+  onRangeChange,
+}: {
+  from: string;
+  to: string;
+  onRangeChange: (from: string, to: string) => void;
+}) {
+  const preset = datePresetOf(from, to);
+  return (
+    <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+      Dates
+      <select
+        className="field h-7"
+        aria-label="Date preset"
+        value={preset}
+        onChange={(e) => {
+          const next = e.currentTarget.value as DatePreset;
+          if (next === "any") onRangeChange("", "");
+          else if (next === "today" || next === "last7") {
+            const range = datePresetRange(next);
+            onRangeChange(range.from, range.to);
+          }
+        }}
+      >
+        <option value="any">Any time</option>
+        <option value="today">Today</option>
+        <option value="last7">Last 7 days</option>
+        <option value="custom" disabled={preset !== "custom"}>Custom</option>
+      </select>
+    </label>
   );
 }
 

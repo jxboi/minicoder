@@ -41,7 +41,7 @@ async function verify() {
       await target.getByRole("button", { name: "Test form", exact: true }).click();
       const form = target.getByRole("complementary", { name: "Test form" });
       await form.getByRole("textbox", { name: /^Name/ }).fill(name);
-      await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
+      await form.getByRole("button", { name: "Save practice submission", exact: true }).click();
       await form.getByText(/Thanks, your answers were sent/).waitFor();
       await form.getByTitle("Close", { exact: true }).click();
     }
@@ -57,7 +57,7 @@ async function verify() {
         };
       }));
       const [csv, download] = await Promise.all([
-        payload, page.waitForEvent("download"), button("Export CSV").click(),
+        payload, page.waitForEvent("download"), page.getByRole("button", { name: /^Download (summary|submissions) CSV$/ }).click(),
       ]);
       assert.match(download.suggestedFilename(), /\.csv$/);
       return csv;
@@ -152,7 +152,7 @@ async function verify() {
     try {
       await pending.promise;
       await overview.getByText("Loading…", { exact: true }).waitFor();
-      assert.equal(await button("Export CSV").isDisabled(), true);
+      assert.equal(await page.getByRole("button", { name: /^Download (summary|submissions) CSV$/ }).isDisabled(), true);
       assert.equal(await recordTile.count(), 0);
       await button("Dark").click();
       await shot(155);

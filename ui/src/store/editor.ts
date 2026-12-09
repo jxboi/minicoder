@@ -30,6 +30,9 @@ interface EditorState {
   toggleFps: () => void;
   /** The topbar's workflow name is being edited. */
   renaming: boolean;
+  /** A step the canvas should select and center once it's shown (#256). */
+  focusRequest: { id: string; n: number } | null;
+  focusNode: (id: string) => void;
 }
 
 export const useEditor = create<EditorState>()((set) => ({
@@ -42,4 +45,6 @@ export const useEditor = create<EditorState>()((set) => ({
   showFps: false,
   toggleFps: () => set((s) => ({ showFps: !s.showFps })),
   renaming: false,
+  focusRequest: null,
+  focusNode: (id) => set((s) => ({ focusRequest: { id, n: (s.focusRequest?.n ?? 0) + 1 } })),
 }));

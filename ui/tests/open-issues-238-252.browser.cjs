@@ -202,12 +202,12 @@ async function verify() {
       await panel.getByLabel("Name").fill("Grace Example");
       await panel.getByLabel("Email").fill("grace@example.test");
       await dwell();
-      await button(panel, "Check only (no record)").click();
+      await button(panel, "Check answers").click();
       await panel.getByRole("status").getByText(/Nothing was saved/).waitFor();
       assert.equal((await api("mini_app_get", { id: app.id })).records, 0);
       await shot("i251-check-form");
       await dwell();
-      await button(panel, "Submit practice record").click();
+      await button(panel, "Save practice submission").click();
       await panel.getByText("Practice submission saved", { exact: true }).waitFor();
       await dwell();
       await button(panel, "View practice record").click();

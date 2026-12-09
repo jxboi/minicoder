@@ -27,7 +27,7 @@ async function verify() {
       const [download, csv] = await Promise.all([
         page.waitForEvent("download"),
         payload,
-        button("Export CSV").click(),
+        page.getByRole("button", { name: /^Download (summary|submissions) CSV$/ }).click(),
       ]);
       assert.equal(download.suggestedFilename(), "QA Workshop RSVP.csv");
       return csv;
@@ -51,7 +51,7 @@ async function verify() {
     const email = form.getByRole("textbox", { name: /^Email/ });
     await formName.fill("QA Visitor");
     await email.fill("qa-visitor@example.test");
-    await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
+    await form.getByRole("button", { name: "Save practice submission", exact: true }).click();
     await form.getByText(/Thanks, your answers were sent/).waitFor();
     await form.getByTitle("Close", { exact: true }).click();
 
@@ -64,7 +64,7 @@ async function verify() {
     await formName.waitFor();
     assert.equal(await email.count(), 0);
     await formName.fill("New visitor");
-    await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
+    await form.getByRole("button", { name: "Save practice submission", exact: true }).click();
     await form.getByText(/Thanks, your answers were sent/).waitFor();
     await form.getByTitle("Close", { exact: true }).click();
 

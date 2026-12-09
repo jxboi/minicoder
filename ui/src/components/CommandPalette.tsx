@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Command } from "cmdk";
 import { useReactFlow } from "@xyflow/react";
 import {
+  AppWindow,
+  CalendarDays,
   Download,
   FileUp,
   LayoutTemplate,
@@ -55,6 +57,20 @@ import { useGraph, type FlowEdge, type FlowNode } from "../store/graph";
 import { isActive, useRun } from "../store/run";
 import { runFromForm } from "../store/preview";
 import { useWorkflows } from "../store/workflows";
+import { useMiniApps } from "../store/miniApps";
+import { useEvents } from "../store/events";
+
+/** Opens a saved form in Mini apps from the Command menu (#262). */
+export function openFormFromSearch(id: string) {
+  useApp.getState().setMiniApps(true);
+  void useMiniApps.getState().open(id);
+}
+
+/** Opens a saved event in Events from the Command menu (#262). */
+export function openEventFromSearch(id: string) {
+  useApp.getState().setEvents(true);
+  useEvents.getState().open(id);
+}
 
 function Item({
   icon,
@@ -87,6 +103,8 @@ export function CommandPalette() {
   const catalog = useCatalog((s) => s.list);
   const workflows = useWorkflows((s) => s.list);
   const currentId = useWorkflows((s) => s.currentId);
+  const forms = useMiniApps((s) => s.list);
+  const events = useEvents((s) => s.list);
   const mode = useApp((s) => s.mode);
   const running = useRun((s) => isActive(s.status));
   const issueCount = useIssues((s) => s.list.length);
@@ -100,7 +118,12 @@ export function CommandPalette() {
   });
 
   useEffect(() => {
-    if (open) setSearch("");
+    if (!open) return;
+    setSearch("");
+    // Saved forms and events are searchable here too (#262), even before
+    // their sections were opened.
+    void useMiniApps.getState().refresh(false);
+    void useEvents.getState().refresh();
   }, [open]);
 
   if (!open) return null;
@@ -325,6 +348,38 @@ export function CommandPalette() {
                   </Item>
                 ))}
             </Command.Group>
+
+            {forms.length > 0 && (
+              <Command.Group heading="Forms">
+                {forms.map((f) => (
+                  <Item
+                    key={f.id}
+                    value={`Open form ${f.name} ${f.id}`}
+                    keywords={["form", "mini app", "switch", "go to"]}
+                    icon={icon(AppWindow)}
+                    onSelect={run(() => openFormFromSearch(f.id))}
+                  >
+                    <span className="cmd-type">Form</span> <span className="text-text">{f.name}</span>
+                  </Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {events.length > 0 && (
+              <Command.Group heading="Events">
+                {events.map((e) => (
+                  <Item
+                    key={e.id}
+                    value={`Open event ${e.name} ${e.id}`}
+                    keywords={["event", "session", "switch", "go to"]}
+                    icon={icon(CalendarDays)}
+                    onSelect={run(() => openEventFromSearch(e.id))}
+                  >
+                    <span className="cmd-type">Event</span> <span className="text-text">{e.name}</span>
+                  </Item>
+                ))}
+              </Command.Group>
+            )}
 
             <Command.Group heading="View">
               <Item

@@ -5,6 +5,24 @@ import type { JsonValue, OpenWait } from "../lib/types";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
 
+/** What Inbox keeps after a decision there: the decision, and the exact run
+ * to see what happened next. The run's own outcome is separate (#263). */
+export interface DecisionReceipt {
+  id: string;
+  runId: string;
+  workflow?: string;
+  /** "Approved", "Rejected" or "Chose “X”". */
+  decision: string;
+  at: number;
+}
+
+/** How Inbox words a decision it recorded (#263). */
+export function decisionWord(choice: string, options: string[]): string {
+  if (/^reject/i.test(choice)) return "Rejected";
+  if (/^approve/i.test(choice) || (options[0] === choice && options.length <= 2)) return "Approved";
+  return `Chose “${choice}”`;
+}
+
 interface WaitsState {
   /** Every open wait, oldest first, across workflows. */
   list: OpenWait[];
@@ -13,7 +31,12 @@ interface WaitsState {
   drafts: Record<string, Record<string, FieldValue>>;
   editDraft: (id: string, field: string, value: FieldValue) => void;
   refresh: () => Promise<void>;
-  answer: (w: OpenWait, choice: string, comment?: string) => Promise<void>;
+  /** True when the answer was taken. */
+  answer: (w: OpenWait, choice: string, comment?: string) => Promise<boolean>;
+  /** Decisions made in Inbox, newest first (#263). */
+  receipts: DecisionReceipt[];
+  addReceipt: (r: Omit<DecisionReceipt, "id" | "at">) => void;
+  dismissReceipt: (id: string) => void;
   /** Sends a Wait for answers node its answers; false (with a toast) if
    * they weren't taken. */
   submit: (w: OpenWait, data: Record<string, JsonValue>) => Promise<boolean>;
@@ -27,6 +50,12 @@ export const useWaits = create<WaitsState>()((set) => ({
   list: [],
   busy: {},
   drafts: {},
+  receipts: [],
+  addReceipt: (r) =>
+    set((s) => ({
+      receipts: [{ ...r, id: `${r.runId}:${Date.now()}`, at: Date.now() }, ...s.receipts.filter((x) => x.runId !== r.runId)].slice(0, 3),
+    })),
+  dismissReceipt: (id) => set((s) => ({ receipts: s.receipts.filter((r) => r.id !== id) })),
   editDraft: (id, field, value) => set((s) => ({ drafts: { ...s.drafts, [id]: { ...s.drafts[id], [field]: value } } })),
 
   refresh: async () => {
@@ -49,8 +78,10 @@ export const useWaits = create<WaitsState>()((set) => ({
       if (choice !== "Reject" && choice !== "Cancel" && key?.startsWith("notion-write:") && !key.startsWith("notion-write:destination:") && !(await useWorkflows.getState().flush()))
         throw new Error("Save the draft before approving this Notion write.");
       await api.answerWait(w.runId, w.wait.key, { choice, comment });
+      return true;
     } catch (e) {
       toast(`Couldn't answer: ${e}`, 6000);
+      return false;
     } finally {
       set((s) => {
         const { [id]: _, ...busy } = s.busy;

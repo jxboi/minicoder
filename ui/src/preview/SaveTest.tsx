@@ -120,8 +120,9 @@ function Review() {
             </span>
           </div>
           <p className="mb-2 text-[11.5px] text-muted">
-            Redacted values are saved as <code className="test-code">[redacted]</code>, in the input and in what the
-            test expects. Headers start out redacted.
+            <b>Hide in saved test</b> replaces the original value with <code className="test-code">[redacted]</code> in
+            this saved test, including exact matches in expected results. The original run in History stays
+            unchanged. Request headers are hidden by default.
           </p>
           <div className="test-fields mb-4">
             {draft.fields.map((f) => {
@@ -134,9 +135,9 @@ function Review() {
                   <span className="test-value" title={hidden ? undefined : valueText(f.value)}>
                     {hidden ? "[redacted]" : valueText(f.value)}
                   </span>
-                  <span className="test-redact" title="Don't keep this value in the test">
+                  <span className="test-redact" title="Replace this value with [redacted] in the saved test">
                     <input type="checkbox" checked={hidden} onChange={() => toggle(f.path)} />
-                    <EyeOff size={11} /> Redact
+                    <EyeOff size={11} /> Hide in saved test
                   </span>
                 </label>
               );
@@ -164,7 +165,7 @@ function Review() {
         </div>
         <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
           <span className="mr-auto text-[11.5px] text-muted">
-            {redact.size ? `${redact.size} value${redact.size === 1 ? "" : "s"} redacted · ` : ""}
+            {redact.size ? `${redact.size} value${redact.size === 1 ? "" : "s"} hidden · ` : ""}
             Runs against the draft; never saved to History.
           </span>
           <button className="btn" onClick={close}>
@@ -269,7 +270,7 @@ export function summarizeTestChanges(
     if (!updated) continue;
     const fieldName = leaf.path || "(whole input)";
     if (!origRedact.has(leaf.path) && nextRedact.has(leaf.path)) {
-      changes.push(`Redact input ${fieldName}`);
+      changes.push(`Hide input ${fieldName} in saved test`);
     } else if (JSON.stringify(leaf.value) !== JSON.stringify(updated.value)) {
       changes.push(`Input ${fieldName}: ${valueText(leaf.value)} → ${valueText(updated.value)}`);
     }
@@ -288,11 +289,12 @@ export function summarizeTestChanges(
 /** Edit saved workflow test in place (#243). */
 export function EditTestDialog() {
   const editing = useTests((s) => s.editing);
+  const preset = useTests((s) => s.editPreset);
   if (!editing) return null;
-  return <EditTestModal key={editing.id} test={editing} />;
+  return <EditTestModal key={`${editing.id}:${JSON.stringify(preset)}`} test={editing} preset={preset} />;
 }
 
-function EditTestModal({ test }: { test: TestCase }) {
+function EditTestModal({ test, preset }: { test: TestCase; preset: Expectation | null }) {
   const label = useNodeLabel();
   const nodes = useGraph((s) => s.nodes);
   const catalog = useCatalog((s) => s.byKind);
@@ -305,6 +307,7 @@ function EditTestModal({ test }: { test: TestCase }) {
   return (
     <EditTestView
       test={test}
+      preset={preset}
       running={running}
       label={label}
       portsForNode={portsForNode}
@@ -316,6 +319,7 @@ function EditTestModal({ test }: { test: TestCase }) {
 
 export function EditTestView({
   test,
+  preset = null,
   running,
   label,
   portsForNode,
@@ -323,6 +327,8 @@ export function EditTestView({
   onSave,
 }: {
   test: TestCase;
+  /** **Use actual as expected**: replaces the matching check's value; only Save & run test saves it (#258). */
+  preset?: Expectation | null;
   running: boolean;
   label: (id: string) => string;
   portsForNode: (nodeId: string) => string[];
@@ -336,11 +342,14 @@ export function EditTestView({
   const [input, setInput] = useState<JsonValue>(() => structuredClone(test.input));
   const [redact, setRedact] = useState<Set<string>>(() => new Set(test.redacted));
   const [draftExps, setDraftExps] = useState<{ kept: boolean; exp: Expectation; valueText: string }[]>(() =>
-    test.expectations.map((exp) => ({
-      kept: true,
-      exp: structuredClone(exp),
-      valueText: exp.kind === "shown" ? formatEditableValue(exp.value) : exp.port,
-    })),
+    test.expectations.map((orig) => {
+      const exp = preset && preset.kind === orig.kind && preset.node === orig.node ? preset : orig;
+      return {
+        kept: true,
+        exp: structuredClone(exp),
+        valueText: exp.kind === "shown" ? formatEditableValue(exp.value) : exp.port,
+      };
+    }),
   );
   const [saving, setSaving] = useState(false);
 
@@ -424,7 +433,7 @@ export function EditTestView({
           <span className="font-normal text-subtle">starts at “{label(test.triggerNode)}”</span>
         </div>
         <p className="mb-2 text-[11.5px] text-muted">
-          Revise non-redacted test values or add new redactions. Original redactions remain <code className="test-code">[redacted]</code>.
+          Revise visible test values or hide more of them. Hidden values are saved as <code className="test-code">[redacted]</code>, including exact matches in expected results; the original run in History stays unchanged.
         </p>
         <div className="mb-4 flex flex-col gap-1.5">
           {leaves.map((leaf, i) => {
@@ -462,12 +471,12 @@ export function EditTestView({
                 </div>
                 {locked ? (
                   <span className="test-redact text-subtle" title="Original redaction is preserved">
-                    <Lock size={11} /> Redacted
+                    <Lock size={11} /> Hidden
                   </span>
                 ) : (
-                  <label className="test-redact cursor-pointer" title="Redact this value before saving">
+                  <label className="test-redact cursor-pointer" title="Replace this value with [redacted] in the saved test">
                     <input type="checkbox" checked={hidden} onChange={() => toggleRedact(leaf.path)} />
-                    <EyeOff size={11} /> Redact
+                    <EyeOff size={11} /> Hide in saved test
                   </label>
                 )}
               </div>
@@ -557,6 +566,12 @@ export function EditTestView({
           })}
         </div>
 
+        {preset && (
+          <p className="mb-2 text-[11.5px] text-muted" data-use-actual-note>
+            The check on “{label(preset.node)}” now expects what the last run produced. Review the change below; nothing
+            is saved until you choose Save &amp; run test.
+          </p>
+        )}
         <div className="section-title">Changes</div>
         {changes.length > 0 ? (
           <ul className="flex flex-col gap-1 rounded-md border border-line bg-bg px-3 py-2 text-[11.5px] text-muted" data-edit-test-changes>
@@ -570,7 +585,7 @@ export function EditTestView({
       </div>
       <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
         <span className="mr-auto text-[11.5px] text-muted">
-          {redact.size ? `${redact.size} redacted · ` : ""}
+          {redact.size ? `${redact.size} hidden · ` : ""}
           Saves in place and reruns against the draft.
         </span>
         <button type="button" className="btn" onClick={onClose}>

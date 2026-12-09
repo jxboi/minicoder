@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
+import { Pencil, Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { Block, ChildRunLink, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
@@ -7,7 +7,9 @@ import { nodeIcon } from "../lib/icons";
 import { notionOutcomeTone, notionWriteNodeOutcome } from "../lib/notion-outcome";
 import { estimateCost, formatCost, formatTokens } from "../lib/pricing";
 import type { JsonValue, TokenUsage } from "../lib/types";
+import { useApp } from "../store/app";
 import { useCatalog } from "../store/catalog";
+import { useEditor } from "../store/editor";
 import { pinNode, useGraph, type Ports } from "../store/graph";
 import { rerunFrom, usePreview } from "../store/preview";
 import { isActive, useRun, type NodeRun } from "../store/run";
@@ -158,8 +160,58 @@ function Metric({ label, children, wide }: { label: string; children: ReactNode;
 
 /** Pin mock data and re-run from here. Pins go on the workflow (the editor's
  * graph), so they apply to every later run until unpinned. */
+/** How the current draft's step differs from the one in the viewed run (#256). */
+export function draftStepChange(
+  ran: { kind: string; label?: string | null; config?: JsonValue } | undefined,
+  current: { kind: string; label?: string | null; config?: JsonValue } | undefined,
+): "removed" | "changed" | null {
+  if (!current) return "removed";
+  if (!ran) return null;
+  const same =
+    ran.kind === current.kind &&
+    (ran.label ?? "") === (current.label ?? "") &&
+    JSON.stringify(ran.config ?? {}) === JSON.stringify(current.config ?? {});
+  return same ? null : "changed";
+}
+
+/** **Edit this step**: select and center the matching step in the current draft. Never edits the run or re-runs (#256). */
+export function editStep(id: string) {
+  useGraph.getState().setSelection([id]);
+  usePreview.getState().select(null);
+  useApp.getState().setMode("editor");
+  useEditor.getState().focusNode(id);
+}
+
+export function EditStepView({ change, onEdit }: { change: "removed" | "changed" | null; onEdit: () => void }) {
+  return (
+    <>
+      <button
+        className="trace-action"
+        disabled={change === "removed"}
+        onClick={onEdit}
+        title={change === "removed" ? "This step is no longer in the workflow" : "Open this step in the editor"}
+        data-edit-step
+      >
+        <Pencil size={12} /> Edit this step
+      </button>
+      {change && (
+        <p className="text-[11.5px] text-muted" data-edit-step-note={change}>
+          {change === "removed"
+            ? "This step was removed from the workflow after this run."
+            : "This step was changed after this run. The editor shows the current version."}
+        </p>
+      )}
+    </>
+  );
+}
+
 function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | undefined }) {
   const current = useGraph((s) => s.nodes.find((n) => n.id === id));
+  const ran = useViewGraph().nodes.find((n) => n.id === id);
+  const change = draftStepChange(
+    ran ? { kind: ran.kind, label: ran.label, config: ran.config } : undefined,
+    current ? { kind: current.data.kind, label: current.data.label, config: current.data.config as JsonValue } : undefined,
+  );
   const d = useCatalog((s) => s.byKind[kind]);
   const busy = useRun((s) => isActive(s.status));
   const hasRun = !!run && run.status !== "queued";
@@ -176,6 +228,7 @@ function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | u
   return (
     <section className="flex flex-col gap-2 border-t border-line pt-3">
       <h4 className="section-title !mb-0">Debug</h4>
+      <EditStepView change={change} onEdit={() => editStep(id)} />
       <button
         className="trace-action"
         disabled={busy || !hasRun || !current}

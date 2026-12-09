@@ -21,7 +21,7 @@ import { EventPicker } from "./MiniAppEventPicker";
 import { FieldInput } from "../preview/InputForm";
 import { relativeTime } from "../preview/History";
 import { ModalDialog } from "./ModalDialog";
-import { DateRangeInputs, DateRangeStatus } from "./DateFilters";
+import { DatePresetSelect, DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
 import { MiniAppShare } from "./MiniAppShare";
 import { DEFAULT_SETTINGS, EMPTY_RECORD_FILTERS, isDirty, useMiniApps, type MiniAppTab, type RecordFilters } from "../store/miniApps";
@@ -199,7 +199,7 @@ export function MiniApps() {
                 onClick={() => setTryId(trying ? null : draft.id)}
                 aria-pressed={trying}
                 disabled={saving}
-                title="Check answers or submit a practice record"
+                title="Check answers or save a practice submission"
               >
                 <Play size={12} /> Test form
               </button>
@@ -396,12 +396,12 @@ function SettingsPane() {
           </Labeled>
         </div>
         <Labeled
-          label="Respond"
-          hint="With the result waits up to 30 s for the listening routine's run and shows what its Display nodes produced."
+          label="What guests see after submitting"
+          hint="With one connected published workflow, the page waits up to 30 seconds for its result."
         >
           <select className="field w-48" value={s.respond} onChange={(e) => set({ respond: e.target.value })}>
-            <option value="right away">Right away</option>
-            <option value="with the result">With the result</option>
+            <option value="right away">Show the confirmation right away</option>
+            <option value="with the result">Wait for a workflow result</option>
           </select>
         </Labeled>
         <OrganizerContactFieldView value={s.contact ?? ""} onChange={(contact) => set({ contact })} />
@@ -531,10 +531,10 @@ function EventSettings() {
         </div>
       )}
       {link.mode !== "none" && (
-        <Labeled label="When it's full" hint="Either way, a record from a workflow is kept as full, so it can tell the patron.">
+        <Labeled label="When the event is full" hint="Either way, an attempt submitted by a workflow is still saved as Full, so the workflow can tell the guest.">
           <select className="field w-[360px]" value={link.whenFull} onChange={(e) => setLink({ whenFull: e.target.value as EventLink["whenFull"] })}>
-            <option value="tell">Full: tell the guest on the page (the record is saved as full)</option>
-            <option value="refuse">Full: refuse before submitting (nothing is saved)</option>
+            <option value="tell">Show “Event full” and keep the attempt</option>
+            <option value="refuse">Block guest submissions and save nothing</option>
           </select>
         </Labeled>
       )}
@@ -549,7 +549,7 @@ function CountSetting() {
   const numbers = formFields(draft.fields).filter((f) => f.type === "number");
   const value = draft.settings.countBy ?? "";
   return (
-    <Labeled label="Count on Overview" hint="Overview sums this field, for example “48 records, 112 guests”. With none picked, it sums the linked event's Counts seats by field.">
+    <Labeled label="Count on Overview" hint="Overview sums this field, for example “48 records, 112 guests”. With none picked, it sums the linked event's Seats used per sign-up field.">
       <select
         className="field w-[360px]"
         data-count-by
@@ -596,6 +596,7 @@ export function RecordsFiltersBarView({
   onTypedChange,
   onFromChange,
   onToChange,
+  onRangeChange,
   onSourceChange,
   onClear,
   onExport,
@@ -612,6 +613,7 @@ export function RecordsFiltersBarView({
   onTypedChange: (value: string) => void;
   onFromChange: (value: string) => void;
   onToChange: (value: string) => void;
+  onRangeChange?: (from: string, to: string) => void;
   onSourceChange: (value: RecordQuery["source"]) => void;
   onClear: () => void;
   onExport: () => void;
@@ -627,6 +629,11 @@ export function RecordsFiltersBarView({
           onChange={(e) => onTypedChange(e.target.value)}
         />
       </label>
+      <DatePresetSelect
+        from={from}
+        to={to}
+        onRangeChange={onRangeChange ?? ((f, t) => { onFromChange(f); onToChange(t); })}
+      />
       <DateRangeInputs from={from} to={to} onFromChange={onFromChange} onToChange={onToChange} />
       <label className="flex items-center gap-2 text-[12px] text-muted">
         Source
@@ -662,7 +669,7 @@ export function RecordsFiltersBarView({
         </span>
       )}
       <button type="button" className="btn h-7" onClick={onExport} disabled={exportDisabled}>
-        <Download size={12} /> Export CSV
+        <Download size={12} /> Download submissions CSV
       </button>
     </div>
   );
@@ -845,6 +852,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
         onTypedChange={(value) => setFilters({ typed: value })}
         onFromChange={(value) => setFilters({ from: value })}
         onToChange={(value) => setFilters({ to: value })}
+        onRangeChange={(nextFrom, nextTo) => setFilters({ from: nextFrom, to: nextTo })}
         onSourceChange={(value) => setFilters({ source: value })}
         onClear={() => useMiniApps.getState().clearRecordFilters(app.id)}
         onExport={() => void exportCsv()}
@@ -1104,7 +1112,7 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
       const saved = await store.save();
       const latest = useMiniApps.getState();
       if (!saved || latest.currentId !== app.id || isDirty(latest.draft, latest.saved)) {
-        setProblem("Save the current form before submitting a practice record.");
+        setProblem("Save the current form before saving a practice submission.");
         return;
       }
       setDone(await api.submitMiniApp(saved.id, values));
@@ -1201,11 +1209,11 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
                 {problem}
               </p>
             )}
-            {checked && <p role="status" className="mini-app-thanks">Field answers pass validation. Nothing was saved.</p>}
+            {checked && <p role="status" className="mini-app-thanks">The answers look good. Nothing was saved.</p>}
             <div className="flex flex-wrap gap-2">
-              <button type="submit" className="btn" disabled={busy}>Check only (no record)</button>
+              <button type="submit" className="btn" disabled={busy}>Check answers</button>
               <button type="button" className="btn-primary" disabled={busy || !!refused || missingOneEvent || !eventsLoaded && link.mode !== "none"} onClick={() => void test(true)}>
-                {busy ? "Sending…" : "Submit practice record"}
+                {busy ? "Sending…" : "Save practice submission"}
               </button>
             </div>
           </form>

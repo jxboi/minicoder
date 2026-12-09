@@ -49,6 +49,18 @@ export const draftOf = (e: Event): EventDraft => ({
   closed: e.closed,
 });
 
+/** **Duplicate event**: the reusable details of a saved event as a new,
+ * unsaved draft. Never copies sign-ups, seats used, share links or
+ * closure state, and leaves the source as it is (#261). */
+export function duplicateEventDraft(e: Event): EventDraft {
+  return {
+    ...draftOf(e),
+    id: null,
+    name: `${e.name} (copy)`,
+    closed: false,
+  };
+}
+
 export function isEventDraftDirty(draft: EventDraft | null, saved: Event | null): boolean {
   if (!draft) return false;
   return !saved || JSON.stringify(draftOf(saved)) !== JSON.stringify(draft);
@@ -75,6 +87,8 @@ interface EventsState {
   listError: boolean;
   selectedId: string | null;
   creatingNew: boolean;
+  /** The saved event the new draft was copied from, if any (#261). */
+  duplicatedFrom: { id: string; name: string } | null;
   drafts: Record<string, EventDraft>;
   /** Last timed values per draft key so toggling All day on and back off preserves them (#180). */
   lastTimes: Record<string, EventTimes>;
@@ -85,6 +99,8 @@ interface EventsState {
   refresh: () => Promise<void>;
   open: (id: string) => void;
   startNew: () => void;
+  /** Copies a saved event into the new, unsaved draft (#261). */
+  duplicate: (id: string) => void;
   edit: (patch: Partial<EventDraft>) => void;
   setAllDay: (allDay: boolean) => void;
   setNoLimit: (noLimit: boolean) => void;
@@ -117,6 +133,7 @@ export const useEvents = create<EventsState>()((set, get) => ({
   listError: false,
   selectedId: null,
   creatingNew: false,
+  duplicatedFrom: null,
   drafts: {},
   lastTimes: {},
   lastQuota: {},
@@ -142,10 +159,30 @@ export const useEvents = create<EventsState>()((set, get) => ({
 
   open: (id) => set({ selectedId: id, creatingNew: false }),
 
+  duplicate: (id) =>
+    set((s) => {
+      const source = s.list.find((e) => e.id === id);
+      if (!source) return s;
+      const lastTimes = { ...s.lastTimes };
+      const lastQuota = { ...s.lastQuota };
+      delete lastTimes[NEW_EVENT_KEY];
+      delete lastQuota[NEW_EVENT_KEY];
+      if (source.quota != null) lastQuota[NEW_EVENT_KEY] = source.quota;
+      return {
+        selectedId: null,
+        creatingNew: true,
+        duplicatedFrom: { id: source.id, name: source.name },
+        drafts: { ...s.drafts, [NEW_EVENT_KEY]: duplicateEventDraft(source) },
+        lastTimes,
+        lastQuota,
+      };
+    }),
+
   startNew: () =>
     set((s) => ({
       selectedId: null,
       creatingNew: true,
+      duplicatedFrom: s.drafts[NEW_EVENT_KEY] ? s.duplicatedFrom : null,
       drafts: s.drafts[NEW_EVENT_KEY] ? s.drafts : { ...s.drafts, [NEW_EVENT_KEY]: blankEventDraft() },
     })),
 
@@ -214,7 +251,7 @@ export const useEvents = create<EventsState>()((set, get) => ({
       delete drafts[key];
       delete lastTimes[key];
       delete lastQuota[key];
-      return { drafts, lastTimes, lastQuota, creatingNew: false, selectedId: key === NEW_EVENT_KEY ? s.list[0]?.id ?? null : s.selectedId };
+      return { drafts, lastTimes, lastQuota, creatingNew: false, duplicatedFrom: key === NEW_EVENT_KEY ? null : s.duplicatedFrom, selectedId: key === NEW_EVENT_KEY ? s.list[0]?.id ?? null : s.selectedId };
     }),
 
   save: async () => {
@@ -250,6 +287,7 @@ export const useEvents = create<EventsState>()((set, get) => ({
         return {
           list, drafts: nextDrafts, lastTimes: nextTimes, lastQuota: nextQuota,
           ...(stillSelected ? { selectedId: saved.id, creatingNew: false } : {}),
+          ...(key === NEW_EVENT_KEY ? { duplicatedFrom: null } : {}),
         };
       });
       await get().refresh();
