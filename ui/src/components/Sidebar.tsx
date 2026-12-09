@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppWindow, CalendarDays, Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
+import { AppWindow, CalendarDays, Copy, Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
@@ -174,6 +174,16 @@ export function Sidebar() {
             {confirming !== w.id && (
               <>
                 <span className="text-[11px] text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">{w.nodeCount || ""}</span>
+                <button
+                  title="Duplicate as draft"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void useBundles.getState().duplicateDraft(w.id);
+                  }}
+                  className="hidden size-5 place-items-center rounded text-subtle hover:text-text group-hover:grid group-focus-within:grid"
+                >
+                  <Copy size={12} />
+                </button>
                 <button
                   title="Export as a .minicoder file (saved tests stay on this machine)"
                   onClick={(e) => {

@@ -1,9 +1,9 @@
 // Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): a list of saved forms, and
-// for the open one its Fields, Settings and Records, **Try it** and
+// for the open one its Fields, Settings and Records, **Test form** and
 // **Export CSV**. A mini app isn't a workflow: it has its own records.
 // Phase 2 makes Fields a drag-and-drop builder and **New mini app** a
 // gallery of templates.
-// Phase 1b links it to events: Settings picks them, Try it shows seats
+// Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
@@ -13,7 +13,7 @@ import { errorMessage } from "../lib/errors";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
 import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
-import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
+import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppDraft, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { MiniAppBuilder } from "./MiniAppBuilder";
 import { MiniAppGallery } from "./MiniAppGallery";
 import { MiniAppOverview } from "./MiniAppOverview";
@@ -29,7 +29,6 @@ import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
 import { toast } from "../store/toast";
 
-export const tryActionLabel = (dirty: boolean) => (dirty ? "Save & try" : "Try it");
 
 /** Deduplicates paged records by id while preserving order (#156). */
 export function mergeRecordsPage(existing: MiniAppRecord[], incoming: MiniAppRecord[]): MiniAppRecord[] {
@@ -116,13 +115,6 @@ export function MiniApps() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const openTry = async () => {
-    // Try it submits to the saved app, so save what's typed first.
-    const app = await useMiniApps.getState().save();
-    const state = useMiniApps.getState();
-    if (app && state.currentId === app.id && !isDirty(state.draft, state.saved)) setTryId(app.id);
-  };
-
   return (
     <div className="inbox mini-apps flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
@@ -204,11 +196,12 @@ export function MiniApps() {
               {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">Unsaved changes</span>}
               <button
                 className="btn shrink-0 whitespace-nowrap"
-                onClick={() => void openTry()}
+                onClick={() => setTryId(trying ? null : draft.id)}
+                aria-pressed={trying}
                 disabled={saving}
-                title={dirty ? "Save changes and try the form (submitting adds a real record)" : "Fill in the form and add a record"}
+                title="Check answers or submit a practice record"
               >
-                <Play size={12} /> {tryActionLabel(dirty)}
+                <Play size={12} /> Test form
               </button>
               <button
                 className="btn-primary h-7 shrink-0 whitespace-nowrap"
@@ -273,7 +266,7 @@ export function MiniApps() {
                 {tab === "share" && <MiniAppShare key={saved.id} app={saved} />}
                 {tab === "records" && <RecordsPane key={saved.id} app={saved} />}
               </div>
-              {trying && <TryIt key={saved.id} app={saved} onClose={() => setTryId(null)} />}
+              {trying && <TestForm key={draft.id} app={draft} onClose={() => setTryId(null)} />}
             </div>
           </section>
         )}
@@ -720,7 +713,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
     [],
   );
 
-  // A record picked on Overview or Try it: search for it once.
+  // A record picked on Overview or Test form: search for it once.
   useEffect(() => {
     if (asked == null) return;
     useMiniApps.getState().setRecordFilters(app.id, {
@@ -998,7 +991,7 @@ export function RecordsEmptyView({
   }
   return (
     <div className="mini-app-records-empty text-muted">
-      {loading || !hasLoaded ? "Loading…" : filtered ? "No records match." : "No records yet. Use Try it to add one."}
+      {loading || !hasLoaded ? "Loading…" : filtered ? "No records match." : "No records yet. Use Test form to add one."}
     </div>
   );
 }
@@ -1043,11 +1036,7 @@ export function TryConfirmationView({
   );
 }
 
-/** **Try it**: the form as people will see it. A valid submission adds a
- * record with source `practice`. With events linked it shows the event (**One
- * event**) or lets the guest pick one (**Guest picks**), with seats left
- * when few are, and says so when one is full. */
-function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
+function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) {
   const all = useMemo(() => formFields(app.fields), [app.fields]);
   const fields = all.filter((f) => f.type !== "hidden");
   const events = useEvents((s) => s.list);
@@ -1059,6 +1048,8 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const missingOneEvent = link.mode === "one" && eventsLoaded && !one;
   const [typed, setTyped] = useState<Record<string, FieldValue>>({});
   const [tried, setTried] = useState(false);
+  const [checkedFields, setCheckedFields] = useState<MiniAppDraft["fields"] | null>(null);
+  const checked = checkedFields === app.fields;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<Submitted | null>(null);
@@ -1090,19 +1081,33 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const refused =
     link.whenFull === "refuse" && one && (!one.open || one.seatsLeft === 0) ? fullMessage(one.name, one.open ? "no_seats" : "closed") : null;
 
-  const submit = async () => {
+  const test = async (practice: boolean) => {
     setTried(true);
     setProblem(null);
+    setCheckedFields(null);
     const bad = firstInvalidField(fields, errors);
     if (bad) {
       setFocusInvalid((prev) => ({ field: bad.name, seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
+    if (!practice) {
+      setCheckedFields(app.fields);
+      return;
+    }
+    if (busy || refused || missingOneEvent) return;
     const values: Record<string, JsonValue> = {};
     for (const f of all) values[f.name] = typedValue(f, value(f.name));
     setBusy(true);
     try {
-      setDone(await api.submitMiniApp(app.id, values));
+      const store = useMiniApps.getState();
+      if (store.currentId !== app.id || store.draft !== app) return;
+      const saved = await store.save();
+      const latest = useMiniApps.getState();
+      if (!saved || latest.currentId !== app.id || isDirty(latest.draft, latest.saved)) {
+        setProblem("Save the current form before submitting a practice record.");
+        return;
+      }
+      setDone(await api.submitMiniApp(saved.id, values));
       useMiniApps.getState().recordsChanged();
     } catch (e) {
       setProblem(String(e));
@@ -1115,16 +1120,16 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
   const again = () => {
     setTyped({});
     setTried(false);
+    setCheckedFields(null);
     setDone(null);
     setProblem(null);
   };
 
   return (
-    <aside className="mini-app-try" aria-label="Try it">
+    <aside className="mini-app-try" aria-label="Test form">
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4">
         <Play size={12} className="text-subtle" />
-        <span className="text-[12.5px] font-medium">Try it</span>
-        <span className="text-[11px] text-subtle">adds a practice record</span>
+        <span className="text-[12.5px] font-medium">Test form</span>
         <span className="flex-1" />
         <button className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text" onClick={onClose} title="Close">
           <X size={13} />
@@ -1132,7 +1137,7 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <h2 className="text-[15px] font-semibold">{app.name}</h2>
-        <p className="mt-1 text-[12px] text-muted">Submissions appear in Records and can take seats or start workflows.</p>
+        <p className="mt-1 text-[12px] text-muted">Practice submissions appear in Records and can take seats or start workflows. Submitting also saves any pending form edits.</p>
         {app.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{app.settings.description}</p>}
         {one && (
           <div className="mini-app-event" data-try-event>
@@ -1150,16 +1155,13 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
             </p>
           </div>
         )}
+        {refused && !done && <div className="mini-app-full" data-try-refused><p>{refused}</p></div>}
         {done ? (
           <TryConfirmationView
             done={done}
             onViewRecord={(confirmation) => useMiniApps.getState().showRecord(confirmation)}
             onAgain={again}
           />
-        ) : refused ? (
-          <div className="mini-app-full" data-try-refused>
-            <p>{refused}</p>
-          </div>
         ) : (
           <form
             ref={formRef}
@@ -1167,7 +1169,7 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
             noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              void submit();
+              void test(false);
             }}
           >
             {fields.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet. Add some under Fields.</p>}
@@ -1175,21 +1177,21 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
               <div key={f.name} data-try-field={f.name}>
                 {pick && f.name === pick.name ? (
                   <EventPicker
-                    id={`try-${app.id.slice(0, 8)}-${f.name}`}
+                    id={`try-${app.id?.slice(0, 8)}-${f.name}`}
                     label={f.label}
                     required={f.required}
                     options={options}
                     value={String(value(f.name) ?? "")}
                     error={tried ? errors[i] : null}
-                    onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+                    onChange={(v) => { setCheckedFields(null); setTyped((t) => ({ ...t, [f.name]: v })); }}
                   />
                 ) : (
                   <FieldInput
-                    idPrefix={`try-${app.id.slice(0, 8)}`}
+                    idPrefix={`try-${app.id?.slice(0, 8)}`}
                     field={f}
                     value={value(f.name)}
                     error={tried ? errors[i] : null}
-                    onChange={(v) => setTyped((t) => ({ ...t, [f.name]: v }))}
+                    onChange={(v) => { setCheckedFields(null); setTyped((t) => ({ ...t, [f.name]: v })); }}
                   />
                 )}
               </div>
@@ -1199,9 +1201,11 @@ function TryIt({ app, onClose }: { app: MiniApp; onClose: () => void }) {
                 {problem}
               </p>
             )}
-            <div>
-              <button type="submit" className={clsx("btn-primary")} disabled={busy}>
-                {busy ? "Sending…" : app.settings.submitLabel || "Submit"}
+            {checked && <p role="status" className="mini-app-thanks">Field answers pass validation. Nothing was saved.</p>}
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="btn" disabled={busy}>Check only (no record)</button>
+              <button type="button" className="btn-primary" disabled={busy || !!refused || missingOneEvent || !eventsLoaded && link.mode !== "none"} onClick={() => void test(true)}>
+                {busy ? "Sending…" : "Submit practice record"}
               </button>
             </div>
           </form>

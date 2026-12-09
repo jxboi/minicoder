@@ -216,8 +216,8 @@ async function verify() {
       assert.match(JSON.stringify(failure), /unique key/);
       await shot();
       await page.locator("[data-builder-label]").fill("Last name");
-      await button("Try it").click();
-      const form = page.getByRole("complementary", { name: "Try it" });
+      await button("Test form").click();
+      const form = page.getByRole("complementary", { name: "Test form" });
       await form.getByRole("textbox", { name: /^First name/ }).waitFor();
       await form.getByRole("textbox", { name: /^Last name/ }).waitFor();
     });
@@ -227,16 +227,13 @@ async function verify() {
       const app = await subscribe("Workshop registration form", event, "refuse");
       await open("Mini apps", app.name);
       await tab("Fields").click();
-      await button("Preview as guest").click();
-      const guest = page.locator("[data-guest-preview]");
-      await guest.getByRole("textbox", { name: /^Name/ }).fill("Synthetic visitor");
-      await button("Check answers", guest).click();
-      await text(/Field answers pass validation/, guest).waitFor();
-      await text(/Checks field answers only/, guest).waitFor();
-      assert.doesNotMatch(await guest.innerText(), /add a record/);
-      await button("Try it").click();
+      await button("Test form").click();
+      const form = page.getByRole("complementary", { name: "Test form" });
+      await form.getByRole("textbox", { name: /^Name/ }).fill("Synthetic visitor");
+      await button("Check only (no record)", form).click();
+      await text(/Field answers pass validation/, form).waitFor();
       await page.locator("[data-try-refused]").waitFor();
-      assert.equal(await button("Submit", page.getByRole("complementary")).count(), 0);
+      assert.equal(await button("Submit practice record", form).isDisabled(), true);
       await shot();
     });
 
@@ -359,10 +356,10 @@ async function verify() {
         await second.goto(base);
         await second.getByRole("button", { name: "Mini apps", exact: true }).click();
         await second.getByRole("navigation", { name: "Mini apps" }).getByText(app.name, { exact: true }).click();
-        await second.getByRole("button", { name: "Try it", exact: true }).click();
-        const form = second.getByRole("complementary", { name: "Try it" });
+        await second.getByRole("button", { name: "Test form", exact: true }).click();
+        const form = second.getByRole("complementary", { name: "Test form" });
         await form.getByRole("textbox", { name: /^Name/ }).fill("Second window visitor");
-        await form.getByRole("button", { name: "Submit", exact: true }).click();
+        await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
         await form.locator('[data-try-thanks][data-status="confirmed"]').waitFor();
         await page.bringToFront();
         await summary.getByText("1 of 2 seats", { exact: true }).waitFor({ timeout: 15_000 });

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { errorMessage } from "../lib/errors";
 import { api, transport } from "../lib/ipc";
-import type { ImportReport, Template, WireEdge, WireNode } from "../lib/types";
+import type { Bundle, ImportReport, Template, WireEdge, WireNode } from "../lib/types";
 import { importNeedsReview } from "../lib/template-review";
 import { useAi } from "./ai";
 import { useApp } from "./app";
@@ -81,6 +81,9 @@ interface BundlesState {
   openGallery: () => Promise<void>;
   loadTemplates: () => Promise<void>;
   closeGallery: () => void;
+  exportReview: Bundle | null;
+  reviewTests: (id: string) => Promise<void>;
+  duplicateDraft: (id: string) => Promise<void>;
   exportWorkflow: (id: string) => Promise<void>;
   importFile: () => Promise<void>;
   useTemplate: (id: string) => Promise<void>;
@@ -151,6 +154,36 @@ export const useBundles = create<BundlesState>()((set, get) => ({
     await loadingTemplates;
   },
   closeGallery: () => set({ galleryOpen: false }),
+
+  exportReview: null,
+  reviewTests: async (id) => {
+    if (!(await useWorkflows.getState().flush())) return;
+    try {
+      const bundle = await api.reviewBundleTests(id);
+      if (bundle.tests?.length) set({ exportReview: bundle });
+      else toast("This workflow has no saved tests.");
+    } catch (e) {
+      toast(`Couldn't review export: ${e}`, 6000);
+    }
+  },
+  duplicateDraft: async (id) => {
+    if (get().busy) return;
+    set({ busy: true });
+    try {
+      if (!(await useWorkflows.getState().flush())) return;
+      const copy = await api.duplicateWorkflow(id);
+      await useWorkflows.getState().refresh();
+      await useWorkflows.getState().open(copy.id);
+      if (useWorkflows.getState().currentId === copy.id) {
+        useApp.getState().setMode("editor");
+        toast(`Opened draft “${copy.name}”. Workflow references are kept. Saved tests, History, live state, and secret fields are excluded.`, 7000);
+      }
+    } catch (e) {
+      toast(`Couldn't duplicate workflow: ${e}`, 6000);
+    } finally {
+      set({ busy: false });
+    }
+  },
 
   exportWorkflow: async (id) => {
     if (!(await useWorkflows.getState().flush())) return;

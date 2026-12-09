@@ -260,6 +260,8 @@ struct RunArgs {
 struct BundleExport {
     id: String,
     description: Option<String>,
+    #[serde(default)]
+    include_tests: bool,
 }
 
 #[derive(Deserialize)]
@@ -382,6 +384,10 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let IdName { id, name } = args(body)?;
             ok(s.db.call(move |s| s.rename(&id, &name)).await?)
         }
+        "workflow_duplicate" => {
+            let Id { id } = args(body)?;
+            ok(flow_app::bundle::duplicate(&s.db, id, s.plugins.catalog()).await?)
+        }
         "workflow_delete" => {
             let Id { id } = args(body)?;
             ok(flow_app::triggers::delete_workflow(&s.db, &s.triggers, &id).await?)
@@ -390,9 +396,16 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         // Bundles and templates. Over HTTP a bundle travels as JSON; the UI
         // downloads and uploads the `.minicoder` file itself.
         "bundle_export" => {
-            let BundleExport { id, description } = args(body)?;
+            let BundleExport {
+                id,
+                description,
+                include_tests,
+            } = args(body)?;
             let description = description.unwrap_or_default();
-            ok(flow_app::bundle::export(&s.db, &id, &description).await?)
+            ok(
+                flow_app::bundle::export_with_tests(&s.db, &id, &description, include_tests)
+                    .await?,
+            )
         }
         "bundle_import" => {
             let BundleImport { bundle } = args(body)?;

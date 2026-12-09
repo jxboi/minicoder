@@ -324,7 +324,19 @@ export function HistoryRowView({
       </button>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="font-medium tabular-nums">#{number}</span>
+          <button
+            type="button"
+            className="rounded px-0.5 font-medium tabular-nums hover:underline focus-visible:outline focus-visible:outline-accent"
+            aria-label={`Open run #${number}`}
+            aria-expanded={opened}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.metaKey || event.shiftKey) onTogglePick();
+              else onOpen();
+            }}
+          >
+            #{number}
+          </button>
           {run.fromNode && <span className="history-tag">re-run</span>}
           {run.trigger && (
             <span className="history-tag" data-trigger title={run.trigger.detail}>

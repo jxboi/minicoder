@@ -39,6 +39,7 @@ pub struct FormField {
     /// One of [`FIELD_TYPES`].
     pub ty: String,
     pub required: bool,
+    pub nonnegative_integer: bool,
     /// A select's or a multiple choice's choices.
     pub options: Vec<String>,
     /// What a page shows for each of `options` (`optionLabels`), when it
@@ -158,6 +159,7 @@ pub fn fields(config: &Value) -> Vec<FormField> {
             ty,
             // No one can fill in a hidden field, so it can't be required.
             required,
+            nonnegative_integer: f["nonnegativeInteger"].as_bool().unwrap_or(false),
             options,
             placeholder: s("placeholder"),
             help: s("help"),
@@ -260,6 +262,14 @@ pub fn check(field: &FormField, raw: Option<&Value>) -> Result<Value, String> {
         });
     }
     match field.ty.as_str() {
+        "number" if field.nonnegative_integer => {
+            match number(&text).and_then(|value| value.as_f64()) {
+                Some(n) if (0.0..9_007_199_254_740_991.0).contains(&n) && n.fract() == 0.0 => {
+                    Ok(Value::from(n as i64))
+                }
+                _ => Err("Enter a whole number of zero or more".into()),
+            }
+        }
         "number" => number(&text).ok_or_else(|| "Enter a number".into()),
         "email" if !is_email(&text) => Err("Enter an email address".into()),
         "phone" if !is_phone(&text) => Err("Enter a phone number".into()),

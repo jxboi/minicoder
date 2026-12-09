@@ -10,11 +10,13 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 
+use flow_core::bundle::{BundleTest, WORKFLOW_BUNDLE_VERSION};
 use flow_core::{
     BUNDLE_FORMAT, BUNDLE_VERSION, Bundle, Connection, ConnectionKind, ImportReport,
     ImportedWorkflow, McpServer, McpTransport, NeededConnection, NeededMcpServer, NodeDescriptor,
     Requirements, Workflow,
 };
+use flow_store::cases::StoredCase;
 use serde_json::Value;
 
 use crate::db::{AppResult, Db};
@@ -264,13 +266,14 @@ pub fn build(
     let requires = requirements(&all, connections, servers);
     Ok(Bundle {
         format: BUNDLE_FORMAT.into(),
-        version: BUNDLE_VERSION,
+        version: WORKFLOW_BUNDLE_VERSION,
         app_version: APP_VERSION.into(),
         name: root.name.clone(),
         description: description.trim().to_string(),
         workflow,
         workflows: subs,
         requires,
+        tests: Vec::new(),
     })
 }
 
@@ -318,8 +321,51 @@ fn free_name(name: &str, taken: &HashSet<String>) -> String {
         .expect("some suffix is free")
 }
 
+/// Copies a saved graph into a fresh draft. Connection names and workflow
+/// references stay in the graph, while secret fields and runtime data stay behind.
+pub async fn duplicate(
+    db: &Db,
+    id: String,
+    descriptors: Vec<NodeDescriptor>,
+) -> AppResult<Workflow> {
+    db.call(move |store| {
+        let mut copy = store.load(&id)?;
+        let taken = store
+            .list()?
+            .into_iter()
+            .map(|workflow| workflow.name)
+            .collect();
+        copy.name = free_name(&format!("{} (copy)", copy.name), &taken);
+        copy.id = uuid::Uuid::new_v4().to_string();
+        for node in &mut copy.nodes {
+            if let Some(descriptor) = descriptors.iter().find(|item| item.kind == node.kind) {
+                let secret_fields = widget_fields(descriptor, &node.config, "secret")
+                    .map(|(key, _)| key)
+                    .collect::<Vec<_>>();
+                if let Some(config) = node.config.as_object_mut() {
+                    for key in secret_fields {
+                        config.remove(&key);
+                    }
+                }
+            }
+        }
+        store.import(&copy)?;
+        Ok(copy)
+    })
+    .await
+}
+
 /// Exports the saved workflow `workflow` (an id or exact name).
 pub async fn export(db: &Db, workflow: &str, description: &str) -> AppResult<Bundle> {
+    export_with_tests(db, workflow, description, false).await
+}
+
+pub async fn export_with_tests(
+    db: &Db,
+    workflow: &str,
+    description: &str,
+    include_tests: bool,
+) -> AppResult<Bundle> {
     let (workflow, description) = (workflow.to_string(), description.to_string());
     db.call(move |s| {
         let list = s.list()?;
@@ -332,7 +378,34 @@ pub async fn export(db: &Db, workflow: &str, description: &str) -> AppResult<Bun
         let connections = s.list_connections()?;
         let servers = s.mcp_servers()?;
         Ok(match load(&workflow) {
-            Some(root) => build(&root, &description, load, &connections, &servers),
+            Some(root) => {
+                let bundle = build(&root, &description, load, &connections, &servers);
+                if include_tests {
+                    let tests = s
+                        .cases(&root.id)?
+                        .into_iter()
+                        .map(|case| {
+                            Ok(BundleTest {
+                                name: case.name,
+                                trigger_node: case.trigger_node,
+                                input: case.input,
+                                redacted: case.redacted,
+                                expectations: serde_json::from_value(case.expectations)?,
+                                recorded: case.recorded,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, serde_json::Error>>()?;
+                    bundle.map(|mut bundle| {
+                        if !tests.is_empty() {
+                            bundle.version = BUNDLE_VERSION;
+                            bundle.tests = tests;
+                        }
+                        bundle
+                    })
+                } else {
+                    bundle
+                }
+            }
             None => Err(format!("there's no saved workflow “{workflow}”")),
         })
     })
@@ -345,6 +418,20 @@ pub async fn export(db: &Db, workflow: &str, description: &str) -> AppResult<Bun
 /// graph that's broken in itself (duplicate ids, edges to nowhere,
 /// cycles) is refused.
 pub async fn import(db: &Db, bundle: Bundle) -> AppResult<ImportReport> {
+    for test in &bundle.tests {
+        serde_json::from_value::<Vec<crate::cases::Expectation>>(Value::Array(
+            test.expectations.clone(),
+        ))
+        .map_err(|error| {
+            format!(
+                "Saved test “{}” has invalid expectations: {error}",
+                test.name
+            )
+        })?;
+        if !test.recorded.is_object() || test.name.trim().is_empty() {
+            return Err("The bundle contains an invalid saved test".into());
+        }
+    }
     let mut all: Vec<Workflow> = std::iter::once(bundle.workflow)
         .chain(bundle.workflows)
         .collect();
@@ -449,13 +536,30 @@ pub async fn import(db: &Db, bundle: Bundle) -> AppResult<ImportReport> {
         unknown_kinds,
         issues,
     };
-    db.call(move |s| {
-        for wf in &all {
-            s.import(wf)?;
-        }
-        Ok(())
-    })
-    .await?;
+    let workflow_id = report.workflow_id.clone();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let cases = bundle
+        .tests
+        .into_iter()
+        .map(|test| StoredCase {
+            id: uuid::Uuid::new_v4().to_string(),
+            workflow_id: workflow_id.clone(),
+            name: test.name,
+            trigger_node: test.trigger_node,
+            input: test.input,
+            redacted: test.redacted,
+            expectations: Value::Array(test.expectations),
+            source_run_id: None,
+            recorded: test.recorded,
+            created_at: now,
+            updated_at: now,
+        })
+        .collect::<Vec<_>>();
+    db.call(move |store| store.import_bundle(&all, &cases))
+        .await?;
     Ok(report)
 }
 

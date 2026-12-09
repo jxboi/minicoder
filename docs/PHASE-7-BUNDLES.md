@@ -58,13 +58,17 @@ No connection value, keychain entry, connection id (its keychain key), host allo
 
 Two things in a graph can still be private, and a bundle keeps them because they're part of the workflow: text typed straight into a config (a token pasted into a URL instead of using a connection), and pinned outputs. The copilot and the inspector already steer secrets into connections.
 
-### How references are found
+### Saved tests
+
+Standard exports leave saved tests on this machine. **Export with saved tests** opens a review of the main workflow's inputs, expectations and recorded outputs. Select individual tests to include. Version 2 stores those snapshots in `tests`. Import attaches them to the newly created main workflow and gives each test a new ID. The source run and its History are excluded.
+
+## How references are found
 
 From the node catalog, not by node kind: a config field whose schema has `"x-widget": "connection"` names a connection, `"mcp_server"` a server, and `"workflow"` a workflow to call. Any string in any config may also hold `secrets.<name>`. A new node type that takes a connection, a server or a workflow is covered by giving its field that widget.
 
 ### Version policy
 
-- `version` is `1`. It goes up by one when a field changes meaning, or when a reader that ignores a new field would import something wrong.
+- Workflow-only exports use version 1. An export with selected saved tests uses version 2 so an older reader cannot silently drop them.
 - A field added with a default (an optional description, say) doesn't change the version. Readers ignore fields they don't know.
 - A reader takes every version from 1 up to its own and migrates older ones as it reads them. It refuses a newer version with a message naming both versions and the app that wrote it, before reading anything else.
 - The graph inside follows the store's own graph versioning: a bundle never holds a graph newer than its `appVersion` could write.

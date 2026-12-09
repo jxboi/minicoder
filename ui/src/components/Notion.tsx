@@ -64,7 +64,11 @@ function WriteAccess({ enabled, onChange }: { enabled: boolean; onChange: (enabl
   );
 }
 
-export function NotionConnect({ onDone, initialApprovedWrites = false }: { onDone: () => void; initialApprovedWrites?: boolean }) {
+export function NotionConnect({ onDone, onConnected, initialApprovedWrites = false }: {
+  onDone: () => void;
+  onConnected?: (connection: ConnectionStatus | undefined) => void;
+  initialApprovedWrites?: boolean;
+}) {
   const [token, setToken] = useState("");
   const [approvedWrites, setApprovedWrites] = useState(initialApprovedWrites);
   const [checking, setChecking] = useState(false);
@@ -73,10 +77,14 @@ export function NotionConnect({ onDone, initialApprovedWrites = false }: { onDon
     setChecking(true);
     setError(null);
     try {
+      const previous = useConnections.getState().list;
       const list = await api.notionConnect(token.trim(), null, approvedWrites);
+      const notions = list.filter((connection) => connection.kind === "notion");
+      const added = notions.find((connection) => !previous.some((entry) => entry.id === connection.id))
+        ?? (notions.length === 1 ? notions[0] : undefined);
       useConnections.setState({ list, loaded: true });
-      const added = list.find((c) => c.kind === "notion");
       toast(added?.account ? `Notion connected: ${added.account}` : "Notion connected");
+      onConnected?.(added);
       onDone();
     } catch (e) {
       setError(String(e));
@@ -131,7 +139,7 @@ export function NotionConnect({ onDone, initialApprovedWrites = false }: { onDon
           </li>
         </ol>
         <NotionAccess approvedWrites={approvedWrites} />
-        <WriteAccess enabled={approvedWrites} onChange={setApprovedWrites} />
+        {!onConnected && <WriteAccess enabled={approvedWrites} onChange={setApprovedWrites} />}
         <label className="grid grid-cols-[112px_1fr] items-center gap-3">
           <span className="text-[12.5px] text-muted">Token</span>
           <input
@@ -288,8 +296,23 @@ interface PickerProps {
 
 export function NotionDataSourcePicker(props: PickerProps) {
   const connection = props.siblings.connection;
-  if (typeof connection !== "string" || !connection) return <p className="text-[12px] text-subtle">Choose a Notion connection first.</p>;
-  return <DatabasePicker key={connection} {...props} connection={connection} />;
+  const loaded = useConnections((state) => state.loaded);
+  const entry = useConnections((state) => state.list.find((item) => item.kind === "notion" && item.name === connection));
+  const [connecting, setConnecting] = useState(false);
+  if (!loaded) return <p className="text-[12px] text-subtle">Loading connections…</p>;
+  if (!entry?.hasValue) {
+    return connecting ? (
+      <NotionConnect
+        onDone={() => setConnecting(false)}
+        onConnected={(added) => {
+          if (added) props.onPatch({ connection: added.name, dataSource: "", dataSourceName: "", workspace: "", workspaceName: "" });
+        }}
+      />
+    ) : (
+      <button type="button" className="btn self-start" onClick={() => setConnecting(true)}>Connect Notion</button>
+    );
+  }
+  return <DatabasePicker key={entry.id} {...props} connection={entry.name} />;
 }
 
 function DatabasePicker({ id, value, siblings, onPatch, connection }: PickerProps & { connection: string }) {
@@ -308,6 +331,15 @@ function DatabasePicker({ id, value, siblings, onPatch, connection }: PickerProp
     } finally {
       setLoading(false);
     }
+  };
+  useEffect(() => {
+    if (!value) void load();
+    // The picker remounts for a new connection.
+  }, [connection]);
+
+  const choose = (id: string) => {
+    const database = sources?.dataSources.find((item) => item.id === id);
+    if (sources && database) onPatch({ dataSource: database.id, dataSourceName: database.name, workspace: sources.workspace, workspaceName: sources.workspaceName });
   };
   if (!sources) {
     return (
@@ -334,24 +366,27 @@ function DatabasePicker({ id, value, siblings, onPatch, connection }: PickerProp
   }
   return (
     <div className="flex flex-col gap-1" data-notion-picker>
-      <select
-        id={id}
-        value={value}
-        onChange={(e) => {
-          const d = sources.dataSources.find((x) => x.id === e.target.value);
-          if (d) onPatch({ dataSource: d.id, dataSourceName: d.name, workspace: sources.workspace, workspaceName: sources.workspaceName });
-        }}
-        className="field"
-      >
-        <option value="">Pick a database…</option>
-        {sources.dataSources.map((d) => (
-          <option key={d.id} value={d.id}>
-            {d.name}
-            {d.database && d.database !== d.name ? ` (${d.database})` : ""}
-          </option>
-        ))}
-        {value && !sources.dataSources.some((d) => d.id === value) && <option value={value}>{name || value} (not shared)</option>}
-      </select>
+      {!value && sources.dataSources.length === 1 ? (
+        <button id={id} type="button" className="btn-primary self-start" aria-label={`Use ${sources.dataSources[0].name}`} onClick={() => choose(sources.dataSources[0].id)}>
+          Use {sources.dataSources[0].name}
+        </button>
+      ) : (
+        <select
+          id={id}
+          value={value}
+          onChange={(event) => choose(event.target.value)}
+          className="field"
+        >
+          <option value="">Pick a database…</option>
+          {sources.dataSources.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+              {d.database && d.database !== d.name ? ` (${d.database})` : ""}
+            </option>
+          ))}
+          {value && !sources.dataSources.some((d) => d.id === value) && <option value={value}>{name || value} (not shared)</option>}
+        </select>
+      )}
       <button type="button" disabled={loading} onClick={() => void load()} className="btn h-[30px] self-start disabled:opacity-50">
         <RefreshCw size={12} /> {loading ? "Refreshing…" : "Refresh databases"}
       </button>

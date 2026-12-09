@@ -226,13 +226,13 @@ async function verify() {
     } });
     await page.reload();
     await openApp(contact.name);
-    await button("Try it").click();
-    const practice = page.getByRole("complementary", { name: "Try it" });
-    await practice.getByText("adds a practice record").waitFor();
+    await button("Test form").click();
+    const practice = page.getByRole("complementary", { name: "Test form" });
+    await practice.getByText(/Practice submissions appear in Records/).waitFor();
     await shot("i216-try-it");
     await practice.getByLabel("Name").fill("Morgan Practice");
     await practice.getByLabel("Email").fill("morgan@example.test");
-    await button("Submit", practice).click();
+    await button("Submit practice record", practice).click();
     await practice.getByText(/Thanks, your answers were sent/).waitFor();
     await practice.getByTitle("Close", { exact: true }).click();
     await tab("Share").click();

@@ -48,3 +48,13 @@ Preconditions: start the [Rust-backed browser](../SKILL.md#browser-with-rust-bac
 For CLI coverage, follow [the existing Greet helper](#driving-it-with-scriptsgreet). The simulator has no saved-test persistence. Make a new disposable run before repeating either recipe.
 
 Open Greet and repeat the run with **Name** set to `Maya`. Verify **Greeting** shows `HELLO, MAYA!`. Opening its successful History run for review should explain that runs which call another workflow can’t be saved as tests yet. Use Shout for the saved-test path. Close the context and stop the server when finished.
+
+## Open original runs with the keyboard
+
+In Preview History, Tab from **Pick for comparison** to **Open run #1**. Press Enter to show that run's stored result. Repeat with a failed run and verify its original error appears without adding another run. Comparison, Replay and Delete must remain separate controls.
+
+## Copy workflows and export selected saved tests
+
+1. In **Shout** Preview, run with synthetic input and save two named tests. Use the standard **Export** action and confirm the file has no saved tests.
+2. Open the command menu and choose **Export with saved tests**. Expand a test and verify its input, expectations and recorded outputs are visible. Select one test and use **Export selected tests**. Import the file in a separate empty profile, open **Tests**, and run the imported test. Confirm only the selected test was imported and it passes.
+3. Choose **Duplicate as draft** in the command menu, then repeat from the original's sidebar actions. Each copy should open in Editor with a distinct name, triggers off, and no History or saved tests. Check that Call workflow steps keep their target references and webhook secrets and form access codes are cleared from the copy.

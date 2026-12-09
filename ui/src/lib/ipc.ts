@@ -23,6 +23,7 @@ import type {
   SignIn,
   Draft,
   ImportReport,
+  Bundle,
   InputSet,
   Template,
   Issue,
@@ -121,6 +122,7 @@ export interface Api {
   nodeCatalog(): Promise<NodeDescriptor[]>;
   listWorkflows(): Promise<WorkflowSummary[]>;
   createWorkflow(name: string): Promise<Workflow>;
+  duplicateWorkflow(id: string): Promise<Workflow>;
   loadWorkflow(id: string): Promise<Workflow>;
   saveWorkflow(workflow: Workflow): Promise<void>;
   renameWorkflow(id: string, name: string): Promise<void>;
@@ -131,6 +133,8 @@ export interface Api {
   // report, or null if cancelled.
   exportWorkflow(id: string, name: string): Promise<string | null>;
   importWorkflow(): Promise<ImportReport | null>;
+  reviewBundleTests(id: string): Promise<Bundle>;
+  saveReviewedBundle(bundle: Bundle): Promise<string | null>;
   /** The templates gallery, built from the docs/ examples. */
   listTemplates(): Promise<Template[]>;
   /** Saves a template as new workflows, like an import. */
@@ -392,12 +396,15 @@ const tauriApi: Api = {
   nodeCatalog: () => invoke("node_catalog"),
   listWorkflows: () => invoke("workflow_list"),
   createWorkflow: (name) => invoke("workflow_create", { name }),
+  duplicateWorkflow: (id) => invoke("workflow_duplicate", { id }),
   loadWorkflow: (id) => invoke("workflow_load", { id }),
   saveWorkflow: (workflow) => invoke("workflow_save", { workflow }),
   renameWorkflow: (id, name) => invoke("workflow_rename", { id, name }),
   deleteWorkflow: (id) => invoke("workflow_delete", { id }),
   exportWorkflow: (id) => invoke("bundle_export_file", { id, description: null }),
   importWorkflow: () => invoke("bundle_import_file"),
+  reviewBundleTests: (id) => invoke("bundle_export", { id, description: null, includeTests: true }),
+  saveReviewedBundle: (bundle) => invoke("bundle_save_reviewed", { bundle }),
   listTemplates: () => invoke("template_list"),
   useTemplate: (id) => invoke("template_use", { id }),
   runWorkflow: (workflow, input, onEvent, options) => {
@@ -846,6 +853,24 @@ function browserApi(): Api {
       write([...read(), { ...wf, updatedAt: Date.now() }]);
       return wf;
     },
+    duplicateWorkflow: async (id) => {
+      const { updatedAt: _, ...original } = find(id);
+      const catalog = (await import("./bindings/catalog.json")).default;
+      const taken = read();
+      const base = `${original.name} (copy)`;
+      let name = base;
+      for (let suffix = 2; taken.some((workflow) => workflow.name === name); suffix++) name = `${base} (${suffix})`;
+      const nodes = original.nodes.map((node) => {
+        const fields = catalog.find((descriptor) => descriptor.kind === node.kind)?.configSchema.properties;
+        const config = node.config;
+        if (!config || Array.isArray(config) || typeof config !== "object") return node;
+        const secretFields = new Set(Object.entries(fields ?? {}).filter(([, field]) => "x-widget" in field && field["x-widget"] === "secret").map(([key]) => key));
+        return { ...node, config: Object.fromEntries(Object.entries(config).filter(([key]) => !secretFields.has(key))) };
+      });
+      const copy = { ...original, id: crypto.randomUUID(), name, nodes };
+      write([...taken, { ...copy, updatedAt: Date.now() }]);
+      return copy;
+    },
     loadWorkflow: async (id) => {
       const { updatedAt: _, ...wf } = find(id);
       return wf;
@@ -860,6 +885,12 @@ function browserApi(): Api {
       await triggers.disable(id);
       write(read().filter((r) => r.id !== id));
       history.write(history.read().filter((r) => r.workflowId !== id));
+    },
+    reviewBundleTests: async () => {
+      throw "Export needs the server or the desktop app: run `pnpm dev:ui`.";
+    },
+    saveReviewedBundle: async () => {
+      throw "Export needs the server or the desktop app: run `pnpm dev:ui`.";
     },
     // Bundles are built by flow-app in Rust; the simulators have no copy.
     exportWorkflow: async () => {

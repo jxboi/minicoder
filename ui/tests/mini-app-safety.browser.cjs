@@ -38,10 +38,10 @@ async function verify() {
       await target.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
     }
     async function submit(target, name) {
-      await target.getByRole("button", { name: "Try it", exact: true }).click();
-      const form = target.getByRole("complementary", { name: "Try it" });
+      await target.getByRole("button", { name: "Test form", exact: true }).click();
+      const form = target.getByRole("complementary", { name: "Test form" });
       await form.getByRole("textbox", { name: /^Name/ }).fill(name);
-      await form.getByRole("button", { name: "Submit", exact: true }).click();
+      await form.getByRole("button", { name: "Submit practice record", exact: true }).click();
       await form.getByText(/Thanks, your answers were sent/).waitFor();
       await form.getByTitle("Close", { exact: true }).click();
     }
@@ -72,7 +72,7 @@ async function verify() {
     await second.goto(base);
     await open(page, disposable.name);
     await tab(/^Records/).click();
-    await page.getByText("No records yet. Use Try it to add one.", { exact: true }).waitFor();
+    await page.getByText("No records yet. Use Test form to add one.", { exact: true }).waitFor();
     await open(second, disposable.name);
     await submit(second, "First synthetic signup");
     await page.bringToFront();

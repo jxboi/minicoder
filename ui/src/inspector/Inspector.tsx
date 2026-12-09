@@ -8,6 +8,7 @@ import { MODEL_KINDS, nodeModel, useAi, useMissingKey } from "../store/ai";
 import { canRouteErrors, inputsOf, ON_ERROR, outputsOf, useCatalog } from "../store/catalog";
 import { useGraph } from "../store/graph";
 import { NodeAssist } from "./NodeAssist";
+import { ScheduleEditor } from "./ScheduleEditor";
 import { TriggerPanel } from "../components/Triggers";
 import { BACKGROUND_TRIGGERS } from "../lib/types";
 import { CopyButton, RunPanel } from "./RunPanel";
@@ -86,12 +87,14 @@ function NodeInspector({ id }: { id: string }) {
 
       <section className="border-b border-line p-3">
         <h4 className="section-title">Settings</h4>
-        <SchemaForm
+        {data.kind === "trigger.schedule" ? (
+          <ScheduleEditor key={id} config={data.config} schema={d.configSchema as FieldSchema} onChange={(key, value) => updateConfig(id, key, value)} />
+        ) : <SchemaForm
           schema={d.configSchema as FieldSchema}
           value={data.config}
           onChange={(key, value) => updateConfig(id, key, value)}
           placeholders={defaultModel ? { model: `${defaultModel} (default)` } : undefined}
-        />
+        />}
         {canRouteErrors(d) && (
           <div className="mt-3 border-t border-line pt-3">
             <Field

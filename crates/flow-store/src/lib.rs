@@ -322,6 +322,18 @@ impl Store {
         Ok(())
     }
 
+    pub fn import_bundle(&self, workflows: &[Workflow], cases: &[cases::StoredCase]) -> Result<()> {
+        let transaction = self.conn.unchecked_transaction()?;
+        for workflow in workflows {
+            self.import(workflow)?;
+        }
+        for case in cases {
+            self.save_case(case)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE workflows SET name = ?2, updated_at = ?3 WHERE id = ?1",

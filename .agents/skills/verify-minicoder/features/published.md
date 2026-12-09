@@ -40,3 +40,9 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
 
 - Use **Echo hook** only. The seed directory also contains schedules and connector examples. Leave their triggers off.
 - This recipe uses a foreground runner with OS agents disabled. OS startup and editor-closed native coverage require their own verification.
+
+## Set weekdays and time
+
+1. In a disposable draft, open a **Schedule** node. Set **Repeats** to **Selected weekdays** and choose Tue and Thu. Enter **08:30** in **Time** and **Asia/Singapore** in **Time zone**.
+2. Check the Trigger section shows the next run at 08:30 on a selected weekday in Asia/Singapore. Choose **Advanced: cron** to confirm the stored expression is `30 8 * * 2,4`. Publish and check the routine in **Live**.
+3. Open a draft with an expression such as `15 */2 * * *`. Confirm the inspector opens the cron editor and preserves the expression when the node is closed and reopened.
