@@ -74,6 +74,10 @@ assert.match((await settled(await run())).nodes.notion.error, /Enable approved N
 assert.equal((await writes()).requests.length, 0);
 
 await call("notion_connect", { token: "ntn_demo_token", approvedWrites: true });
+const resolved = await call("notion_resolve_write_target", {
+  connection: "notion", input: "https://app.notion.com/p/5ce2251ec83148789df0885c5888197c", allowDatabase: true,
+});
+assert.equal(resolved.name, "Private digest archive");
 const rejected = await proposal();
 await answer(...rejected, "Reject");
 assert.equal((await settled(rejected[0])).nodes.notion.outputs.out.status, "rejected");
@@ -155,7 +159,43 @@ const final = await writes();
 assert.equal(final.requests.length, 5);
 assert.equal(final.created.length, 2);
 assert.equal(final.created[1].parent.data_source_id, unknownStep.config.target);
+
+const discovery = structuredClone(fixture);
+const discoveryStep = discovery.nodes.find((node) => node.id === "notion");
+const feedback = unknownStep.config.target;
+const roadmap = "7c3d1b2a-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+Object.assign(discoveryStep.config, { target: "", workspace: "", title: "Digest with a discovered destination" });
+await save(discovery);
+const suggested = await proposal();
+assert.deepEqual(suggested[1].options, ["Approve", "Reject"]);
+assert.match(suggested[1].message, /Customer Feedback/);
+assert.equal((await writes()).requests.length, 5);
+await answer(...suggested, "Approve");
+assert.equal((await settled(suggested[0])).nodes.notion.outputs.out.status, "written");
+assert.equal((await writes()).created.at(-1).parent.data_source_id.replaceAll("-", ""), feedback.replaceAll("-", ""));
+
+await control(`share?id=${roadmap}`);
+const choose = await proposal();
+assert.match(choose[1].message, /Choose where to create the new page/);
+const pickRoadmap = choose[1].options.find((option) => option.startsWith("Roadmap"));
+assert.ok(pickRoadmap);
+await answer(...choose, pickRoadmap);
+const review = await until(choose[0], (record) => record.waits?.some((wait) => wait.options.includes("Approve")));
+const selected = review.waits.find((wait) => wait.options.includes("Approve"));
+assert.match(selected.message, /Roadmap/);
+assert.equal((await writes()).requests.length, 6);
+await answer(choose[0], selected, "Reject");
+assert.equal((await settled(choose[0])).nodes.notion.outputs.out.status, "rejected");
+assert.equal((await writes()).requests.length, 6);
+
+await control(`unshare?id=${feedback}`);
+await control(`unshare?id=${roadmap}`);
+assert.match((await settled(await run())).nodes.notion.error, /Share a page or database/);
+assert.equal((await writes()).requests.length, 6);
+await control(`share?id=${feedback}`);
+await save(fixture);
+
 const graph = await (await fetch(`${outlook}/_standin/requests`)).json();
 assert.ok(graph.some((request) => request.endsWith("/synthetic-inbox/messages")));
 assert.ok(graph.filter((request) => request.includes("/v1.0/")).every((request) => request.startsWith("GET ")));
-console.log("Passed: synthetic Outlook digest, read-only connection, rejection, double approval, replay, stale target, changed draft, 403 recovery, append, publication refusal, and lost-response reconciliation.");
+console.log("Passed: synthetic Outlook digest, read-only connection, rejection, double approval, replay, stale target, changed draft, 403 recovery, append, publication refusal, lost-response reconciliation, and discovery with zero, one or several destinations.");

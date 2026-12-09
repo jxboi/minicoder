@@ -118,18 +118,7 @@ impl Target {
     }
 
     fn title(&self) -> String {
-        let title = self.object["title"].as_array().or_else(|| {
-            self.object["properties"]
-                .as_object()?
-                .values()
-                .find(|property| property["type"] == "title")?["title"]
-                .as_array()
-        });
-        title
-            .into_iter()
-            .flatten()
-            .filter_map(|part| part["plain_text"].as_str())
-            .collect()
+        target_title(&self.object)
     }
 
     fn revision(&self) -> Value {
@@ -139,6 +128,21 @@ impl Target {
             "title": self.title(),
         })
     }
+}
+
+fn target_title(object: &Value) -> String {
+    let title = object["title"].as_array().or_else(|| {
+        object["properties"]
+            .as_object()?
+            .values()
+            .find(|property| property["type"] == "title")?["title"]
+            .as_array()
+    });
+    title
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["plain_text"].as_str())
+        .collect()
 }
 
 fn rich_text(text: &str) -> Value {
@@ -199,8 +203,10 @@ fn target_id(input: &str) -> Result<String, String> {
         || !url.username().is_empty()
         || url.password().is_some()
         || !url.host_str().is_some_and(|host| {
-            matches!(host, "notion.so" | "www.notion.so" | "notion.site")
-                || host.ends_with(".notion.site")
+            matches!(
+                host,
+                "notion.so" | "www.notion.so" | "app.notion.com" | "notion.site"
+            ) || host.ends_with(".notion.site")
         })
     {
         return Err("Paste a Notion HTTPS link or an ID".into());
@@ -309,11 +315,116 @@ struct Mutation {
     create_title: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+struct ParentCandidate {
+    id: String,
+    kind: &'static str,
+    label: String,
+}
+
+async fn discover_parent(
+    client: &Client,
+    token: &super::Token,
+    ctx: &NodeContext,
+) -> Result<Option<ParentCandidate>, NodeError> {
+    let mut candidates = Vec::new();
+    let mut cursor = None;
+    for _ in 0..super::MAX_SEARCH_PAGES {
+        let mut body = json!({"page_size": super::PAGE_SIZE});
+        if let Some(cursor) = cursor {
+            body["start_cursor"] = json!(cursor);
+        }
+        let answer = client
+            .send(Method::POST, "/search", Some(&body))
+            .await
+            .map_err(NodeError)?;
+        if !answer.status.is_success() {
+            return Err(NodeError(format!(
+                "Couldn't find Notion destinations ({})",
+                answer.status
+            )));
+        }
+        let response: Value = serde_json::from_str(&answer.text)
+            .map_err(|_| NodeError::new("Notion returned an invalid search response"))?;
+        let results = response["results"]
+            .as_array()
+            .ok_or_else(|| NodeError::new("Notion returned an invalid search response"))?;
+        for object in results {
+            let (kind, description) = match object["object"].as_str() {
+                Some("page") => ("page", "Page"),
+                Some("data_source") => ("data_source", "Database"),
+                _ => continue,
+            };
+            let Some(id) = object["id"].as_str().filter(|id| valid_id(id)) else {
+                continue;
+            };
+            let id = id.replace('-', "").to_ascii_lowercase();
+            if object["archived"] == true || object["in_trash"] == true {
+                continue;
+            }
+            let title = target_title(object);
+            let title = title.trim();
+            let title = if title.is_empty() { "Untitled" } else { title };
+            let label = format!("{title} · {description} · {id}");
+            candidates.push(ParentCandidate { id, kind, label });
+        }
+        if response["has_more"] != true {
+            break;
+        }
+        cursor = Some(
+            response["next_cursor"]
+                .as_str()
+                .filter(|next| !next.is_empty())
+                .ok_or_else(|| NodeError::new("Notion returned an invalid search cursor"))?
+                .to_string(),
+        );
+    }
+    candidates.sort_unstable_by(|left, right| left.label.cmp(&right.label));
+    candidates.dedup_by(|left, right| left.id == right.id && left.kind == right.kind);
+    match candidates.len() {
+        0 => {
+            return Err(NodeError::new(
+                "Share a page or database with your Notion integration to create a page",
+            ));
+        }
+        1 => return Ok(candidates.pop()),
+        _ => {}
+    }
+    let choice_key = hash(&json!([token.workspace_id, token.write_grant, candidates]));
+    let mut options: Vec<_> = candidates
+        .iter()
+        .map(|parent| parent.label.clone())
+        .collect();
+    options.push("Cancel".into());
+    let answer = ctx
+        .wait(Wait {
+            key: ctx.wait_key(Some(&format!("notion-write:destination:{choice_key}"))),
+            node: String::new(),
+            iteration: None,
+            kind: WaitKind::Approval,
+            message: format!(
+                "Choose where to create the new page in {}.",
+                token.workspace_name
+            ),
+            options,
+            correlation: None,
+            fields: Value::Null,
+            since: crate::now_ms(),
+            deadline: None,
+        })
+        .await;
+    let choice = answer.and_then(|answer| answer.choice);
+    Ok(candidates
+        .into_iter()
+        .find(|parent| Some(&parent.label) == choice.as_ref()))
+}
+
 impl WritePage {
     fn mutation(
         &self,
         config: &Config,
         target: &Target,
+        target_kind: &str,
         ctx: &NodeContext,
         inputs: &Ports,
     ) -> Result<Mutation, NodeError> {
@@ -336,7 +447,7 @@ impl WritePage {
             if title.trim().is_empty() || title.chars().count() > 180 {
                 return Err(NodeError::new("Enter a page title of 1 to 180 characters"));
             }
-            let (parent_key, title_key) = if config.target_kind == "data_source" {
+            let (parent_key, title_key) = if target_kind == "data_source" {
                 let properties = target.object["properties"].as_object().ok_or_else(|| {
                     NodeError::new("The selected database has no readable properties")
                 })?;
@@ -472,17 +583,19 @@ impl NodeExecutor for WritePage {
             ));
         }
         let cfg: Config = crate::config::parse(config)?;
-        let target_kind = if self.create {
+        let configured_kind = if self.create {
             cfg.target_kind.as_str()
         } else {
             "page"
         };
-        if !valid_id(&cfg.target) || !matches!(target_kind, "page" | "data_source") {
+        let discover = self.create && cfg.target.trim().is_empty();
+        if !discover
+            && (!valid_id(&cfg.target) || !matches!(configured_kind, "page" | "data_source"))
+        {
             return Err(NodeError::new(
                 "Enter a fixed Notion page or data source ID",
             ));
         }
-        let id = cfg.target.replace('-', "").to_ascii_lowercase();
         let authorized = || {
             let (connection, token) = sign_in(
                 &self.secrets,
@@ -492,12 +605,14 @@ impl NodeExecutor for WritePage {
                 None,
             )
             .map_err(|e| NodeError(e.to_string()))?;
-            if token.workspace_id.is_empty() || token.write_grant.is_none() {
+            if !valid_id(&token.workspace_id) || token.write_grant.is_none() {
                 return Err(NodeError::new(
                     "Enable approved Notion writes for this connection in Settings",
                 ));
             }
-            if !valid_id(&cfg.workspace) || !same_id(&cfg.workspace, &token.workspace_id) {
+            if !(discover && cfg.workspace.is_empty())
+                && (!valid_id(&cfg.workspace) || !same_id(&cfg.workspace, &token.workspace_id))
+            {
                 return Err(NodeError::new(
                     "Set the Workspace ID shown on the selected Notion connection in Settings",
                 ));
@@ -507,8 +622,19 @@ impl NodeExecutor for WritePage {
             Ok((connection, token, client))
         };
         let (connection, token, client) = authorized()?;
+        let (id, target_kind) = if discover {
+            let Some(parent) = discover_parent(&client, &token, ctx).await? else {
+                return Ok(super::super::out("out", json!({"status":"rejected"})));
+            };
+            (parent.id, parent.kind)
+        } else {
+            (
+                cfg.target.replace('-', "").to_ascii_lowercase(),
+                configured_kind,
+            )
+        };
         let target = Target::fetch(&client, target_kind, &id).await?;
-        let mut mutation = self.mutation(&cfg, &target, ctx, &inputs)?;
+        let mut mutation = self.mutation(&cfg, &target, target_kind, ctx, &inputs)?;
         let mut action = json!({
             "workspace": token.workspace_id, "target": id, "targetType": target_kind,
             "method": mutation.method.as_str(), "path": mutation.path,
@@ -573,7 +699,7 @@ impl NodeExecutor for WritePage {
             ));
         }
         let latest = Target::fetch(&client, target_kind, &id).await?;
-        let latest_mutation = self.mutation(&cfg, &latest, ctx, &inputs)?;
+        let latest_mutation = self.mutation(&cfg, &latest, target_kind, ctx, &inputs)?;
         if latest.revision() != target.revision()
             || latest_mutation.body != mutation.body
             || latest_mutation.proposed != mutation.proposed

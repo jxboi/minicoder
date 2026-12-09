@@ -12,6 +12,7 @@ import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
 import { EmailCard, FROM_MINI_APP } from "./EmailCard";
 import { AnswerFields } from "../preview/AnswerFields";
+import { isNotionDestinationWait, NotionDestinationChoices } from "../preview/NotionDestinationChoices";
 import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, OutboxEmail, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
@@ -195,12 +196,18 @@ export function useApprovals(): OpenWait[] {
 function ApprovalRow({ w }: { w: OpenWait }) {
   const busy = useWaits((s) => !!s.busy[waitId(w)]);
   const workflow = useWorkflows((s) => s.list.find((x) => x.id === w.workflowId)?.name);
+  const destination = isNotionDestinationWait(w);
+  const open = (
+    <button className="inbox-run" onClick={() => void openRun(w.runId)} title="Open the run in Preview">
+      <ExternalLink size={11} /> Open run
+    </button>
+  );
   return (
     <li className="inbox-row label-proposal" data-kind="approval">
       <div className="inbox-row-meta">
         <span className="font-medium text-text">{workflow ?? "Workflow"}</span>
         <span>·</span>
-        <span>Waiting for your approval</span>
+        <span>{destination ? "Waiting for a Notion destination" : "Waiting for your approval"}</span>
         <span className="flex-1" />
         <span title={new Date(w.wait.since).toLocaleString()}>paused {relativeTime(w.wait.since)}</span>
       </div>
@@ -208,29 +215,31 @@ function ApprovalRow({ w }: { w: OpenWait }) {
         <UserCheck size={13} className="mt-0.5 shrink-0 text-subtle" />
         <span className="min-w-0 whitespace-pre-wrap break-words">{w.wait.message}</span>
       </div>
-      <div className="label-proposal-actions">
-        <button className="inbox-run" onClick={() => void openRun(w.runId)} title="Open the run in Preview">
-          <ExternalLink size={11} /> Open run
-        </button>
-        {w.wait.deadline && (
-          <span className="text-subtle" title={new Date(w.wait.deadline).toLocaleString()}>
-            until {whenText(w.wait.deadline)}
-          </span>
-        )}
-        <span className="flex-1" />
-        {w.wait.options
-          .map((o, i) => (
-            <button
-              key={o}
-              className={i === 0 ? "label-approve" : "routine-quiet"}
-              disabled={busy}
-              onClick={() => void useWaits.getState().answer(w, o)}
-            >
-              {i === 0 && <Check size={12} />} {busy && i === 0 ? "Working…" : o}
-            </button>
-          ))
-          .reverse()}
-      </div>
+      {destination ? (
+        <NotionDestinationChoices w={w}>{open}</NotionDestinationChoices>
+      ) : (
+        <div className="label-proposal-actions flex-wrap">
+          {open}
+          {w.wait.deadline && (
+            <span className="text-subtle" title={new Date(w.wait.deadline).toLocaleString()}>
+              until {whenText(w.wait.deadline)}
+            </span>
+          )}
+          <span className="flex-1" />
+          {w.wait.options
+            .map((o, i) => (
+              <button
+                key={o}
+                className={i === 0 ? "label-approve" : "routine-quiet"}
+                disabled={busy}
+                onClick={() => void useWaits.getState().answer(w, o)}
+              >
+                {i === 0 && <Check size={12} />} {busy && i === 0 ? "Working…" : o}
+              </button>
+            ))
+            .reverse()}
+        </div>
+      )}
     </li>
   );
 }

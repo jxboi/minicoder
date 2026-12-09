@@ -576,9 +576,22 @@ function WriteTarget({ id, value, siblings, onPatch, allowDatabase, connection, 
     <div className="flex flex-col gap-2">
       <span className="text-[12px] text-muted">Workspace · {account}</span>
       {value && (
-        <p className="break-words text-[12px]">
-          {matches ? (targetName || `Saved target · ${value}`) : "The saved target belongs to another workspace. Choose a target below."}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="break-words text-[12px]">
+            {matches ? (targetName || `Saved target · ${value}`) : "The saved target belongs to another workspace. Choose a target below."}
+          </p>
+          {allowDatabase && (
+            <button type="button" className="btn" disabled={busy} onClick={() => {
+              onPatch({ target: "", targetName: "", workspace: "", targetKind: "page" });
+              setResolved(null);
+              setLink("");
+              setError(null);
+            }}>Find at run time</button>
+          )}
+        </div>
+      )}
+      {allowDatabase && !value && (
+        <p className="text-[12px] text-muted">MiniCoder will find a destination when you run. Set a target here to always use the same page or database.</p>
       )}
       <div className="flex gap-1.5">
         <input id={id} className="field min-w-0 flex-1" type="text" value={link} disabled={busy}
