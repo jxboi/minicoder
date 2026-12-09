@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
@@ -105,13 +105,20 @@ export function RoutineButton() {
         {status?.unpublishedEdits && <span className="routine-edits" title="The draft has edits that aren't published" />}
         <ChevronDown size={12} className={clsx("text-subtle transition-transform", open && "rotate-180")} />
       </button>
-      {open && <RoutinePanel workflowId={id} status={status} />}
+      {open && (
+        <ClosePanel.Provider value={() => setOpen(false)}>
+          <RoutinePanel workflowId={id} status={status} />
+        </ClosePanel.Provider>
+      )}
     </div>
   );
 }
 
 const dotHealth = (h: ReturnType<typeof routineHealth>) =>
   h === "live" ? "active" : h === "offline" ? "error" : "off";
+
+/** Closes the Routine popover, e.g. once Review failed test has opened Preview. */
+const ClosePanel = createContext<() => void>(() => {});
 
 function RoutinePanel({ workflowId, status }: { workflowId: string; status: RoutineStatus | undefined }) {
   const [tab, setTab] = useState<"live" | "history">("live");
@@ -251,6 +258,7 @@ export function reviewFailedTest(workflowId: string, report: PublishCheck["repor
 function CheckResult({ workflowId, check, status }: { workflowId: string; check: PublishCheck; status: RoutineStatus }) {
   const busy = useRoutines((s) => s.busy[workflowId]);
   const testing = useRoutines((s) => s.testing[workflowId]);
+  const closePanel = useContext(ClosePanel);
   const { report } = check;
   const total = report.cases.length;
   const title =
@@ -281,7 +289,10 @@ function CheckResult({ workflowId, check, status }: { workflowId: string; check:
                   <button
                     type="button"
                     className="ml-auto text-[11.5px] underline hover:text-text"
-                    onClick={() => reviewFailedTest(workflowId, report, c.testId)}
+                    onClick={() => {
+                      reviewFailedTest(workflowId, report, c.testId);
+                      closePanel();
+                    }}
                     data-review-failed-test={c.testId}
                   >
                     Review failed test
