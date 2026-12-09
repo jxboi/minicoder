@@ -92,7 +92,7 @@ export function Settings() {
 
 function SettingsDialog() {
   const section = useAi((s) => s.section);
-  const setSection = (section: Section) => useAi.setState({ section, prefill: null });
+  const setSection = (section: Section) => useAi.setState({ section, prefill: null, focus: null });
   const dialog = useRef<HTMLDialogElement>(null);
   const close = () => useAi.getState().setOpen(false);
 
@@ -961,13 +961,75 @@ function TriggersSection() {
   );
 }
 
+/** Exported for SSR testing of Local network focus and exposure explanation (#250). */
+export function LocalNetworkSettingView({
+  enabled,
+  publishedWebhooks,
+  focused,
+  containerRef,
+  switchRef,
+  onToggle,
+}: {
+  enabled: boolean;
+  publishedWebhooks: boolean;
+  focused: boolean;
+  containerRef?: React.Ref<HTMLDivElement>;
+  switchRef?: React.Ref<HTMLButtonElement>;
+  onToggle: () => void;
+}) {
+  return (
+    <div
+      ref={containerRef}
+      className={clsx(
+        !publishedWebhooks && "opacity-60",
+        focused && "rounded-lg border border-[var(--accent)]/60 bg-bg/50 p-3 -m-3",
+      )}
+      data-local-network
+      data-focused-setting={focused ? "true" : undefined}
+    >
+      <div className="flex items-center justify-between gap-4">
+        <h3 id="setting-local-network" className="section-title !mb-0">
+          Local network
+        </h3>
+        <Switch
+          id="setting-local-network-switch"
+          buttonRef={switchRef}
+          ariaLabelledBy="setting-local-network"
+          on={enabled}
+          title={enabled ? "Stop serving mini apps on the local network" : "Serve mini apps on the local network"}
+          onClick={onToggle}
+        />
+      </div>
+      <p className="mt-2 text-[12px] leading-relaxed text-subtle">
+        Lets phones on the same Wi-Fi open published mini apps at this computer's network address, on the same port. Only{" "}
+        <span className="font-mono">/apps/…</span> pages are served there; webhooks and the editor stay on this computer.
+      </p>
+      <p
+        className={clsx(
+          "mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed",
+          enabled ? "text-[var(--danger)]" : "text-muted",
+        )}
+        data-local-network-exposure
+      >
+        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+        Anyone on this network can open the pages, and the traffic isn't encrypted. Give each mini app an access code (its
+        Settings tab) to keep strangers out.
+      </p>
+    </div>
+  );
+}
+
 /** Settings for published routines (docs/PUBLISHED-ROUTINES-PLAN.md,
  * Phases 4 and 5). The background runner reads them within a few seconds. */
 function RoutinesSection() {
+  const focus = useAi((s) => s.focus);
   const [settings, setSettings] = useState<RoutineSettings | null>(null);
   const [port, setPort] = useState("");
   const [capacity, setCapacity] = useState("");
   const [publicUrl, setPublicUrl] = useState("");
+  const localNetworkRef = useRef<HTMLDivElement>(null);
+  const localNetworkSwitchRef = useRef<HTMLButtonElement>(null);
+  const didFocus = useRef<string | null>(null);
   useEffect(() => {
     void api.routineSettings().then((s) => {
       setSettings(s);
@@ -976,6 +1038,16 @@ function RoutinesSection() {
       setCapacity(String(s.queueCapacity));
     });
   }, []);
+  useEffect(() => {
+    if (!settings || focus !== "localNetwork") {
+      if (focus !== "localNetwork") didFocus.current = null;
+      return;
+    }
+    if (didFocus.current === "localNetwork") return;
+    didFocus.current = "localNetwork";
+    localNetworkRef.current?.scrollIntoView({ block: "center", behavior: "instant" });
+    localNetworkSwitchRef.current?.focus({ preventScroll: true });
+  }, [settings, focus]);
   if (!settings) return <div className="h-40" />;
   const portValue = Number(port);
   const portValid = Number.isInteger(portValue) && portValue >= 1024 && portValue <= 65535;
@@ -1072,32 +1144,19 @@ function RoutinesSection() {
           {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
         </p>
       </div>
-      <div className={clsx(!settings.publishedWebhooks && "opacity-60")} data-local-network>
-        <div className="flex items-center justify-between gap-4">
-          <h3 className="section-title !mb-0">Local network</h3>
-          <Switch
-            on={settings.localNetwork}
-            title={settings.localNetwork ? "Stop serving mini apps on the local network" : "Serve mini apps on the local network"}
-            onClick={() =>
-              void save(
-                { ...settings, localNetwork: !settings.localNetwork },
-                settings.localNetwork ? "Mini apps are on this computer only" : "Mini apps are on the local network",
-              )
-            }
-          />
-        </div>
-        <p className="mt-2 text-[12px] leading-relaxed text-subtle">
-          Lets phones on the same Wi-Fi open published mini apps at this computer's network address, on the same port. Only{" "}
-          <span className="font-mono">/apps/…</span> pages are served there; webhooks and the editor stay on this computer.
-        </p>
-        {settings.localNetwork && (
-          <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-[var(--danger)]">
-            <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-            Anyone on this network can open the pages, and the traffic isn't encrypted. Give each mini app an access code (its
-            Settings tab) to keep strangers out.
-          </p>
-        )}
-      </div>
+      <LocalNetworkSettingView
+        enabled={settings.localNetwork}
+        publishedWebhooks={settings.publishedWebhooks}
+        focused={focus === "localNetwork"}
+        containerRef={localNetworkRef}
+        switchRef={localNetworkSwitchRef}
+        onToggle={() =>
+          void save(
+            { ...settings, localNetwork: !settings.localNetwork },
+            settings.localNetwork ? "Mini apps are on this computer only" : "Mini apps are on the local network",
+          )
+        }
+      />
       <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
         <h3 className="section-title">Your own public address</h3>
         <input

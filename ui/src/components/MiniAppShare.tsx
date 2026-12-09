@@ -4,7 +4,7 @@
 // so the panel first picks an address (this computer, the local network,
 // or the user's own public address) and only then shows a link with a QR
 // code, made here with no network call.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Download, ExternalLink, Globe, Laptop, Wifi } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
@@ -107,7 +107,10 @@ export function addressLink(share: AppShare, address: ShareAddress): { link: str
   if (address === "local") return { link: share.localUrl, why: null };
   if (address === "network") {
     if (!share.localNetwork)
-      return { link: null, why: "Turn on Local network in Settings → Routines to let guests on the same Wi-Fi open the page." };
+      return {
+        link: null,
+        why: "Local network sharing is off. Turning it on lets anyone on the same Wi-Fi open published /apps/… pages at this computer's network address over unencrypted HTTP (webhooks and the editor stay on this computer). Give this mini app an access code in Settings to keep strangers out.",
+      };
     if (!share.networkUrl) return { link: null, why: "This computer isn't on a network right now, so there's no address to share." };
     return { link: share.networkUrl, why: null };
   }
@@ -119,6 +122,43 @@ export function addressLink(share: AppShare, address: ShareAddress): { link: str
   return { link: share.publicUrl, why: null };
 }
 
+/** Explanation and direct setting action shown when the selected Share address isn't enabled yet (#250). */
+export function ShareBlockedNoticeView({
+  why,
+  actionLabel,
+  onAction,
+  actionRef,
+  actionDataAttr,
+}: {
+  why: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  actionRef?: React.Ref<HTMLButtonElement>;
+  actionDataAttr?: string;
+}) {
+  return (
+    <div
+      className="flex max-w-[680px] flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3.5 py-3"
+      data-share-blocked
+    >
+      <p className="min-w-[260px] flex-1 text-[12.5px] leading-relaxed text-muted" data-share-why>
+        {why}
+      </p>
+      {actionLabel && onAction && (
+        <button
+          ref={actionRef}
+          type="button"
+          className="btn shrink-0"
+          onClick={onAction}
+          data-share-action={actionDataAttr}
+        >
+          {actionLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function MiniAppShare({ app }: { app: MiniApp }) {
   const [share, setShare] = useState<AppShare | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +166,11 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const [event, setEvent] = useState("");
   const [busy, setBusy] = useState(false);
   const events = useEvents((s) => s.list);
+  const settingsOpen = useAi((s) => s.open);
+  const wasSettingsOpen = useRef(false);
+  const openedFromShareRef = useRef(false);
+  const actionButtonRef = useRef<HTMLButtonElement>(null);
+  const shareSectionRef = useRef<HTMLElement>(null);
 
   const load = async () => {
     try {
@@ -152,6 +197,25 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app.id, app.slug]);
+
+  useEffect(() => {
+    const wasOpen = wasSettingsOpen.current;
+    wasSettingsOpen.current = settingsOpen;
+    if (!wasOpen || settingsOpen) return;
+    const restoreFocus = openedFromShareRef.current;
+    openedFromShareRef.current = false;
+    void load().then(() => {
+      if (!restoreFocus) return;
+      requestAnimationFrame(() => {
+        if (actionButtonRef.current?.isConnected) {
+          actionButtonRef.current.focus();
+        } else {
+          shareSectionRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+        }
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsOpen]);
 
   const link = app.settings.event;
   const eventKey = eventField(app.fields)?.name;
@@ -198,6 +262,27 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const seen = address === "network" ? seenAddress(app.id) : null;
   const moved = address === "network" && !!share.networkAddress && !!seen && seen !== share.networkAddress;
 
+  const blockedAction =
+    why && address === "network" && !share.localNetwork
+      ? {
+          label: "Open Local network setting",
+          dataAttr: "local-network",
+          onClick: () => {
+            openedFromShareRef.current = true;
+            useAi.getState().openSettings("routines", undefined, "localNetwork");
+          },
+        }
+      : why && address === "public"
+        ? {
+            label: "Open Settings → Routines",
+            dataAttr: "routines",
+            onClick: () => {
+              openedFromShareRef.current = true;
+              useAi.getState().openSettings("routines");
+            },
+          }
+        : null;
+
   return (
     <div className="mini-app-pane flex max-w-[760px] flex-col gap-5" data-share>
       <section className="flex flex-col gap-2">
@@ -240,7 +325,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         </ul>
       </section>
 
-      <section className="flex flex-col gap-3">
+      <section ref={shareSectionRef} className="flex flex-col gap-3">
         <h3 className="section-title !mb-0">Share</h3>
         <ShareAddressRadioGroupView
           address={address}
@@ -268,11 +353,14 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           </p>
         )}
 
-        {why && <p className="max-w-[520px] text-[12.5px] text-muted" data-share-why>{why}</p>}
-        {why && address !== "local" && (
-          <button className="btn self-start" onClick={() => useAi.getState().openSettings("routines")}>
-            Open Settings → Routines
-          </button>
+        {why && (
+          <ShareBlockedNoticeView
+            why={why}
+            actionLabel={blockedAction?.label}
+            onAction={blockedAction?.onClick}
+            actionRef={actionButtonRef}
+            actionDataAttr={blockedAction?.dataAttr}
+          />
         )}
 
         {full && (

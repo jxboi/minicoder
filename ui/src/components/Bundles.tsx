@@ -7,7 +7,8 @@ import { ModalDialog } from "./ModalDialog";
 import type { NeededConnection, NeededMcpServer, Template } from "../lib/types";
 import { useWorkflows } from "../store/workflows";
 import { useGraph } from "../store/graph";
-import { MODEL_KINDS, nodeProvider, useAi } from "../store/ai";
+import { replyCheckMailService, workflowNeedsProvider } from "../lib/template-review";
+import { MODEL_KINDS, useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { describe } from "../store/catalog";
 import { useApp } from "../store/app";
@@ -317,13 +318,6 @@ function SetUp({ icon, name, detail, onClick }: { icon: ReactNode; name: string;
 
 const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)", notion: "Notion integration (Connect Notion)" } as const;
 
-function replyCheck(kind: string, config: Record<string, unknown>) {
-  if (config.replies !== true) return null;
-  if (kind === "data.gmail_mail") return "Gmail";
-  if (kind === "data.outlook_mail") return "Outlook";
-  return null;
-}
-
 /** What an import brought in, and what to set up before it runs. */
 export function ImportSummary() {
   const report = useBundles((s) => s.report);
@@ -338,13 +332,9 @@ export function ImportSummary() {
       report={report}
       source={source}
       registerPatron={templateId === "register-patron"}
-      outlookMessageText={nodes.some(({ data }) => replyCheck(data.kind, data.config) === "Outlook")}
-      gmailMessageText={nodes.some(({ data }) => replyCheck(data.kind, data.config) === "Gmail")}
-      needsProvider={nodes.some(({ data }) => {
-        if (!MODEL_KINDS.has(data.kind) && !replyCheck(data.kind, data.config)) return false;
-        const provider = providers.find((p) => p.provider === nodeProvider(data.config, aiSettings));
-        return !provider || (provider.needsKey && !provider.hasKey);
-      })}
+      outlookMessageText={nodes.some(({ data }) => replyCheckMailService(data.kind, data.config) === "Outlook")}
+      gmailMessageText={nodes.some(({ data }) => replyCheckMailService(data.kind, data.config) === "Gmail")}
+      needsProvider={workflowNeedsProvider(nodes, aiSettings, providers, loaded)}
       loaded={loaded}
       onClose={close}
     />
@@ -375,7 +365,8 @@ export function ImportSummaryView({
     useAi.getState().openSettings(section, { name, kind });
   };
   const missing = report.missingConnections.length + report.missingMcpServers.length + report.unknownKinds.length;
-  const needsSetup = missing > 0 || needsProvider || outlookMessageText || gmailMessageText || registerPatron;
+  const issues = report.issues ?? [];
+  const needsSetup = missing > 0 || issues.length > 0 || needsProvider || outlookMessageText || gmailMessageText || registerPatron;
   const subs = report.imported.slice(1);
   return (
     <Dialog label="Import summary" width={520} onClose={onClose}>
@@ -471,6 +462,17 @@ export function ImportSummaryView({
                 </span>
               ))}
             </div>
+          </section>
+        )}
+
+        {issues.length > 0 && (
+          <section>
+            <h3 className="section-title">Things to review</h3>
+            <ul className="flex flex-col gap-1 text-[12px] text-muted">
+              {issues.map((issue, i) => (
+                <li key={`${issue.node ?? "wf"}-${i}`}>{issue.message}</li>
+              ))}
+            </ul>
           </section>
         )}
       </div>

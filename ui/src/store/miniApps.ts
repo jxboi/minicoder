@@ -3,12 +3,28 @@
 import { create } from "zustand";
 import { api } from "../lib/ipc";
 import { slugify } from "../lib/mini-app-slug";
-import type { JsonValue, MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppDraft, MiniAppSettings, MiniAppSummary } from "../lib/types";
+import type { JsonValue, MiniApp, MiniAppDeleteResult, MiniAppDeleteState, MiniAppDraft, MiniAppSettings, MiniAppSummary, RecordQuery } from "../lib/types";
 import { asFields, emptyHistory, isEventField, record, redo, undo, validateMiniAppFields, type Field, type History } from "../lib/builder";
 import { toast } from "./toast";
 import { DEFAULT_SETTINGS } from "../lib/mini-app-templates";
 
 export type MiniAppTab = "overview" | "fields" | "settings" | "share" | "records";
+
+export interface RecordFilters {
+  typed: string;
+  search: string;
+  from: string;
+  to: string;
+  source: RecordQuery["source"];
+}
+
+export const EMPTY_RECORD_FILTERS: RecordFilters = {
+  typed: "",
+  search: "",
+  from: "",
+  to: "",
+  source: null,
+};
 
 export { DEFAULT_SETTINGS };
 
@@ -36,6 +52,10 @@ interface MiniAppsState {
   /** What the Records tab searches for when it opens: a record picked
    * on Overview. */
   recordSearch: string | null;
+  /** Records search and filter values keyed by mini app id (#244). */
+  recordFilters: Record<string, RecordFilters>;
+  setRecordFilters: (appId: string, patch: Partial<RecordFilters>) => void;
+  clearRecordFilters: (appId: string) => void;
   /** Preselected template and event when opening New mini app from an Event (#235). */
   galleryPreset: { picked: string; eventId: string } | null;
   openGalleryForEvent: (eventId: string) => void;
@@ -80,8 +100,25 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   saving: false,
   recordsVersion: 0,
   recordSearch: null,
+  recordFilters: {},
   galleryPreset: null,
   history: {},
+
+  setRecordFilters: (appId, patch) =>
+    set((s) => ({
+      recordFilters: {
+        ...s.recordFilters,
+        [appId]: { ...(s.recordFilters[appId] ?? EMPTY_RECORD_FILTERS), ...patch },
+      },
+    })),
+
+  clearRecordFilters: (appId) =>
+    set((s) => {
+      if (!(appId in s.recordFilters)) return s;
+      const next = { ...s.recordFilters };
+      delete next[appId];
+      return { recordFilters: next };
+    }),
 
   openGalleryForEvent: (eventId) => set({ galleryPreset: { picked: "event_signup", eventId } }),
   clearGalleryPreset: () => set({ galleryPreset: null }),
@@ -168,7 +205,22 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   undoFields: () => step(get, set, undo),
   redoFields: () => step(get, set, redo),
 
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) =>
+    set((s) => {
+      if (s.tab === "records" && tab !== "records" && s.currentId) {
+        const current = s.recordFilters[s.currentId];
+        if (current && current.typed.trim() !== current.search) {
+          return {
+            tab,
+            recordFilters: {
+              ...s.recordFilters,
+              [s.currentId]: { ...current, search: current.typed.trim() },
+            },
+          };
+        }
+      }
+      return { tab };
+    }),
 
   save: async () => {
     if (saving) return saving;
@@ -223,7 +275,13 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       const { records } = result;
       const name = get().list.find((a) => a.id === id)?.name ?? "Mini app";
       toast(`Deleted “${name}”${records ? ` and ${records === 1 ? "its record" : `its ${records} records`}` : ""}`);
-      if (get().currentId === id) set({ currentId: null, saved: null, draft: null });
+      set((s) => {
+        const nextFilters = { ...s.recordFilters };
+        delete nextFilters[id];
+        return s.currentId === id
+          ? { currentId: null, saved: null, draft: null, recordFilters: nextFilters }
+          : { recordFilters: nextFilters };
+      });
       await get().refresh();
       return result;
     } catch (e) {
@@ -232,7 +290,19 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     }
   },
 
-  showRecord: (confirmation) => set({ tab: "records", recordSearch: confirmation }),
+  showRecord: (confirmation) =>
+    set((s) => ({
+      tab: "records",
+      recordSearch: confirmation,
+      ...(s.currentId
+        ? {
+            recordFilters: {
+              ...s.recordFilters,
+              [s.currentId]: { ...EMPTY_RECORD_FILTERS, typed: confirmation, search: confirmation },
+            },
+          }
+        : {}),
+    })),
 
   setPublished: (id, published) =>
     set((s) => ({

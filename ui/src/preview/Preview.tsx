@@ -1,9 +1,12 @@
 import { useEffect } from "react";
 import { useStaleResult } from "../store/run";
-import { ArrowLeft, CornerLeftUp, Play } from "lucide-react";
+import { ArrowLeft, Check, CornerLeftUp, Pencil, Play, X } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
+import { useApp } from "../store/app";
+import { useBundles } from "../store/bundles";
 import { openRun, replay, usePreview } from "../store/preview";
 import { useGraph } from "../store/graph";
+import { useWorkflows } from "../store/workflows";
 import { notionOutcomeTone, notionWriteOutcomeFromNodes } from "../lib/notion-outcome";
 import { Compare } from "./Compare";
 import { ExecutionMap } from "./ExecutionMap";
@@ -47,6 +50,7 @@ export function Preview() {
         ) : (
           <>
             <RunBar />
+            <TemplateCreatedNotice />
             <Waits />
             <div className="relative h-[44%] min-h-[220px] shrink-0 border-b border-line">
               <ExecutionMap />
@@ -70,6 +74,60 @@ const RESULT = {
   waiting: "Paused, waiting",
   interrupted: "Interrupted",
 } as const;
+
+export function TemplateCreatedNoticeView({
+  workflowName,
+  onOpenEditor,
+  onDismiss,
+}: {
+  workflowName: string;
+  onOpenEditor: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2 text-[12px]"
+      role="status"
+      data-template-created
+    >
+      <Check size={13} className="shrink-0 text-[var(--ok)]" />
+      <span className="font-medium text-text">Created from template</span>
+      <span className="text-muted">“{workflowName}” is ready to try.</span>
+      <span className="flex-1" />
+      <button
+        type="button"
+        className="btn h-6 px-2 text-[11.5px]"
+        onClick={onOpenEditor}
+        data-template-editor-link
+      >
+        <Pencil size={11} />
+        Open editor
+      </button>
+      <button
+        type="button"
+        className="grid size-6 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
+        onClick={onDismiss}
+        aria-label="Dismiss template notice"
+        title="Dismiss"
+      >
+        <X size={12} />
+      </button>
+    </div>
+  );
+}
+
+function TemplateCreatedNotice() {
+  const notice = useBundles((s) => s.templateNotice);
+  const currentId = useWorkflows((s) => s.currentId);
+  if (!notice || notice.workflowId !== currentId) return null;
+  return (
+    <TemplateCreatedNoticeView
+      workflowName={notice.name}
+      onOpenEditor={() => useApp.getState().setMode("editor")}
+      onDismiss={() => useBundles.getState().dismissTemplateNotice()}
+    />
+  );
+}
 
 /** What's on screen: the latest run, or a past one opened from history. */
 function RunBar() {

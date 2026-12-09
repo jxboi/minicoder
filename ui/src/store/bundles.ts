@@ -2,7 +2,10 @@ import { create } from "zustand";
 import { errorMessage } from "../lib/errors";
 import { api, transport } from "../lib/ipc";
 import type { ImportReport, Template, WireEdge, WireNode } from "../lib/types";
+import { importNeedsReview } from "../lib/template-review";
+import { useAi } from "./ai";
 import { useApp } from "./app";
+import { useGraph } from "./graph";
 import { toast } from "./toast";
 import { useWorkflows } from "./workflows";
 
@@ -72,6 +75,8 @@ interface BundlesState {
   /** Where the report came from: a file or a template. */
   source: "file" | "template" | null;
   templateId: string | null;
+  /** Compact Preview notice for a no-setup template opened directly (#248). */
+  templateNotice: { workflowId: string; name: string } | null;
   busy: boolean;
   openGallery: () => Promise<void>;
   loadTemplates: () => Promise<void>;
@@ -82,15 +87,40 @@ interface BundlesState {
   /** Opens a ready-to-run sample workflow directly without AI or an account (#233). */
   useSampleWorkflow: () => Promise<void>;
   closeReport: () => void;
+  dismissTemplateNotice: () => void;
 }
 
-/** Saves the editor's pending edits, opens what was imported and shows
- * the report. */
+/** Saves the editor's pending edits, opens what was imported, and either
+ * opens the Import summary checklist or lands straight on runnable Preview (#248). */
 async function imported(report: ImportReport, source: "file" | "template", templateId: string | null = null) {
+  if (source === "template" && !useAi.getState().loaded) {
+    await useAi.getState().load();
+  }
   await useWorkflows.getState().refresh();
   await useWorkflows.getState().open(report.workflowId);
   if (useWorkflows.getState().currentId !== report.workflowId) return;
-  useBundles.setState({ report, source, templateId, galleryOpen: false });
+  const ai = useAi.getState();
+  const needsReview = importNeedsReview({
+    report,
+    source,
+    templateId,
+    nodes: useGraph.getState().nodes,
+    aiSettings: ai.settings,
+    providers: ai.providers,
+    loaded: ai.loaded,
+  });
+  if (needsReview) {
+    useBundles.setState({ report, source, templateId, galleryOpen: false, templateNotice: null });
+    return;
+  }
+  useBundles.setState({
+    report: null,
+    source: null,
+    templateId: null,
+    galleryOpen: false,
+    templateNotice: { workflowId: report.workflowId, name: report.name },
+  });
+  useApp.getState().setMode("preview");
 }
 
 let loadingTemplates: Promise<void> | null = null;
@@ -102,6 +132,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   report: null,
   source: null,
   templateId: null,
+  templateNotice: null,
   busy: false,
 
   openGallery: async () => {
@@ -175,6 +206,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
       await useWorkflows.getState().refresh();
       await useWorkflows.getState().open(workflowId);
       if (useWorkflows.getState().currentId !== workflowId) return;
+      set({ templateNotice: null });
       toast(
         useApp.getState().mode === "preview"
           ? `Opened sample workflow “${workflowName}” — click Run to try it.`
@@ -188,4 +220,5 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   },
 
   closeReport: () => set({ report: null, source: null, templateId: null }),
+  dismissTemplateNotice: () => set({ templateNotice: null }),
 }));

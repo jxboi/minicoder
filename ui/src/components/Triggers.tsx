@@ -28,11 +28,34 @@ function useNow(ms = 15_000) {
 }
 
 /** The on/off switch itself. */
-export function Switch({ on, busy, onClick, title }: { on: boolean; busy?: boolean; onClick: () => void; title: string }) {
+export function Switch({
+  id,
+  buttonRef,
+  ariaLabel,
+  ariaLabelledBy,
+  on,
+  busy,
+  onClick,
+  title,
+}: {
+  id?: string;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  on: boolean;
+  busy?: boolean;
+  onClick: () => void;
+  title: string;
+}) {
   return (
     <button
+      ref={buttonRef}
+      id={id}
+      type="button"
       role="switch"
       aria-checked={on}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       title={title}
       onClick={onClick}
       className="trigger-switch"
