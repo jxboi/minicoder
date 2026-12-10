@@ -276,6 +276,7 @@ async function verify() {
     await page.getByRole("region", { name: "Records over time" }).getByText("Practice", { exact: true }).waitFor();
     console.log("PASS #216 practice and guest records remain distinct in Records and CSV");
     await tab("Settings").click();
+    await page.getByText("Advanced form options").click();
     const slug = page.getByLabel("URL slug");
     const oldLink = new URL("/apps/" + await slug.inputValue(), runner).href;
     await slug.fill("contact-follow-up-updated");
