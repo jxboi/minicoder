@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { handleDialogKey } from "../lib/modal";
@@ -1048,6 +1048,41 @@ export function LocalNetworkSettingView({
   );
 }
 
+/** The runner's defaults, as `flow-app` saves them. */
+export const RUNNER_DEFAULTS = { webhookPort: 8788, queueCapacity: 32 } as const;
+
+/** Advanced runner settings' folded summary: what differs from the
+ * defaults, or that both are in use. */
+export function runnerAdvancedSummary(webhookPort: number, queueCapacity: number): string {
+  const parts: string[] = [];
+  if (webhookPort !== RUNNER_DEFAULTS.webhookPort) parts.push(`Port ${webhookPort}`);
+  if (queueCapacity !== RUNNER_DEFAULTS.queueCapacity) parts.push(`Queue of ${queueCapacity} run${queueCapacity === 1 ? "" : "s"} per routine`);
+  return parts.length ? parts.join(" · ") : "Port and queue size use their defaults";
+}
+
+export const runnerPortValid = (port: string) => {
+  const n = Number(port);
+  return port !== "" && Number.isInteger(n) && n >= 1024 && n <= 65535;
+};
+export const runnerCapacityValid = (capacity: string) => {
+  const n = Number(capacity);
+  return capacity !== "" && Number.isInteger(n) && n >= 1 && n <= 10000;
+};
+/** True when the typed port or queue size can't be saved. Before the
+ * settings load both are empty, which isn't a problem. */
+export function runnerAdvancedProblem(port: string, capacity: string): boolean {
+  return (port !== "" && !runnerPortValid(port)) || (capacity !== "" && !runnerCapacityValid(capacity));
+}
+
+/** What the folded summary says while a typed value can't be saved. */
+export function runnerAdvancedProblemText(port: string, capacity: string): string {
+  const parts: string[] = [];
+  if (port !== "" && !runnerPortValid(port)) parts.push("the port must be between 1024 and 65535");
+  if (capacity !== "" && !runnerCapacityValid(capacity)) parts.push("the queue size must be from 1 to 10000");
+  const text = `Not saved: ${parts.join(", and ")}.`;
+  return text;
+}
+
 /** Settings for published routines (docs/PUBLISHED-ROUTINES-PLAN.md,
  * Phases 4 and 5). The background runner reads them within a few seconds. */
 function RoutinesSection() {
@@ -1061,6 +1096,13 @@ function RoutinesSection() {
   const didFocus = useRef<string | null>(null);
   const publishedRef = useRef<HTMLDivElement>(null);
   const publishedSwitchRef = useRef<HTMLButtonElement>(null);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
+  // A port or queue size that can't be saved keeps Advanced runner settings
+  // open so its error shows (and stays open once fixed).
+  const advancedProblem = runnerAdvancedProblem(port, capacity);
+  useEffect(() => {
+    if (advancedProblem && advancedRef.current) advancedRef.current.open = true;
+  }, [advancedProblem]);
   useEffect(() => {
     void api.routineSettings().then((s) => {
       setSettings(s);
@@ -1082,9 +1124,9 @@ function RoutinesSection() {
   }, [settings, focus]);
   if (!settings) return <div className="h-40" />;
   const portValue = Number(port);
-  const portValid = Number.isInteger(portValue) && portValue >= 1024 && portValue <= 65535;
+  const portValid = runnerPortValid(port);
   const capacityValue = Number(capacity);
-  const capacityValid = Number.isInteger(capacityValue) && capacityValue >= 1 && capacityValue <= 10000;
+  const capacityValid = runnerCapacityValid(capacity);
   const publicUrlValue = publicUrl.trim().replace(/\/+$/, "");
   const publicUrlValid = !publicUrlValue || /^https?:\/\/[^\s/]+/i.test(publicUrlValue);
   const save = async (next: RoutineSettings, message: string) => {
@@ -1139,45 +1181,6 @@ function RoutinesSection() {
           with its first run instead of running again, for 7 days.
         </p>
       </div>
-      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
-        <h3 className="section-title">Runner's webhook port</h3>
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[12px] text-subtle">http://127.0.0.1:</span>
-          <input
-            value={port}
-            onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))}
-            onBlur={savePort}
-            onKeyDown={(e) => e.key === "Enter" && savePort()}
-            inputMode="numeric"
-            aria-label="Runner's webhook port"
-            className="field w-24 font-mono text-[12px]"
-          />
-          <span className="font-mono text-[12px] text-subtle">/hooks/…</span>
-        </div>
-        <p className={clsx("mt-2 text-[12px]", portValid ? "text-subtle" : "text-[var(--danger)]")}>
-          {portValid
-            ? "Not the editor's webhook port (Triggers): the app and the runner can listen at the same time."
-            : "Use a port between 1024 and 65535."}
-        </p>
-      </div>
-      <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
-        <h3 className="section-title">Queue per routine</h3>
-        <div className="flex items-center gap-2">
-          <input
-            value={capacity}
-            onChange={(e) => setCapacity(e.target.value.replace(/\D/g, "").slice(0, 5))}
-            onBlur={saveCapacity}
-            onKeyDown={(e) => e.key === "Enter" && saveCapacity()}
-            inputMode="numeric"
-            aria-label="Queue per routine"
-            className="field w-20 font-mono text-[12px]"
-          />
-          <span className="text-[12px] text-subtle">runs waiting or going</span>
-        </div>
-        <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")}>
-          {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
-        </p>
-      </div>
       <LocalNetworkSettingView
         enabled={settings.localNetwork}
         publishedWebhooks={settings.publishedWebhooks}
@@ -1208,6 +1211,68 @@ function RoutinesSection() {
             : "Start it with https:// or http://."}
         </p>
       </div>
+      <details
+        className="runner-advanced rounded-lg border border-line"
+        data-runner-advanced
+        ref={advancedRef}
+      >
+        <summary className="runner-advanced-summary flex cursor-pointer list-none items-start gap-2 px-3 py-2.5">
+          <ChevronRight size={14} className="runner-advanced-chevron mt-[2px] shrink-0 text-subtle" aria-hidden />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-[12.5px] font-medium text-text">Advanced runner settings</span>
+            {advancedProblem ? (
+              <span className="text-[11.5px] text-[var(--danger)]" role="alert" data-runner-advanced-summary="problem">
+                {runnerAdvancedProblemText(port, capacity)}
+              </span>
+            ) : (
+              <span className="text-[11.5px] text-subtle" data-runner-advanced-summary>
+                {runnerAdvancedSummary(settings.webhookPort, settings.queueCapacity)}
+              </span>
+            )}
+          </span>
+        </summary>
+        <div className="flex flex-col gap-6 border-t border-line px-3 py-4">
+          <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+            <h3 className="section-title">Runner's webhook port</h3>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[12px] text-subtle">http://127.0.0.1:</span>
+              <input
+                value={port}
+                onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                onBlur={savePort}
+                onKeyDown={(e) => e.key === "Enter" && savePort()}
+                inputMode="numeric"
+                aria-label="Runner's webhook port"
+                className="field w-24 font-mono text-[12px]"
+              />
+              <span className="font-mono text-[12px] text-subtle">/hooks/…</span>
+            </div>
+            <p className={clsx("mt-2 text-[12px]", portValid ? "text-subtle" : "text-[var(--danger)]")}>
+              {portValid
+                ? "Not the editor's webhook port (Triggers): the app and the runner can listen at the same time."
+                : "Use a port between 1024 and 65535."}
+            </p>
+          </div>
+          <div className={clsx(!settings.publishedWebhooks && "opacity-60")}>
+            <h3 className="section-title">Queue per routine</h3>
+            <div className="flex items-center gap-2">
+              <input
+                value={capacity}
+                onChange={(e) => setCapacity(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                onBlur={saveCapacity}
+                onKeyDown={(e) => e.key === "Enter" && saveCapacity()}
+                inputMode="numeric"
+                aria-label="Queue per routine"
+                className="field w-20 font-mono text-[12px]"
+              />
+              <span className="text-[12px] text-subtle">runs waiting or going</span>
+            </div>
+            <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")}>
+              {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
+            </p>
+          </div>
+        </div>
+      </details>
       {transport === "simulator" && (
         <p className="text-[12px] text-subtle">Browser preview: there's no background runner here, so these are only remembered.</p>
       )}
