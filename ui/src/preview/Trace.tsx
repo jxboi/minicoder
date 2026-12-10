@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pencil, Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
+import { ChevronRight, Pencil, Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { Block, ChildRunLink, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
@@ -225,56 +225,123 @@ function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | u
     return Object.fromEntries((d?.outputs ?? []).map((p) => [p.id, null]));
   }, [pinned, run, d]);
 
+  const rerunTitle = !current
+    ? "This node is no longer in the workflow"
+    : !hasRun
+      ? "Run the workflow once first"
+      : "Run this node and everything after it, reusing earlier outputs";
+
+  return (
+    <StepDebugView
+      pinned={pinned ? (pinned as JsonValue) : null}
+      editing={editing}
+      canRerun={!busy && hasRun && !!current}
+      rerunTitle={rerunTitle}
+      showPinTools={!!current && !isSink}
+      canPin={!!run?.outputs && run.status === "done"}
+      onRerun={() => rerunFrom(id)}
+      onPin={() => run?.outputs && pinNode(id, run.outputs)}
+      onMock={() => setEditing(true)}
+      onEditPin={() => setEditing(true)}
+      onUnpin={() => pinNode(id, null)}
+      stepChange={<EditStepView change={change} onEdit={() => editStep(id)} />}
+      editor={editing ? <PinEditor initial={template} onDone={() => setEditing(false)} id={id} ports={d?.outputs.map((p) => p.id) ?? []} /> : null}
+    />
+  );
+}
+
+/** A step's tools, below its result (#282). An active pin stays in view
+ * with Unpin, since it is why the step didn't run; re-run, pin and mock
+ * are folded into Debug tools until wanted. */
+export function StepDebugView({
+  pinned,
+  editing,
+  canRerun,
+  rerunTitle,
+  showPinTools,
+  canPin,
+  onRerun,
+  onPin,
+  onMock,
+  onEditPin,
+  onUnpin,
+  stepChange,
+  editor,
+  initiallyOpen = false,
+}: {
+  pinned: JsonValue | null;
+  editing: boolean;
+  canRerun: boolean;
+  rerunTitle: string;
+  showPinTools: boolean;
+  canPin: boolean;
+  onRerun: () => void;
+  onPin: () => void;
+  onMock: () => void;
+  onEditPin: () => void;
+  onUnpin: () => void;
+  stepChange?: ReactNode;
+  editor?: ReactNode;
+  initiallyOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
+  // Mock… opens the editor from inside the fold; keep the fold open with it.
+  const mocking = editing && pinned == null;
   return (
     <section className="flex flex-col gap-2 border-t border-line pt-3">
-      <h4 className="section-title !mb-0">Debug</h4>
-      <EditStepView change={change} onEdit={() => editStep(id)} />
-      <button
-        className="trace-action"
-        disabled={busy || !hasRun || !current}
-        onClick={() => rerunFrom(id)}
-        title={
-          !current
-            ? "This node is no longer in the workflow"
-            : !hasRun
-              ? "Run the workflow once first"
-              : "Run this node and everything after it, reusing earlier outputs"
-        }
-      >
-        <Play size={12} /> Re-run from here
-      </button>
-      {current && !isSink && !editing && (
-        <div className="flex gap-2">
-          {pinned ? (
-            <>
-              <button className="trace-action flex-1" onClick={() => setEditing(true)}>
-                <Pin size={12} /> Edit pinned data
+      {stepChange}
+      {pinned != null && (
+        <div className="trace-pinned" data-pinned-state>
+          <p className="trace-note" data-kind="pinned">
+            <Pin size={12} />
+            <span className="flex-1">Pinned: later runs use this data instead of running this step.</span>
+          </p>
+          {!editing && (
+            <div className="flex gap-2">
+              <button className="trace-action flex-1" onClick={onEditPin}>
+                <Pencil size={12} /> Edit pinned data
               </button>
-              <button className="trace-action" onClick={() => pinNode(id, null)} title="Run this node for real again">
+              <button className="trace-action" onClick={onUnpin} title="Run this node for real again" data-unpin>
                 <PinOff size={12} /> Unpin
               </button>
-            </>
-          ) : (
-            <>
+            </div>
+          )}
+          {!editing && <JsonBlock title="Pinned data" value={pinned} />}
+          {editing && editor}
+        </div>
+      )}
+      <details
+        className="trace-debug"
+        data-debug-tools
+        open={open || mocking}
+        onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      >
+        <summary className="trace-debug-summary">
+          <ChevronRight size={12} className="trace-debug-chevron" />
+          Debug tools
+        </summary>
+        <div className="flex flex-col gap-2 pt-2">
+          <button className="trace-action" disabled={!canRerun} onClick={onRerun} title={rerunTitle}>
+            <Play size={12} /> Re-run from here
+          </button>
+          {showPinTools && pinned == null && !mocking && (
+            <div className="flex gap-2">
               <button
                 className="trace-action flex-1"
-                disabled={!run?.outputs || run.status !== "done"}
-                onClick={() => run?.outputs && pinNode(id, run.outputs)}
+                disabled={!canPin}
+                onClick={onPin}
                 title="Later runs use these outputs instead of running this node"
               >
                 <Pin size={12} /> Pin these outputs
               </button>
-              <button className="trace-action" onClick={() => setEditing(true)} title="Write mock outputs by hand">
+              <button className="trace-action" onClick={onMock} title="Write mock outputs by hand">
                 Mock…
               </button>
-            </>
+            </div>
           )}
+          {mocking && editor}
         </div>
-      )}
-      {pinned && !editing && (
-        <JsonBlock title="Pinned data" value={pinned as JsonValue} />
-      )}
-      {editing && <PinEditor initial={template} onDone={() => setEditing(false)} id={id} ports={d?.outputs.map((p) => p.id) ?? []} />}
+      </details>
     </section>
   );
 }

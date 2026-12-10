@@ -1240,6 +1240,24 @@ select.field {
 }
 .trace-action:hover { background: var(--hover); }
 .trace-action:disabled { opacity: 0.5; pointer-events: none; }
+.trace-pinned { display: flex; flex-direction: column; gap: 8px; }
+.trace-debug-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.trace-debug-summary::-webkit-details-marker { display: none; }
+.trace-debug-summary:hover { color: var(--text); }
+.trace-debug-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.trace-debug-chevron { transition: transform 150ms ease-out; }
+.trace-debug[open] .trace-debug-chevron { transform: rotate(90deg); }
 .timeline-row {
   display: flex;
   align-items: center;
