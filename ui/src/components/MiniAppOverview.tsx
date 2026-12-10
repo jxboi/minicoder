@@ -8,6 +8,7 @@ import { DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChartNoAxesColumn, Download, ExternalLink, Play, X } from "lucide-react";
 import clsx from "clsx";
+import { RECORD_SOURCE_LABEL, recordSourceLabel } from "../lib/record-sources";
 import { api } from "../lib/ipc";
 import { cellText, statusText } from "../lib/csv";
 import { eventWhen, localTimeZone } from "../lib/events";
@@ -29,10 +30,10 @@ const FAST_FOR_MS = 60_000;
 /** A `YYYY-MM-DD` day as local midnight, in ms. */
 
 const SOURCES = [
-  { key: "page", label: "Page" },
-  { key: "practice", label: "Practice" },
-  { key: "workflow", label: "Workflow" },
-  { key: "import", label: "Import" },
+  { key: "page", label: RECORD_SOURCE_LABEL.page },
+  { key: "practice", label: RECORD_SOURCE_LABEL.practice },
+  { key: "workflow", label: RECORD_SOURCE_LABEL.workflow },
+  { key: "import", label: RECORD_SOURCE_LABEL.import },
 ] as const;
 
 /** A form with no records at all, and no filters: one next step in place of
@@ -525,7 +526,7 @@ export function LatestView({
                       )}
                     </td>
                     <td>
-                      <span className="mini-app-source">{r.source}</span>
+                      <span className="mini-app-source" data-source={r.source}>{recordSourceLabel(r.source)}</span>
                     </td>
                     <td className="whitespace-nowrap text-muted" title={new Date(r.createdAt).toLocaleString()}>
                       {relativeTime(r.createdAt)}

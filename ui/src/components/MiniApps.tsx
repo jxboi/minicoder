@@ -13,6 +13,7 @@ import { errorMessage } from "../lib/errors";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
 import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
+import { RECORD_SOURCE_LABEL, recordSourceLabel } from "../lib/record-sources";
 import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppDraft, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { MiniAppBuilder } from "./MiniAppBuilder";
 import { MiniAppGallery } from "./MiniAppGallery";
@@ -600,11 +601,11 @@ function defaultPrefix(name: string): string {
 
 const RECORD_SOURCES: [NonNullable<RecordQuery["source"]> | "", string][] = [
   ["", "All sources"],
-  ["page", "Guest page"],
-  ["practice", "Practice"],
-  ["exclude_practice", "Exclude practice"],
-  ["workflow", "Workflow"],
-  ["import", "Import"],
+  ["page", RECORD_SOURCE_LABEL.page],
+  ["practice", RECORD_SOURCE_LABEL.practice],
+  ["exclude_practice", "All but practice submissions"],
+  ["workflow", RECORD_SOURCE_LABEL.workflow],
+  ["import", RECORD_SOURCE_LABEL.import],
 ];
 
 export function RecordsFiltersBarView({
@@ -942,7 +943,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
                       </td>
                     )}
                     <td>
-                      <span className="mini-app-source">{r.source}</span>
+                      <span className="mini-app-source" data-source={r.source}>{recordSourceLabel(r.source)}</span>
                     </td>
                     <td className="whitespace-nowrap text-muted" title={new Date(r.createdAt).toLocaleString()}>
                       {relativeTime(r.createdAt)}
