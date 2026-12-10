@@ -405,7 +405,7 @@ test("#237 shows published Webhook URLs, sample curl, and local-only guidance wi
   assert.ok(html.includes("This computer only"));
   assert.ok(html.includes("Copy URL"));
   assert.ok(html.includes("Copy sample"));
-  assert.ok(html.includes("requires secret header (hidden)"));
+  assert.ok(html.includes("the secret stays hidden here"));
   assert.ok(html.includes("endpoints work on this computer only"));
 });
 

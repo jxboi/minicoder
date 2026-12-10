@@ -162,6 +162,7 @@ async function verify() {
       const app = await makeApp("Volunteer signup");
       await open("Mini apps", app.name);
       await tab("Settings").click();
+      await page.getByText("Advanced form options").click();
       const slug = page.getByRole("textbox", { name: /^URL slug/ });
       await slug.fill("volunteers");
       const pending = await holdResponse(page, "mini_app_save");

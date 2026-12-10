@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { relativeTime } from "../preview/History";
@@ -541,26 +541,34 @@ export function LiveWebhookLinksView({
                 This link isn't accepting requests. Resume the workflow to turn it back on.
               </p>
             )}
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-subtle">
-                <span>
-                  Sample {sampleMethod}
-                  {w.hasSecret ? " · requires secret header (hidden)" : ""}
-                </span>
-                <button
-                  type="button"
-                  className="routine-quiet shrink-0 whitespace-nowrap"
-                  title={`Copy sample ${sampleMethod} curl command`}
-                  onClick={() => copyText(curl, `Copied sample ${sampleMethod} command`, "Couldn't copy sample request")}
-                  data-copy-webhook-sample
-                >
-                  <Copy size={11} /> Copy sample {sampleMethod}
-                </button>
+            {w.hasSecret && (
+              <p className="text-[11px] text-subtle" data-webhook-secret-note>
+                Requests need the secret header; the secret stays hidden here.
+              </p>
+            )}
+            <details className="webhook-test" data-webhook-test>
+              <summary className="webhook-test-summary flex cursor-pointer list-none items-center gap-1 text-[11px] text-subtle hover:text-text">
+                <ChevronRight size={12} className="webhook-test-chevron shrink-0" aria-hidden />
+                Show test request
+              </summary>
+              <div className="mt-1.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-subtle">
+                  <span>Run it in a terminal. Nothing is sent from here.</span>
+                  <button
+                    type="button"
+                    className="routine-quiet shrink-0 whitespace-nowrap"
+                    title={`Copy sample ${sampleMethod} curl command`}
+                    onClick={() => copyText(curl, `Copied sample ${sampleMethod} command`, "Couldn't copy sample request")}
+                    data-copy-webhook-sample
+                  >
+                    <Copy size={11} /> Copy sample {sampleMethod}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded bg-surface px-2 py-1.5 font-mono text-[10.5px] leading-snug text-muted" data-webhook-sample>
+                  {curl}
+                </pre>
               </div>
-              <pre className="overflow-x-auto rounded bg-surface px-2 py-1.5 font-mono text-[10.5px] leading-snug text-muted" data-webhook-sample>
-                {curl}
-              </pre>
-            </div>
+            </details>
             {!online && !paused && (
               <p className="text-[11px] text-subtle">Runner offline: start or repair the runner to receive requests.</p>
             )}
