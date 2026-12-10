@@ -2,7 +2,7 @@
 // #281: sign-up timing shows as one line by default; custom Opens/Closes sit behind "Set custom sign-up times".
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { uiServer } from "./support/vite.mjs";
@@ -19,6 +19,9 @@ globalThis.localStorage = window.localStorage = {
 
 const server = await uiServer();
 const { RegistrationTimingView, signupTiming } = await server.ssrLoadModule("/src/components/Events.tsx");
+const { eventDraftProblem, eventTimesProblem, registrationWindowProblem } = await server.ssrLoadModule("/src/lib/events.ts");
+const { api } = await server.ssrLoadModule("/src/lib/ipc.ts");
+const { NEW_EVENT_KEY, useEvents } = await server.ssrLoadModule("/src/store/events.ts");
 const h = React.createElement;
 const render = (props) =>
   renderToStaticMarkup(h(RegistrationTimingView, { opens: null, closes: null, expanded: false, onExpand() {}, onUseDefault() {}, onChange() {}, ...props }));
@@ -67,4 +70,41 @@ test("the editor opens custom timing for events that have it, and keeps Status v
   const reg = src.slice(src.indexOf("<RegistrationTimingView"), src.indexOf("While registration is closed"));
   assert.match(reg, /<Labeled label="Status">/);
   assert.match(reg, /set\(\{ opens: null, closes: null \}\)/);
+});
+
+test("the date pickers can't go backwards: Closes starts at Opens, Opens stops at Closes", () => {
+  const html = render({ opens: "2027-01-05T09:00", closes: "2027-01-11T18:00", expanded: true });
+  assert.match(html, /max="2027-01-11T18:00"[^>]*value="2027-01-05T09:00"/);
+  assert.match(html, /min="2027-01-05T09:00"[^>]*value="2027-01-11T18:00"/);
+  // With only one set, the other has no limit.
+  const one = render({ opens: "2027-01-05T09:00", expanded: true });
+  assert.doesNotMatch(one, /max="/);
+});
+
+test("eventDraftProblem catches backwards event and registration times", () => {
+  const ok = { starts: "2027-02-06T10:00", ends: "2027-02-06T12:00", allDay: false, opens: null, closes: null };
+  assert.equal(eventDraftProblem(ok), null);
+  assert.equal(eventTimesProblem({ ...ok, ends: "2027-02-06T09:00" }), "Ends must be after Starts.");
+  assert.equal(eventTimesProblem({ ...ok, ends: "2027-02-06T10:00" }), "Ends must be after Starts.");
+  assert.equal(eventTimesProblem({ starts: "2027-02-06", ends: "2027-02-06", allDay: true }), null); // one-day all-day event
+  assert.equal(eventTimesProblem({ starts: "2027-02-06", ends: "2027-02-05", allDay: true }), "Ends must be after Starts.");
+  assert.equal(registrationWindowProblem("2027-01-10T09:00", null), null);
+  assert.equal(eventDraftProblem({ ...ok, opens: "2027-01-10T09:00", closes: "2027-01-09T09:00" }), "Closes is before Opens, so sign-ups would never open.");
+});
+
+test("Save refuses a backwards window without calling the server, and Save is disabled for it", async () => {
+  const draft = {
+    id: null, name: "Pottery workshop", description: "", location: "", starts: "2027-02-06T10:00", ends: "2027-02-06T12:00",
+    timeZone: "Asia/Singapore", allDay: false, quota: 12, seatsBy: null, opens: "2027-01-20T09:00", closes: "2027-01-10T09:00", closed: false,
+  };
+  useEvents.setState({ list: [], creatingNew: true, selectedId: null, drafts: { [NEW_EVENT_KEY]: draft }, saving: null, changingRegistration: false });
+  const calls = mock.method(api, "saveEvent", async () => { throw new Error("should not be called"); });
+  assert.equal(await useEvents.getState().save(), null);
+  assert.equal(calls.mock.callCount(), 0);
+  assert.equal(useEvents.getState().drafts[NEW_EVENT_KEY], draft, "the draft is kept to fix");
+  mock.restoreAll();
+
+  const src = await readFile(new URL("../src/components/Events.tsx", import.meta.url), "utf8");
+  assert.match(src, /disabled=\{!dirty \|\| !!saving \|\| changingRegistration \|\| !!eventDraftProblem\(draft\)\}/);
+  assert.match(src, /min=\{draft\.starts \|\| undefined\}/);
 });

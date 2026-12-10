@@ -2,7 +2,7 @@
 // section, a mini app's Event field and the browser simulator share. The
 // Rust side (`crates/flow-app/src/events.rs`) is the authority on times
 // and seats; these helpers only show them, and let the simulator agree.
-import type { Event, EventLink, JsonValue, MiniAppRecord } from "./types";
+import type { Event, EventDraft, EventLink, JsonValue, MiniAppRecord } from "./types";
 
 export type EventPhase = "upcoming" | "running" | "past";
 
@@ -15,6 +15,28 @@ export function eventPhase(e: Pick<Event, "startsAt" | "endsAt">, now = Date.now
  * between opening (or always) and closing (or the start). */
 export function registrationOpen(e: Pick<Event, "closed" | "opensAt" | "closesAt" | "startsAt">, now = Date.now()): boolean {
   return !e.closed && (e.opensAt == null || now >= e.opensAt) && now < (e.closesAt ?? e.startsAt);
+}
+
+/** A registration window that closes at or before it opens (#281).
+ * Typed times (`2027-01-12T19:00`) compare correctly as text. */
+export function registrationWindowProblem(opens: string | null, closes: string | null): string | null {
+  const o = opens?.trim();
+  const c = closes?.trim();
+  return o && c && c <= o ? "Closes is before Opens, so sign-ups would never open." : null;
+}
+
+/** Ends at or before Starts. The server refuses it too; this lets the
+ * editor stop it before Save. An all-day event may end on its first day. */
+export function eventTimesProblem(d: Pick<EventDraft, "starts" | "ends" | "allDay">): string | null {
+  const s = d.starts.trim();
+  const e = d.ends.trim();
+  if (!s || !e) return null;
+  return (d.allDay ? e < s : e <= s) ? "Ends must be after Starts." : null;
+}
+
+/** What stops a draft from saving, checked before it goes to the server. */
+export function eventDraftProblem(d: Pick<EventDraft, "starts" | "ends" | "allDay" | "opens" | "closes">): string | null {
+  return eventTimesProblem(d) ?? registrationWindowProblem(d.opens, d.closes);
 }
 
 /** "112 of 150 seats", "3 seats taken · no limit", "4 of 3 seats · over quota". */

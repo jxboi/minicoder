@@ -3,7 +3,7 @@
 // so both refresh it when they open and after a submission. Unsaved drafts
 // stay in memory per event across switches (#153) without auto-saving.
 import { create } from "zustand";
-import { localTimeZone } from "../lib/events";
+import { eventDraftProblem, localTimeZone } from "../lib/events";
 import { api } from "../lib/ipc";
 import type { Event, EventDraft } from "../lib/types";
 import { toast } from "./toast";
@@ -260,6 +260,11 @@ export const useEvents = create<EventsState>()((set, get) => ({
     const pending = activeDraft(state);
     if (!pending) return null;
     const { key, base: active } = pending;
+    const problem = eventDraftProblem(active);
+    if (problem) {
+      toast(`Couldn't save: ${problem}`);
+      return null;
+    }
     set({ saving: key });
     try {
       const saved = await api.saveEvent(active);

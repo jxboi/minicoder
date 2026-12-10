@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Copy, ExternalLink, FilePlus2, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
-import { eventPhase, eventWhen, seatsText, type EventPhase } from "../lib/events";
+import { eventDraftProblem, eventPhase, eventTimesProblem, eventWhen, registrationWindowProblem, seatsText, type EventPhase } from "../lib/events";
 import { formFields } from "../lib/form-fields";
 import type { Event, EventAppCount, EventDraft, MiniApp } from "../lib/types";
 import { useApp } from "../store/app";
@@ -226,7 +226,13 @@ export function Events() {
                     {current.closed ? "Reopen" : "Close registration"}
                   </button>
                 )}
-                <button className="btn-primary h-7 shrink-0 whitespace-nowrap" onClick={() => void useEvents.getState().save()} disabled={!dirty || !!saving || changingRegistration}>
+                <button
+                  className="btn-primary h-7 shrink-0 whitespace-nowrap"
+                  onClick={() => void useEvents.getState().save()}
+                  disabled={!dirty || !!saving || changingRegistration || !!eventDraftProblem(draft)}
+                  title={eventDraftProblem(draft) ?? undefined}
+                  data-event-save
+                >
                   <Save size={12} className="mr-1.5" />
                   {saving === (draft.id ?? NEW_EVENT_KEY) ? "Saving…" : draft.id ? "Save" : "Create"}
                 </button>
@@ -527,8 +533,7 @@ export function signupTiming(opens: string | null, closes: string | null): { cus
   const o = opens?.trim() || null;
   const c = closes?.trim() || null;
   const summary = `Opens ${o ? typedTime(o) : "now"} · closes ${c ? typedTime(c) : "when the event starts"}`;
-  // datetime-local values compare correctly as text.
-  const problem = o && c && c <= o ? "Closes is before Opens, so sign-ups would never open." : null;
+  const problem = registrationWindowProblem(o, c);
   return { custom: !!(o || c), summary, problem };
 }
 
@@ -573,6 +578,7 @@ export function RegistrationTimingView({
             <input
               className={clsx("field w-[200px]", timing.problem && "is-invalid")}
               type="datetime-local"
+              max={closes || undefined}
               value={opens ?? ""}
               onChange={(e) => onChange({ opens: e.target.value || null })}
             />
@@ -582,6 +588,7 @@ export function RegistrationTimingView({
               className={clsx("field w-[200px]", timing.problem && "is-invalid")}
               type="datetime-local"
               aria-invalid={!!timing.problem || undefined}
+              min={opens || undefined}
               value={closes ?? ""}
               onChange={(e) => onChange({ closes: e.target.value || null })}
             />
@@ -619,6 +626,7 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
   // Sign-up timing shows as one line until custom times are wanted; an
   // event that already has them shows them straight away (#281).
   const hasCustomTiming = !!(draft.opens || draft.closes);
+  const timesProblem = eventTimesProblem(draft);
   const [customTiming, setCustomTiming] = useState(hasCustomTiming);
   useEffect(() => setCustomTiming(hasCustomTiming), [draft.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -646,8 +654,10 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
           </Labeled>
           <Labeled label="Ends">
             <input
-              className="field w-[200px]"
+              className={clsx("field w-[200px]", timesProblem && "is-invalid")}
               type={draft.allDay ? "date" : "datetime-local"}
+              min={draft.starts || undefined}
+              aria-invalid={!!timesProblem || undefined}
               value={draft.ends}
               onChange={(e) => set({ ends: e.target.value })}
             />
@@ -659,6 +669,11 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
             All day
           </label>
         </div>
+        {timesProblem && (
+          <p className="-mt-1 text-[11.5px] text-[var(--danger)]" role="alert" data-event-times-problem>
+            {timesProblem}
+          </p>
+        )}
         <Labeled label="Time zone" hint="The dates above are in this zone, and guests see them in it too.">
           <input className="field w-[260px]" list="event-time-zones" value={draft.timeZone} onChange={(e) => set({ timeZone: e.target.value })} />
           <datalist id="event-time-zones">
