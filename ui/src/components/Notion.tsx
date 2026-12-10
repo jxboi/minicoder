@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Database, Flag, KeyRound, Plus, RefreshCw, X } from "lucide-react";
 import clsx from "clsx";
+import { notionTokenError } from "../lib/errors";
 import { api, realBackend } from "../lib/ipc";
 import { toast } from "../store/toast";
 import { useConnections } from "../store/connections";
@@ -64,6 +65,22 @@ function WriteAccess({ enabled, onChange }: { enabled: boolean; onChange: (enabl
   );
 }
 
+/** A token check's failure: the message, and Notion's own answer folded
+ * under Diagnostics when there is one (#287). */
+export function NotionTokenErrorView({ message, detail }: { message: string; detail: string | null }) {
+  return (
+    <div className="flex flex-col gap-1" role="alert" data-notion-error>
+      <p className="text-[11.5px] text-[var(--danger)]">{message}</p>
+      {detail && (
+        <details className="text-[11px] text-subtle" data-notion-error-detail>
+          <summary className="cursor-pointer select-none hover:text-text">Diagnostics</summary>
+          <code className="mt-1 block break-words font-mono text-[10.5px]">{detail}</code>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function NotionConnect({ onDone, onConnected, initialApprovedWrites = false }: {
   onDone: () => void;
   onConnected?: (connection: ConnectionStatus | undefined) => void;
@@ -72,7 +89,7 @@ export function NotionConnect({ onDone, onConnected, initialApprovedWrites = fal
   const [token, setToken] = useState("");
   const [approvedWrites, setApprovedWrites] = useState(initialApprovedWrites);
   const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
   const connect = async () => {
     setChecking(true);
     setError(null);
@@ -87,7 +104,7 @@ export function NotionConnect({ onDone, onConnected, initialApprovedWrites = fal
       onConnected?.(added);
       onDone();
     } catch (e) {
-      setError(String(e));
+      setError(notionTokenError(e));
     } finally {
       setChecking(false);
     }
@@ -154,11 +171,7 @@ export function NotionConnect({ onDone, onConnected, initialApprovedWrites = fal
             data-notion-token
           />
         </label>
-        {error && (
-          <p className="text-[11.5px] text-[var(--danger)]" data-notion-error>
-            {error}
-          </p>
-        )}
+        {error && <NotionTokenErrorView message={error.message} detail={error.detail} />}
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onDone} className="btn h-[30px] text-muted">
             Cancel
@@ -197,7 +210,7 @@ export function NotionCard({ status }: { status: ConnectionStatus }) {
       setReplacing(false);
       setToken("");
     } catch (e) {
-      toast(`Couldn't save the token: ${String(e)}`);
+      toast(notionTokenError(e).message, 6000);
     } finally {
       setChecking(false);
     }
