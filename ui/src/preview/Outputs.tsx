@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { Markdown } from "./Markdown";
-import { MonitorPlay, Pencil, Play } from "lucide-react";
+import { CircleX, MonitorPlay, Pencil, Play, ScanSearch } from "lucide-react";
 import { Json, CopyButton, RunError } from "../inspector/RunPanel";
 import type { FormField } from "../lib/form-fields";
 import { notionOutcomeTone, notionWriteOutcomeFromNodes } from "../lib/notion-outcome";
@@ -10,8 +10,10 @@ import { useBundles } from "../store/bundles";
 import { useGraph } from "../store/graph";
 import { applyRunInputToForm, fieldsOf, snapshotFormInput, triggerOf, usePreview } from "../store/preview";
 import { useWorkflows } from "../store/workflows";
+import { useShallow } from "zustand/react/shallow";
 import { DataTable } from "./Table";
-import { useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary, type ViewGraph } from "./view";
+import { editStep } from "./Trace";
+import { nodeName, useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary, type ViewGraph } from "./view";
 
 interface DisplayValue {
   title?: string;
@@ -220,6 +222,93 @@ function RunOutcomeNotice({ className }: { className?: string }) {
   return <RunOutcomeNoticeView outcome={outcome} className={className} />;
 }
 
+/** A failed run, said in full ahead of any empty state or result cards:
+ * which step failed and what happened, wrapped, with no hover needed (#274). */
+export function RunFailureView({
+  step,
+  message,
+  className,
+  onShowStep,
+  onEditStep,
+}: {
+  /** The failed step's name, when the run says which one it was. */
+  step: string | null;
+  message: string;
+  className?: string;
+  onShowStep?: () => void;
+  onEditStep?: () => void;
+}) {
+  return (
+    <section className={`run-failure${className ? ` ${className}` : ""}`} role="alert" aria-label="Run failed" data-run-failure>
+      <p className="flex items-start gap-1.5 font-medium" data-run-failure-step>
+        <CircleX size={15} className="mt-px shrink-0" />
+        <span className="min-w-0 break-words">{step ? `“${step}” failed` : "The run failed"}</span>
+      </p>
+      <RunError message={message} />
+      {(onShowStep || onEditStep) && (
+        <div className="flex flex-wrap gap-2">
+          {onShowStep && (
+            <button type="button" className="btn h-7" onClick={onShowStep} data-run-failure-show>
+              <ScanSearch size={12} /> Show step details
+            </button>
+          )}
+          {onEditStep && (
+            <button type="button" className="btn h-7" onClick={onEditStep} data-run-failure-edit>
+              <Pencil size={12} /> Edit this step
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The failed step of a run: its id, and its error when it has one. */
+export function failedStepOf(graph: ViewGraph, nodeRuns: Record<string, { status: string; error?: string; startedMs?: number }>) {
+  const failed = Object.entries(nodeRuns)
+    .filter(([, r]) => r.status === "failed")
+    .sort(([, a], [, b]) => (a.startedMs ?? 0) - (b.startedMs ?? 0));
+  if (!failed.length) return null;
+  const [id, run] = failed[0];
+  const node = graph.nodes.find((n) => n.id === id);
+  return { id, name: nodeName(node, id), error: run.error ?? null, exists: !!node };
+}
+
+/** What the failure panel says for the shown run, or null when it didn't fail. */
+export function runFailureOf(
+  summary: { status: string; error: string | null },
+  graph: ViewGraph,
+  nodeRuns: Record<string, { status: string; error?: string; startedMs?: number }>,
+  draftIds: string[],
+) {
+  if (summary.status !== "failed") return null;
+  const step = failedStepOf(graph, nodeRuns);
+  return {
+    step,
+    message: step?.error || summary.error || "The run stopped with an error.",
+    inDraft: !!step && draftIds.includes(step.id),
+  };
+}
+
+function RunFailure({ className }: { className?: string }) {
+  const summary = useViewSummary();
+  const graph = useViewGraph();
+  const nodeRuns = useAllNodeRuns();
+  const draftIds = useGraph(useShallow((s) => s.nodes.map((n) => n.id)));
+  const failure = runFailureOf(summary, graph, nodeRuns, draftIds);
+  if (!failure) return null;
+  const { step, message, inDraft } = failure;
+  return (
+    <RunFailureView
+      step={step?.name ?? null}
+      message={message}
+      className={className}
+      onShowStep={step?.exists ? () => usePreview.getState().select(step.id) : undefined}
+      onEditStep={step && inDraft ? () => editStep(step.id) : undefined}
+    />
+  );
+}
+
 /** The run panel: what the workflow's Display nodes show, live. */
 export function Outputs() {
   const graph = useViewGraph();
@@ -231,6 +320,7 @@ export function Outputs() {
       <div className="flex h-full flex-col">
         <RunInputsNotice className="mx-4 mt-4" />
         <RunOutcomeNotice className="mx-4 mt-3" />
+        <RunFailure className="mx-4 mt-3" />
         <OutputsEmptyView
           emptyWorkflow={graph.nodes.length === 0}
           busy={busy}
@@ -244,6 +334,7 @@ export function Outputs() {
     <div className="flex flex-col gap-3 p-4">
       <RunInputsNotice />
       <RunOutcomeNotice />
+      <RunFailure />
       {displays.map(({ node, source }) => (
         <DisplayCard key={node.id} node={node} source={source} />
       ))}
