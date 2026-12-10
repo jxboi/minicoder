@@ -12,7 +12,7 @@ import { NotionDataSourcePicker, NotionRulesEditor, NotionWriteTarget } from "..
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 import { FormFieldsEditor } from "./FormFieldsEditor";
-import { EmailFieldPicker, EventPicker, MiniAppPicker } from "./MiniAppPickers";
+import { AskedFieldsNote, EmailFieldPicker, EventPicker, FindFiltersEditor, MiniAppPicker } from "./MiniAppPickers";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -42,10 +42,14 @@ export interface FieldSchema {
     | "notion_update_target"
     | "form_fields"
     | "mini_app"
+    | "mini_app_ask"
+    | "mini_app_filters"
     | "mini_app_email_field"
     | "event";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
+  /** Shown only once this sibling setting is set (non-empty). */
+  "x-requires"?: string;
   "x-order"?: string[];
   "x-placeholder"?: string;
   /** Offered in a dropdown; any other value is allowed too. */
@@ -72,7 +76,12 @@ export function SchemaForm({
   /** Overrides `x-placeholder` per field (e.g. the resolved default model). */
   placeholders?: Record<string, string>;
 }) {
-  const keys = orderedKeys(schema).filter((k) => !schema.properties![k]["x-hidden"]);
+  const keys = orderedKeys(schema).filter((k) => {
+    const p = schema.properties![k];
+    if (p["x-hidden"]) return false;
+    const needs = p["x-requires"];
+    return !needs || (value[needs] != null && value[needs] !== "" && value[needs] !== false);
+  });
   if (keys.length === 0) return <p className="text-muted">This node has no settings.</p>;
   return (
     <div className="flex flex-col gap-4">
@@ -174,7 +183,13 @@ function Control({
     return <NotionRulesEditor value={value} siblings={siblings ?? {}} onChange={onChange} />;
   }
   if (schema["x-widget"] === "form_fields") {
+    // Ask with mini app asks with the app's fields instead.
+    const asks = typeof siblings?.miniApp === "string" ? siblings.miniApp.trim() : "";
+    if (asks) return <AskedFieldsNote app={asks} />;
     return <FormFieldsEditor value={value} onChange={onChange} />;
+  }
+  if (schema["x-widget"] === "mini_app_filters") {
+    return <FindFiltersEditor value={value} app={typeof siblings?.miniApp === "string" ? siblings.miniApp : ""} onChange={onChange} />;
   }
   if (schema["x-widget"] === "mcp_tools") {
     return <McpToolsPicker server={server} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />;
@@ -242,6 +257,9 @@ function Control({
       if (widget === "workflow") return <WorkflowPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mini_app")
         return <MiniAppPicker id={id} value={text} siblings={siblings ?? {}} onPatch={onPatch ?? ((p) => onChange(p.miniApp ?? ""))} />;
+      if (widget === "mini_app_ask")
+        // Wait for answers keeps its own `fields` (a form): the picker leaves them be.
+        return <MiniAppPicker id={id} value={text} siblings={{}} onPatch={(p) => onChange(p.miniApp ?? "")} optional />;
       if (widget === "event") return <EventPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mini_app_email_field")
         return <EmailFieldPicker id={id} value={text} app={typeof siblings?.miniApp === "string" ? siblings.miniApp : ""} onChange={onChange} />;

@@ -979,10 +979,19 @@ async fn answer_link(
     runtime: &flow_runtime::Runtime,
     run_id: &str,
 ) -> (u16, String) {
+    answer_link_for(hub, runtime, run_id, "room").await
+}
+
+async fn answer_link_for(
+    hub: &TriggerHub,
+    runtime: &flow_runtime::Runtime,
+    run_id: &str,
+    key: &str,
+) -> (u16, String) {
     let url = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if !runtime.waits().open().is_empty()
-                && let Some(url) = hub.answer_url(run_id, "room").await
+                && let Some(url) = hub.answer_url(run_id, key).await
             {
                 return url;
             }
@@ -1143,6 +1152,230 @@ fn wait_for_answers_links_take_typed_answers_across_a_restart() {
         let (code, _, page) = raw(port, form(&path, "room=Studio+A&seats=1")).await;
         assert_eq!(code, 409);
         assert!(page.contains("already answered"), "{page}");
+        hub.shutdown().await;
+    });
+}
+
+/// A mini app for **Ask with mini app**: revision 1 asks a name, an email
+/// and an optional phone; revision 2, saved while the app is closed, makes
+/// the phone required. Records are kept with the revision they name.
+/// A record added: its revision, values and run.
+type Added = (i64, serde_json::Map<String, Value>, String);
+
+#[derive(Default)]
+struct GalaApp {
+    revision: Mutex<i64>,
+    records: Mutex<Vec<Added>>,
+}
+
+#[async_trait::async_trait]
+impl flow_nodes::MiniAppData for GalaApp {
+    async fn summary(&self, _: &str, _: &str) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    async fn add(
+        &self,
+        _: &str,
+        _: serde_json::Map<String, Value>,
+        _: flow_nodes::mini_apps::RunRef,
+    ) -> Result<Value, flow_nodes::mini_apps::AddError> {
+        Err(flow_nodes::mini_apps::AddError::Failed(
+            "asks add at a revision".into(),
+        ))
+    }
+    async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    async fn availability(&self, _: &str) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    async fn form(&self, _: &str) -> Result<flow_nodes::mini_apps::AppForm, String> {
+        let revision = *self.revision.lock().unwrap();
+        Ok(flow_nodes::mini_apps::AppForm {
+            id: "gala".into(),
+            name: "Gala RSVP".into(),
+            revision,
+            fields: json!([
+                { "label": "Name", "name": "patron_name", "type": "text", "required": true },
+                { "label": "Email", "name": "email", "type": "email", "required": true },
+                { "label": "Phone", "name": "phone", "type": "phone", "required": revision > 1 }
+            ]),
+            aliases: Default::default(),
+        })
+    }
+    async fn add_at(
+        &self,
+        _: &str,
+        revision: i64,
+        values: serde_json::Map<String, Value>,
+        run: flow_nodes::mini_apps::RunRef,
+    ) -> Result<Value, flow_nodes::mini_apps::AddError> {
+        let mut records = self.records.lock().unwrap();
+        records.push((revision, values.clone(), run.run_id));
+        let confirmation = format!("GALA-{:04}", records.len());
+        Ok(json!({
+            "record": { "id": format!("rec-{}", records.len()), "revision": revision, "values": values, "source": "workflow", "confirmation": confirmation },
+            "confirmation": confirmation,
+            "status": "",
+        }))
+    }
+}
+
+/// MINI-APPS-PLAN Phase 4, on the same path as
+/// `wait_for_answers_links_take_typed_answers_across_a_restart`: **Ask
+/// with mini app** sends the app's form through the signed answer link,
+/// prefilled from `values`; the run survives a restart during which the
+/// app's fields changed, the answer is checked against the revision that
+/// was asked, and **Save the answer as a record** adds it with that
+/// revision.
+#[test]
+fn ask_with_a_mini_app_keeps_its_revision_across_a_restart() {
+    use flow_runtime::{RunRequest, Runtime};
+    let history = Arc::new(Saved::default());
+    let gala = Arc::new(GalaApp::default());
+    *gala.revision.lock().unwrap() = 1;
+    let engine = |gala: &Arc<GalaApp>| {
+        let deps = flow_nodes::NodeDeps::offline().with_mini_apps(gala.clone());
+        Engine::new(Arc::new(flow_nodes::Registry::with_deps(&deps)))
+    };
+    let wf = Workflow {
+        id: "wf-rsvp".into(),
+        name: "RSVP from email".into(),
+        nodes: vec![
+            node("start", "trigger.manual", json!({})),
+            node(
+                "phone",
+                "logic.ask",
+                json!({
+                    "message": "A phone number for {{ input.patron_name }}, please",
+                    "miniApp": "gala-rsvp",
+                    "saveRecord": true
+                }),
+            ),
+            node("show", "output.display", json!({})),
+        ],
+        edges: vec![
+            Edge {
+                id: "start->phone".into(),
+                source: "start".into(),
+                source_port: "out".into(),
+                target: "phone".into(),
+                target_port: "values".into(),
+            },
+            wire("start", "phone"),
+            Edge {
+                id: "phone->show".into(),
+                source: "phone".into(),
+                source_port: "answers".into(),
+                target: "show".into(),
+                target_port: "in".into(),
+            },
+        ],
+        frames: Vec::new(),
+    };
+
+    let (run_id, path) = session(async {
+        let runtime = Runtime::new(engine(&gala), history.clone());
+        let hub = TriggerHub::new(
+            runtime.clone(),
+            Arc::new(Host::default()),
+            TriggerSettings { webhook_port: 0 },
+        );
+        hub.set_link_secret(b"kept in the keychain");
+        let started = runtime
+            .start(
+                RunRequest::new(
+                    wf,
+                    json!({ "patron_name": "Ada <L>", "email": "ada@example.com", "phone": "" }),
+                ),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        let run_id = started.run_id.clone();
+        let (port, path) = answer_link_for(&hub, &runtime, &run_id, "phone").await;
+        let (_, wait) = runtime.waits().open().remove(0);
+        let app = wait.mini_app.clone().expect("asked with the mini app");
+        assert_eq!((app.name.as_str(), app.revision), ("Gala RSVP", 1));
+
+        let (code, _, page) = raw(port, get(&path)).await;
+        assert_eq!(code, 200);
+        assert!(page.contains("<h1>Gala RSVP</h1>"), "{page}");
+        assert!(
+            page.contains("A phone number for Ada &lt;L&gt;, please"),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"value="Ada &lt;L&gt;""#)
+                && page.contains(r#"value="ada@example.com""#),
+            "name and email filled in: {page}"
+        );
+        hub.shutdown().await;
+        (run_id, path)
+    });
+    assert_eq!(
+        flow_runtime::RunHistory::load_run(&*history, &run_id)
+            .unwrap()
+            .status,
+        RunStatus::Waiting
+    );
+    // Saved while the editor was closed: the phone is now required.
+    *gala.revision.lock().unwrap() = 2;
+
+    session(async {
+        let runtime = Runtime::new(engine(&gala), history.clone());
+        let hub = TriggerHub::new(
+            runtime.clone(),
+            Arc::new(Host::default()),
+            TriggerSettings { webhook_port: 0 },
+        );
+        hub.set_link_secret(b"kept in the keychain");
+        assert_eq!(
+            runtime.restore(Arc::new(|_| {})),
+            std::slice::from_ref(&run_id)
+        );
+        let (port, again) = answer_link_for(&hub, &runtime, &run_id, "phone").await;
+        assert_eq!(again, path, "the same link works after the restart");
+        let (_, wait) = runtime.waits().open().remove(0);
+        assert_eq!(
+            wait.mini_app.as_ref().unwrap().revision,
+            1,
+            "the revision asked"
+        );
+
+        let (code, _, page) = raw(port, form(&path, "patron_name=Ada&email=nope&phone=")).await;
+        assert_eq!(code, 400, "checked like the app's page: {page}");
+        let (code, _, page) = raw(
+            port,
+            form(
+                &path,
+                "patron_name=Ada+Lovelace&email=ada%40example.com&phone=",
+            ),
+        )
+        .await;
+        assert_eq!(code, 200, "revision 1 doesn't need a phone: {page}");
+        let done = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(r) = runtime
+                    .history_run(&run_id)
+                    .filter(|r| r.status.is_finished())
+                {
+                    return r;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(done.status, RunStatus::Succeeded, "{:?}", done.error);
+        let shown = &done.nodes["show"].outputs.as_ref().unwrap()["display"]["value"];
+        assert_eq!(shown["answers"]["patron_name"], json!("Ada Lovelace"));
+        assert_eq!(shown["record"]["confirmation"], json!("GALA-0001"));
+        let records = gala.records.lock().unwrap().clone();
+        assert_eq!(records.len(), 1, "one record");
+        assert_eq!(records[0].0, 1, "added against the revision asked");
+        assert_eq!(records[0].2, run_id);
+        let (code, _, _) = raw(port, form(&path, "patron_name=Ada&email=a%40b.co")).await;
+        assert_eq!(code, 409, "a second answer is refused");
         hub.shutdown().await;
     });
 }

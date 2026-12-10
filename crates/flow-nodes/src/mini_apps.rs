@@ -80,6 +80,21 @@ pub struct EmailRequest {
     pub node_id: String,
 }
 
+/// A mini app's form as **Ask with mini app** asks it: the current
+/// revision's fields, ready for a page (a **Guest picks** Event field is a
+/// choice of the events open now).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppForm {
+    pub id: String,
+    pub name: String,
+    pub revision: i64,
+    pub fields: Value,
+    /// Other names a choice goes by, per field key: lower-cased name →
+    /// the option's value (an Event field's events by name, since its
+    /// options are their ids). Prefill uses them.
+    pub aliases: Map<String, Value>,
+}
+
 /// Mini apps and events, as workflow nodes see them. A mini app is named
 /// by its id, or by its URL slug (portable example files use slugs).
 #[async_trait]
@@ -113,6 +128,35 @@ pub trait MiniAppData: Send + Sync {
     /// node answers the first one's row and sends nothing.
     async fn email(&self, _req: EmailRequest) -> Result<Value, String> {
         Err(UNAVAILABLE.into())
+    }
+
+    /// **Find records**: `{ records, count }`, each record as the store
+    /// keeps it, `count` every match past the limit too. `query` is a
+    /// `flow_store::mini_apps::FindQuery` as JSON (this crate sits beside
+    /// the store, not above it).
+    async fn find(&self, _app: &str, _query: Value) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **Ask with mini app**: the app's form to ask, from its current
+    /// revision.
+    async fn form(&self, _app: &str) -> Result<AppForm, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **Ask with mini app**'s **Save the answer as a record**: [`add`],
+    /// checked against `revision` (the one that was asked) rather than the
+    /// current one.
+    ///
+    /// [`add`]: MiniAppData::add
+    async fn add_at(
+        &self,
+        _app: &str,
+        _revision: i64,
+        _values: Map<String, Value>,
+        _run: RunRef,
+    ) -> Result<Value, AddError> {
+        Err(AddError::Failed(UNAVAILABLE.into()))
     }
 }
 

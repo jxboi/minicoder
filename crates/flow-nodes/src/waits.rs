@@ -93,6 +93,13 @@ impl Waits {
         {
             wait.since = before.since;
             wait.deadline = before.deadline;
+            // Asked with a mini app: the same revision's fields and the
+            // same prefill, even if the app changed while the app was
+            // closed, so the answer is checked against what was asked.
+            if before.mini_app.is_some() && wait.mini_app.is_some() {
+                wait.fields = before.fields.clone();
+                wait.mini_app = before.mini_app.clone();
+            }
         }
         wait
     }
@@ -325,6 +332,7 @@ mod tests {
             fields: serde_json::Value::Null,
             since: now_ms(),
             deadline,
+            mini_app: None,
         }
     }
 

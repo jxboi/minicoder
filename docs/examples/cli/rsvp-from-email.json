@@ -1,20 +1,29 @@
 {
   "id": "cli-rsvp-from-email",
   "name": "RSVP from email",
-  "description": "Every 30 minutes, reads the RSVP folder in Outlook (catching up since the last run), pulls each email's patron name, address and event out with AI extract, and adds them to Gala RSVP through the same checks as its page. Each new record starts Register patron. Needs an Outlook connection, a model key and the Gala RSVP mini app.",
+  "description": "Every 30 minutes, reads the RSVP folder in Outlook (catching up since the last run), pulls each email's patron name, address, contact number and event out with AI extract, and adds them to Gala RSVP through the same checks as its page. An email with no contact number goes to Ask with mini app instead: the Gala RSVP form waits in Inbox with what the email said filled in, and the answer is saved as a record. Each new record starts Register patron. Needs an Outlook connection, a model key and the Gala RSVP mini app.",
   "nodes": [
     {
       "id": "every",
       "kind": "trigger.schedule",
       "label": "Every 30 minutes",
-      "position": { "x": 0, "y": 0 },
-      "config": { "cron": "*/30 * * * *", "timezone": "local" }
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "config": {
+        "cron": "*/30 * * * *",
+        "timezone": "local"
+      }
     },
     {
       "id": "mail",
       "kind": "data.outlook_mail",
       "label": "Read Outlook folder",
-      "position": { "x": 300, "y": 0 },
+      "position": {
+        "x": 300,
+        "y": 0
+      },
       "config": {
         "connection": "outlook",
         "account": "sam@contoso.com",
@@ -28,28 +37,49 @@
       "id": "emails",
       "kind": "data.transform",
       "label": "Each email",
-      "position": { "x": 600, "y": 0 },
-      "config": { "template": "{{ input.conversations }}" }
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ input.conversations }}"
+      }
     },
     {
       "id": "each",
       "kind": "logic.loop",
       "label": "Loop",
-      "position": { "x": 900, "y": 0 },
-      "config": { "concurrency": 1, "batchSize": 1, "collect": "each result", "continueOnError": true }
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "concurrency": 1,
+        "batchSize": 1,
+        "collect": "each result",
+        "continueOnError": true
+      }
     },
     {
       "id": "text",
       "kind": "data.transform",
       "label": "Email text",
-      "position": { "x": 300, "y": 260 },
-      "config": { "template": "From: {{ input.from.name }} <{{ input.from.address }}>\nSubject: {{ input.subject }}" }
+      "position": {
+        "x": 300,
+        "y": 260
+      },
+      "config": {
+        "template": "From: {{ input.from.name }} <{{ input.from.address }}>\nSubject: {{ input.subject }}"
+      }
     },
     {
       "id": "extract",
       "kind": "ai.extract",
       "label": "AI extract",
-      "position": { "x": 600, "y": 260 },
+      "position": {
+        "x": 600,
+        "y": 260
+      },
       "config": {
         "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"patron_name\": { \"type\": \"string\" },\n    \"email\": { \"type\": \"string\" },\n    \"contact_number\": { \"type\": \"string\" },\n    \"event\": { \"type\": \"string\", \"description\": \"The event's name as written, or empty if none is named\" },\n    \"guests\": { \"type\": \"number\" }\n  },\n  \"required\": [\"patron_name\", \"email\", \"event\"]\n}",
         "instructions": "An RSVP email for Gala RSVP. Use the sender as the patron unless the email names someone else. Leave event empty unless the email names one.",
@@ -61,20 +91,114 @@
       "id": "add",
       "kind": "output.mini_app_add",
       "label": "Add to Gala RSVP",
-      "position": { "x": 900, "y": 260 },
+      "position": {
+        "x": 1200,
+        "y": 160
+      },
       "config": {
         "miniApp": "gala-rsvp",
-        "fields": ["patron_name", "email", "contact_number", "event", "guests"],
+        "fields": [
+          "patron_name",
+          "email",
+          "contact_number",
+          "event",
+          "guests"
+        ],
         "onInvalid": "fail"
+      }
+    },
+    {
+      "id": "has_phone",
+      "kind": "logic.if",
+      "label": "Has a contact number?",
+      "position": {
+        "x": 900,
+        "y": 260
+      },
+      "config": {
+        "condition": "{{ input.contact_number is defined and input.contact_number | trim != \"\" }}"
+      }
+    },
+    {
+      "id": "ask",
+      "kind": "logic.ask",
+      "label": "Ask with Gala RSVP",
+      "position": {
+        "x": 1200,
+        "y": 380
+      },
+      "config": {
+        "message": "{{ input.patron_name }} RSVP'd by email without a contact number. Add it, check the rest, and send.",
+        "miniApp": "gala-rsvp",
+        "saveRecord": true,
+        "fields": [],
+        "timeoutMinutes": 0
       }
     }
   ],
   "edges": [
-    { "id": "e1", "source": "every", "sourcePort": "out", "target": "mail", "targetPort": "in" },
-    { "id": "e2", "source": "mail", "sourcePort": "out", "target": "emails", "targetPort": "in" },
-    { "id": "e3", "source": "emails", "sourcePort": "out", "target": "each", "targetPort": "in" },
-    { "id": "e4", "source": "each", "sourcePort": "item", "target": "text", "targetPort": "in" },
-    { "id": "e5", "source": "text", "sourcePort": "out", "target": "extract", "targetPort": "in" },
-    { "id": "e6", "source": "extract", "sourcePort": "out", "target": "add", "targetPort": "values" }
+    {
+      "id": "e1",
+      "source": "every",
+      "sourcePort": "out",
+      "target": "mail",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "mail",
+      "sourcePort": "out",
+      "target": "emails",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "emails",
+      "sourcePort": "out",
+      "target": "each",
+      "targetPort": "in"
+    },
+    {
+      "id": "e4",
+      "source": "each",
+      "sourcePort": "item",
+      "target": "text",
+      "targetPort": "in"
+    },
+    {
+      "id": "e5",
+      "source": "text",
+      "sourcePort": "out",
+      "target": "extract",
+      "targetPort": "in"
+    },
+    {
+      "id": "e6",
+      "source": "extract",
+      "sourcePort": "out",
+      "target": "has_phone",
+      "targetPort": "in"
+    },
+    {
+      "id": "e7",
+      "source": "has_phone",
+      "sourcePort": "true",
+      "target": "add",
+      "targetPort": "values"
+    },
+    {
+      "id": "e8",
+      "source": "has_phone",
+      "sourcePort": "false",
+      "target": "ask",
+      "targetPort": "values"
+    },
+    {
+      "id": "e9",
+      "source": "has_phone",
+      "sourcePort": "false",
+      "target": "ask",
+      "targetPort": "in"
+    }
   ]
 }

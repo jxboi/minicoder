@@ -97,6 +97,7 @@ impl NodeExecutor for Approve {
             fields: serde_json::Value::Null,
             since,
             deadline: deadline(since, cfg.timeout_minutes),
+            mini_app: None,
         };
         let value = input(&inputs);
         match ctx.wait(wait).await {
@@ -129,7 +130,19 @@ impl NodeExecutor for Approve {
 /// trigger's), in the app or at a signed link, then sends the typed
 /// answers to `answers`, or the input to `timeout` if no one answers in
 /// time.
-pub struct Ask;
+///
+/// **Ask with mini app** (`miniApp` set, docs/MINI-APPS-PLAN.md Phase 4)
+/// asks with that app's form in place of `fields`: its current revision,
+/// prefilled from the `values` input, the answer checked against that
+/// revision, and with `saveRecord` added to the app as a record with
+/// source `workflow`.
+pub struct Ask(pub Arc<dyn crate::MiniAppData>);
+
+impl Default for Ask {
+    fn default() -> Self {
+        Self(Arc::new(crate::NoMiniApps))
+    }
+}
 
 /// The port a Wait for answers node's answers go to.
 pub const ANSWERS_PORT: &str = "answers";
@@ -141,6 +154,11 @@ pub struct AskConfig {
     pub fields: Value,
     /// 0 waits until answered.
     pub timeout_minutes: f64,
+    /// Ask with this mini app's form (its id or slug) in place of
+    /// `fields`. Empty: the node's own fields.
+    pub mini_app: String,
+    /// With a mini app: add the answer to it as a record.
+    pub save_record: bool,
 }
 
 impl Default for AskConfig {
@@ -149,6 +167,8 @@ impl Default for AskConfig {
             message: "A few details, please".into(),
             fields: Value::Array(Vec::new()),
             timeout_minutes: 0.0,
+            mini_app: String::new(),
+            save_record: false,
         }
     }
 }
@@ -162,25 +182,69 @@ impl NodeExecutor for Ask {
         ctx: &NodeContext,
     ) -> Result<Ports, NodeError> {
         let cfg: AskConfig = crate::config::parse(config)?;
-        let fields = super::form::fields(&json!({ "fields": cfg.fields }));
+        let app = cfg.mini_app.trim();
+        let (asked, mini_app) = if app.is_empty() {
+            (cfg.fields.clone(), None)
+        } else {
+            let form = self.0.form(app).await.map_err(NodeError)?;
+            let fields = super::form::fields(&json!({ "fields": form.fields }));
+            let mut known = match inputs.get("values") {
+                Some(Value::Object(o)) => o.clone(),
+                Some(Value::Null) | None => serde_json::Map::new(),
+                Some(other) => {
+                    return Err(NodeError(format!(
+                        "Values should be an object of answers by field key, not {other}"
+                    )));
+                }
+            };
+            // "gala night" from an email names the event whose id the
+            // Event field's choice holds.
+            for (key, names) in &form.aliases {
+                if let Some(Value::String(given)) = known.get(key)
+                    && let Some(v) = names.get(given.trim().to_lowercase().as_str())
+                {
+                    known.insert(key.clone(), v.clone());
+                }
+            }
+            let prefill = super::form::prefill(&fields, &known);
+            let wait_app = flow_core::run::WaitMiniApp {
+                id: form.id,
+                name: form.name,
+                revision: form.revision,
+                prefill: Value::Object(prefill),
+                save: cfg.save_record,
+            };
+            (form.fields, Some(Box::new(wait_app)))
+        };
+        let fields = super::form::fields(&json!({ "fields": asked }));
         if fields.iter().all(|f| f.ty == "hidden") {
-            return Err(NodeError::new("add at least one field to fill in"));
+            return Err(NodeError::new(if mini_app.is_some() {
+                "this mini app has no fields to fill in"
+            } else {
+                "add at least one field to fill in"
+            }));
         }
         let scope = scope_with_input(&ctx.scope, &inputs);
         let message = template::render(&cfg.message, &scope)?;
         let since = crate::now_ms();
         let wait = Wait {
             key: ctx.wait_key(None),
-            node: String::new(),
-            iteration: None,
+            node: ctx.node_id.clone(),
+            iteration: ctx.iteration,
             kind: WaitKind::Form,
             message: message.trim().to_string(),
             options: Vec::new(),
             correlation: None,
-            fields: cfg.fields.clone(),
+            fields: asked,
             since,
             deadline: deadline(since, cfg.timeout_minutes),
+            mini_app,
         };
+        // A run restored after a restart asks with the revision it asked
+        // before, so the answer given meanwhile is checked against it.
+        let wait = ctx.waits.prepare(&ctx.run_id, wait);
+        let fields = super::form::fields(&json!({ "fields": wait.fields }));
+        let mini_app = wait.mini_app.clone();
         let value = input(&inputs);
         match ctx.wait(wait).await {
             Some(answer) => {
@@ -189,10 +253,26 @@ impl NodeExecutor for Ask {
                 // is the same whichever way it came.
                 let answers = super::form::validate(&fields, &given).unwrap_or(given);
                 ctx.log(format!("answered (via {})", answer.via));
-                Ok(out(
-                    ANSWERS_PORT,
-                    json!({ "answers": answers, "via": answer.via, "input": value }),
-                ))
+                let mut got = json!({ "answers": answers, "via": answer.via, "input": value });
+                if let Some(app) = mini_app.filter(|a| a.save) {
+                    let run = crate::mini_apps::RunRef {
+                        run_id: ctx.run_id.clone(),
+                        workflow_id: ctx.workflow_id.clone(),
+                    };
+                    let added = self
+                        .0
+                        .add_at(&app.id, app.revision, answers, run)
+                        .await
+                        .map_err(|e| NodeError(e.message()))?;
+                    ctx.log(format!(
+                        "saved as {} in {}",
+                        added["confirmation"].as_str().unwrap_or("a record"),
+                        app.name
+                    ));
+                    got["record"] = added["record"].clone();
+                    got["status"] = added["status"].clone();
+                }
+                Ok(out(ANSWERS_PORT, got))
             }
             None => {
                 ctx.log("no answer in time");
@@ -272,6 +352,7 @@ impl NodeExecutor for WaitForWebhook {
             fields: serde_json::Value::Null,
             since,
             deadline: deadline(since, cfg.timeout_minutes),
+            mini_app: None,
         };
         let value = input(&inputs);
         match ctx.wait(wait).await {
@@ -350,7 +431,10 @@ pub(crate) fn builtins() -> Vec<Builtin> {
                         "Pause until someone fills in a few fields",
                         "clipboard-pen",
                     ),
-                    vec![port("in", "Input", Any)],
+                    vec![
+                        port("in", "Input", Any),
+                        port("values", "Values", Object),
+                    ],
                     vec![
                         port(ANSWERS_PORT, "Answers", Object),
                         port(TIMEOUT_PORT, "No answer", Object),
@@ -362,6 +446,20 @@ pub(crate) fn builtins() -> Vec<Builtin> {
                         about(
                             text("Question", "A few details, please", Some("template")),
                             "What the person is asked, above the fields. Shown in Preview, the Inbox and the answer link.",
+                        ),
+                    ),
+                    (
+                        "miniApp",
+                        about(
+                            json!({ "type": "string", "title": "Ask with mini app", "default": "", "x-widget": "mini_app_ask" }),
+                            "Ask with a mini app's form in place of the fields below, prefilled from Values (an object of answers by field key). The answer is checked against the app's current fields.",
+                        ),
+                    ),
+                    (
+                        "saveRecord",
+                        about(
+                            requires(boolean("Save the answer as a record", false), "miniApp"),
+                            "With a mini app: add the answer to it as a record with source workflow, which starts its Mini app submitted workflows. Answers then also carries record and status.",
                         ),
                     ),
                     (
@@ -384,7 +482,7 @@ pub(crate) fn builtins() -> Vec<Builtin> {
                 ],
             )
             .summary("message"),
-            |_| Arc::new(Ask),
+            |deps| Arc::new(Ask(deps.mini_apps.clone())),
         ),
         Builtin::runs(
             cfg(
@@ -457,7 +555,8 @@ mod tests {
             ]
         });
         let task = tokio::spawn(async move {
-            Ask.execute(out("in", json!({ "group": 7 })), &config, &c)
+            Ask::default()
+                .execute(out("in", json!({ "group": 7 })), &config, &c)
                 .await
         });
         let (run, wait) = opened(&waits).await;
@@ -499,6 +598,168 @@ mod tests {
         );
     }
 
+    /// A mini app whose form changes after the first ask: revision 1
+    /// asks name and email, revision 2 adds a required phone.
+    #[derive(Default)]
+    struct Gala {
+        revision: std::sync::Mutex<i64>,
+        added: std::sync::Mutex<Vec<(i64, serde_json::Map<String, Value>)>>,
+    }
+
+    #[async_trait]
+    impl crate::MiniAppData for Gala {
+        async fn summary(&self, _: &str, _: &str) -> Result<Value, String> {
+            unreachable!()
+        }
+        async fn add(
+            &self,
+            _: &str,
+            _: serde_json::Map<String, Value>,
+            _: crate::mini_apps::RunRef,
+        ) -> Result<Value, crate::mini_apps::AddError> {
+            unreachable!("asks add at the revision asked")
+        }
+        async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
+            unreachable!()
+        }
+        async fn availability(&self, _: &str) -> Result<Value, String> {
+            unreachable!()
+        }
+        async fn form(&self, app: &str) -> Result<crate::mini_apps::AppForm, String> {
+            assert_eq!(app, "gala-rsvp");
+            let revision = *self.revision.lock().unwrap();
+            let mut fields = vec![
+                json!({ "label": "Name", "name": "patron_name", "type": "text", "required": true }),
+                json!({ "label": "Email", "name": "email", "type": "email", "required": true }),
+            ];
+            if revision > 1 {
+                fields.push(
+                    json!({ "label": "Phone", "name": "phone", "type": "phone", "required": true }),
+                );
+            }
+            Ok(crate::mini_apps::AppForm {
+                id: "app-1".into(),
+                name: "Gala RSVP".into(),
+                revision,
+                fields: Value::Array(fields),
+                aliases: Default::default(),
+            })
+        }
+        async fn add_at(
+            &self,
+            app: &str,
+            revision: i64,
+            values: serde_json::Map<String, Value>,
+            run: crate::mini_apps::RunRef,
+        ) -> Result<Value, crate::mini_apps::AddError> {
+            assert_eq!((app, run.run_id.as_str()), ("app-1", "run-9"));
+            self.added.lock().unwrap().push((revision, values.clone()));
+            Ok(json!({
+                "record": { "id": "rec-1", "revision": revision, "values": values, "source": "workflow" },
+                "status": "",
+                "confirmation": "GALA-0001",
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn ask_with_a_mini_app_prefills_checks_its_revision_and_saves_a_record() {
+        let gala = Arc::new(Gala::default());
+        *gala.revision.lock().unwrap() = 1;
+        let waits = Waits::new();
+        let mut c = NodeContext::new(
+            "run-9",
+            "ask",
+            json!({}),
+            json!({}),
+            tokio_util::sync::CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .with_waits(waits.clone());
+        c.workflow_id = "wf".into();
+        let config = json!({ "message": "A phone number for {{ input.who }}?", "miniApp": "gala-rsvp", "saveRecord": true, "fields": [{ "name": "ignored", "type": "text" }] });
+        let mut inputs = out("in", json!({ "who": "Ada" }));
+        inputs.insert(
+            "values".into(),
+            json!({ "patron_name": "Ada", "email": "not an email", "extra": "dropped" }),
+        );
+        let node = Ask(gala.clone());
+        let (cfg, ins, ctx) = (config.clone(), inputs.clone(), c.clone());
+        let task = tokio::spawn(async move { node.execute(ins, &cfg, &ctx).await });
+        let (run, first) = opened(&waits).await;
+        let app = first.mini_app.clone().expect("asked with the mini app");
+        assert_eq!(
+            (app.id.as_str(), app.name.as_str(), app.revision, app.save),
+            ("app-1", "Gala RSVP", 1, true)
+        );
+        assert_eq!(
+            app.prefill,
+            json!({ "patron_name": "Ada" }),
+            "only answers that pass their field's check"
+        );
+        assert_eq!(
+            first.fields.as_array().unwrap().len(),
+            2,
+            "the app's fields, not the node's"
+        );
+        assert_eq!(first.message, "A phone number for Ada?");
+
+        // The app quits with the wait open; the form gains a required
+        // phone meanwhile. The restored run asks the revision it asked.
+        task.abort();
+        let _ = task.await;
+        *gala.revision.lock().unwrap() = 2;
+        waits.remember(&run, std::slice::from_ref(&first));
+        let wrong = Answer {
+            via: "link".into(),
+            data: json!({ "patron_name": "Ada", "email": "nope" }),
+            ..Answer::default()
+        };
+        assert!(
+            waits
+                .preload(&run, &first, wrong)
+                .unwrap_err()
+                .contains("Email")
+        );
+        let node = Ask(gala.clone());
+        let task = tokio::spawn(async move { node.execute(inputs, &config, &c).await });
+        let (_, again) = opened(&waits).await;
+        assert_eq!(again.mini_app.as_ref().unwrap().revision, 1);
+        assert_eq!(again.fields, first.fields);
+        waits
+            .answer(
+                &run,
+                &again.key,
+                Answer {
+                    via: "inbox".into(),
+                    data: json!({ "patron_name": "Ada Lovelace", "email": "ada@example.com" }),
+                    ..Answer::default()
+                },
+            )
+            .unwrap();
+        let ports = task.await.unwrap().unwrap();
+        let got = &ports[ANSWERS_PORT];
+        assert_eq!(got["answers"]["email"], "ada@example.com");
+        assert_eq!(got["record"]["id"], "rec-1");
+        assert_eq!(got["via"], "inbox");
+        let added = gala.added.lock().unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].0, 1, "saved against the revision asked");
+    }
+
+    #[tokio::test]
+    async fn ask_with_a_mini_app_needs_the_apps_database() {
+        let err = Ask::default()
+            .execute(
+                Ports::new(),
+                &json!({ "miniApp": "gala-rsvp" }),
+                &NodeContext::detached(json!({})),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.0.contains("database"), "{err:?}");
+    }
+
     #[tokio::test]
     async fn ask_takes_the_timeout_port_when_no_one_answers() {
         let waits = Waits::new();
@@ -507,12 +768,12 @@ mod tests {
             "fields": [{ "name": "room", "type": "text" }],
             "timeoutMinutes": 0.0005
         });
-        let ports = Ask
+        let ports = Ask::default()
             .execute(out("in", json!("x")), &config, &c)
             .await
             .unwrap();
         assert_eq!(ports[TIMEOUT_PORT], json!({ "input": "x" }));
-        let empty = Ask
+        let empty = Ask::default()
             .execute(Ports::new(), &json!({ "fields": [] }), &ctx(&waits))
             .await
             .unwrap_err();

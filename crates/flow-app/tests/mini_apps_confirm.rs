@@ -349,7 +349,16 @@ fn four_sign_ups_from_one_address_send_three_and_hold_one() {
     let _rt = &w.rt;
     session(async || {
         let app = w.app();
-        let gala = setup(&app, patron(|c| c["approve"] = json!(false))).await;
+        // Register patron's own check (Phase 4) would show the repeats as
+        // Already registered and email them nothing: off here, so the
+        // outbox's per-address limit is what holds the fourth.
+        let mut wf = patron(|c| c["approve"] = json!(false));
+        for n in &mut wf.nodes {
+            if n.id == "again" {
+                n.config["condition"] = json!("{{ false }}");
+            }
+        }
+        let gala = setup(&app, wf).await;
         let mut ids = Vec::new();
         for n in 1..=4 {
             // Two get seats, two find it full: four emails to one address.

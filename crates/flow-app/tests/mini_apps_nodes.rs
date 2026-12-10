@@ -33,8 +33,14 @@ fn values(v: Value) -> Map<String, Value> {
 /// script does through `POST /api/<command>`: the event, then the app
 /// linked to it. Answers the app's id.
 async fn load_gala(app: &AppServices) -> String {
+    load_gala_with(app, |_| {}).await
+}
+
+/// [`load_gala`], with the event changed first.
+async fn load_gala_with(app: &AppServices, change: impl FnOnce(&mut Value)) -> String {
     let path = repo().join("docs/examples/cli/mini-apps/gala-rsvp.json");
-    let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    change(&mut file["event"]);
     let draft: EventDraft = serde_json::from_value(file["event"].clone()).unwrap();
     let event = app.events.save(draft).await.unwrap();
     let mut draft: MiniAppDraft = serde_json::from_value(file["miniApp"].clone()).unwrap();
@@ -101,12 +107,13 @@ fn rsvp_example_release_check() {
     let ms = rt.block_on(FakeMicrosoft::start());
     let keys = Arc::new(flow_ai::MemoryKeys::default());
     // AI extract's answers, one per email, newest email first (the order
-    // the loop takes them in).
+    // the loop takes them in). Each has a contact number, so none goes to
+    // Ask with mini app (Phase 4's check is below).
     let model = Arc::new(
         Scripted::new()
-            .text(r#"{"patron_name":"Bo Chen","email":"bo@acme.test","event":"gala night"}"#)
-            .text(r#"{"patron_name":"Cy Tan","email":"cy@acme.test","event":"Gala Night","guests":1}"#)
-            .text(r#"{"patron_name":"Dee Lim","email":"dee@acme.test","event":""}"#),
+            .text(r#"{"patron_name":"Bo Chen","email":"bo@acme.test","contact_number":"+65 6000 0001","event":"gala night"}"#)
+            .text(r#"{"patron_name":"Cy Tan","email":"cy@acme.test","contact_number":"+65 6000 0002","event":"Gala Night","guests":1}"#)
+            .text(r#"{"patron_name":"Dee Lim","email":"dee@acme.test","contact_number":"+65 6000 0003","event":""}"#),
     );
     let ai = Arc::new(flow_ai::Ai::with_provider(model.clone()));
     let host = Arc::new(Host::default());
@@ -225,6 +232,157 @@ fn rsvp_example_release_check() {
             .await
             .unwrap();
         assert_eq!(app.mini_apps.delete(&gala, confirmed).await.unwrap(), flow_app::mini_apps::MiniAppDeleteResult::Deleted { records: 3 });
+    });
+}
+
+/// MINI-APPS-PLAN Phase 4's release check: *Register patron* finds the
+/// earlier RSVP from the same email and says "Already registered" (no
+/// second email); *RSVP from email* sends an email with no contact number
+/// to **Ask with mini app**, which waits in the Inbox with the name and
+/// email filled in, and answering it adds the record and starts *Register
+/// patron*.
+#[test]
+fn phase_4_finds_repeat_rsvps_and_asks_for_missing_answers() {
+    let dir = scratch("mini-apps-find-ask");
+    let path = dir.join("minicoder.db");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let ms = rt.block_on(FakeMicrosoft::start());
+    let keys = Arc::new(flow_ai::MemoryKeys::default());
+    let model = Arc::new(Scripted::new().text(
+        r#"{"patron_name":"Eve Ng","email":"eve@acme.test","event":"gala night","guests":2}"#,
+    ));
+    let ai = Arc::new(flow_ai::Ai::with_provider(model));
+    let app =
+        services_with_microsoft_ai(&path, Arc::new(Host::default()), ms.microsoft(), keys, ai);
+
+    rt.block_on(async {
+        connect(&app).await;
+        reconnect_to_send(&app, true).await;
+        let gala = load_gala_with(&app, |e| e["quota"] = json!(10)).await;
+        let mut patron = example("register-patron.json");
+        for node in &mut patron.nodes {
+            if node.kind == flow_nodes::kinds::MINI_APP_EMAIL {
+                node.config["approve"] = false.into();
+            }
+        }
+        let mut email = example("rsvp-from-email.json");
+        for n in &mut email.nodes {
+            if n.id == "mail" {
+                n.config["folder"] = json!(RSVP_FOLDER);
+                n.config["account"] = json!(ACCOUNT);
+            }
+        }
+        app.db.with(|s| s.import(&patron)).unwrap();
+        app.db.with(|s| s.import(&email)).unwrap();
+        flow_app::triggers::enable(&app.db, &app.triggers, PATRON)
+            .await
+            .unwrap();
+        let shown = |r: &RunRecord, node: &str| {
+            r.nodes
+                .get(node)
+                .and_then(|n| n.outputs.clone())
+                .map(|o| o["display"]["value"].clone())
+        };
+
+        // The first RSVP from Ada is emailed; the second, with the address
+        // in other capitals, is Already registered and isn't.
+        for (n, address) in [(1, "ada@example.com"), (2, "  Ada@Example.COM")] {
+            app.mini_apps
+                .submit(
+                    &gala,
+                    values(json!({ "patron_name": "Ada Lovelace", "email": address, "event": "Gala Night" })),
+                )
+                .await
+                .unwrap();
+            runs_of(&app, PATRON, n).await;
+        }
+        let runs = runs_of(&app, PATRON, 2).await;
+        let (first, second) = if runs[0].started_at <= runs[1].started_at {
+            (&runs[0], &runs[1])
+        } else {
+            (&runs[1], &runs[0])
+        };
+        assert_eq!(first.status, RunStatus::Succeeded, "{:?}", first.error);
+        assert_eq!(second.status, RunStatus::Succeeded, "{:?}", second.error);
+        assert_eq!(first.nodes["earlier"].outputs.as_ref().unwrap()["count"], json!(1));
+        assert_eq!(shown(first, "already"), None, "the first RSVP isn't a repeat");
+        let said = shown(second, "already").expect("the second RSVP says so");
+        assert!(
+            said.as_str().unwrap().contains("is already registered: 2 RSVPs from this email"),
+            "{said}"
+        );
+        let found = &second.nodes["earlier"].outputs.as_ref().unwrap()["records"];
+        assert_eq!(found.as_array().unwrap().len(), 2);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(sends(&ms, 1).await.len(), 1, "one email, for the first RSVP only");
+
+        // Eve's email names no contact number: RSVP from email asks with
+        // the mini app instead of adding it.
+        ms.deliver(RSVP_FOLDER, rsvp_email("m-eve", "RSVP: Gala Night", "Eve", 1));
+        let request = RunRequest::new(email.clone(), json!({})).with_options(flow_engine::RunOptions {
+            trigger: Some("every".into()),
+            ..Default::default()
+        });
+        let started = app.runtime.start(request, Arc::new(|_| {})).unwrap();
+        let run_id = started.run_id.clone();
+        let asked = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let open = flow_app::waits::open(&app.runtime, &app.triggers).await;
+                if let Some(w) = open.into_iter().find(|w| w.run_id == run_id) {
+                    return w;
+                }
+                if let Some(r) = app.runtime.history_run(&run_id).filter(|r| r.status.is_finished()) {
+                    panic!("the run ended without asking: {}", serde_json::to_string(&r).unwrap());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the run asks in the Inbox");
+        assert_eq!(asked.workflow_id, EMAIL);
+        let wait = &asked.wait;
+        assert_eq!(wait.kind, flow_core::run::WaitKind::Form);
+        assert!(wait.message.starts_with("Eve Ng RSVP'd by email without a contact number"), "{}", wait.message);
+        let mini = wait.mini_app.as_ref().expect("asked with Gala RSVP");
+        assert_eq!((mini.id.as_str(), mini.name.as_str(), mini.save), (gala.as_str(), "Gala RSVP", true));
+        let event_id = app.events.list().await.unwrap()[0].id.clone();
+        assert_eq!(
+            mini.prefill,
+            json!({ "patron_name": "Eve Ng", "email": "eve@acme.test", "event": event_id, "guests": 2 }),
+            "what the email said, the event matched by name"
+        );
+        assert!(asked.link.as_deref().is_some_and(|l| l.contains("/answer/")), "{:?}", asked.link);
+
+        // An answer the app's checks refuse is refused here too.
+        let wrong = flow_app::waits::answer(
+            &app.runtime,
+            &run_id,
+            &wait.key,
+            None,
+            None,
+            json!({ "patron_name": "Eve Ng", "email": "eve" }),
+            "inbox",
+        )
+        .unwrap_err();
+        assert!(wrong.contains("Email"), "{wrong}");
+        let mut answer = mini.prefill.clone();
+        answer["contact_number"] = json!("+65 6000 0004");
+        flow_app::waits::answer(&app.runtime, &run_id, &wait.key, None, None, answer, "inbox").unwrap();
+        let done = started.wait().await.unwrap();
+        assert_eq!(done.status, RunStatus::Succeeded, "{:?}", done.error);
+
+        let records = app.mini_apps.records(&gala, RecordQuery::default()).await.unwrap().records;
+        let eve = &records[0];
+        assert_eq!(eve.values["patron_name"], "Eve Ng");
+        assert_eq!(eve.values["contact_number"], "+65 6000 0004");
+        assert_eq!((eve.source, eve.status), (RecordSource::Workflow, Some(RecordStatus::Confirmed)));
+        assert_eq!(eve.source_run.as_deref(), Some(run_id.as_str()));
+        assert_eq!(eve.seats, 1);
+        // It starts Register patron like any record: Eve is emailed.
+        let runs = runs_of(&app, PATRON, 3).await;
+        assert!(runs.iter().all(|r| r.status == RunStatus::Succeeded));
+        let sent = sends(&ms, 2).await;
+        assert!(sent.iter().any(|(_, html)| html.contains("Hi Eve Ng,")), "{sent:?}");
     });
 }
 
@@ -446,5 +604,32 @@ fn add_to_mini_app_checks_like_the_page_and_bindings_are_checked() {
             .await
             .unwrap_err();
         assert_eq!(refused, "got: “Guestbook” has no field `phone`");
+
+        // Find records' filters and Ask with mini app are checked too.
+        let (_, mut count) = guestbook_workflows(&id);
+        count.id = "count-2".into();
+        count.nodes.push(serde_json::from_value(json!({
+            "id": "find", "kind": "data.mini_app_find", "label": "Find", "position": { "x": 0, "y": 200 },
+            "config": { "miniApp": "guestbook", "filters": [
+                { "field": "email", "op": "equals", "value": "{{ nodes.got.output.email }}" },
+                { "field": "phone", "op": "is_empty", "value": "" }
+            ] }
+        })).unwrap());
+        count.nodes.push(serde_json::from_value(json!({
+            "id": "ask", "kind": "logic.ask", "label": "Ask", "position": { "x": 300, "y": 200 },
+            "config": { "miniApp": "no-such-app", "fields": [] }
+        })).unwrap());
+        app.db.with(|s| s.import(&count)).unwrap();
+        let refused = flow_app::triggers::enable(&app.db, &app.triggers, "count-2")
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("Find: “Guestbook” has no field `phone`"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("Ask: there's no mini app “no-such-app”"),
+            "{refused}"
+        );
     });
 }

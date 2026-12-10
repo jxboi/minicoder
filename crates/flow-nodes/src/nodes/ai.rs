@@ -519,6 +519,7 @@ async fn ask(ctx: &NodeContext, name: &str, arg: &Value) -> Option<String> {
         fields: serde_json::Value::Null,
         since: crate::now_ms(),
         deadline: None,
+        mini_app: None,
     };
     let answer = ctx.wait(wait).await?;
     if answer.choice.as_deref() == Some(ALLOW) {

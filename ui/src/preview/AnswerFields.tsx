@@ -1,6 +1,7 @@
 // A Wait for answers node's fields, to fill in from Preview's Waits card
 // or the Inbox. Checked by the same rules as the answer link
-// (`form-fields.ts`); errors show once Send has been pressed.
+// (`form-fields.ts`); errors show once Send has been pressed. Asked with a
+// mini app, they start from what the run already knew (its prefill).
 import { useMemo, useState } from "react";
 import { Link2, Send } from "lucide-react";
 import { fieldError, formFields, initialValue, typedValue } from "../lib/form-fields";
@@ -15,9 +16,17 @@ export function AnswerFields({ w, idPrefix }: { w: OpenWait; idPrefix: string })
   const typed = useWaits((s) => s.drafts[id]);
   const [tried, setTried] = useState(false);
   const busy = useWaits((s) => !!s.busy[waitId(w)]);
+  // Ask with mini app: what the run already knew, filled in to start with.
+  const prefill = useMemo(() => {
+    const p = w.wait.miniApp?.prefill;
+    return p && typeof p === "object" && !Array.isArray(p) ? (p as Record<string, JsonValue>) : {};
+  }, [w.wait.miniApp?.prefill]);
   const value = (name: string) => {
     const f = fields.find((x) => x.name === name)!;
-    return initialValue(f, typed && Object.hasOwn(typed, name) ? typed[name] : f.type === "checkbox" ? false : "");
+    if (typed && Object.hasOwn(typed, name)) return initialValue(f, typed[name]);
+    const known = prefill[name];
+    if (known != null) return initialValue(f, Array.isArray(known) ? known.map(String) : typeof known === "boolean" ? known : String(known));
+    return initialValue(f, f.type === "checkbox" ? false : "");
   };
   const errors = fields.map((f) => fieldError(f, value(f.name)));
   const send = async () => {

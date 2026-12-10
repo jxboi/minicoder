@@ -721,6 +721,118 @@
     }
   },
   {
+    "kind": "data.mini_app_find",
+    "label": "Find records",
+    "category": "data",
+    "description": "Look up a mini app's records, such as an earlier sign-up from the same email",
+    "icon": "search",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "records",
+        "label": "Records",
+        "type": "list",
+        "multiple": false
+      },
+      {
+        "id": "count",
+        "label": "Count",
+        "type": "number",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "createdAfter": {
+          "default": "",
+          "description": "A date (2027-01-12), a date and time, or milliseconds. Empty: any time.",
+          "title": "Created after",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "createdBefore": {
+          "default": "",
+          "description": "Records that arrived before this. Empty: up to now.",
+          "title": "Created before",
+          "type": "string",
+          "x-widget": "template"
+        },
+        "filters": {
+          "default": [],
+          "description": "Every filter must match. Equals ignores case; values can use templates, e.g. {{ nodes.trigger.output.email }}.",
+          "items": {
+            "properties": {
+              "field": {
+                "title": "Field",
+                "type": "string"
+              },
+              "op": {
+                "enum": [
+                  "equals",
+                  "contains",
+                  "is_empty"
+                ],
+                "title": "Is",
+                "type": "string"
+              },
+              "value": {
+                "title": "Value",
+                "type": "string",
+                "x-widget": "template"
+              }
+            },
+            "type": "object"
+          },
+          "title": "Filters",
+          "type": "array",
+          "x-widget": "mini_app_filters"
+        },
+        "limit": {
+          "default": 20.0,
+          "description": "The most records to output (up to 500). Count is every match.",
+          "maximum": 500.0,
+          "minimum": 1.0,
+          "title": "Limit",
+          "type": "number"
+        },
+        "miniApp": {
+          "default": "",
+          "description": "Its records are checked against the app's current fields.",
+          "title": "Mini app",
+          "type": "string",
+          "x-widget": "mini_app"
+        },
+        "sort": {
+          "default": "newest",
+          "description": "By when each record arrived.",
+          "enum": [
+            "newest",
+            "oldest"
+          ],
+          "title": "Sort",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "miniApp",
+        "filters",
+        "createdAfter",
+        "createdBefore",
+        "sort",
+        "limit"
+      ],
+      "x-summary": "miniApp"
+    }
+  },
+  {
     "kind": "data.event_availability",
     "label": "Event availability",
     "category": "data",
@@ -1876,6 +1988,12 @@
         "label": "Input",
         "type": "any",
         "multiple": false
+      },
+      {
+        "id": "values",
+        "label": "Values",
+        "type": "object",
+        "multiple": false
       }
     ],
     "outputs": [
@@ -1977,6 +2095,20 @@
           "type": "string",
           "x-widget": "template"
         },
+        "miniApp": {
+          "default": "",
+          "description": "Ask with a mini app's form in place of the fields below, prefilled from Values (an object of answers by field key). The answer is checked against the app's current fields.",
+          "title": "Ask with mini app",
+          "type": "string",
+          "x-widget": "mini_app_ask"
+        },
+        "saveRecord": {
+          "default": false,
+          "description": "With a mini app: add the answer to it as a record with source workflow, which starts its Mini app submitted workflows. Answers then also carries record and status.",
+          "title": "Save the answer as a record",
+          "type": "boolean",
+          "x-requires": "miniApp"
+        },
         "timeoutMinutes": {
           "default": 0.0,
           "description": "Give up after this long and send the input to No answer; 0 waits until answered.",
@@ -1989,6 +2121,8 @@
       "type": "object",
       "x-order": [
         "message",
+        "miniApp",
+        "saveRecord",
         "fields",
         "timeoutMinutes"
       ],

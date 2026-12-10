@@ -92,7 +92,17 @@ mod tests {
                 }
                 _ => None,
             };
-            if n.kind == crate::kinds::MINI_APP_ADD {
+            if n.kind == crate::kinds::MINI_APP_FIND {
+                // Up to the limit, and every match.
+                let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ids, ["records", "count"], "{}", n.kind);
+            } else if n.kind == crate::kinds::ASK {
+                // Values prefills Ask with mini app's form.
+                let ins: Vec<_> = n.inputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ins, ["in", "values"], "{}", n.kind);
+                let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ids, ["answers", "timeout"], "{}", n.kind);
+            } else if n.kind == crate::kinds::MINI_APP_ADD {
                 // The record it added and its status, or what was wrong.
                 let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
                 assert_eq!(ids, ["record", "status", "errors"], "{}", n.kind);

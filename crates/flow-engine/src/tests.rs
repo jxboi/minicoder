@@ -126,6 +126,7 @@ impl NodeExecutor for Ask {
                 fields: serde_json::Value::Null,
                 since: flow_nodes::now_ms(),
                 deadline: None,
+                mini_app: None,
             })
             .await;
         let mut out = Ports::new();
@@ -1573,6 +1574,7 @@ async fn a_resumed_run_keeps_what_settled_and_runs_the_rest() {
         fields: serde_json::Value::Null,
         since: 0,
         deadline: None,
+        mini_app: None,
     };
     h.engine
         .waits()
