@@ -48,3 +48,29 @@ export function invalidDateRangeMessage(from: string, to: string, locale?: strin
   const end = formatFilterDate(to, locale);
   return `Invalid date range: From (${start}) is after To (${end}). Move From to ${end} or earlier, or move To to ${start} or later.`;
 }
+
+export type DatePreset = "any" | "today" | "last7" | "custom";
+
+/** A Date's local calendar day as YYYY-MM-DD. */
+export function localDay(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The From/To local calendar days of a quick date preset (#264). */
+export function datePresetRange(preset: "today" | "last7", now: Date = new Date()): { from: string; to: string } {
+  const to = localDay(now);
+  if (preset === "today") return { from: to, to };
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  return { from: localDay(start), to };
+}
+
+/** Which quick preset, if any, a From/To pair matches today (#264). */
+export function datePresetOf(from: string, to: string, now: Date = new Date()): DatePreset {
+  if (!from && !to) return "any";
+  for (const preset of ["today", "last7"] as const) {
+    const range = datePresetRange(preset, now);
+    if (range.from === from && range.to === to) return preset;
+  }
+  return "custom";
+}

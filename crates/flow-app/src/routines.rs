@@ -789,6 +789,14 @@ fn changed_message(draft: bool, tests: bool, active: Option<i64>) -> String {
     )
 }
 
+/// Text as the runner's pages write it (see `flow_trigger::html::escape`).
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// Where a Webhook trigger is served, below `/hooks/` (a Form trigger,
 /// below `/forms/`).
 fn webhook_path(workflow_id: &str, config: &Value) -> String {
@@ -2446,6 +2454,122 @@ impl Routines {
                     },
                     _ if r.status().is_success() => (false, "The address responded, but it did not serve this Mini App. Check the address in Settings → Routines.".into()),
                     _ => (false, format!("The address answered {status} without serving this Mini App.")),
+                };
+                LinkTest {
+                    ok,
+                    status: Some(status),
+                    message,
+                }
+            }
+        })
+    }
+
+    /// **Test link** for a published workflow's Form trigger (#259): fetches
+    /// the exact link Live shows and checks that it serves this form, open
+    /// for answers. It only reads the page: nothing is submitted.
+    pub async fn test_form_link(&self, workflow_id: &str, url: &str) -> AppResult<LinkTest> {
+        let settings = self.settings();
+        let id = workflow_id.to_string();
+        let wanted = url.to_string();
+        let port = settings.webhook_port;
+        let served = settings.published_webhooks;
+        let expected = self
+            .db
+            .call(move |s| {
+                let Some(published) = s.published(&id)? else {
+                    return Ok(None);
+                };
+                let revision = s.revision(&published.revision_id)?;
+                Ok(revision
+                    .workflow
+                    .nodes
+                    .iter()
+                    .filter(|n| n.kind == FORM)
+                    .find(|n| flow_trigger::form_url(port, &webhook_path(&id, &n.config)) == wanted)
+                    .map(|n| {
+                        let title = n.config["title"]
+                            .as_str()
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or("Form")
+                            .to_string();
+                        (title, revision.number)
+                    }))
+            })
+            .await?;
+        if !served {
+            return Ok(LinkTest {
+                ok: false,
+                status: None,
+                message: "Published webhooks and forms are off in Settings → Routines, so nothing serves this link.".into(),
+            });
+        }
+        let Some((title, number)) = expected else {
+            return Err(
+                "This link isn't a Form trigger of the workflow's published revision".into(),
+            );
+        };
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?;
+        let local = reqwest::Url::parse(url)
+            .ok()
+            .and_then(|u| {
+                u.host_str()
+                    .map(|h| matches!(h, "127.0.0.1" | "localhost" | "::1" | "[::1]"))
+            })
+            .unwrap_or(false);
+        let only_here = if local {
+            " It's a link for this computer only, so this doesn't show that another device can reach it."
+        } else {
+            ""
+        };
+        Ok(match client.get(url).send().await {
+            Err(e) => LinkTest {
+                ok: false,
+                status: None,
+                message: format!(
+                    "Couldn't reach this link ({}). Is the background runner running?",
+                    if e.is_timeout() {
+                        "it timed out"
+                    } else {
+                        "nothing answered"
+                    }
+                ),
+            },
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let success = r.status().is_success();
+                let body = r.text().await.unwrap_or_default();
+                let heading = format!("<h1>{}</h1>", escape_html(&title));
+                let (ok, message) = if success
+                    && body.contains(&heading)
+                    && body.contains(r#"<form method="post">"#)
+                {
+                    (
+                        true,
+                        format!(
+                            "The link opens “{title}” from r{number} and is taking answers. Nothing was submitted.{only_here}"
+                        ),
+                    )
+                } else if body.contains("This form is paused") {
+                    (
+                        false,
+                        "The runner answered, but this form is paused, so it isn't taking answers."
+                            .to_string(),
+                    )
+                } else if status == 404 {
+                    (false, "The runner answered, but this form isn't open: its workflow's triggers are off.".to_string())
+                } else if success {
+                    (
+                        false,
+                        format!(
+                            "The link answered, but not with “{title}” taking answers. Publish again, or check the runner."
+                        ),
+                    )
+                } else {
+                    (false, format!("The form answered {status}."))
                 };
                 LinkTest {
                     ok,

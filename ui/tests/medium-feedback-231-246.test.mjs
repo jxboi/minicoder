@@ -489,7 +489,7 @@ test("#243 supports editing saved tests in place, tracks changes, preserves reda
     (id) => (id === "out-1" ? "Display receipt" : id),
   );
   assert.ok(diffLines.some((line) => line.includes("Wrong test label") && line.includes("Updated signup check")));
-  assert.ok(diffLines.some((line) => line.includes("Redact input /body/email")));
+  assert.ok(diffLines.some((line) => line.includes("Hide input /body/email in saved test")));
   assert.ok(diffLines.some((line) => line.includes("Display receipt")));
 
   const rowHtml = renderToStaticMarkup(

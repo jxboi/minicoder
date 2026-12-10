@@ -816,6 +816,16 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let TestLink { id, event_id } = args(body)?;
             ok(s.routines.test_app_link(&id, event_id).await?)
         }
+        "routine_test_form_link" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct TestFormLink {
+                workflow_id: String,
+                url: String,
+            }
+            let TestFormLink { workflow_id, url } = args(body)?;
+            ok(s.routines.test_form_link(&workflow_id, &url).await?)
+        }
         // Events and quotas (docs/MINI-APPS-PLAN.md, Phase 1b)
         "event_list" => ok(s.events.list().await?),
         "event_get" => {

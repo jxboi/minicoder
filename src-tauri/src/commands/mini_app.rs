@@ -63,6 +63,17 @@ pub async fn mini_app_test_link(
     routines.test_app_link(&id, event_id).await
 }
 
+/// **Test link** for a published workflow's Form trigger: reads the page,
+/// submits nothing (#259).
+#[tauri::command]
+pub async fn routine_test_form_link(
+    routines: State<'_, flow_app::routines::Routines>,
+    workflow_id: String,
+    url: String,
+) -> CmdResult<flow_app::routines::LinkTest> {
+    routines.test_form_link(&workflow_id, &url).await
+}
+
 #[tauri::command]
 pub async fn mini_app_delete_state(
     apps: State<'_, MiniApps>,

@@ -161,6 +161,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::mini_app_publish,
         mini_app::mini_app_share,
         mini_app::mini_app_test_link,
+        mini_app::routine_test_form_link,
         mini_app::mini_app_qr_png_file,
         mini_app::event_list,
         mini_app::event_get,

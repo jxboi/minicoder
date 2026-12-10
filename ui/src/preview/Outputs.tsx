@@ -164,11 +164,11 @@ export function OutputsEmptyView({
         <div className="grid size-9 place-items-center rounded-lg border border-line bg-surface text-subtle">
           <MonitorPlay size={16} />
         </div>
-        <p className="font-medium">{emptyWorkflow ? "Empty workflow" : "No Display nodes"}</p>
+        <p className="font-medium">{emptyWorkflow ? "Empty workflow" : "No results are shown here yet"}</p>
         <p className="text-muted">
           {emptyWorkflow
             ? "Add nodes in the editor, or try a sample workflow that runs without an account."
-            : "Add a Display node in the editor to show results here. Meanwhile, click any node on the map for its outputs."}
+            : "Click a step to see what it produced. To show a result here every time, add a Display step in the editor."}
         </p>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
           {emptyWorkflow && (

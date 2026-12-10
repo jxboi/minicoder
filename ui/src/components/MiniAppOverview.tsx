@@ -174,7 +174,7 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
         )}
         <span className="flex-1" />
         <button className="btn h-7" onClick={() => void exportCsv()} disabled={invalidRange || !data || data.totals.records === 0} title="The counts per answer, with these filters">
-          <Download size={12} /> Export CSV
+          <Download size={12} /> Download summary CSV
         </button>
       </div>
       <DateRangeStatus from={from} to={to} />

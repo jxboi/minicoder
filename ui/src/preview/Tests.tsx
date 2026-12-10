@@ -1,7 +1,7 @@
-import { memo, useEffect, useId, useState } from "react";
-import { CircleAlert, FlaskConical, Pencil, Play, Trash2 } from "lucide-react";
+import { memo, useEffect, useId, useRef, useState } from "react";
+import { CircleAlert, FlaskConical, Pencil, Play, Trash2, Wand2 } from "lucide-react";
 import clsx from "clsx";
-import type { AssertionResult, CaseDraft, CaseResult, TestCase } from "../lib/types";
+import type { AssertionResult, CaseDraft, CaseResult, Expectation, JsonValue, TestCase } from "../lib/types";
 import { api, transport } from "../lib/ipc";
 import { testSnapshot, useTests } from "../store/tests";
 import { useGraph } from "../store/graph";
@@ -72,7 +72,17 @@ const TestRow = memo(function TestRow({
   const detailId = useId();
   const failing = result && !result.passed;
   const show = open ?? !!failing;
+  const focused = useTests((s) => s.focusTest === test.id);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    setOpen(true);
+    ref.current?.scrollIntoView({ block: "nearest" });
+    ref.current?.querySelector<HTMLElement>("[data-edit-test-detail]")?.focus();
+    useTests.getState().clearFocus();
+  }, [focused]);
   return (
+    <div ref={ref} data-test-row={test.id}>
     <TestRowView
       test={test}
       result={result}
@@ -83,12 +93,37 @@ const TestRow = memo(function TestRow({
       onToggle={() => setOpen(!show)}
       onRun={() => void useTests.getState().run(workflowId, [test.id])}
       onEdit={() => useTests.getState().openEdit(test)}
+      onUseActual={(preset) => useTests.getState().openEdit(test, preset)}
       onDelete={() => {
         if (window.confirm(`Delete the test “${test.name}”?`)) void useTests.getState().remove(workflowId, test.id);
       }}
     />
+    </div>
   );
 });
+
+const REDACTED = "[redacted]";
+function hasRedacted(v: JsonValue): boolean {
+  if (v === REDACTED) return true;
+  if (Array.isArray(v)) return v.some(hasRedacted);
+  if (v && typeof v === "object") return Object.values(v).some((x) => x != null && hasRedacted(x as JsonValue));
+  return false;
+}
+
+/** The expectation **Use actual as expected** would save, or null when it
+ * isn't safe to offer: errors, didn't run, deleted nodes, redacted values (#258). */
+export function actualAsExpected(a: AssertionResult, caseError?: string | null): Expectation | null {
+  if (a.passed || caseError || a.nodeDeleted || a.actual === null) return null;
+  if (hasRedacted(a.expected) || hasRedacted(a.actual)) return null;
+  if (a.expectation.kind === "branch") {
+    return typeof a.actual === "string" ? { ...a.expectation, port: a.actual } : null;
+  }
+  // A Display check compares what was shown: `{ title, value }`.
+  const shown = a.actual;
+  if (!shown || typeof shown !== "object" || Array.isArray(shown) || !("value" in shown)) return null;
+  const title = "title" in shown ? (shown.title as JsonValue) : a.expectation.title;
+  return { ...a.expectation, title, value: shown.value as JsonValue };
+}
 
 export function TestRowView({
   test,
@@ -100,6 +135,7 @@ export function TestRowView({
   onToggle,
   onRun,
   onEdit,
+  onUseActual,
   onDelete,
 }: {
   test: TestCase;
@@ -111,6 +147,7 @@ export function TestRowView({
   onToggle: () => void;
   onRun: () => void;
   onEdit: () => void;
+  onUseActual?: (preset: Expectation) => void;
   onDelete: () => void;
 }) {
   const failing = result && !result.passed;
@@ -180,7 +217,15 @@ export function TestRowView({
           <>
             {result?.error && <div className="test-error">{result.error}</div>}
             {result
-              ? result.assertions.map((a, i) => <Assertion key={i} a={a} />)
+              ? result.assertions.map((a, i) => (
+                  <Assertion
+                    key={i}
+                    a={a}
+                    preset={onUseActual ? actualAsExpected(a, result.error) : null}
+                    running={running}
+                    onUseActual={onUseActual}
+                  />
+                ))
               : test.expectations.map((e, i) => (
                   <div key={i} className="test-assert">
                     <span className="truncate">{expectationText(e, label)}</span>
@@ -204,7 +249,17 @@ export function TestRowView({
   );
 }
 
-function Assertion({ a }: { a: AssertionResult }) {
+function Assertion({
+  a,
+  preset,
+  running,
+  onUseActual,
+}: {
+  a: AssertionResult;
+  preset: Expectation | null;
+  running: boolean;
+  onUseActual?: (preset: Expectation) => void;
+}) {
   if (a.passed)
     return (
       <div className="test-assert" data-ok>
@@ -228,6 +283,18 @@ function Assertion({ a }: { a: AssertionResult }) {
             {a.actual === null ? "didn't run" : branch ? portName(String(a.actual)) : valueText(a.actual)}
           </dd>
         </dl>
+      )}
+      {preset && onUseActual && (
+        <button
+          type="button"
+          className="btn mt-1 h-6 self-start px-2 text-[11px]"
+          disabled={running}
+          onClick={() => onUseActual(preset)}
+          title="Review the actual value as this check's new expectation. Nothing is saved until Save & run test."
+          data-use-actual
+        >
+          <Wand2 size={10} /> Use actual as expected
+        </button>
       )}
     </div>
   );

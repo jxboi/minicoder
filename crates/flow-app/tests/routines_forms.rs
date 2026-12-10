@@ -245,3 +245,60 @@ fn form_paths_are_unique_among_published_routines() {
         );
     });
 }
+
+/// **Test link** (#259): reads the exact published link without submitting,
+/// names the form and revision, and says when it's paused or not served.
+#[test]
+fn test_link_checks_the_published_form_without_submitting() {
+    let dir = scratch("form-test-link");
+    let path = dir.join("minicoder.db");
+    session(async || {
+        let app = services(&path, Arc::new(Host::default()));
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let fixed = RoutineSettings {
+            webhook_port: port,
+            ..settings(2)
+        };
+        app.routines.save_settings(fixed.clone()).unwrap();
+        let wf = example("workshop-signup.json");
+        publish(&app, &wf, &fixed).await;
+        let url = format!("http://127.0.0.1:{port}/forms/workshop");
+
+        let missing = app.routines.test_form_link(SIGNUP, &url).await.unwrap();
+        assert!(!missing.ok && missing.status.is_none(), "{missing:?}");
+
+        let runner = runner(&app, fixed.clone(), false);
+        let cancel = start(&runner);
+        runner.serve_webhooks().await;
+        assert_eq!(runner.webhook_port().await, Some(port));
+
+        let open = app.routines.test_form_link(SIGNUP, &url).await.unwrap();
+        assert!(open.ok, "{open:?}");
+        assert!(
+            open.message.contains("r1") && open.message.contains("Nothing was submitted"),
+            "{open:?}"
+        );
+        assert!(open.message.contains("this computer only"), "{open:?}");
+        let queued = app.db.with(|s| s.queue(Some(SIGNUP))).unwrap();
+        assert!(queued.is_empty(), "nothing was submitted: {queued:?}");
+
+        app.routines.pause(SIGNUP).await.unwrap();
+        let paused = app.routines.test_form_link(SIGNUP, &url).await.unwrap();
+        assert!(
+            !paused.ok && paused.message.contains("paused"),
+            "{paused:?}"
+        );
+        app.routines.resume(SIGNUP).await.unwrap();
+
+        let wrong = app
+            .routines
+            .test_form_link(SIGNUP, &format!("http://127.0.0.1:{port}/forms/other"))
+            .await;
+        assert!(wrong.is_err());
+        cancel.cancel();
+    });
+}

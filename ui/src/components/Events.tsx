@@ -2,8 +2,8 @@
 // list groups them as running, upcoming and past, each with its seats; the
 // editor sets dates in a time zone, the quota and how seats are counted,
 // when registration opens and closes, and closes an event by hand.
-import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, ExternalLink, FilePlus2, Plus, Save, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Copy, ExternalLink, FilePlus2, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { eventPhase, eventWhen, seatsText, type EventPhase } from "../lib/events";
@@ -74,7 +74,8 @@ function useMiniAppsIndex() {
 }
 
 export function Events() {
-  const { list, loaded, listError, selectedId, creatingNew, drafts, saving, changingRegistration } = useEvents();
+  const { list, loaded, listError, selectedId, creatingNew, duplicatedFrom, drafts, saving, changingRegistration } = useEvents();
+  const [reviewCopy, setReviewCopy] = useState(0);
   const appsIndex = useMiniAppsIndex();
   const [confirming, setConfirming] = useState(false);
   const now = Date.now();
@@ -100,6 +101,14 @@ export function Events() {
   const open = (e: Event) => {
     useEvents.getState().open(e.id);
     setConfirming(false);
+  };
+
+  const duplicate = (e: Event) => {
+    const pending = drafts[NEW_EVENT_KEY];
+    if (pending && pending.name.trim() && !window.confirm(`Replace the unsaved new event “${pending.name}” with a copy of “${e.name}”?`)) return;
+    useEvents.getState().duplicate(e.id);
+    setConfirming(false);
+    setReviewCopy((n) => n + 1);
   };
 
   const remove = async () => {
@@ -200,6 +209,17 @@ export function Events() {
                   <button
                     className="btn shrink-0 whitespace-nowrap"
                     disabled={!!saving || changingRegistration}
+                    onClick={() => duplicate(current)}
+                    title="Copy this event's details into a new, unsaved event. Sign-ups, seats used and share links aren't copied."
+                    data-duplicate-event
+                  >
+                    <Copy size={12} className="mr-1" /> Duplicate event
+                  </button>
+                )}
+                {current && (
+                  <button
+                    className="btn shrink-0 whitespace-nowrap"
+                    disabled={!!saving || changingRegistration}
                     onClick={() => void useEvents.getState().setRegistration(current.id, !current.closed)}
                     title={current.closed ? "Take sign-ups again" : "Take no more seats, whatever the dates"}
                   >
@@ -247,7 +267,8 @@ export function Events() {
                 }}
               />
             )}
-            <EventEditor draft={draft} apps={appsIndex.status === "ready" ? appsIndex.apps : []} onChange={(next) => useEvents.getState().edit(next)} />
+            {creatingNew && duplicatedFrom && <DuplicateNoteView source={duplicatedFrom.name} />}
+            <EventEditor reviewRequest={creatingNew && duplicatedFrom ? reviewCopy : 0} draft={draft} apps={appsIndex.status === "ready" ? appsIndex.apps : []} onChange={(next) => useEvents.getState().edit(next)} />
           </section>
         )}
       </div>
@@ -470,7 +491,23 @@ function Labeled({ label, hint, children, className }: { label: string; hint?: s
   );
 }
 
-function EventEditor({ draft, apps, onChange }: { draft: EventDraft; apps: MiniApp[]; onChange: (d: EventDraft) => void }) {
+/** Says what Duplicate event copied, and what's left to review (#261). */
+export function DuplicateNoteView({ source }: { source: string }) {
+  return (
+    <p className="mx-4 mt-3 max-w-[640px] rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-muted" role="status" data-duplicate-note>
+      Copied from <span className="font-medium text-text">{source}</span>. Review the dates and registration below, then choose
+      Create. Sign-ups, seats used and share links weren't copied, and the original event is unchanged.
+    </p>
+  );
+}
+
+function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: EventDraft; apps: MiniApp[]; onChange: (d: EventDraft) => void; reviewRequest?: number }) {
+  const when = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (!reviewRequest) return;
+    when.current?.scrollIntoView({ block: "start" });
+    when.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, [reviewRequest]);
   const set = (patch: Partial<EventDraft>) => onChange({ ...draft, ...patch });
   const numberFields = useMemo(() => {
     const seen = new Map<string, string>();
@@ -492,7 +529,7 @@ function EventEditor({ draft, apps, onChange }: { draft: EventDraft; apps: MiniA
         <input className="field" value={draft.location} onChange={(e) => set({ location: e.target.value })} />
       </Labeled>
 
-      <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
+      <fieldset ref={when} className="flex flex-col gap-3 rounded-lg border border-line p-3" data-event-when>
         <legend className="px-1 text-[11.5px] font-medium text-muted">When</legend>
         <div className="flex flex-wrap items-start gap-3">
           <Labeled label="Starts">
@@ -531,12 +568,12 @@ function EventEditor({ draft, apps, onChange }: { draft: EventDraft; apps: MiniA
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">Seats</legend>
         <div className="flex flex-wrap items-end gap-3">
-          <Labeled label="Quota">
+          <Labeled label="Total seats">
             <input
               className="field w-[120px]"
               type="number"
               min={0}
-              aria-label="Quota"
+              aria-label="Total seats"
               disabled={draft.quota == null}
               value={draft.quota ?? ""}
               placeholder="No limit"
@@ -556,13 +593,13 @@ function EventEditor({ draft, apps, onChange }: { draft: EventDraft; apps: MiniA
             </button>
             No limit
           </label>
-          <Labeled label="Counts seats by">
+          <Labeled label="Seats used per sign-up">
             <select
               className="field w-[240px]"
               value={numberFields.some((f) => f.key === seatsBy) || !seatsBy ? seatsBy : "__other"}
               onChange={(e) => set({ seatsBy: e.target.value === "__other" ? seatsBy || "guests" : e.target.value || null })}
             >
-              <option value="">One per record</option>
+              <option value="">One seat per sign-up</option>
               {numberFields.map((f) => (
                 <option key={f.key} value={f.key}>
                   The number in “{f.label}”
@@ -573,7 +610,7 @@ function EventEditor({ draft, apps, onChange }: { draft: EventDraft; apps: MiniA
           </Labeled>
         </div>
         <p className="text-[11px] text-subtle">
-          Counted by a number field, an RSVP for 3 guests takes 3 seats. A record from a form without that field takes one.
+          Counted by a number field, an RSVP for 3 guests takes 3 seats. A sign-up from a form without that field takes one.
         </p>
       </fieldset>
 
