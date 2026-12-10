@@ -11,3 +11,18 @@ export function errorMessage(e: unknown, fallback = "Request failed."): string {
   const text = String(e ?? "").trim();
   return text && text !== "[object Object]" ? text : fallback;
 }
+
+/** The message shown when the picked file isn't a workflow file at all. */
+export const WRONG_WORKFLOW_FILE =
+  "This isn't a Minicoder workflow file. Choose the .minicoder file exported from Minicoder.";
+
+/** What to show when importing a workflow file fails (#286). A file that
+ * isn't JSON, or is JSON without the bundle marker, gets one plain message
+ * and the step to take; the parse details are returned as `detail` for the
+ * console, not the toast. Other failures (a newer bundle version, a damaged
+ * bundle, the server) keep their own message. */
+export function importErrorMessage(e: unknown): { message: string; detail: string | null } {
+  const raw = errorMessage(e, "Import failed.");
+  if (/isn't a Minicoder bundle/i.test(raw)) return { message: WRONG_WORKFLOW_FILE, detail: raw };
+  return { message: `Couldn't import: ${raw}`, detail: null };
+}
