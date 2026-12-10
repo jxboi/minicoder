@@ -14,6 +14,7 @@ import {
   BookmarkPlus,
   CalendarDays,
   Calendar,
+  ChevronRight,
   CircleDot,
   Copy,
   Ellipsis,
@@ -46,6 +47,7 @@ import {
   fieldKey,
   insertField,
   isEventField,
+  keyIsCustom,
   moveBy,
   moveToSlot,
   relabel,
@@ -530,6 +532,15 @@ export function FieldSettings({
   const key = fieldKey(f);
   const taken = fields.some((g, j) => j !== index && fieldKey(g) === key);
   const missingChoices = fieldChoiceError(f);
+  const custom = keyIsCustom(f);
+  // The key is technical, so it waits under Advanced field options; that opens
+  // by itself for a hand-set or duplicate key (#280), and never closes on its own.
+  const attention = custom || taken;
+  const [advanced, setAdvanced] = useState(attention);
+  useEffect(() => setAdvanced(attention), [index]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (attention) setAdvanced(true);
+  }, [attention]);
   const Icon = ICONS[type] ?? Type;
   const row = (label: string, control: ReactNode, hint?: ReactNode) => (
     <label className="flex flex-col gap-1">
@@ -565,17 +576,6 @@ export function FieldSettings({
           value={s(f.label)}
           onChange={(e) => onPatch(relabel(f, e.target.value), `label:${index}`)}
         />,
-      )}
-      {row(
-        "Key",
-        <input
-          className={clsx("field font-mono text-[12px]", taken && "is-invalid")}
-          value={s(f.name)}
-          placeholder={nameFromLabel(s(f.label)) || "answer_key"}
-          spellCheck={false}
-          onChange={(e) => onPatch({ ...f, name: e.target.value }, `name:${index}`)}
-        />,
-        taken ? "Another field has this key: only the first counts." : "Names the answer in records and workflows. It follows the label until you edit it.",
       )}
       {!event &&
         row(
@@ -619,6 +619,31 @@ export function FieldSettings({
         )}
       {type === "hidden" && row("Value", input("value"), "Used when the link doesn't set it.")}
       {event && <EventChoices />}
+      <AdvancedFieldOptions
+        open={advanced}
+        onToggle={setAdvanced}
+        fieldKey={key}
+        status={taken ? "duplicate" : custom ? "custom" : null}
+      >
+        {row(
+          "Key",
+          <input
+            className={clsx("field font-mono text-[12px]", taken && "is-invalid")}
+            aria-invalid={taken || undefined}
+            value={s(f.name)}
+            placeholder={nameFromLabel(s(f.label)) || "answer_key"}
+            spellCheck={false}
+            onChange={(e) => onPatch({ ...f, name: e.target.value }, `name:${index}`)}
+          />,
+          taken ? (
+            <span className="text-[var(--danger)]" data-key-duplicate>
+              Another field has this key: only the first counts.
+            </span>
+          ) : (
+            "Names the answer in records and workflows. Guests never see it. It follows the label until you edit it."
+          ),
+        )}
+      </AdvancedFieldOptions>
       <div className="rounded-md bg-[var(--bg)] p-2.5 text-[11.5px] text-muted" data-field-rules>
         <span className="font-medium text-text">Accepts: </span>
         {RULES[type] ?? RULES.text}
@@ -637,6 +662,47 @@ export function FieldSettings({
           <Trash2 size={12} /> Delete
         </button>
       </div>
+    </div>
+  );
+}
+
+/** **Advanced field options**: the field's raw key, folded away until it's
+ * wanted (#280). The summary names the key, and flags a hand-set or duplicate one. */
+export function AdvancedFieldOptions({
+  open,
+  onToggle,
+  fieldKey,
+  status,
+  children,
+}: {
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  fieldKey: string;
+  status: "custom" | "duplicate" | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="field-advanced rounded-md border border-line" data-field-advanced={open ? "open" : "closed"}>
+      <button
+        type="button"
+        className="flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-[11.5px] font-medium text-muted hover:text-text"
+        aria-expanded={open}
+        onClick={() => onToggle(!open)}
+      >
+        <ChevronRight size={12} className={clsx("shrink-0 transition-transform", open && "rotate-90")} />
+        <span className="flex-1">Advanced field options</span>
+        {!open && (
+          <span className="min-w-0 truncate font-mono text-[11px] font-normal text-subtle" data-field-advanced-key>
+            {fieldKey}
+          </span>
+        )}
+        {status === "duplicate" ? (
+          <span className="field-advanced-flag is-danger">Duplicate key</span>
+        ) : status === "custom" ? (
+          <span className="field-advanced-flag">Custom key</span>
+        ) : null}
+      </button>
+      {open && <div className="flex flex-col gap-3 border-t border-line px-2.5 pb-2.5 pt-2">{children}</div>}
     </div>
   );
 }
