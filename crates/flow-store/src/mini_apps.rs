@@ -292,6 +292,8 @@ pub struct RecordQuery {
     /// A confirmation number, or text in any answer (case ignored).
     pub search: Option<String>,
     pub source: Option<RecordSourceFilter>,
+    /// Only records for this event (an Overview session, #319).
+    pub event_id: Option<String>,
 }
 
 /// How **Find records** (Phase 4) compares one field.
@@ -1075,10 +1077,21 @@ impl Store {
             END
             AND (?4 IS NULL OR confirmation LIKE ?4 ESCAPE '\\'
                  OR EXISTS (SELECT 1 FROM json_tree(mini_app_records.\"values\")
-                            WHERE type = 'text' AND value LIKE ?4 ESCAPE '\\'))";
+                            WHERE type = 'text' AND value LIKE ?4 ESCAPE '\\'))
+            AND (?9 IS NULL OR event_id = ?9)";
         let total: i64 = self.conn.query_row(
             &format!("SELECT COUNT(*) FROM mini_app_records WHERE {filter}"),
-            params![app_id, query.from, query.to, search, source],
+            params![
+                app_id,
+                query.from,
+                query.to,
+                search,
+                source,
+                None::<i64>,
+                None::<i64>,
+                None::<i64>,
+                query.event_id
+            ],
             |r| r.get(0),
         )?;
         let (after_at, after_seq) = after.unzip();
@@ -1100,7 +1113,8 @@ impl Store {
                 source,
                 after_at,
                 after_seq,
-                limit + 1
+                limit + 1,
+                query.event_id
             ],
             |r| Ok((record_row(r)?, r.get::<_, i64>(12)?)),
         )?;
@@ -1979,6 +1993,24 @@ mod tests {
         );
 
         assert_eq!(store.all_records(&app.id, &range).unwrap().len(), 4);
+
+        // One event's records only (#319).
+        for id in [&ids[1], &ids[5]] {
+            store
+                .conn
+                .execute(
+                    "UPDATE mini_app_records SET event_id = 'morning' WHERE id = ?1",
+                    params![id],
+                )
+                .unwrap();
+        }
+        let morning = RecordQuery {
+            event_id: Some("morning".into()),
+            ..Default::default()
+        };
+        let page = store.records(&app.id, &morning).unwrap();
+        assert_eq!((names(&page), page.total), (vec!["Guest 5".to_string(), "Guest 1".into()], 2));
+        assert_eq!(store.all_records(&app.id, &morning).unwrap().len(), 2);
     }
 
     #[test]

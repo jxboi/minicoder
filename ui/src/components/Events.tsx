@@ -3,7 +3,7 @@
 // editor sets dates in a time zone, the quota and how seats are counted,
 // when registration opens and closes, and closes an event by hand.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Copy, ExternalLink, FilePlus2, Plus, Save, Trash2 } from "lucide-react";
+import { CalendarDays, Copy, ExternalLink, FilePlus2, Link2, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { eventDraftProblem, eventPhase, eventTimesProblem, eventWhen, registrationWindowProblem, seatsText, type EventPhase } from "../lib/events";
@@ -11,7 +11,10 @@ import { formFields } from "../lib/form-fields";
 import type { Event, EventAppCount, EventDraft, MiniApp } from "../lib/types";
 import { useApp } from "../store/app";
 import { draftOf, isEventDraftDirty, NEW_EVENT_KEY, useEvents } from "../store/events";
-import { useMiniApps } from "../store/miniApps";
+import { isDirty, useMiniApps } from "../store/miniApps";
+import { ModalDialog } from "./ModalDialog";
+import { errorMessage } from "../lib/errors";
+import { toast } from "../store/toast";
 
 /** Mini apps currently linked to `eventId` via One event or Guest picks (#235). */
 export function linkedMiniAppsForEvent(apps: MiniApp[], eventId: string): MiniApp[] {
@@ -47,6 +50,7 @@ function useMiniAppsIndex() {
   const [state, setState] = useState<
     { status: "loading" } | { status: "error" } | { status: "ready"; apps: MiniApp[] }
   >({ status: "loading" });
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -68,9 +72,122 @@ function useMiniAppsIndex() {
       window.removeEventListener("focus", visible);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, []);
+  }, [version]);
 
-  return state;
+  return { ...state, reload: () => setVersion((v) => v + 1) };
+}
+
+/** What linking `app` to `eventId` changes, said before saving (#317). */
+export function linkExistingPlan(
+  app: MiniApp,
+  eventId: string,
+  eventName: (id: string) => string,
+): { settings: MiniApp["settings"]; note: string; changesOther: boolean } {
+  const link = app.settings.event;
+  const live = app.published ? " It's published, so its live page changes once you link it." : "";
+  if (link.mode === "guest_picks") {
+    const others = link.eventIds.filter((id) => id !== eventId);
+    return {
+      settings: { ...app.settings, event: { ...link, eventIds: [...others, eventId] } },
+      note: others.length
+        ? `Guests will be able to pick this event as well as ${others.length === 1 ? eventName(others[0]) : `${others.length} other events`}.${live}`
+        : `Guests will pick this event on the form.${live}`,
+      changesOther: false,
+    };
+  }
+  if (link.mode === "one" && link.eventId && link.eventId !== eventId) {
+    return {
+      settings: { ...app.settings, event: { ...link, eventId } },
+      note: `This form signs people up for ${eventName(link.eventId)} now. Linking moves it to this event; new sign-ups stop going to ${eventName(link.eventId)}.${live}`,
+      changesOther: true,
+    };
+  }
+  return {
+    settings: { ...app.settings, event: { ...link, mode: "one", eventId } },
+    note: `Every sign-up on this form will be for this event and take its seats.${live}`,
+    changesOther: false,
+  };
+}
+
+/** **Link existing form**: pick a form, see what linking changes, then save
+ * it. Never creates, publishes or silently moves a form (#317). */
+function LinkExistingFormDialog({
+  event,
+  apps,
+  onClose,
+  onLinked,
+}: {
+  event: Event;
+  apps: MiniApp[];
+  onClose: () => void;
+  onLinked: () => void;
+}) {
+  const events = useEvents((s) => s.list);
+  const candidates = apps.filter((a) => !linkedMiniAppsForEvent([a], event.id).length);
+  const [pick, setPick] = useState(candidates[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const app = candidates.find((a) => a.id === pick) ?? null;
+  const eventName = (id: string) => `“${events.find((e) => e.id === id)?.name ?? "another event"}”`;
+  const plan = app ? linkExistingPlan(app, event.id, eventName) : null;
+  const link = async () => {
+    if (!app || !plan) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api.saveMiniApp({ id: app.id, name: app.name, slug: app.slug, fields: app.fields, settings: plan.settings });
+      // The form may be open in Mini apps: show it the saved link.
+      const open = useMiniApps.getState();
+      if (open.currentId === app.id && !isDirty(open.draft, open.saved)) void open.open(app.id);
+      toast(`Linked ${app.name} to ${event.name}`);
+      onLinked();
+      onClose();
+    } catch (e) {
+      setProblem(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ModalDialog label="Link existing form" width={460} onClose={onClose}>
+      <div className="flex flex-col gap-3 p-4" data-link-existing-form>
+        <h2 className="text-[14px] font-semibold">Link an existing form to {event.name}</h2>
+        {candidates.length === 0 ? (
+          <p className="text-[12.5px] text-muted">Every form is already linked to this event. Create a new sign-up form instead.</p>
+        ) : (
+          <>
+            <label className="flex flex-col gap-1 text-[12px] text-muted">
+              Form
+              <select className="field" value={pick} onChange={(e) => setPick(e.target.value)} data-modal-initial data-link-form-pick>
+                {candidates.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · /apps/{a.slug}{a.published ? " · Published" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {plan && (
+              <p
+                className={clsx("rounded-md border px-3 py-2 text-[12.5px] leading-relaxed", plan.changesOther ? "border-[var(--warning,#d97706)] text-text" : "border-line text-muted")}
+                data-link-form-note
+              >
+                {plan.note}
+              </p>
+            )}
+          </>
+        )}
+        {problem && <p className="text-[12px] text-[var(--danger)]" role="alert">{problem}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          {candidates.length > 0 && (
+            <button type="button" className="btn-primary" disabled={!app || busy} onClick={() => void link()} data-link-form-confirm>
+              {busy ? "Linking…" : plan?.changesOther ? "Move and link" : "Link form"}
+            </button>
+          )}
+        </div>
+      </div>
+    </ModalDialog>
+  );
 }
 
 export function Events() {
@@ -263,6 +380,11 @@ export function Events() {
                 key={current.id}
                 event={current}
                 appsState={appsIndex}
+                onLinked={() => {
+                  appsIndex.reload();
+                  void useEvents.getState().refresh();
+                  void useMiniApps.getState().refresh();
+                }}
                 onCreateForm={() => {
                   useMiniApps.getState().openGalleryForEvent(current.id);
                   useApp.getState().setMiniApps(true);
@@ -306,12 +428,21 @@ export function EventLinkedFormsView({
   linkedApps,
   onCreateForm,
   onOpenApp,
+  onLinkExisting,
 }: {
   appsState: "loading" | "error" | "ready";
   linkedApps: MiniApp[];
   onCreateForm: () => void;
   onOpenApp: (appId: string) => void;
+  /** Absent when there's no other form to link (#317). */
+  onLinkExisting?: () => void;
 }) {
+  const linkExisting = onLinkExisting && (
+    <button type="button" className="btn h-7 shrink-0 whitespace-nowrap" onClick={onLinkExisting} data-link-existing-form-open>
+      <Link2 size={12} className="mr-1" />
+      Link existing form
+    </button>
+  );
   return (
     <div className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-2.5 text-[12px]" data-event-forms>
       {appsState === "loading" ? (
@@ -320,10 +451,12 @@ export function EventLinkedFormsView({
         <span className="text-muted">Couldn't check linked sign-up forms.</span>
       ) : linkedApps.length === 0 ? (
         <>
-          <span className="text-muted">No sign-up form is linked to this event yet. Create one to share a guest link.</span>
+          <span className="text-muted">No sign-up form is linked to this event yet. Link a form you have or create one to share a guest link.</span>
+          <span className="ml-auto" />
+          {linkExisting}
           <button
             type="button"
-            className="btn-primary ml-auto h-7 shrink-0 whitespace-nowrap"
+            className="btn-primary h-7 shrink-0 whitespace-nowrap"
             onClick={onCreateForm}
             data-create-signup-form
           >
@@ -335,9 +468,11 @@ export function EventLinkedFormsView({
         <div className="flex w-full flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-subtle">Linked sign-up {linkedApps.length === 1 ? "form" : "forms"}</span>
+            <span className="ml-auto" />
+            {linkExisting}
             <button
               type="button"
-              className="btn ml-auto h-7 shrink-0 whitespace-nowrap"
+              className="btn h-7 shrink-0 whitespace-nowrap"
               onClick={onCreateForm}
               data-create-signup-form
             >
@@ -374,12 +509,15 @@ export function EventSummary({
   appsState,
   onCreateForm,
   onOpenApp,
+  onLinked,
 }: {
   event: Event;
   appsState: { status: "loading" } | { status: "error" } | { status: "ready"; apps: MiniApp[] };
   onCreateForm: () => void;
   onOpenApp: (appId: string) => void;
+  onLinked?: () => void;
 }) {
+  const [linking, setLinking] = useState(false);
   // Its records per mini app: every form that fills its seats.
   const [counts, setCounts] = useState<
     { status: "loading" | "error" } | { status: "ready"; apps: EventAppCount[] }
@@ -462,7 +600,11 @@ export function EventSummary({
         linkedApps={linkedApps}
         onCreateForm={onCreateForm}
         onOpenApp={onOpenApp}
+        onLinkExisting={appsState.status === "ready" && appsState.apps.length > linkedApps.length ? () => setLinking(true) : undefined}
       />
+      {linking && appsState.status === "ready" && (
+        <LinkExistingFormDialog event={e} apps={appsState.apps} onClose={() => setLinking(false)} onLinked={() => onLinked?.()} />
+      )}
       {counts.status === "error" && (
         <div className="flex w-full flex-wrap items-center gap-2" role="alert">
           <span>Couldn't load counts by Mini App.</span>

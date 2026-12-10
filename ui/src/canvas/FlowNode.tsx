@@ -179,8 +179,9 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
           </span>
         )}
         {data.pinned && (
-          <span className="node-pinned" title="Pinned: runs use its mock data instead of running it">
+          <span className="node-pinned" title="Using a saved result: runs reuse it instead of running this step" data-saved-result>
             <Pin size={11} />
+            Saved result
           </span>
         )}
         <RunBadge run={run} />

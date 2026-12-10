@@ -515,6 +515,40 @@ function ConnectionsSection() {
           }} />
         )}
         {connectingNotion && <NotionConnect onDone={() => setConnectingNotion(false)} />}
+      </div>
+      <section className="flex flex-col gap-2" data-connect-apps>
+        <h4 className="text-[12.5px] font-medium text-text">Connect an app</h4>
+        <p className="text-[12px] text-muted">Sign in to a mail account or add a Notion integration. MiniCoder sets up the access for you.</p>
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            onClick={() => setConnectingOutlook(true)}
+            disabled={connectingOutlook}
+            className="btn h-9 justify-center gap-1.5 disabled:opacity-50"
+          >
+            <Mail size={14} /> Connect Outlook
+          </button>
+          <button
+            onClick={() => setConnectingGmail(true)}
+            disabled={connectingGmail}
+            className="btn h-9 justify-center gap-1.5 disabled:opacity-50"
+          >
+            <Mail size={14} /> Connect Gmail
+          </button>
+          <button
+            onClick={() => setConnectingNotion(true)}
+            disabled={connectingNotion}
+            className="btn h-9 justify-center gap-1.5 disabled:opacity-50"
+            data-connect-notion
+          >
+            <NotionMark size={14} /> Connect Notion
+          </button>
+        </div>
+      </section>
+      <section className="flex flex-col gap-2 border-t border-line pt-4" data-connect-custom>
+        <h4 className="text-[12.5px] font-medium text-muted">Custom API connection (advanced)</h4>
+        <p className="text-[12px] text-subtle">
+          For HTTP requests to another service: pick a credential type and the hosts the value may be sent to.
+        </p>
         {adding ? (
           <ConnectionCard
             initialName={prefill?.name ?? ""}
@@ -524,35 +558,11 @@ function ConnectionsSection() {
             }}
           />
         ) : (
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => setAdding(true)} className="btn h-9 justify-center gap-1.5 border-dashed text-muted">
-              <Plus size={14} /> Add connection
-            </button>
-            <button
-              onClick={() => setConnectingOutlook(true)}
-              disabled={connectingOutlook}
-              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
-            >
-              <Mail size={14} /> Connect Outlook
-            </button>
-            <button
-              onClick={() => setConnectingGmail(true)}
-              disabled={connectingGmail}
-              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
-            >
-              <Mail size={14} /> Connect Gmail
-            </button>
-            <button
-              onClick={() => setConnectingNotion(true)}
-              disabled={connectingNotion}
-              className="btn h-9 justify-center gap-1.5 border-dashed text-muted disabled:opacity-50"
-              data-connect-notion
-            >
-              <NotionMark size={14} /> Connect Notion
-            </button>
-          </div>
+          <button onClick={() => setAdding(true)} className="btn h-9 self-start gap-1.5 border-dashed text-muted">
+            <Plus size={14} /> Add custom API connection
+          </button>
         )}
-      </div>
+      </section>
     </div>
   );
 }

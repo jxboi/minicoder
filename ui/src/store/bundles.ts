@@ -65,6 +65,35 @@ const SAMPLE_WORKFLOW: { name: string; nodes: WireNode[]; edges: WireEdge[] } = 
   ],
 };
 
+/** An import's setup checklist kept after its summary closes, so the
+ * workflow can offer **Continue setup** until it's done (#318). */
+export interface PendingSetup {
+  report: ImportReport;
+  source: "file" | "template";
+  templateId: string | null;
+  /** Checklist items ticked off, by key. */
+  done: string[];
+}
+
+const SETUP_KEY = "minicoder.pendingSetup";
+
+function loadSetup(): Record<string, PendingSetup> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETUP_KEY) ?? "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSetup(all: Record<string, PendingSetup>) {
+  try {
+    localStorage.setItem(SETUP_KEY, JSON.stringify(all));
+  } catch {
+    // Only a convenience.
+  }
+}
+
 interface BundlesState {
   /** The "New from template" gallery. */
   galleryOpen: boolean;
@@ -91,6 +120,14 @@ interface BundlesState {
   useSampleWorkflow: () => Promise<void>;
   closeReport: () => void;
   dismissTemplateNotice: () => void;
+  /** Setup checklists still open, by workflow id (#318). */
+  pendingSetup: Record<string, PendingSetup>;
+  /** Reopens a workflow's Import summary where setup left off. */
+  continueSetup: (workflowId: string) => void;
+  /** Ticks a checklist item on or off for the open report's workflow. */
+  toggleSetupItem: (key: string, done: boolean) => void;
+  /** Setup is finished: drop the checklist and its Continue setup entry. */
+  finishSetup: (workflowId: string) => void;
 }
 
 /** Saves the editor's pending edits, opens what was imported, and either
@@ -113,7 +150,9 @@ async function imported(report: ImportReport, source: "file" | "template", templ
     loaded: ai.loaded,
   });
   if (needsReview) {
-    useBundles.setState({ report, source, templateId, galleryOpen: false, templateNotice: null });
+    const pendingSetup = { ...useBundles.getState().pendingSetup, [report.workflowId]: { report, source, templateId, done: [] } };
+    saveSetup(pendingSetup);
+    useBundles.setState({ report, source, templateId, galleryOpen: false, templateNotice: null, pendingSetup });
     return;
   }
   useBundles.setState({
@@ -137,6 +176,7 @@ export const useBundles = create<BundlesState>()((set, get) => ({
   templateId: null,
   templateNotice: null,
   busy: false,
+  pendingSetup: loadSetup(),
 
   openGallery: async () => {
     set({ galleryOpen: true });
@@ -257,4 +297,24 @@ export const useBundles = create<BundlesState>()((set, get) => ({
 
   closeReport: () => set({ report: null, source: null, templateId: null }),
   dismissTemplateNotice: () => set({ templateNotice: null }),
+
+  continueSetup: (workflowId) => {
+    const pending = get().pendingSetup[workflowId];
+    if (pending) set({ report: pending.report, source: pending.source, templateId: pending.templateId });
+  },
+  toggleSetupItem: (key, done) => {
+    const id = get().report?.workflowId;
+    const pending = id ? get().pendingSetup[id] : undefined;
+    if (!id || !pending) return;
+    const items = pending.done.filter((k) => k !== key);
+    const pendingSetup = { ...get().pendingSetup, [id]: { ...pending, done: done ? [...items, key] : items } };
+    saveSetup(pendingSetup);
+    set({ pendingSetup });
+  },
+  finishSetup: (workflowId) => {
+    const pendingSetup = { ...get().pendingSetup };
+    delete pendingSetup[workflowId];
+    saveSetup(pendingSetup);
+    set({ pendingSetup, report: null, source: null, templateId: null });
+  },
 }));

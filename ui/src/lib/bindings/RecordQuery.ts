@@ -17,4 +17,8 @@ to: number | null,
 /**
  * A confirmation number, or text in any answer (case ignored).
  */
-search: string | null, source: RecordSourceFilter | null, };
+search: string | null, source: RecordSourceFilter | null, 
+/**
+ * Only records for this event (an Overview session, #319).
+ */
+eventId: string | null, };

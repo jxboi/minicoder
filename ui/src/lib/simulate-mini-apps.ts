@@ -335,6 +335,7 @@ function matching(db: Db, id: string, q: RecordQuery): MiniAppRecord[] {
         (q.source == null || (q.source === "exclude_practice" ? r.source !== "practice" : r.source === q.source)) &&
         (q.from == null || r.createdAt >= q.from) &&
         (q.to == null || r.createdAt < q.to) &&
+        (q.eventId == null || r.eventId === q.eventId) &&
         (!search || r.confirmation.toLowerCase().includes(search) || texts(r.values).some((t) => t.toLowerCase().includes(search))),
     )
     .reverse()

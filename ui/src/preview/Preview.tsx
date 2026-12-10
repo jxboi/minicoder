@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useStaleResult } from "../store/run";
+import { useRun, useStaleResult } from "../store/run";
 import { ArrowLeft, Check, CornerLeftUp, Pencil, Play, X } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
 import { useApp } from "../store/app";
@@ -139,11 +139,13 @@ function RunBar() {
   const allNodeRuns = useAllNodeRuns();
   const hasNodes = useGraph((s) => s.nodes.length > 0);
   const notionOutcome = notionWriteOutcomeFromNodes(graph.nodes, allNodeRuns);
+  const savedCount = Object.values(allNodeRuns).filter((r) => r?.origin === "pinned").length;
   const fromName = summary.fromNode
     ? (graph.nodes.find((n) => n.id === summary.fromNode)?.label ?? "a node")
     : null;
   const number = opened ? runs.length - runs.findIndex((r) => r.id === opened.record.id) : null;
   const status = summary.status;
+  const latestRunId = useRun((s) => s.runId);
   const mark = status === "succeeded" ? "done" : status === "starting" ? "running" : status;
   const going = status === "starting" || status === "running" || status === "waiting";
 
@@ -188,6 +190,11 @@ function RunBar() {
       )}
       {fromName && <span className="history-tag">re-run from {fromName}</span>}
       {summary.replayed && !opened && <span className="history-tag" data-replayed-badge>replayed</span>}
+      {savedCount > 0 && (
+        <span className="history-tag" data-saved-result-count title="Steps that reused a saved result instead of running">
+          {savedCount} {savedCount === 1 ? "step" : "steps"} used a saved result
+        </span>
+      )}
       {notionOutcome && (
         <span
           className="history-tag"
@@ -214,6 +221,10 @@ function RunBar() {
       )}
       {opened?.record.status === "succeeded" && !opened.record.fromNode && (
         <ReviewTestAction key={opened.record.id} runId={opened.record.id} />
+      )}
+      {!opened && !stale && status === "succeeded" && !summary.fromNode && latestRunId && (
+        // #325: offer Save as test on the result itself, via the same review.
+        <ReviewTestAction key={latestRunId} runId={latestRunId} />
       )}
       {opened && (
         <button className="btn h-7" onClick={() => void replay(opened.record.id)} title="Run again with this run's input">

@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CloudUpload, Copy, Eye, FlaskConical, Pause, Pencil, Play, RotateCcw, Tag, Wrench, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
+import { addTriggerBesideManual } from "../canvas/commands";
 import { relativeTime } from "../preview/History";
 import type { Binding, JsonValue, LabelProposal, LinkTest, PublishCheck, PublishedWebhook, RevisionChanges, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
 import { openRun } from "../store/preview";
@@ -10,6 +11,7 @@ import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
 import { untilText, whenText } from "../store/triggers";
 import { useWorkflows } from "../store/workflows";
+import { pinNode, rememberSavedResultInputs, useGraph } from "../store/graph";
 import { useApp } from "../store/app";
 import { api } from "../lib/ipc";
 import { errorMessage } from "../lib/errors";
@@ -198,6 +200,9 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
   const check = useRoutines((s) => s.checks[workflowId]);
   const testing = useRoutines((s) => s.testing[workflowId]);
   const blocked = status.problems.length > 0;
+  const noTrigger = status.problems.some(isNoTriggerProblem);
+  const savedResults = status.problems.filter(isSavedResultProblem);
+  const otherProblems = status.problems.filter((p) => !isNoTriggerProblem(p) && !isSavedResultProblem(p));
   return (
     <div className="flex flex-col gap-2.5 px-3 pb-3">
       <p className="text-[12px] leading-relaxed text-muted">
@@ -205,9 +210,11 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
         called, even with Minicoder closed. Later edits stay a draft until you publish again; Preview always runs the draft.
       </p>
       <Bindings bindings={status.draftBindings} label="Publishing binds it to" />
-      {blocked && (
+      {noTrigger && <ChooseTrigger />}
+      {savedResults.length > 0 && <ClearSavedResults workflowId={workflowId} problems={savedResults} />}
+      {otherProblems.length > 0 && (
         <ul className="routine-problems">
-          {status.problems.map((p) => (
+          {otherProblems.map((p) => (
             <li key={p}>{p}</li>
           ))}
         </ul>
@@ -227,6 +234,98 @@ function Unpublished({ workflowId, status }: { workflowId: string; status: Routi
           {busy === "publish" ? "Publishing…" : "Publish"}
         </button>
       )}
+    </div>
+  );
+}
+
+/** The backend's problem for a workflow nothing starts but Run (#323). */
+export function isNoTriggerProblem(problem: string): boolean {
+  return /^It has no Schedule, Webhook, Form/.test(problem);
+}
+
+/** The backend's problem for a step reusing a saved result (#306). */
+export function isSavedResultProblem(problem: string): boolean {
+  return / uses a saved result instead of running\./.test(problem);
+}
+
+/** Steps that reuse a saved result can't be published: they'd never run.
+ * One action runs them all for real again, in the draft (#306). */
+function ClearSavedResults({ workflowId, problems }: { workflowId: string; problems: string[] }) {
+  const nodes = useGraph((s) => s.nodes);
+  const pinned = nodes.filter((n) => n.data.pinned);
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-[var(--warning,#d97706)] p-2.5" data-saved-results-block>
+      <p className="text-[12px] leading-relaxed text-text">
+        {problems.length === 1 ? "1 step uses" : `${problems.length} steps use`} a saved result instead of running. A published
+        routine would never run {problems.length === 1 ? "it" : "them"}, so run {problems.length === 1 ? "it" : "them"} for real
+        before publishing.
+      </p>
+      <ul className="routine-problems">
+        {problems.map((p) => (
+          <li key={p}>{p.split(" uses a saved result")[0]}</li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="btn self-start"
+        disabled={pinned.length === 0}
+        data-clear-saved-results
+        onClick={async () => {
+          for (const n of pinned) {
+            pinNode(n.id, null);
+            rememberSavedResultInputs(workflowId, n.id, undefined);
+          }
+          if (await useWorkflows.getState().flush()) void useRoutines.getState().load(workflowId, true);
+        }}
+      >
+        Run {problems.length === 1 ? "it" : "them"} for real again
+      </button>
+    </div>
+  );
+}
+
+/** The ways a manual-only workflow can start on its own, in plain words (#323). */
+export const TRIGGER_CHOICES: { kind: string; label: string; hint: string }[] = [
+  { kind: "trigger.schedule", label: "At a set time", hint: "Every day, hour or week" },
+  { kind: "trigger.form", label: "When someone submits a form", hint: "A page people fill in" },
+  { kind: "trigger.webhook", label: "When another app calls it", hint: "A link other apps send data to" },
+];
+
+/** In place of the no-trigger problem: what Run-only means and what can start
+ * it instead. A choice adds that trigger to the draft and opens it in the
+ * editor; nothing is published or turned on (#323). */
+function ChooseTrigger() {
+  const close = useContext(ClosePanel);
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-line p-2.5" data-choose-trigger>
+      <p className="text-[12px] leading-relaxed text-text">
+        This workflow only runs when you click Run. To run it automatically, choose what starts it.
+      </p>
+      <div className="flex flex-col gap-1">
+        {TRIGGER_CHOICES.map((c) => (
+          <button
+            key={c.kind}
+            type="button"
+            className="btn h-auto justify-start py-1.5 text-left"
+            data-trigger-choice={c.kind}
+            onClick={() => {
+              useApp.getState().setMode("editor");
+              addTriggerBesideManual(c.kind);
+              close();
+              toast(`Added ${c.label.toLowerCase()}: connect it to the step it should start`);
+            }}
+          >
+            <span className="flex flex-col">
+              <span className="text-[12.5px]">{c.label}</span>
+              <span className="text-[11px] text-subtle">{c.hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] text-subtle">
+        This adds the start to your draft and opens its settings. Connect it to the first step, then publish. Nothing is published
+        or turned on for you.
+      </p>
     </div>
   );
 }

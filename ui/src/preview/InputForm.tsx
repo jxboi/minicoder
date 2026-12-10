@@ -1,7 +1,8 @@
-import { useMemo, useRef, useLayoutEffect } from "react";
+import { useMemo, useRef, useLayoutEffect, useState } from "react";
 import { Play, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
 import { useGraph } from "../store/graph";
+import { updateConfig } from "../canvas/commands";
 import { CopilotErrorView, SparkButton } from "../components/Copilot";
 import { loadTestInputs, useAssist } from "../store/copilot";
 import type { InputSet } from "../lib/types";
@@ -98,9 +99,11 @@ export function InputForm() {
         </div>
       )}
       {!trigger && webhooks.length > 0 ? (
-        <div className="text-[12px] text-muted">
-          Preview simulates a webhook request. Edit the trigger’s test body in Editor to change the sample.
-          {webhooks.map((n) => <pre key={n.id} className="mt-2 whitespace-pre-wrap break-all">{String(n.data.config.testBody || "(empty body)")}</pre>)}
+        <div className="flex flex-col gap-3 text-[12px] text-muted">
+          <p>Preview simulates a webhook request with this sample. Changing it changes only the test sample, not the live link.</p>
+          {webhooks.map((n) => (
+            <WebhookSample key={n.id} nodeId={n.id} body={String(n.data.config.testBody ?? "")} disabled={running} />
+          ))}
         </div>
       ) : !trigger ? (
         <p className="text-[12px] text-muted">
@@ -305,5 +308,112 @@ function AutoTextarea({
         }
       }}
     />
+  );
+}
+
+type SampleValue = string | number | boolean | null;
+
+/** A sample body as plain fields, when it's a flat JSON object of simple
+ * values; null when it needs raw JSON (#324). */
+export function sampleFields(body: string): Record<string, SampleValue> | null {
+  if (!body.trim()) return null;
+  try {
+    const v: unknown = JSON.parse(body);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const entries = Object.entries(v as Record<string, unknown>);
+    if (entries.length === 0) return null;
+    if (!entries.every(([, x]) => x === null || ["string", "number", "boolean"].includes(typeof x))) return null;
+    return v as Record<string, SampleValue>;
+  } catch {
+    return null;
+  }
+}
+
+/** The webhook's test request in Preview, editable in place (#324). Edits go
+ * to the trigger's Test body only. */
+function WebhookSample({ nodeId, body, disabled }: { nodeId: string; body: string; disabled: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [raw, setRaw] = useState(false);
+  const fields = sampleFields(body);
+  const showRaw = raw || !fields;
+  let rawError: string | null = null;
+  if (showRaw && body.trim()) {
+    try {
+      JSON.parse(body);
+    } catch {
+      rawError = "This isn't valid JSON yet; it's sent as plain text.";
+    }
+  }
+  const setField = (key: string, prev: SampleValue, text: string) => {
+    let next: SampleValue = text;
+    if (typeof prev === "number") next = text.trim() === "" || Number.isNaN(Number(text)) ? text : Number(text);
+    updateConfig(nodeId, "testBody", JSON.stringify({ ...fields, [key]: next }, null, 2));
+  };
+  return (
+    <section className="flex flex-col gap-2" data-webhook-sample>
+      <div className="flex items-center gap-2">
+        <span className="text-[11.5px] font-medium text-muted">Sample request</span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          className="text-[11.5px] text-accent hover:underline disabled:opacity-50"
+          disabled={disabled}
+          onClick={() => setEditing((v) => !v)}
+          data-edit-sample
+        >
+          {editing ? "Done" : "Edit sample request"}
+        </button>
+      </div>
+      {!editing ? (
+        <pre className="whitespace-pre-wrap break-all" data-sample-body>{body || "(empty body)"}</pre>
+      ) : (
+        <>
+          {!showRaw && fields && (
+            <div className="flex flex-col gap-2" data-sample-fields>
+              {Object.entries(fields).map(([key, v]) =>
+                typeof v === "boolean" ? (
+                  <label key={key} className="flex items-center gap-2 text-[12.5px] text-text">
+                    <input
+                      type="checkbox"
+                      checked={v}
+                      onChange={(e) => updateConfig(nodeId, "testBody", JSON.stringify({ ...fields, [key]: e.target.checked }, null, 2))}
+                    />
+                    {key}
+                  </label>
+                ) : (
+                  <label key={key} className="flex flex-col gap-1">
+                    <span className="text-[11.5px] font-medium text-muted">{key}</span>
+                    <input
+                      className="field"
+                      type={typeof v === "number" ? "number" : "text"}
+                      value={v === null ? "" : String(v)}
+                      onChange={(e) => setField(key, v, e.target.value)}
+                    />
+                  </label>
+                ),
+              )}
+            </div>
+          )}
+          {showRaw && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[11.5px] font-medium text-muted">Raw JSON</span>
+              <textarea
+                className="field min-h-[120px] font-mono text-[12px]"
+                spellCheck={false}
+                value={body}
+                onChange={(e) => updateConfig(nodeId, "testBody", e.target.value)}
+                data-sample-raw
+              />
+              {rawError && <span className="text-[11.5px] text-[var(--warning-fg,inherit)]">{rawError}</span>}
+            </label>
+          )}
+          {fields && (
+            <button type="button" className="self-start text-[11.5px] text-subtle hover:text-text" onClick={() => setRaw((v) => !v)}>
+              {raw ? "Back to simple fields" : "Edit raw JSON (advanced)"}
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

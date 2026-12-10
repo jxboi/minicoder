@@ -319,6 +319,12 @@ function SetUp({ icon, name, detail, onClick }: { icon: ReactNode; name: string;
 
 const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)", notion: "Notion integration (Connect Notion)" } as const;
 
+const SETUP_ITEM_LABEL: Record<string, string> = {
+  event: "Done: the event is set up",
+  form: "Done: the form is set up",
+  outlook: "Done: Outlook can send mail",
+};
+
 export type UnknownStep = { name: string | null; kind: string };
 
 /** The steps whose type this version doesn't have, named the way the canvas
@@ -340,6 +346,7 @@ export function ImportSummary() {
   const source = useBundles((s) => s.source);
   const templateId = useBundles((s) => s.templateId);
   const close = useBundles.getState().closeReport;
+  const pending = useBundles((s) => (s.report ? s.pendingSetup[s.report.workflowId] : undefined));
   const nodes = useGraph((s) => s.nodes);
   const { settings: aiSettings, providers, loaded } = useAi();
   if (!report) return null;
@@ -354,6 +361,9 @@ export function ImportSummary() {
       unknownSteps={unknownSteps(nodes.map((n) => ({ id: n.id, ...n.data })), report.unknownKinds)}
       loaded={loaded}
       onClose={close}
+      done={pending?.done}
+      onToggle={pending ? (key, on) => useBundles.getState().toggleSetupItem(key, on) : undefined}
+      onFinish={pending ? () => useBundles.getState().finishSetup(report.workflowId) : undefined}
     />
   );
 }
@@ -368,6 +378,9 @@ export function ImportSummaryView({
   unknownSteps: steps,
   loaded,
   onClose,
+  done = [],
+  onToggle,
+  onFinish,
 }: {
   report: NonNullable<ReturnType<typeof useBundles.getState>["report"]>;
   source: "file" | "template" | null;
@@ -379,7 +392,31 @@ export function ImportSummaryView({
   unknownSteps?: UnknownStep[];
   loaded: boolean;
   onClose: () => void;
+  /** Ticked checklist items, kept across visits (#318). */
+  done?: string[];
+  onToggle?: (key: string, done: boolean) => void;
+  /** Ends setup; without it the summary is a one-off. */
+  onFinish?: () => void;
 }) {
+  const step = (key: string, label: ReactNode, action?: { label: string; onClick: () => void }) => (
+    <li className="flex items-start gap-2" data-setup-item={key}>
+      {onToggle ? (
+        <input
+          type="checkbox"
+          className="mt-[3px]"
+          checked={done.includes(key)}
+          aria-label={SETUP_ITEM_LABEL[key] ?? "Done"}
+          onChange={(e) => onToggle(key, e.target.checked)}
+        />
+      ) : null}
+      <span className={clsx("flex-1", done.includes(key) && "text-subtle line-through")}>{label}</span>
+      {action && (
+        <button type="button" className="btn h-7 shrink-0 text-[12px]" onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </li>
+  );
   const unknown = steps ?? report.unknownKinds.map((kind) => ({ name: null, kind }));
   const settings = (section: "connections" | "mcp", name: string, kind?: NeededConnection["kind"]) => {
     onClose();
@@ -426,16 +463,26 @@ export function ImportSummaryView({
           <section>
             <h3 className="section-title">Form and event</h3>
             <p>The template includes the workflow. Create or reuse the event and form in your workspace.</p>
-            <ol className="mt-2 list-decimal space-y-1 pl-5">
-              <li>In Events, create <b>Gala Night</b> with your dates and capacity.</li>
-              <li>In Mini apps, start with <b>RSVP</b>, name it <b>Gala RSVP</b>, and select Gala Night. Check the form's URL slug is <b>gala-rsvp</b>. The workflow uses that slug to find the form.</li>
+            <ol className="mt-2 flex flex-col gap-2" data-setup-checklist>
+              {step(
+                "event",
+                <>In Events, create <b>Gala Night</b> with your dates and capacity.</>,
+                { label: "Open Events", onClick: () => { onClose(); useApp.getState().setEvents(true); } },
+              )}
+              {step(
+                "form",
+                <>In Mini apps, start with <b>RSVP</b>, name it <b>Gala RSVP</b>, and select Gala Night. Check the form's URL slug is <b>gala-rsvp</b>. The workflow uses that slug to find the form.</>,
+                { label: "Open Mini apps", onClick: () => { onClose(); useApp.getState().setMiniApps(true); } },
+              )}
             </ol>
-            <div className="mt-2 flex gap-2">
-              <button className="btn" onClick={() => { onClose(); useApp.getState().setEvents(true); }}>Open Events</button>
-              <button className="btn" onClick={() => { onClose(); useApp.getState().setMiniApps(true); }}>Open Mini apps</button>
-            </div>
             <h3 className="section-title mt-4">Outlook send permission</h3>
-            <p>Use <b>Connect Outlook</b> and choose <b>Also send mail</b> when you are ready. The workflow uses the connection named <b>outlook</b>. Each email needs your approval in Inbox.</p>
+            <ol className="flex flex-col gap-2">
+              {step(
+                "outlook",
+                <>Use <b>Connect Outlook</b> and choose <b>Also send mail</b> when you are ready. The workflow uses the connection named <b>outlook</b>. Each email needs your approval in Inbox.</>,
+                { label: "Open Connections", onClick: () => { onClose(); useAi.getState().openSettings("connections"); } },
+              )}
+            </ol>
           </section>
         )}
         {report.missingConnections.length > 0 && (
@@ -510,7 +557,15 @@ export function ImportSummaryView({
           </section>
         )}
       </div>
-      <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
+      <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">
+        {onFinish && (
+          <>
+            <span className="mr-auto text-[11.5px] text-subtle">Continue setup from the top bar any time.</span>
+            <button onClick={onFinish} className="btn" data-finish-setup>
+              Setup is done
+            </button>
+          </>
+        )}
         <button onClick={onClose} className="btn-primary" autoFocus data-modal-initial>
           Open workflow
         </button>

@@ -228,7 +228,7 @@ async function verify() {
     await openApp(contact.name);
     await button("Test form").click();
     const practice = page.getByRole("complementary", { name: "Test form" });
-    await practice.getByText(/Practice submissions appear in Records/).waitFor();
+    await practice.getByText(/Saves a record marked as practice/).waitFor();
     await shot("i216-try-it");
     await practice.getByLabel("Name").fill("Morgan Practice");
     await practice.getByLabel("Email").fill("morgan@example.test");

@@ -15,6 +15,7 @@ import type { AppShare, LinkTest, MiniApp } from "../lib/types";
 import { useEvents } from "../store/events";
 import { useMiniApps } from "../store/miniApps";
 import { useAi } from "../store/ai";
+import { useApp } from "../store/app";
 import { toast } from "../store/toast";
 import { Switch } from "./Triggers";
 
@@ -117,17 +118,22 @@ export function ShareReachabilityView({
   state,
   onOpenSettings,
   actionRef,
+  notReady = false,
 }: {
   state: ShareReachability;
   onOpenSettings: () => void;
   actionRef?: React.Ref<HTMLButtonElement>;
+  /** No event is linked yet (#321): the page opens, but guests can't sign up. */
+  notReady?: boolean;
 }) {
   if (state === "unpublished") return null;
   if (state === "ready") {
     return (
       <li className="flex items-center gap-1.5" data-share-reachability="ready">
         <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,#16a34a)]" />
-        Ready to open on this computer: the background runner is serving the page.
+        {notReady
+          ? "The background runner is serving the page, but guests can't sign up until an event is linked."
+          : "Ready to open on this computer: the background runner is serving the page."}
       </li>
     );
   }
@@ -156,6 +162,94 @@ export function ShareReachabilityView({
         Open published-page settings
       </button>
     </li>
+  );
+}
+
+/** Why guests can't sign up yet because no usable event is linked, or
+ * null when the form is ready or doesn't use events (#321). */
+export function eventReadiness(
+  link: MiniApp["settings"]["event"],
+  hasEventField: boolean,
+  events: { id: string; open: boolean; seatsLeft: number | null }[],
+  eventsLoaded: boolean,
+): "no_event" | null {
+  if (!eventsLoaded) return null;
+  if (link.mode === "one") {
+    return link.eventId?.trim() && events.some((e) => e.id === link.eventId) ? null : "no_event";
+  }
+  if (link.mode === "guest_picks" && hasEventField) {
+    return link.eventIds.some((id) => events.some((e) => e.id === id)) ? null : "no_event";
+  }
+  return null;
+}
+
+/** The primary state on Share when the form has no event to sign up for
+ * (#321). Points at the event picker or Events; changes nothing itself. */
+export function NotReadyForGuestsView({
+  eventCount,
+  onChooseEvent,
+  onCreateEvent,
+}: {
+  eventCount: number;
+  onChooseEvent: () => void;
+  onCreateEvent: () => void;
+}) {
+  return (
+    <section
+      className="flex max-w-[680px] flex-col gap-2 rounded-lg border border-[var(--warning,#d97706)] bg-surface px-3.5 py-3"
+      role="status"
+      data-share-not-ready
+    >
+      <p className="flex items-center gap-1.5 text-[13px] font-semibold text-text">
+        <AlertTriangle size={13} className="shrink-0 text-[var(--warning,#d97706)]" />
+        Not ready for guests
+      </p>
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        No event is linked, so guests who open the link can't pick an event or submit. Choose an event to take sign-ups
+        {eventCount === 0 ? ". You don't have any events yet, so create one first." : "."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {eventCount > 0 ? (
+          <button type="button" className="btn-primary" onClick={onChooseEvent} data-share-choose-event>
+            Choose an event to take sign-ups
+          </button>
+        ) : (
+          <button type="button" className="btn-primary" onClick={onCreateEvent} data-share-create-event>
+            Create an event
+          </button>
+        )}
+        {eventCount === 0 && (
+          <button type="button" className="btn" onClick={onChooseEvent} data-share-choose-event>
+            Open event settings
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Shown in place of the share actions while the page is unpublished
+ * (#320): the address stays visible, marked inactive, with a preview. */
+export function InactiveLinkView({ link }: { link: string }) {
+  return (
+    <div className="flex min-w-[260px] flex-1 flex-col gap-2" data-share-inactive>
+      <span className="flex items-center gap-2 text-[11.5px] font-medium text-muted">
+        Link
+        <span className="event-tag" data-share-inactive-tag>Inactive</span>
+      </span>
+      <code className="field block select-all break-all py-1.5 font-mono text-[12px] leading-relaxed text-subtle" data-share-link>
+        {link}
+      </code>
+      <p className="text-[12px] text-muted">
+        This link isn't taking answers: anyone who opens it sees that the form is closed. Turn on <strong>Published</strong> above
+        to share it again. Links you already sent keep working once it's back on.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <a className="btn" href={link} target="_blank" rel="noreferrer" data-share-preview-inactive>
+          <ExternalLink size={12} /> Preview the inactive page
+        </a>
+      </div>
+    </div>
   );
 }
 
@@ -223,6 +317,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   const [event, setEvent] = useState("");
   const [busy, setBusy] = useState(false);
   const events = useEvents((s) => s.list);
+  const eventsLoaded = useEvents((s) => s.loaded);
   const settingsOpen = useAi((s) => s.open);
   const wasSettingsOpen = useRef(false);
   const openedFromShareRef = useRef(false);
@@ -318,7 +413,8 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
     app.revision, full, share.published, share.runnerOnline, share.publishedWebhooks,
     share.registrationNote, error,
   ]);
-  const withQr = !!full && address !== "local";
+  const notReady = eventReadiness(link, !!eventKey, events, eventsLoaded);
+  const withQr = !!full && address !== "local" && share.published;
   const seen = address === "network" ? seenAddress(app.id) : null;
   const moved = address === "network" && !!share.networkAddress && !!seen && seen !== share.networkAddress;
 
@@ -345,6 +441,13 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
 
   return (
     <div className="mini-app-pane flex max-w-[760px] flex-col gap-5" data-share>
+      {notReady && (
+        <NotReadyForGuestsView
+          eventCount={events.length}
+          onChooseEvent={() => useMiniApps.getState().setTab("settings")}
+          onCreateEvent={() => useApp.getState().setEvents(true)}
+        />
+      )}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -364,6 +467,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         <ul className="flex flex-col gap-1 text-[12px] text-muted" data-share-status>
           <ShareReachabilityView
             state={shareReachability(share)}
+            notReady={!!notReady}
             actionRef={servingButtonRef}
             onOpenSettings={() => {
               openedFromShareRef.current = true;
@@ -420,7 +524,9 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           />
         )}
 
-        {full && (
+        {full && !share.published && <InactiveLinkView link={full} />}
+
+        {full && share.published && (
           <div className="flex flex-wrap items-start gap-5">
             {withQr ? (
               <QrCard link={full} name={app.name} onShown={() => {

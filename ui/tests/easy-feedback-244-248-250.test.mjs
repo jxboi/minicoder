@@ -113,6 +113,7 @@ test("#244 retains Mini App Records search and filters across tab switches witho
     from: "2026-12-08",
     to: "",
     source: "practice",
+    eventId: null,
   });
 
   // Leaving Records while typing is still debouncing flushes typed.trim() into search.

@@ -64,6 +64,9 @@ export function OverviewEmptyView({ published, onTestForm }: { published: boolea
   );
 }
 
+/** Overview's group key for the linked event (`flow_app::overview::GROUP_EVENT`). */
+const GROUP_EVENT = "@event";
+
 export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?: () => void }) {
   const version = useMiniApps((s) => s.recordsVersion);
   const [from, setFrom] = useState("");
@@ -221,6 +224,7 @@ export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?
       ) : (
         <>
           {data.groupBy && data.groups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={`Show one ${data.groupBy.label}`} data-groups>
               <GroupChip on={data.groupValue == null} onClick={() => setGroupValue(null)} label="All" count={data.groups.reduce((n, g) => n + g.records, 0)} multiple={data.breakdowns.find((b) => b.key === data.groupBy?.key)?.multiple} />
               {data.groups.map((g) => (
@@ -233,6 +237,18 @@ export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?
                   sum={data.countBy && g.countSum != null ? `${amount(g.countSum)} ${data.countBy.label.toLowerCase()}` : null}
                 />
               ))}
+            </div>
+            {data.groupBy.key === GROUP_EVENT && data.groupValue && (
+              <button
+                type="button"
+                className="btn h-7 text-[11.5px]"
+                onClick={() => useMiniApps.getState().showEventRecords(data.groupValue!)}
+                data-view-session-records
+                title="Open Records with only this event's submissions"
+              >
+                View submissions
+              </button>
+            )}
             </div>
           )}
           <Totals data={data} />

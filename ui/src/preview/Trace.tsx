@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight, Pencil, Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Pencil, Pin, PinOff, Play, RotateCcw, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { Block, ChildRunLink, JsonBlock, PortsBlock, RunError, StreamBlock } from "../inspector/RunPanel";
@@ -10,7 +10,8 @@ import type { JsonValue, TokenUsage } from "../lib/types";
 import { useApp } from "../store/app";
 import { useCatalog } from "../store/catalog";
 import { useEditor } from "../store/editor";
-import { pinNode, useGraph, type Ports } from "../store/graph";
+import { pinNode, rememberSavedResultInputs, savedResultInputs, useGraph, type Ports } from "../store/graph";
+import { useWorkflows } from "../store/workflows";
 import { rerunFrom, usePreview } from "../store/preview";
 import { isActive, useRun, type NodeRun } from "../store/run";
 import { approvalDecision, useAllNodeRuns, useNodeRun, useViewGraph, useViewSummary } from "./view";
@@ -87,10 +88,11 @@ function NodeTrace({ id }: { id: string }) {
               <p className="trace-note" data-kind={run.origin}>
                 {run.origin === "pinned" ? <Pin size={12} /> : <RotateCcw size={12} />}
                 {run.origin === "pinned"
-                  ? "Used pinned data instead of running."
+                  ? "Used a saved result instead of running."
                   : "Kept its outputs from the previous run."}
               </p>
             )}
+            {run.origin === "pinned" && <StaleSavedResult id={id} inputs={run.inputs} />}
             {run.error && <RunError message={run.error} />}
             <ChildRunLink outputs={run.outputs} />
             {run.tokens && <StreamBlock text={run.tokens} live={run.status === "running"} />}
@@ -158,8 +160,21 @@ function Metric({ label, children, wide }: { label: string; children: ReactNode;
   );
 }
 
-/** Pin mock data and re-run from here. Pins go on the workflow (the editor's
- * graph), so they apply to every later run until unpinned. */
+/** Says when a step reused its saved result but got different inputs than
+ * the run the result came from (#306). */
+function StaleSavedResult({ id, inputs }: { id: string; inputs: Ports | null | undefined }) {
+  const workflowId = useWorkflows((s) => s.currentId);
+  const saved = workflowId ? savedResultInputs(workflowId, id) : undefined;
+  if (saved === undefined || !inputs) return null;
+  if (JSON.stringify(saved) === JSON.stringify(inputs)) return null;
+  return (
+    <p className="trace-note" data-kind="stale" data-saved-result-stale>
+      <AlertTriangle size={12} />
+      Inputs changed since you saved this result. Choose Run it for real again to see the new outcome.
+    </p>
+  );
+}
+
 /** How the current draft's step differs from the one in the viewed run (#256). */
 export function draftStepChange(
   ran: { kind: string; label?: string | null; config?: JsonValue } | undefined,
@@ -217,6 +232,7 @@ function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | u
   const hasRun = !!run && run.status !== "queued";
   const [editing, setEditing] = useState(false);
   const pinned = current?.data.pinned;
+  const workflowId = useWorkflows((s) => s.currentId);
   const isSink = !!d && d.outputs.length === 0;
 
   const template = useMemo<Ports>(() => {
@@ -240,19 +256,34 @@ function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | u
       showPinTools={!!current && !isSink}
       canPin={!!run?.outputs && run.status === "done"}
       onRerun={() => rerunFrom(id)}
-      onPin={() => run?.outputs && pinNode(id, run.outputs)}
+      onPin={() => {
+        if (!run?.outputs) return;
+        pinNode(id, run.outputs);
+        if (workflowId) rememberSavedResultInputs(workflowId, id, run.inputs ?? null);
+      }}
       onMock={() => setEditing(true)}
       onEditPin={() => setEditing(true)}
-      onUnpin={() => pinNode(id, null)}
+      onUnpin={() => {
+        pinNode(id, null);
+        if (workflowId) rememberSavedResultInputs(workflowId, id, undefined);
+      }}
       stepChange={<EditStepView change={change} onEdit={() => editStep(id)} />}
-      editor={editing ? <PinEditor initial={template} onDone={() => setEditing(false)} id={id} ports={d?.outputs.map((p) => p.id) ?? []} /> : null}
+      editor={editing ? (
+        <PinEditor
+          initial={template}
+          onDone={() => setEditing(false)}
+          onSaved={() => workflowId && rememberSavedResultInputs(workflowId, id, undefined)}
+          id={id}
+          ports={d?.outputs.map((p) => p.id) ?? []}
+        />
+      ) : null}
     />
   );
 }
 
-/** A step's tools, below its result (#282). An active pin stays in view
- * with Unpin, since it is why the step didn't run; re-run, pin and mock
- * are folded into Debug tools until wanted. */
+/** A step's tools, below its result (#282). A saved result stays in view
+ * with Run it for real again, since it is why the step didn't run; re-run
+ * and Reuse this result are folded into Debug tools until wanted (#306). */
 export function StepDebugView({
   pinned,
   editing,
@@ -274,6 +305,8 @@ export function StepDebugView({
   canRerun: boolean;
   rerunTitle: string;
   showPinTools: boolean;
+  /** The step has a result to reuse; without one, Reuse this result opens
+   * the editor to type it. */
   canPin: boolean;
   onRerun: () => void;
   onPin: () => void;
@@ -285,7 +318,7 @@ export function StepDebugView({
   initiallyOpen?: boolean;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
-  // Mock… opens the editor from inside the fold; keep the fold open with it.
+  // Typing a result with none to reuse opens the editor inside the fold.
   const mocking = editing && pinned == null;
   return (
     <section className="flex flex-col gap-2 border-t border-line pt-3">
@@ -294,19 +327,19 @@ export function StepDebugView({
         <div className="trace-pinned" data-pinned-state>
           <p className="trace-note" data-kind="pinned">
             <Pin size={12} />
-            <span className="flex-1">Pinned: later runs use this data instead of running this step.</span>
+            <span className="flex-1">Using a saved result: later runs reuse it instead of running this step.</span>
           </p>
           {!editing && (
             <div className="flex gap-2">
-              <button className="trace-action flex-1" onClick={onEditPin}>
-                <Pencil size={12} /> Edit pinned data
+              <button className="trace-action flex-1" onClick={onUnpin} title="Run this step for real on every later run" data-unpin>
+                <PinOff size={12} /> Run it for real again
               </button>
-              <button className="trace-action" onClick={onUnpin} title="Run this node for real again" data-unpin>
-                <PinOff size={12} /> Unpin
+              <button className="trace-action" onClick={onEditPin}>
+                <Pencil size={12} /> Edit saved result
               </button>
             </div>
           )}
-          {!editing && <JsonBlock title="Pinned data" value={pinned} />}
+          {!editing && <JsonBlock title="Saved result" value={pinned} />}
           {editing && editor}
         </div>
       )}
@@ -325,19 +358,18 @@ export function StepDebugView({
             <Play size={12} /> Re-run from here
           </button>
           {showPinTools && pinned == null && !mocking && (
-            <div className="flex gap-2">
-              <button
-                className="trace-action flex-1"
-                disabled={!canPin}
-                onClick={onPin}
-                title="Later runs use these outputs instead of running this node"
-              >
-                <Pin size={12} /> Pin these outputs
-              </button>
-              <button className="trace-action" onClick={onMock} title="Write mock outputs by hand">
-                Mock…
-              </button>
-            </div>
+            <button
+              className="trace-action"
+              onClick={canPin ? onPin : onMock}
+              title={
+                canPin
+                  ? "Later runs reuse this result instead of running this step, until you run it for real again"
+                  : "Type a result for later runs to reuse instead of running this step"
+              }
+              data-reuse-result
+            >
+              <Pin size={12} /> Reuse this result
+            </button>
           )}
           {mocking && editor}
         </div>
@@ -346,7 +378,7 @@ export function StepDebugView({
   );
 }
 
-function PinEditor({ id, initial, ports, onDone }: { id: string; initial: Ports; ports: string[]; onDone: () => void }) {
+function PinEditor({ id, initial, ports, onDone, onSaved }: { id: string; initial: Ports; ports: string[]; onDone: () => void; onSaved?: () => void }) {
   const [text, setText] = useState(() => JSON.stringify(initial, null, 2));
   const error = useMemo(() => {
     try {
@@ -373,6 +405,7 @@ function PinEditor({ id, initial, ports, onDone }: { id: string; initial: Ports;
             e.preventDefault();
             e.stopPropagation();
             pinNode(id, JSON.parse(text));
+            onSaved?.();
             onDone();
           }
         }}
@@ -387,10 +420,11 @@ function PinEditor({ id, initial, ports, onDone }: { id: string; initial: Ports;
           disabled={!!error}
           onClick={() => {
             pinNode(id, JSON.parse(text));
+            onSaved?.();
             onDone();
           }}
         >
-          Pin
+          Save result
         </button>
       </div>
     </div>
