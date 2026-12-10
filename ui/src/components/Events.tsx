@@ -363,7 +363,7 @@ export function EventLinkedFormsView({
 }
 
 /** Where its seats stand, and whether it takes sign-ups now. */
-function EventSummary({
+export function EventSummary({
   event: e,
   appsState,
   onCreateForm,
@@ -395,8 +395,21 @@ function EventSummary({
   );
   const over = e.quota != null && e.seatsTaken > e.quota;
   const state = e.closed ? "Closed by hand" : e.open ? "Taking sign-ups" : Date.now() < (e.opensAt ?? 0) ? "Registration not open yet" : "Registration closed";
+  // With no seats left, Full is the headline; whether the form still takes
+  // (and records) attempts is a secondary detail (#273).
+  const full = e.seatsLeft === 0;
   return (
     <div className="event-summary" data-event-summary>
+      {full && (
+        <div className="event-full-status" role="status" data-event-full>
+          <span className="event-full-pill">Full · 0 seats left</span>
+          <span className="text-[12px] text-muted">
+            {e.open
+              ? "New sign-ups are recorded as full and don't get a seat."
+              : "Every seat is taken."}
+          </span>
+        </div>
+      )}
       <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Seats</span>
         <span className="text-[15px] font-semibold tabular-nums">{seatsText(e)}</span>
@@ -416,7 +429,7 @@ function EventSummary({
       </div>
       <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Registration</span>
-        <span className={clsx("event-state", e.open ? "is-open" : "is-closed")}>{state}</span>
+        <span className={clsx("event-state", full ? "is-secondary" : e.open ? "is-open" : "is-closed")} data-registration-state>{state}</span>
       </div>
       <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Sign-up form</span>

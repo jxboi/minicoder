@@ -2648,6 +2648,10 @@ select.field {
 .event-state { margin-top: 2px; font-size: 12.5px; font-weight: 500; }
 .event-state.is-open { color: var(--ok); }
 .event-state.is-closed { color: var(--warn); }
+.event-state.is-secondary { color: var(--muted); }
+/* An event with no seats left: Full leads the summary (#273). */
+.event-full-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%; }
+.event-full-pill { padding: 2px 8px; border-radius: 5px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-size: 13px; font-weight: 600; }
 .mini-app-event { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12.5px; }
 .mini-app-status { padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 500; white-space: nowrap; }
 .mini-app-status[data-status="confirmed"] { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
