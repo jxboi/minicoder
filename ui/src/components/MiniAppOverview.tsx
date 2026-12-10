@@ -6,7 +6,7 @@
 import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
 import { DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, ExternalLink, X } from "lucide-react";
+import { ChartNoAxesColumn, Download, ExternalLink, Play, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { cellText, statusText } from "../lib/csv";
@@ -35,7 +35,35 @@ const SOURCES = [
   { key: "import", label: "Import" },
 ] as const;
 
-export function MiniAppOverview({ app }: { app: MiniApp }) {
+/** A form with no records at all, and no filters: one next step in place of
+ * an empty chart and zero tiles (#276). Filtered-to-nothing results keep the
+ * regular overview and its Clear action. */
+export function isUnusedOverview(app: Pick<MiniApp, "records">, data: Pick<Overview, "totals" | "groupValue">, filtered: boolean): boolean {
+  return !filtered && data.groupValue == null && app.records === 0 && data.totals.records === 0;
+}
+
+export function OverviewEmptyView({ published, onTestForm }: { published: boolean; onTestForm?: () => void }) {
+  return (
+    <section className="overview-empty" aria-label="No records yet" data-overview-empty>
+      <div className="grid size-9 place-items-center rounded-lg border border-line bg-surface text-subtle">
+        <ChartNoAxesColumn size={16} />
+      </div>
+      <p className="text-[14px] font-medium">No records yet</p>
+      <p className="max-w-[380px] text-muted">
+        {published
+          ? "Answers from its page show up here as charts, counts and the latest records. Test the form to see how one looks."
+          : "Test the form to add a practice record and see how answers show up here. Publish it when it's ready to share."}
+      </p>
+      {onTestForm && (
+        <button type="button" className="btn-primary mt-1" onClick={onTestForm} data-overview-test-form>
+          <Play size={12} className="mr-1.5" /> Test form
+        </button>
+      )}
+    </section>
+  );
+}
+
+export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?: () => void }) {
   const version = useMiniApps((s) => s.recordsVersion);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -187,6 +215,8 @@ export function MiniAppOverview({ app }: { app: MiniApp }) {
         <p className="text-[12px] text-danger">Couldn't load the overview: {failed}</p>
       ) : !data ? (
         <p className="text-[12px] text-muted">Loading…</p>
+      ) : isUnusedOverview(app, data, filtered) ? (
+        <OverviewEmptyView published={app.published} onTestForm={onTestForm} />
       ) : (
         <>
           {data.groupBy && data.groups.length > 0 && (

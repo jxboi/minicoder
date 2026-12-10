@@ -260,7 +260,7 @@ export function MiniApps() {
             <div className="flex min-h-0 flex-1">
               <div role="tabpanel" id={`mini-app-panel-${tab}`} aria-labelledby={`mini-app-tab-${tab}`}
                 className={clsx("min-w-0 flex-1", tab === "fields" ? "flex min-h-0" : "overflow-y-auto")}>
-                {tab === "overview" && <MiniAppOverview app={saved} />}
+                {tab === "overview" && <MiniAppOverview app={saved} onTestForm={trying ? undefined : () => setTryId(draft.id)} />}
                 {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
                 {tab === "share" && <MiniAppShare key={saved.id} app={saved} />}
