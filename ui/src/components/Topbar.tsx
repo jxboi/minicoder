@@ -230,6 +230,28 @@ function OverflowActions({
 
 const RESULT_LABEL = { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled" } as const;
 
+/** The top bar's Run: primary in the Editor, quiet in Preview, where the
+ * Inputs pane's Run is the one primary action (#277). Same action and ⌘↵. */
+export function TopRunButtonView({ quiet, disabled, onRun }: { quiet: boolean; disabled: boolean; onRun: () => void }) {
+  return (
+    <button
+      onClick={onRun}
+      disabled={disabled}
+      title="Run the workflow (⌘↵)"
+      data-top-run={quiet ? "quiet" : "primary"}
+      className={
+        quiet
+          ? "flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 font-medium transition-colors hover:bg-hover disabled:opacity-50"
+          : "flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
+      }
+    >
+      <Play size={12} fill="currentColor" className={quiet ? "text-muted" : undefined} />
+      Run
+      <kbd className="topbar-wide-label ml-0.5 text-[11px] font-normal opacity-70">⌘↵</kbd>
+    </button>
+  );
+}
+
 /** Run / Stop, and the last run's outcome. */
 function RunControl() {
   const status = useRun((s) => s.status);
@@ -238,6 +260,9 @@ function RunControl() {
   const nodeCount = useGraph((s) => s.nodes.length);
   const running = isActive(status);
   const stale = useStaleResult();
+  // Preview's Inputs pane has its own primary Run, so this one steps back
+  // there; the Editor keeps it primary (#277).
+  const quiet = useApp((s) => s.mode === "preview");
 
   const showFailure = () => {
     const failed = Object.entries(useRun.getState().nodes).find(([, n]) => n.status === "failed");
@@ -292,16 +317,7 @@ function RunControl() {
           <Square size={10} fill="currentColor" className="text-muted" />
         </button>
       ) : (
-        <button
-          onClick={runFromForm}
-          disabled={nodeCount === 0}
-          title="Run the workflow (⌘↵)"
-          className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-2.5 font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
-        >
-          <Play size={12} fill="currentColor" />
-          Run
-          <kbd className="topbar-wide-label ml-0.5 text-[11px] font-normal opacity-70">⌘↵</kbd>
-        </button>
+        <TopRunButtonView quiet={quiet} disabled={nodeCount === 0} onRun={runFromForm} />
       )}
     </div>
   );
