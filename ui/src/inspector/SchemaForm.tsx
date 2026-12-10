@@ -1,7 +1,7 @@
 // Renders a form from a node's JSON Schema config (the subset our node
 // descriptors use: string / enum / number / integer / boolean / arrays of
 // strings or flat objects, plus `x-widget` and `x-order` hints).
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
@@ -58,6 +58,17 @@ export interface FieldSchema {
 
 type Obj = Record<string, JsonValue>;
 
+/** A webhook set to reply "after run" sends the run's own result, so its
+ * custom reply status and body don't apply (#279). They stay saved and come
+ * back when the reply mode is switched to "immediately". */
+const AFTER_RUN_REPLY_FIELDS = ["responseStatus", "responseBody"];
+
+export function repliesAfterRun(schema: FieldSchema, value: Obj): boolean {
+  const respond = schema.properties?.respond;
+  if (!respond?.enum?.includes("after run")) return false;
+  return (value.respond ?? respond.default) === "after run";
+}
+
 export function orderedKeys(schema: FieldSchema): string[] {
   const keys = Object.keys(schema.properties ?? {});
   const order = schema["x-order"] ?? [];
@@ -76,9 +87,11 @@ export function SchemaForm({
   /** Overrides `x-placeholder` per field (e.g. the resolved default model). */
   placeholders?: Record<string, string>;
 }) {
+  const afterRun = repliesAfterRun(schema, value);
   const keys = orderedKeys(schema).filter((k) => {
     const p = schema.properties![k];
     if (p["x-hidden"]) return false;
+    if (afterRun && AFTER_RUN_REPLY_FIELDS.includes(k)) return false;
     const needs = p["x-requires"];
     return !needs || (value[needs] != null && value[needs] !== "" && value[needs] !== false);
   });
@@ -86,8 +99,8 @@ export function SchemaForm({
   return (
     <div className="flex flex-col gap-4">
       {keys.map((key) => (
+        <Fragment key={key}>
         <Field
-          key={key}
           schema={
             placeholders?.[key] ? { ...schema.properties![key], "x-placeholder": placeholders[key] } : schema.properties![key]
           }
@@ -103,8 +116,20 @@ export function SchemaForm({
           onPatch={(patch) => Object.entries(patch).forEach(([k, v]) => onChange(k, v))}
           siblings={value}
         />
+        {key === "respond" && afterRun && <AfterRunReplyHint />}
+        </Fragment>
       ))}
     </div>
+  );
+}
+
+/** Stands in for the reply status and body while the webhook replies after the run (#279). */
+export function AfterRunReplyHint() {
+  return (
+    <p className="-mt-2 rounded-md border border-line bg-bg px-3 py-2 text-[12px] text-muted" data-after-run-reply-hint>
+      The workflow supplies the reply: the run's Display outputs, with 200 when it succeeds (500 if it fails, 504 if it's still
+      going after 30 s). A custom response status and body apply only when replying immediately, and are kept for then.
+    </p>
   );
 }
 
