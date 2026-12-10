@@ -273,7 +273,7 @@ async function verify() {
     await row("Riley Guest").waitFor();
 
     await tab("Overview").click();
-    await page.getByRole("region", { name: "Records over time" }).getByText("Practice", { exact: true }).waitFor();
+    await page.getByRole("region", { name: "Records over time" }).getByText("Practice submission", { exact: true }).waitFor();
     console.log("PASS #216 practice and guest records remain distinct in Records and CSV");
     await tab("Settings").click();
     const slug = page.getByLabel("URL slug");
