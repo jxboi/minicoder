@@ -514,6 +514,89 @@ export function DuplicateNoteView({ source }: { source: string }) {
   );
 }
 
+/** `2027-01-12T19:00` as `12 Jan 2027, 19:00`, the way the editor talks about a typed time. */
+function typedTime(text: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(text.trim());
+  if (!m) return text;
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m[2]) - 1] ?? m[2];
+  return `${Number(m[3])} ${month} ${m[1]}${m[4] ? `, ${m[4]}:${m[5]}` : ""}`;
+}
+
+/** The registration window in one line, and what's wrong with a custom one (#281). */
+export function signupTiming(opens: string | null, closes: string | null): { custom: boolean; summary: string; problem: string | null } {
+  const o = opens?.trim() || null;
+  const c = closes?.trim() || null;
+  const summary = `Opens ${o ? typedTime(o) : "now"} · closes ${c ? typedTime(c) : "when the event starts"}`;
+  // datetime-local values compare correctly as text.
+  const problem = o && c && c <= o ? "Closes is before Opens, so sign-ups would never open." : null;
+  return { custom: !!(o || c), summary, problem };
+}
+
+/** Registration timing: the default as one line, with custom Opens/Closes
+ * behind **Set custom sign-up times** (#281). Set times and problems show
+ * without another click. */
+export function RegistrationTimingView({
+  opens,
+  closes,
+  expanded,
+  onExpand,
+  onUseDefault,
+  onChange,
+}: {
+  opens: string | null;
+  closes: string | null;
+  expanded: boolean;
+  onExpand: () => void;
+  onUseDefault: () => void;
+  onChange: (patch: { opens?: string | null; closes?: string | null }) => void;
+}) {
+  const timing = signupTiming(opens, closes);
+  return (
+    <div className="flex flex-col gap-2" data-signup-timing={expanded ? "custom" : "default"}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-[12.5px] font-medium" data-signup-timing-summary>
+          {timing.summary}
+        </span>
+        {expanded ? (
+          <button type="button" className="text-[12px] text-accent hover:underline" onClick={onUseDefault} data-signup-timing-default>
+            Use default timing
+          </button>
+        ) : (
+          <button type="button" className="text-[12px] text-accent hover:underline" onClick={onExpand} data-signup-timing-custom>
+            Set custom sign-up times
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <div className="flex flex-wrap gap-3">
+          <Labeled label="Opens" hint="Empty: right away.">
+            <input
+              className={clsx("field w-[200px]", timing.problem && "is-invalid")}
+              type="datetime-local"
+              value={opens ?? ""}
+              onChange={(e) => onChange({ opens: e.target.value || null })}
+            />
+          </Labeled>
+          <Labeled label="Closes" hint="Empty: when the event starts.">
+            <input
+              className={clsx("field w-[200px]", timing.problem && "is-invalid")}
+              type="datetime-local"
+              aria-invalid={!!timing.problem || undefined}
+              value={closes ?? ""}
+              onChange={(e) => onChange({ closes: e.target.value || null })}
+            />
+          </Labeled>
+        </div>
+      )}
+      {timing.problem && (
+        <p className="text-[11.5px] text-[var(--danger)]" role="alert" data-signup-timing-problem>
+          {timing.problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: EventDraft; apps: MiniApp[]; onChange: (d: EventDraft) => void; reviewRequest?: number }) {
   const when = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
@@ -533,6 +616,14 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
   }, [apps]);
   const zoneList = useMemo(timeZones, []);
   const seatsBy = draft.seatsBy ?? "";
+  // Sign-up timing shows as one line until custom times are wanted; an
+  // event that already has them shows them straight away (#281).
+  const hasCustomTiming = !!(draft.opens || draft.closes);
+  const [customTiming, setCustomTiming] = useState(hasCustomTiming);
+  useEffect(() => setCustomTiming(hasCustomTiming), [draft.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (hasCustomTiming) setCustomTiming(true);
+  }, [hasCustomTiming]);
   return (
     <div className="mini-app-pane flex max-w-[640px] flex-col gap-4">
       <Labeled label="Description" hint="Optional. Shown with the event on the form.">
@@ -629,23 +720,18 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
 
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">Registration</legend>
+        <RegistrationTimingView
+          opens={draft.opens}
+          closes={draft.closes}
+          expanded={customTiming}
+          onExpand={() => setCustomTiming(true)}
+          onUseDefault={() => {
+            set({ opens: null, closes: null });
+            setCustomTiming(false);
+          }}
+          onChange={set}
+        />
         <div className="flex flex-wrap gap-3">
-          <Labeled label="Opens" hint="Empty: right away.">
-            <input
-              className="field w-[200px]"
-              type="datetime-local"
-              value={draft.opens ?? ""}
-              onChange={(e) => set({ opens: e.target.value || null })}
-            />
-          </Labeled>
-          <Labeled label="Closes" hint="Empty: when the event starts.">
-            <input
-              className="field w-[200px]"
-              type="datetime-local"
-              value={draft.closes ?? ""}
-              onChange={(e) => set({ closes: e.target.value || null })}
-            />
-          </Labeled>
           <Labeled label="Status">
             <select className="field w-[180px]" value={draft.closed ? "closed" : "open"} onChange={(e) => set({ closed: e.target.value === "closed" })}>
               <option value="open">Open</option>
