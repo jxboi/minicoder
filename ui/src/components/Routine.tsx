@@ -510,7 +510,7 @@ export function LiveWebhookLinksView({
             <div className="flex min-w-0 items-center gap-1.5">
               <code
                 className="min-w-0 flex-1 truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text"
-                title={paused ? "Paused: calls receive 503 until resumed" : w.url}
+                title={paused ? "Paused: requests are refused until resumed" : w.url}
               >
                 {w.url}
               </code>
@@ -530,6 +530,17 @@ export function LiveWebhookLinksView({
                 <Copy size={11} /> Copy URL
               </button>
             </div>
+            {paused && (
+              <p
+                className="flex items-center gap-1.5 text-[11.5px] text-[var(--warn)]"
+                role="status"
+                title="While paused, requests are refused: HTTP 503, or no answer when no other published routine keeps the runner listening."
+                data-webhook-paused-note
+              >
+                <Pause size={11} className="shrink-0" />
+                This link isn't accepting requests. Resume the workflow to turn it back on.
+              </p>
+            )}
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2 text-[11px] text-subtle">
                 <span>
@@ -550,7 +561,7 @@ export function LiveWebhookLinksView({
                 {curl}
               </pre>
             </div>
-            {!online && (
+            {!online && !paused && (
               <p className="text-[11px] text-subtle">Runner offline: start or repair the runner to receive requests.</p>
             )}
           </div>
