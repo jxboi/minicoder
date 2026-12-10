@@ -144,6 +144,12 @@ export function removeField(fields: Field[], i: number): { fields: Field[]; inde
   return { fields: next, index: next.length ? Math.min(i, next.length - 1) : null };
 }
 
+/** Whether a field's key was set by hand rather than following its label (#280). */
+export function keyIsCustom(f: Field): boolean {
+  const name = text(f.name);
+  return !!name && name !== nameFromLabel(text(f.label));
+}
+
 /** Sets a field's label; its key follows until it's edited on its own. */
 export function relabel(f: Field, label: string): Field {
   const name = text(f.name);
