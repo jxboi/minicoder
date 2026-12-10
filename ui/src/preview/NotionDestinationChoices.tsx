@@ -25,6 +25,14 @@ export function waitOptionLabel(w: OpenWait, option: string): string {
   return option;
 }
 
+/** The one option an approval may emphasise: an affirmative "Approve…"
+ * choice, wherever it sits in the list. Order alone never makes a choice
+ * primary, so "Reject, Approve" doesn't style Reject as the yes, and
+ * custom choices with no Approve all stay neutral (#272). */
+export function primaryWaitOption(options: string[]): string | undefined {
+  return options.find((o) => /^approve\b/i.test(o.trim()));
+}
+
 export function NotionDestinationChoices({ w, children }: { w: OpenWait; children?: ReactNode }) {
   const busy = useWaits((s) => !!s.busy[waitId(w)]);
   return (

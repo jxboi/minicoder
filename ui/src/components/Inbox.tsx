@@ -12,7 +12,7 @@ import { useWorkflows } from "../store/workflows";
 import { ReplyDraft } from "./ReplyDraft";
 import { EmailCard, FROM_MINI_APP } from "./EmailCard";
 import { AnswerFields } from "../preview/AnswerFields";
-import { isNotionDestinationWait, NotionDestinationChoicesView, waitOptionLabel } from "../preview/NotionDestinationChoices";
+import { isNotionDestinationWait, NotionDestinationChoicesView, primaryWaitOption, waitOptionLabel } from "../preview/NotionDestinationChoices";
 import type { ConnectionKind, FailureGroup, InboxLabel, JsonValue, OpenWait, OutboxEmail, PageItem, ReplyItem } from "../lib/types";
 import { mailService } from "../lib/mail";
 
@@ -274,6 +274,7 @@ export function ApprovalRowView({
   onAnswer: (choice: string) => void;
 }) {
   const destination = isNotionDestinationWait(w);
+  const primary = primaryWaitOption(w.wait.options);
   const open = (
     <button className="inbox-run" onClick={onOpenRun} title="Open the run in Preview">
       <ExternalLink size={11} /> Open run
@@ -303,18 +304,24 @@ export function ApprovalRowView({
             </span>
           )}
           <span className="flex-1" />
-          {w.wait.options
-            .map((o, i) => (
-              <button
-                key={o}
-                className={i === 0 ? "label-approve" : "routine-quiet"}
-                disabled={busy}
-                onClick={() => onAnswer(o)}
-              >
-                {i === 0 && <Check size={12} />} {busy && i === 0 ? "Working…" : waitOptionLabel(w, o)}
-              </button>
-            ))
-            .reverse()}
+          {/* Choices keep their configured order; an Approve choice goes last,
+              at the right edge, wherever it was listed (#272). */}
+          {(primary ? [...w.wait.options.filter((o) => o !== primary), primary] : w.wait.options)
+            .map((o) => {
+              const isPrimary = o === primary;
+              return (
+                <button
+                  key={o}
+                  className={isPrimary ? "label-approve" : primary ? "routine-quiet" : "label-choice"}
+                  disabled={busy}
+                  onClick={() => onAnswer(o)}
+                  data-choice={o}
+                  data-primary={isPrimary || undefined}
+                >
+                  {isPrimary && <Check size={12} />} {busy && isPrimary ? "Working…" : waitOptionLabel(w, o)}
+                </button>
+              );
+            })}
         </div>
       )}
     </li>
