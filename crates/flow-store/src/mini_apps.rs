@@ -2009,7 +2009,10 @@ mod tests {
             ..Default::default()
         };
         let page = store.records(&app.id, &morning).unwrap();
-        assert_eq!((names(&page), page.total), (vec!["Guest 5".to_string(), "Guest 1".into()], 2));
+        assert_eq!(
+            (names(&page), page.total),
+            (vec!["Guest 5".to_string(), "Guest 1".into()], 2)
+        );
         assert_eq!(store.all_records(&app.id, &morning).unwrap().len(), 2);
     }
 

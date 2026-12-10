@@ -515,7 +515,10 @@ fn disallowed_kinds_are_refused_at_publish() {
         hook.config["path"] = json!("p-frozen");
         let step = frozen.nodes.iter_mut().find(|n| n.id != "hook").unwrap();
         step.label = Some("Frozen".into());
-        step.pinned = Some(serde_json::Map::from_iter([("out".to_string(), json!("saved"))]));
+        step.pinned = Some(serde_json::Map::from_iter([(
+            "out".to_string(),
+            json!("saved"),
+        )]));
         app.db.with(|s| s.import(&frozen)).unwrap();
         let refused = routines::publish_with(&app.db, app.runtime.engine(), "frozen", &on)
             .await
