@@ -8,7 +8,7 @@ import { useWaits, waitId } from "../store/waits";
 import { useWorkflows } from "../store/workflows";
 import { useRelativeTime } from "./History";
 import { AnswerFields } from "./AnswerFields";
-import { isNotionDestinationWait, NotionDestinationChoicesView, waitOptionLabel } from "./NotionDestinationChoices";
+import { isNotionDestinationWait, NotionDestinationChoicesView, primaryWaitOption, waitOptionLabel } from "./NotionDestinationChoices";
 
 /** What this workflow's runs are paused on: approvals and Wait for answers
  * nodes to answer here (or with their link), and webhook waits with the
@@ -80,6 +80,7 @@ export function WaitCardView({
 }) {
   const [comment, setComment] = useState("");
   const approval = w.wait.kind === "approval";
+  const primary = primaryWaitOption(w.wait.options);
   const destination = isNotionDestinationWait(w);
   const form = w.wait.kind === "form";
   const deadline = w.wait.deadline
@@ -134,11 +135,12 @@ export function WaitCardView({
             onChange={(e) => setComment(e.target.value)}
           />
           <div className="flex flex-wrap items-center gap-1.5">
-            {w.wait.options.map((o, i) => (
+            {w.wait.options.map((o) => (
               <button
                 key={o}
                 disabled={busy}
-                className={i === 0 ? "btn-primary h-7" : "btn h-7"}
+                className={o === primary ? "btn-primary h-7" : "btn h-7"}
+                data-choice={o}
                 onClick={() => onAnswer(o, comment)}
               >
                 {waitOptionLabel(w, o)}

@@ -2125,6 +2125,21 @@ select.field {
   background: var(--accent);
 }
 .label-approve:disabled { opacity: 0.55; }
+/* A custom approval choice with no primary: neutral, equally prominent (#272). */
+.label-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-weight: 500;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.label-choice:hover { background: var(--hover); }
+.label-choice:disabled { opacity: 0.55; }
 .label-chip {
   padding: 0 5px;
   border-radius: 4px;
