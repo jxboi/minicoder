@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, importErrorMessage } from "../lib/errors";
 import { api, transport } from "../lib/ipc";
 import type { Bundle, ImportReport, Template, WireEdge, WireNode } from "../lib/types";
 import { importNeedsReview } from "../lib/template-review";
@@ -202,7 +202,10 @@ export const useBundles = create<BundlesState>()((set, get) => ({
       const report = await api.importWorkflow();
       if (report) await imported(report, "file");
     } catch (e) {
-      toast(`Couldn't import: ${e}`, 6000);
+      const { message, detail } = importErrorMessage(e);
+      // The parse details stay available to support in the console.
+      if (detail) console.info(`Import diagnostics: ${detail}`);
+      toast(message, 6000);
     }
   },
 
