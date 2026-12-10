@@ -319,6 +319,21 @@ function SetUp({ icon, name, detail, onClick }: { icon: ReactNode; name: string;
 
 const KIND_LABEL = { bearer: "Bearer token", basic: "Basic auth", header: "API key header", microsoft: "Outlook sign-in (Connect Outlook)", google: "Gmail sign-in (Connect Gmail)", notion: "Notion integration (Connect Notion)" } as const;
 
+export type UnknownStep = { name: string | null; kind: string };
+
+/** The steps whose type this version doesn't have, named the way the canvas
+ * names them (#290): each step's own label, else its id. Types no step uses
+ * (they come from a called workflow) are listed by type alone. */
+export function unknownSteps(nodes: { id: string; kind: string; label?: string }[], kinds: string[]): UnknownStep[] {
+  const out: UnknownStep[] = [];
+  for (const kind of kinds) {
+    const named = nodes.filter((n) => n.kind === kind);
+    if (!named.length) out.push({ name: null, kind });
+    for (const n of named) out.push({ name: n.label?.trim() || n.id, kind });
+  }
+  return out;
+}
+
 /** What an import brought in, and what to set up before it runs. */
 export function ImportSummary() {
   const report = useBundles((s) => s.report);
@@ -336,6 +351,7 @@ export function ImportSummary() {
       outlookMessageText={nodes.some(({ data }) => replyCheckMailService(data.kind, data.config) === "Outlook")}
       gmailMessageText={nodes.some(({ data }) => replyCheckMailService(data.kind, data.config) === "Gmail")}
       needsProvider={workflowNeedsProvider(nodes, aiSettings, providers, loaded)}
+      unknownSteps={unknownSteps(nodes.map((n) => ({ id: n.id, ...n.data })), report.unknownKinds)}
       loaded={loaded}
       onClose={close}
     />
@@ -349,6 +365,7 @@ export function ImportSummaryView({
   outlookMessageText = false,
   gmailMessageText = false,
   registerPatron = false,
+  unknownSteps: steps,
   loaded,
   onClose,
 }: {
@@ -358,15 +375,19 @@ export function ImportSummaryView({
   outlookMessageText?: boolean;
   gmailMessageText?: boolean;
   registerPatron?: boolean;
+  /** The imported steps whose type this version doesn't have, by name. */
+  unknownSteps?: UnknownStep[];
   loaded: boolean;
   onClose: () => void;
 }) {
+  const unknown = steps ?? report.unknownKinds.map((kind) => ({ name: null, kind }));
   const settings = (section: "connections" | "mcp", name: string, kind?: NeededConnection["kind"]) => {
     onClose();
     useAi.getState().openSettings(section, { name, kind });
   };
   const missing = report.missingConnections.length + report.missingMcpServers.length + report.unknownKinds.length;
-  const issues = report.issues ?? [];
+  // The unknown-type warning repeats what "Steps this version can't run" says.
+  const issues = (report.issues ?? []).filter((issue) => !/has unknown kind/.test(issue.message));
   const needsSetup = missing > 0 || issues.length > 0 || needsProvider || outlookMessageText || gmailMessageText || registerPatron;
   const subs = report.imported.slice(1);
   return (
@@ -452,17 +473,29 @@ export function ImportSummaryView({
           </section>
         )}
 
-        {report.unknownKinds.length > 0 && (
-          <section>
-            <h3 className="section-title">Node types this version doesn't have</h3>
-            <div className="flex flex-wrap gap-1.5">
-              {report.unknownKinds.map((k) => (
-                <span key={k} className="bundle-chip" data-kind="warn">
-                  <Puzzle size={11} />
-                  <span className="font-mono">{k}</span>
-                </span>
+        {unknown.length > 0 && (
+          <section data-unknown-steps>
+            <h3 className="section-title">Steps this version can't run</h3>
+            <ul className="flex flex-col gap-2">
+              {unknown.map((step, i) => (
+                <li key={`${step.kind}-${i}`} className="rounded-md border border-line px-3 py-2" data-unknown-step={step.kind}>
+                  <p className="flex items-start gap-2 font-medium">
+                    <Puzzle size={13} className="mt-[3px] shrink-0 text-[var(--warn)]" />
+                    <span>{step.name ? `This version can't run “${step.name}.”` : "This version can't run one of the steps."}</span>
+                  </p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                    Open the workflow to find that step. Update Minicoder, install the needed add-on if one is available, or replace
+                    the step. It stays in the workflow until you do.
+                  </p>
+                  <details className="mt-1 text-[11.5px] text-subtle" data-unknown-step-details>
+                    <summary className="cursor-pointer select-none hover:text-text">Technical details</summary>
+                    <span className="mt-1 block">
+                      Step type <code className="font-mono">{step.kind}</code>
+                    </span>
+                  </details>
+                </li>
               ))}
-            </div>
+            </ul>
           </section>
         )}
 

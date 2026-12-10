@@ -140,8 +140,14 @@ function FlowNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   useEffect(() => updateInternals(id), [id, portKey, updateInternals]);
   if (!d) {
     return (
-      <div className="flow-node rounded-lg border border-dashed border-line-strong px-3 py-2 text-muted" style={{ width: NODE_WIDTH }}>
-        Unknown node <code>{data.kind}</code>
+      <div
+        className="flow-node rounded-lg border border-dashed border-line-strong px-3 py-2"
+        style={{ width: NODE_WIDTH }}
+        title={`Step type: ${data.kind}`}
+        data-unknown-node={data.kind}
+      >
+        <div className="truncate text-[13px] font-medium text-text">{data.label?.trim() || id}</div>
+        <div className="text-[11.5px] text-[var(--warn)]">This version can't run this step</div>
       </div>
     );
   }
