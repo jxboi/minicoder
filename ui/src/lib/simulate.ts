@@ -430,6 +430,8 @@ async function execute(kind: string, config: Record<string, JsonValue>, input: J
       return { [`choice:${answer.choice}`]: out };
     }
     case "logic.ask": {
+      if (typeof config.miniApp === "string" && config.miniApp.trim())
+        throw new Error("Ask with mini app needs the app's database: run it with pnpm dev:ui or the desktop app");
       const fields = Array.isArray(config.fields) ? config.fields : [];
       if (!formFields(fields).some((f) => f.type !== "hidden")) throw new Error("add at least one field to fill in");
       const minutes = Number(config.timeoutMinutes ?? 0);

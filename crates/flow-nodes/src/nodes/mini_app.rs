@@ -4,6 +4,8 @@
 //! availability** reads an event's seats without taking any, and **Mini
 //! app summary** gives a workflow the numbers a mini app's Overview shows
 //! (with an event picked, that event across every mini app linked to it).
+//! **Find records** (Phase 4) looks up an app's records, such as an earlier
+//! sign-up from the same email.
 //!
 //! The first three name their mini app in `miniApp` (its id, or its slug)
 //! and keep its field keys in `fields`, which the Inspector fills when the
@@ -329,6 +331,150 @@ impl NodeExecutor for MiniAppEmail {
     }
 }
 
+/// **Find records**' filters as the Inspector keeps them: a field, how to
+/// compare (`equals`, `contains`, `is_empty`) and a value template.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FindFilterConfig {
+    pub field: String,
+    pub op: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MiniAppFindConfig {
+    pub mini_app: String,
+    pub filters: Vec<FindFilterConfig>,
+    /// Templates: a date (`2027-01-12`, the computer's time zone), a date
+    /// and time (RFC 3339) or milliseconds since the epoch. Empty: no bound.
+    pub created_after: String,
+    pub created_before: String,
+    /// `newest` (default) or `oldest` first.
+    pub sort: String,
+    pub limit: f64,
+}
+
+impl Default for MiniAppFindConfig {
+    fn default() -> Self {
+        Self {
+            mini_app: String::new(),
+            filters: Vec::new(),
+            created_after: String::new(),
+            created_before: String::new(),
+            sort: SORT_NEWEST.into(),
+            limit: FIND_DEFAULT_LIMIT as f64,
+        }
+    }
+}
+
+pub const SORT_NEWEST: &str = "newest";
+pub const SORT_OLDEST: &str = "oldest";
+/// The filter operators, as `flow_store::mini_apps::FindOp` names them.
+pub const FIND_OPS: &[&str] = &["equals", "contains", "is_empty"];
+/// **Find records**' limit when none is set, and the most it may be
+/// (the store's `FIND_DEFAULT` and `FIND_MAX`).
+pub const FIND_DEFAULT_LIMIT: u32 = 20;
+pub const FIND_MAX_LIMIT: u32 = 500;
+
+/// A **Find records** time bound, in ms since the epoch: `None` when blank.
+pub fn time_bound(text: &str, which: &str) -> Result<Option<i64>, NodeError> {
+    use chrono::{Local, NaiveDate, TimeZone};
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(ms) = t.parse::<i64>() {
+        return Ok(Some(ms));
+    }
+    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(t) {
+        return Ok(Some(at.timestamp_millis()));
+    }
+    if let Ok(day) = NaiveDate::parse_from_str(t, "%Y-%m-%d")
+        && let Some(at) = Local
+            .from_local_datetime(&day.and_hms_opt(0, 0, 0).expect("midnight"))
+            .earliest()
+    {
+        return Ok(Some(at.timestamp_millis()));
+    }
+    Err(NodeError(format!(
+        "{which} should be a date like 2027-01-12, a date and time like 2027-01-12T19:00:00+08:00, or milliseconds; got “{t}”"
+    )))
+}
+
+/// **Find records**: a mini app's records matching every filter, through
+/// the store's index on when they arrived. Outputs `records` (up to the
+/// limit) and `count` (every match).
+pub struct MiniAppFind(pub Arc<dyn MiniAppData>);
+
+#[async_trait]
+impl NodeExecutor for MiniAppFind {
+    async fn execute(
+        &self,
+        inputs: Ports,
+        config: &Value,
+        ctx: &NodeContext,
+    ) -> Result<Ports, NodeError> {
+        let cfg: MiniAppFindConfig = crate::config::parse(config)?;
+        let app = app_of(config)?;
+        let scope = scope_with_input(&ctx.scope, &inputs);
+        let mut filters = Vec::new();
+        for f in &cfg.filters {
+            let field = f.field.trim();
+            if field.is_empty() {
+                continue;
+            }
+            let op = if f.op.is_empty() {
+                "equals"
+            } else {
+                f.op.as_str()
+            };
+            if !FIND_OPS.contains(&op) {
+                return Err(NodeError(format!(
+                    "“{op}” isn't a filter: use equals, contains or is_empty"
+                )));
+            }
+            let value = if op == "is_empty" {
+                String::new()
+            } else {
+                template::render(&f.value, &scope)?
+            };
+            filters.push(json!({ "field": field, "op": op, "value": value }));
+        }
+        let after = time_bound(
+            &template::render(&cfg.created_after, &scope)?,
+            "Created after",
+        )?;
+        let before = time_bound(
+            &template::render(&cfg.created_before, &scope)?,
+            "Created before",
+        )?;
+        let limit = if cfg.limit.is_finite() && cfg.limit >= 1.0 {
+            (cfg.limit as u32).min(FIND_MAX_LIMIT)
+        } else {
+            FIND_DEFAULT_LIMIT
+        };
+        let query = json!({
+            "filters": filters,
+            "createdAfter": after,
+            "createdBefore": before,
+            "oldestFirst": cfg.sort == SORT_OLDEST,
+            "limit": limit,
+        });
+        let found = self.0.find(app, query).await.map_err(NodeError)?;
+        let records = found["records"].clone();
+        let count = found["count"].as_i64().unwrap_or(0);
+        ctx.log(format!(
+            "{count} {} found",
+            if count == 1 { "record" } else { "records" }
+        ));
+        let mut ports = Ports::new();
+        ports.insert("records".into(), records);
+        ports.insert("count".into(), json!(count));
+        Ok(ports)
+    }
+}
+
 /// **Mini app summary**.
 pub const SUMMARY_KIND: &str = "data.mini_app_summary";
 
@@ -365,7 +511,7 @@ impl NodeExecutor for MiniAppSummary {
 
 pub(super) fn builtins() -> Vec<crate::Builtin> {
     use crate::Builtin;
-    use crate::kinds::{EVENT_AVAILABILITY, MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL};
+    use crate::kinds::{EVENT_AVAILABILITY, MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL, MINI_APP_FIND};
     use crate::schema::*;
     use flow_core::NodeCategory::*;
     use flow_core::PortType::*;
@@ -520,6 +666,77 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
             )
             .summary("miniApp"),
             |deps| Arc::new(MiniAppEmail(deps.mini_apps.clone())),
+        ),
+        Builtin::runs(
+            cfg(
+                io(
+                    def(
+                        MINI_APP_FIND,
+                        "Find records",
+                        Data,
+                        "Look up a mini app's records, such as an earlier sign-up from the same email",
+                        "search",
+                    ),
+                    vec![port("in", "Input", Any)],
+                    vec![
+                        port("records", "Records", List),
+                        port("count", "Count", Number),
+                    ],
+                ),
+                vec![
+                    ("miniApp", app()),
+                    (
+                        "filters",
+                        about(
+                            json!({
+                                "type": "array",
+                                "title": "Filters",
+                                "default": [],
+                                "x-widget": "mini_app_filters",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "field": { "type": "string", "title": "Field" },
+                                        "op": { "type": "string", "title": "Is", "enum": FIND_OPS },
+                                        "value": { "type": "string", "title": "Value", "x-widget": "template" }
+                                    }
+                                }
+                            }),
+                            "Every filter must match. Equals ignores case; values can use templates, e.g. {{ nodes.trigger.output.email }}.",
+                        ),
+                    ),
+                    (
+                        "createdAfter",
+                        about(
+                            text("Created after", "", Some("template")),
+                            "A date (2027-01-12), a date and time, or milliseconds. Empty: any time.",
+                        ),
+                    ),
+                    (
+                        "createdBefore",
+                        about(
+                            text("Created before", "", Some("template")),
+                            "Records that arrived before this. Empty: up to now.",
+                        ),
+                    ),
+                    (
+                        "sort",
+                        about(
+                            choice("Sort", &[SORT_NEWEST, SORT_OLDEST], SORT_NEWEST),
+                            "By when each record arrived.",
+                        ),
+                    ),
+                    (
+                        "limit",
+                        about(
+                            number("Limit", 1.0, FIND_MAX_LIMIT as f64, FIND_DEFAULT_LIMIT as f64),
+                            "The most records to output (up to 500). Count is every match.",
+                        ),
+                    ),
+                ],
+            )
+            .summary("miniApp"),
+            |deps| Arc::new(MiniAppFind(deps.mini_apps.clone())),
         ),
         Builtin::runs(
             cfg(
@@ -844,6 +1061,111 @@ mod tests {
         assert!(got["error"].as_str().unwrap().contains("may not send"));
         let none = node.execute(Ports::new(), &config, &c).await.unwrap_err();
         assert!(none.0.contains("Connect a record"), "{}", none.0);
+    }
+
+    #[tokio::test]
+    async fn find_fills_filter_values_from_templates_and_caps_the_limit() {
+        #[derive(Default)]
+        struct Records(Mutex<Vec<(String, Value)>>);
+        #[async_trait]
+        impl MiniAppData for Records {
+            async fn summary(&self, _: &str, _: &str) -> Result<Value, String> {
+                unreachable!()
+            }
+            async fn add(
+                &self,
+                _: &str,
+                _: Map<String, Value>,
+                _: RunRef,
+            ) -> Result<Value, AddError> {
+                unreachable!()
+            }
+            async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
+                unreachable!()
+            }
+            async fn availability(&self, _: &str) -> Result<Value, String> {
+                unreachable!()
+            }
+            async fn find(&self, app: &str, query: Value) -> Result<Value, String> {
+                self.0.lock().unwrap().push((app.into(), query));
+                Ok(json!({ "records": [{ "id": "r1" }, { "id": "r2" }], "count": 2 }))
+            }
+        }
+        let book = Arc::new(Records::default());
+        let node = MiniAppFind(book.clone());
+        let config = json!({
+            "miniApp": "gala-rsvp",
+            "filters": [
+                { "field": "email", "op": "equals", "value": "{{ input.email }}" },
+                { "field": "phone", "op": "is_empty", "value": "{{ ignored }}" },
+                { "field": "", "op": "equals", "value": "skipped" }
+            ],
+            "createdAfter": "2027-01-12T00:00:00Z",
+            "sort": "oldest",
+            "limit": 9999
+        });
+        let got = node
+            .execute(
+                out("in", json!({ "email": "ada@example.com" })),
+                &config,
+                &ctx(json!({})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (got["count"].clone(), got["records"][1]["id"].clone()),
+            (json!(2), json!("r2"))
+        );
+        let (app, query) = book.0.lock().unwrap()[0].clone();
+        assert_eq!(app, "gala-rsvp");
+        assert_eq!(
+            query,
+            json!({
+                "filters": [
+                    { "field": "email", "op": "equals", "value": "ada@example.com" },
+                    { "field": "phone", "op": "is_empty", "value": "" }
+                ],
+                "createdAfter": 1_799_712_000_000_i64,
+                "createdBefore": null,
+                "oldestFirst": true,
+                "limit": 500
+            })
+        );
+        node.execute(
+            Ports::new(),
+            &json!({ "miniApp": "gala-rsvp" }),
+            &ctx(json!({})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            book.0.lock().unwrap()[1].1["limit"],
+            20,
+            "the default limit"
+        );
+        let bad = node
+            .execute(
+                Ports::new(),
+                &json!({ "miniApp": "x", "createdBefore": "soon" }),
+                &ctx(json!({})),
+            )
+            .await
+            .unwrap_err();
+        assert!(bad.0.contains("Created before"), "{}", bad.0);
+        let op = node
+            .execute(
+                Ports::new(),
+                &json!({ "miniApp": "x", "filters": [{ "field": "a", "op": "like" }] }),
+                &ctx(json!({})),
+            )
+            .await
+            .unwrap_err();
+        assert!(op.0.contains("isn't a filter"), "{}", op.0);
+        assert!(
+            node.execute(Ports::new(), &json!({}), &ctx(json!({})))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

@@ -97,6 +97,13 @@ pub fn placeholder(mut field: Value, text: &str) -> Value {
     field
 }
 
+/// Shown only once `other` (a sibling setting) is set, e.g. Ask's **Save
+/// the answer as a record** once a mini app is picked.
+pub fn requires(mut field: Value, other: &str) -> Value {
+    field["x-requires"] = Value::String(other.into());
+    field
+}
+
 /// A field the inspector doesn't show: set alongside another field by its
 /// widget (e.g. a folder's name with its id).
 pub fn hidden(mut field: Value) -> Value {

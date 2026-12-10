@@ -100,7 +100,13 @@ pub const ALLOWED_KINDS: &[&str] = &[
     MINI_APP_SUBMITTED,
     MINI_APP_ADD,
     MINI_APP_EMAIL,
+    MINI_APP_FIND,
 ];
+
+/// **Find records** (docs/MINI-APPS-PLAN.md, Phase 4): reads a mini app's
+/// records from the local store, such as an earlier sign-up from the same
+/// email.
+pub const MINI_APP_FIND: &str = flow_nodes::kinds::MINI_APP_FIND;
 
 /// **Mini app submitted** (docs/MINI-APPS-PLAN.md, Phase 5): each new
 /// record of its app, from the published page or anywhere else, admits a

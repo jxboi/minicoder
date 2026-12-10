@@ -294,6 +294,65 @@ pub struct RecordQuery {
     pub source: Option<RecordSourceFilter>,
 }
 
+/// How **Find records** (Phase 4) compares one field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum FindOp {
+    /// The answer is the value: text ignoring case and the spaces around
+    /// it, a number as a number, a checkbox as `true` / `false`, and a
+    /// Multiple choice when one of its choices is.
+    Equals,
+    /// The answer has the value in it (case ignored); a Multiple choice
+    /// when one of its choices does.
+    Contains,
+    /// No answer: missing, null, blank text or no choices.
+    IsEmpty,
+}
+
+/// One filter of **Find records**: a field, how to compare, and the
+/// value (already filled in from its template).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FindFilter {
+    pub field: String,
+    pub op: FindOp,
+    #[serde(default)]
+    pub value: String,
+}
+
+/// What **Find records** asks: every filter must match, in
+/// `[created_after, created_before)`, sorted by when they arrived, at most
+/// `limit` of them (default [`FIND_DEFAULT`], at most [`FIND_MAX`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct FindQuery {
+    pub filters: Vec<FindFilter>,
+    /// Milliseconds since the epoch, inclusive.
+    #[ts(type = "number | null")]
+    pub created_after: Option<i64>,
+    /// Milliseconds since the epoch, exclusive.
+    #[ts(type = "number | null")]
+    pub created_before: Option<i64>,
+    /// Oldest first; newest first by default.
+    pub oldest_first: bool,
+    #[ts(type = "number | null")]
+    pub limit: Option<u32>,
+}
+
+/// What **Find records** found: up to the limit, and how many match in all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub records: Vec<MiniAppRecord>,
+    pub count: i64,
+}
+
+/// Records **Find records** answers when no limit is set, and the most.
+pub const FIND_DEFAULT: u32 = 20;
+pub const FIND_MAX: u32 = 500;
+
 /// One page of records.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordPage {
@@ -1066,6 +1125,117 @@ impl Store {
             next,
             total,
         })
+    }
+
+    /// **Find records**: an app's records matching every filter of
+    /// `query`, through the `(app_id, created_at)` index plus a JSON
+    /// filter on each record's values. `count` is every match, past the
+    /// limit too.
+    pub fn find_records(&self, app_id: &str, query: &FindQuery) -> Result<Found> {
+        use rusqlite::types::Value as Sql;
+        let limit = query.limit.unwrap_or(FIND_DEFAULT).clamp(1, FIND_MAX);
+        let mut args: Vec<Sql> = vec![
+            Sql::Text(app_id.to_string()),
+            query.created_after.map_or(Sql::Null, Sql::Integer),
+            query.created_before.map_or(Sql::Null, Sql::Integer),
+        ];
+        let mut filter = String::from(
+            "app_id = ?1 AND (?2 IS NULL OR created_at >= ?2) AND (?3 IS NULL OR created_at < ?3)",
+        );
+        let arg = |args: &mut Vec<Sql>, v: Sql| {
+            args.push(v);
+            args.len()
+        };
+        for f in &query.filters {
+            let key = f.field.trim();
+            if key.is_empty() {
+                return Err(StoreError::Invalid(
+                    "Each filter needs a field to look at".into(),
+                ));
+            }
+            let k = arg(&mut args, Sql::Text(key.to_string()));
+            // `j` is the answer under the key; a Multiple choice is
+            // compared choice by choice.
+            let clause = match f.op {
+                FindOp::IsEmpty => format!(
+                    "NOT EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
+                       WHERE j.key = ?{k} AND j.type != 'null'
+                         AND NOT (j.type = 'text' AND trim(j.value) = '')
+                         AND NOT (j.type = 'array' AND json_array_length(j.value) = 0))"
+                ),
+                FindOp::Equals => {
+                    let text = f.value.trim();
+                    let t = arg(&mut args, Sql::Text(text.to_string()));
+                    let n = arg(
+                        &mut args,
+                        text.parse::<f64>()
+                            .ok()
+                            .filter(|n| n.is_finite())
+                            .map_or(Sql::Null, Sql::Real),
+                    );
+                    let b = arg(
+                        &mut args,
+                        match text.to_ascii_lowercase().as_str() {
+                            "true" | "yes" => Sql::Text("true".into()),
+                            "false" | "no" => Sql::Text("false".into()),
+                            _ => Sql::Null,
+                        },
+                    );
+                    format!(
+                        "EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
+                           WHERE j.key = ?{k} AND (
+                             (j.type = 'text' AND trim(j.value) = ?{t} COLLATE NOCASE)
+                             OR (j.type IN ('integer', 'real') AND j.value = ?{n})
+                             OR (j.type IN ('true', 'false') AND j.type = ?{b})
+                             OR (j.type = 'array' AND EXISTS (
+                                   SELECT 1 FROM json_each(j.value) c
+                                   WHERE trim(c.value) = ?{t} COLLATE NOCASE))))"
+                    )
+                }
+                FindOp::Contains => {
+                    let like = format!(
+                        "%{}%",
+                        f.value
+                            .trim()
+                            .replace('\\', "\\\\")
+                            .replace('%', "\\%")
+                            .replace('_', "\\_")
+                    );
+                    let l = arg(&mut args, Sql::Text(like));
+                    format!(
+                        "EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
+                           WHERE j.key = ?{k} AND (
+                             (j.type != 'array' AND CAST(j.value AS TEXT) LIKE ?{l} ESCAPE '\\')
+                             OR (j.type = 'array' AND EXISTS (
+                                   SELECT 1 FROM json_each(j.value) c
+                                   WHERE CAST(c.value AS TEXT) LIKE ?{l} ESCAPE '\\'))))"
+                    )
+                }
+            };
+            filter.push_str(" AND ");
+            filter.push_str(&clause);
+        }
+        let count: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM mini_app_records WHERE {filter}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| r.get(0),
+        )?;
+        let order = if query.oldest_first { "ASC" } else { "DESC" };
+        let l = arg(&mut args, Sql::Integer(limit.into()));
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
+                    event_id, status, reason, seats, created_at
+             FROM mini_app_records
+             WHERE {filter}
+             ORDER BY created_at {order}, rowid {order}
+             LIMIT ?{l}"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), record_row)?;
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row??);
+        }
+        Ok(Found { records, count })
     }
 
     /// Field definitions from earlier revisions that still have records.
@@ -2169,5 +2339,213 @@ mod tests {
             )
             .unwrap();
         assert_eq!(saved.revision, 2);
+    }
+
+    #[test]
+    fn find_filters_by_equals_contains_empty_and_time_with_a_limit() {
+        let store = Store::open_in_memory().unwrap();
+        let mut f = fields();
+        f.as_array_mut()
+            .unwrap()
+            .push(json!({ "label": "Guests", "name": "guests", "type": "number" }));
+        f.as_array_mut().unwrap().push(json!({ "label": "Diet", "name": "diet", "type": "multiple", "options": "Vegan\nNut-free" }));
+        let app = store
+            .create_mini_app("Gala RSVP", "", &f, &MiniAppSettings::default())
+            .unwrap();
+        let rows = [
+            json!({ "name": "Ada", "email": "ada@example.com", "phone": "", "guests": 2, "diet": ["Vegan"] }),
+            json!({ "name": "Bo", "email": "bo@example.com", "phone": "555 0100", "guests": 1, "diet": [] }),
+            json!({ "name": "Ada L", "email": " ADA@example.com ", "phone": null, "guests": 3, "diet": ["Nut-free", "Vegan"] }),
+            json!({ "name": "Cy 100%", "email": "cy@example.com", "phone": "555", "guests": 2, "diet": [] }),
+        ];
+        for (i, r) in rows.iter().enumerate() {
+            let rec = add(&store, &app, r.clone()).unwrap();
+            set_time(&store, &rec.id, 1_000 + i as i64 * 100);
+        }
+        let find = |filters: Value, extra: Value| {
+            let mut q = json!({ "filters": filters });
+            q.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let q: FindQuery = serde_json::from_value(q).unwrap();
+            let found = store.find_records(&app.id, &q).unwrap();
+            let names: Vec<String> = found
+                .records
+                .iter()
+                .map(|r| r.values["name"].as_str().unwrap().to_string())
+                .collect();
+            (names, found.count)
+        };
+
+        // Equals ignores case and surrounding spaces; newest first.
+        assert_eq!(
+            find(
+                json!([{ "field": "email", "op": "equals", "value": "Ada@Example.com" }]),
+                json!({})
+            ),
+            (vec!["Ada L".to_string(), "Ada".into()], 2)
+        );
+        assert_eq!(
+            find(
+                json!([{ "field": "guests", "op": "equals", "value": "2" }]),
+                json!({ "oldestFirst": true })
+            ),
+            (vec!["Ada".to_string(), "Cy 100%".into()], 2),
+            "a number compares as a number, oldest first"
+        );
+        assert_eq!(
+            find(
+                json!([{ "field": "diet", "op": "equals", "value": "vegan" }]),
+                json!({})
+            )
+            .1,
+            2,
+            "a multiple choice matches one of its choices"
+        );
+        // Contains, with LIKE's own characters taken literally.
+        assert_eq!(
+            find(
+                json!([{ "field": "name", "op": "contains", "value": "ada" }]),
+                json!({})
+            )
+            .1,
+            2
+        );
+        assert_eq!(
+            find(
+                json!([{ "field": "name", "op": "contains", "value": "0%" }]),
+                json!({})
+            )
+            .0,
+            vec!["Cy 100%".to_string()]
+        );
+        assert_eq!(
+            find(
+                json!([{ "field": "name", "op": "contains", "value": "_" }]),
+                json!({})
+            )
+            .1,
+            0
+        );
+        // Is empty: blank, null, missing or no choices.
+        assert_eq!(
+            find(
+                json!([{ "field": "phone", "op": "is_empty" }]),
+                json!({ "oldestFirst": true })
+            )
+            .0,
+            vec!["Ada".to_string(), "Ada L".into()]
+        );
+        assert_eq!(
+            find(json!([{ "field": "diet", "op": "is_empty" }]), json!({})).1,
+            2
+        );
+        assert_eq!(
+            find(json!([{ "field": "nope", "op": "is_empty" }]), json!({})).1,
+            4,
+            "a field no record has is empty in all of them"
+        );
+        // Every filter must match.
+        assert_eq!(
+            find(
+                json!([
+                    { "field": "email", "op": "equals", "value": "ada@example.com" },
+                    { "field": "guests", "op": "equals", "value": "3" }
+                ]),
+                json!({})
+            )
+            .0,
+            vec!["Ada L".to_string()]
+        );
+        // Created after (inclusive) and before (exclusive).
+        assert_eq!(
+            find(
+                json!([]),
+                json!({ "createdAfter": 1_100, "createdBefore": 1_300, "oldestFirst": true })
+            )
+            .0,
+            vec!["Bo".to_string(), "Ada L".into()]
+        );
+        // The limit caps the records, not the count; default 20, max 500.
+        assert_eq!(
+            find(json!([]), json!({ "limit": 1 })),
+            (vec!["Cy 100%".to_string()], 4)
+        );
+        assert_eq!(
+            find(json!([]), json!({ "limit": 0 })).0.len(),
+            1,
+            "at least one"
+        );
+        for i in 0..30 {
+            add(
+                &store,
+                &app,
+                json!({ "name": format!("N{i}"), "email": "n@example.com" }),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            find(json!([]), json!({})),
+            (find(json!([]), json!({ "limit": 20 })).0, 34)
+        );
+        assert_eq!(find(json!([]), json!({})).0.len(), FIND_DEFAULT as usize);
+        assert_eq!(find(json!([]), json!({ "limit": 9_999 })).0.len(), 34);
+        let mut many = FindQuery {
+            limit: Some(9_999),
+            ..FindQuery::default()
+        };
+        for i in 0..(FIND_MAX as usize + 20 - 34) {
+            add(
+                &store,
+                &app,
+                json!({ "name": format!("M{i}"), "email": "m@example.com" }),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            store.find_records(&app.id, &many).unwrap().records.len(),
+            FIND_MAX as usize
+        );
+        many.filters = vec![FindFilter {
+            field: " ".into(),
+            op: FindOp::Equals,
+            value: "x".into(),
+        }];
+        assert!(
+            store.find_records(&app.id, &many).is_err(),
+            "a filter needs a field"
+        );
+        // Another app's records are never found.
+        let other = store
+            .create_mini_app("Other", "", &fields(), &MiniAppSettings::default())
+            .unwrap();
+        assert_eq!(
+            store
+                .find_records(&other.id, &FindQuery::default())
+                .unwrap()
+                .count,
+            0
+        );
+    }
+
+    #[test]
+    fn find_reads_through_the_app_and_time_index() {
+        let store = Store::open_in_memory().unwrap();
+        let app = gala(&store);
+        let plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT id FROM mini_app_records
+                 WHERE app_id = ?1 AND created_at >= ?2 ORDER BY created_at DESC LIMIT 5",
+            )
+            .unwrap()
+            .query_map(params![app.id, 0], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(
+            plan.iter().any(|p| p.contains("mini_app_records_by_time")),
+            "{plan:?}"
+        );
     }
 }

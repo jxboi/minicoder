@@ -411,6 +411,7 @@ async fn discover_parent(
             fields: Value::Null,
             since: crate::now_ms(),
             deadline: None,
+            mini_app: None,
         })
         .await;
     let choice = answer.and_then(|answer| answer.choice);
@@ -686,6 +687,7 @@ impl NodeExecutor for WritePage {
                 fields: Value::Null,
                 since: crate::now_ms(),
                 deadline: None,
+                mini_app: None,
             })
             .await;
         if answer.and_then(|answer| answer.choice).as_deref() != Some("Approve") {

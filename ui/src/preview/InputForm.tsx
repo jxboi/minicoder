@@ -239,9 +239,9 @@ export function FieldInput({
         <select id={id} className={clsx("field", error && "is-invalid")} value={text} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error}>
           <option value="">Choose…</option>
           {text && !field.options.includes(text) && <option value={text}>{text}</option>}
-          {field.options.map((o) => (
+          {field.options.map((o, i) => (
             <option key={o} value={o}>
-              {o}
+              {field.optionLabels?.[i] || o}
             </option>
           ))}
         </select>

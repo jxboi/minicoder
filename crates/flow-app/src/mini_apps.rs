@@ -20,8 +20,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flow_core::Workflow;
-use flow_nodes::kinds::{MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL};
-use flow_nodes::mini_apps::{AddError, EmailRequest, FieldError, MiniAppData, RunRef, submission};
+use flow_nodes::kinds::{ASK, MINI_APP, MINI_APP_ADD, MINI_APP_EMAIL, MINI_APP_FIND};
+use flow_nodes::mini_apps::{
+    AddError, AppForm, EmailRequest, FieldError, MiniAppData, RunRef, submission,
+};
 use flow_nodes::nodes::form;
 use flow_nodes::nodes::mini_app::SUBMITTED_PORTS;
 use flow_store::Store;
@@ -533,7 +535,18 @@ async fn settle(db: &Db, start: PendingStart, outcome: StartOutcome) {
 pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
     let mut problems = Vec::new();
     for node in &workflow.nodes {
-        if node.kind != MINI_APP && node.kind != MINI_APP_ADD && node.kind != MINI_APP_EMAIL {
+        let asks_app = node.kind == ASK
+            && !node.config["miniApp"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty();
+        if node.kind != MINI_APP
+            && node.kind != MINI_APP_ADD
+            && node.kind != MINI_APP_EMAIL
+            && node.kind != MINI_APP_FIND
+            && !asks_app
+        {
             continue;
         }
         let label = node.label.clone().unwrap_or_else(|| node.id.clone());
@@ -550,6 +563,27 @@ pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
             .into_iter()
             .map(|f| f.name)
             .collect();
+        if asks_app {
+            continue;
+        }
+        if node.kind == MINI_APP_FIND {
+            // Each filter must name one of the app's fields.
+            let mut missing: Vec<String> = node.config["filters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f["field"].as_str())
+                .map(str::trim)
+                .filter(|k| !k.is_empty() && !keys.iter().any(|key| key == k))
+                .map(str::to_string)
+                .collect();
+            missing.sort();
+            missing.dedup();
+            for key in missing {
+                problems.push(format!("{label}: “{}” has no field `{key}`", app.name));
+            }
+            continue;
+        }
         if node.kind == MINI_APP_EMAIL {
             // Only to the record's own address: To must be an Email field.
             let emails = MiniApps::email_fields(&app.fields);
@@ -614,12 +648,112 @@ impl MiniAppData for MiniApps {
         values: Map<String, Value>,
         run: RunRef,
     ) -> Result<Value, AddError> {
+        self.add_checked(app, None, values, run).await
+    }
+
+    async fn add_at(
+        &self,
+        app: &str,
+        revision: i64,
+        values: Map<String, Value>,
+        run: RunRef,
+    ) -> Result<Value, AddError> {
+        self.add_checked(app, Some(revision), values, run).await
+    }
+
+    async fn find(&self, app: &str, query: Value) -> Result<Value, String> {
+        let query: flow_store::mini_apps::FindQuery =
+            serde_json::from_value(query).map_err(|e| format!("Find records: {e}"))?;
+        let app = app.to_string();
+        let found = self
+            .db
+            .call(move |s| {
+                let id = s.mini_app_id(&app)?;
+                s.find_records(&id, &query)
+            })
+            .await?;
+        Ok(serde_json::json!({ "records": found.records, "count": found.count }))
+    }
+
+    async fn form(&self, app: &str) -> Result<AppForm, String> {
+        let app = app.to_string();
+        self.db
+            .call(move |s| {
+                let id = s.mini_app_id(&app)?;
+                let found = s.mini_app(&id)?;
+                // As the page asks it: a Guest picks Event field becomes a
+                // choice of the events open now.
+                let shown = page(s, &found)?;
+                let mut aliases = Map::new();
+                if let Some(choices) = &shown.event_choices {
+                    let names: Map<String, Value> = choices
+                        .names_by_id
+                        .iter()
+                        .map(|(id, name)| (name.trim().to_lowercase(), Value::String(id.clone())))
+                        .collect();
+                    aliases.insert(choices.field.clone(), Value::Object(names));
+                }
+                Ok(AppForm {
+                    id: found.id,
+                    name: found.name,
+                    revision: found.revision,
+                    fields: shown.config["fields"].clone(),
+                    aliases,
+                })
+            })
+            .await
+    }
+
+    async fn email(&self, req: EmailRequest) -> Result<Value, String> {
+        let row = self.email_record(req).await?;
+        serde_json::to_value(row).map_err(|e| e.to_string())
+    }
+
+    async fn latest(&self, app: &str) -> Result<Option<Value>, String> {
+        let app = app.to_string();
+        self.db
+            .call(move |s| {
+                let id = s.mini_app_id(&app)?;
+                match s.latest_record(&id)? {
+                    Some(r) => Ok(Some(submission_of(s, &r)?.0)),
+                    None => Ok(None),
+                }
+            })
+            .await
+    }
+
+    async fn availability(&self, event: &str) -> Result<Value, String> {
+        let all = self.db.call(|s| s.events()).await?;
+        let e =
+            events::match_event(event, &all).map_err(|e| e.replace("No open event", "No event"))?;
+        Ok(serde_json::json!({
+            "open": e.open,
+            "quota": e.quota,
+            "seats_taken": e.seats_taken,
+            "seats_left": e.seats_left,
+            "full": e.full(),
+            "event": event_json(e),
+        }))
+    }
+}
+
+impl MiniApps {
+    /// **Add to mini app** and **Ask with mini app**: checks `values`
+    /// against `revision` (the current one if `None`) with the Form
+    /// trigger's words, then adds the record with source `workflow`.
+    async fn add_checked(
+        &self,
+        app: &str,
+        revision: Option<i64>,
+        values: Map<String, Value>,
+        run: RunRef,
+    ) -> Result<Value, AddError> {
         let app = app.to_string();
         let (id, fields) = self
             .db
             .call(move |s| {
                 let id = s.mini_app_id(&app)?;
-                let rev = s.mini_app_revision(&id, None)?;
+                let rev = s.mini_app_revision(&id, revision)?;
                 Ok((id, rev))
             })
             .await
@@ -667,38 +801,6 @@ impl MiniAppData for MiniApps {
             .await
             .map(|(v, _)| v)
             .map_err(AddError::Failed)
-    }
-
-    async fn email(&self, req: EmailRequest) -> Result<Value, String> {
-        let row = self.email_record(req).await?;
-        serde_json::to_value(row).map_err(|e| e.to_string())
-    }
-
-    async fn latest(&self, app: &str) -> Result<Option<Value>, String> {
-        let app = app.to_string();
-        self.db
-            .call(move |s| {
-                let id = s.mini_app_id(&app)?;
-                match s.latest_record(&id)? {
-                    Some(r) => Ok(Some(submission_of(s, &r)?.0)),
-                    None => Ok(None),
-                }
-            })
-            .await
-    }
-
-    async fn availability(&self, event: &str) -> Result<Value, String> {
-        let all = self.db.call(|s| s.events()).await?;
-        let e =
-            events::match_event(event, &all).map_err(|e| e.replace("No open event", "No event"))?;
-        Ok(serde_json::json!({
-            "open": e.open,
-            "quota": e.quota,
-            "seats_taken": e.seats_taken,
-            "seats_left": e.seats_left,
-            "full": e.full(),
-            "event": event_json(e),
-        }))
     }
 }
 

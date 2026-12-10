@@ -40,6 +40,9 @@ export interface FormField {
   required: boolean;
   nonnegativeInteger?: boolean;
   options: string[];
+  /** What a page shows for each option (`optionLabels`), when that isn't
+   * the option itself: a mini app's events, whose options are their ids. */
+  optionLabels?: string[];
   placeholder: string;
   help: string;
   /** The test value: the form's starting value. */
@@ -90,6 +93,9 @@ export function formFields(raw: JsonValue | undefined): FormField[] {
       required: type !== "hidden" && (o.required === true || (typeof o.required === "string" && truthyText(o.required))),
       nonnegativeInteger: o.nonnegativeInteger === true,
       options: optionList(o.options),
+      ...(Array.isArray(o.optionLabels) && o.optionLabels.length === optionList(o.options).length
+        ? { optionLabels: o.optionLabels.map((l) => String(l ?? "")) }
+        : {}),
       placeholder: str(o.placeholder),
       help: str(o.help),
       value: o.value == null ? "" : String(o.value),

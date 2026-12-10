@@ -96,7 +96,17 @@ export function WaitCardView({
         ) : (
           <Webhook size={13} className="text-[var(--cat-logic)]" />
         )}
-        <span className="font-medium">{destination ? "Choose destination" : approval ? "Waiting for your approval" : form ? "Waiting for your answers" : "Waiting for a webhook"}</span>
+        <span className="font-medium">
+          {destination
+            ? "Choose destination"
+            : approval
+              ? "Waiting for your approval"
+              : form
+                ? w.wait.miniApp
+                  ? `Ask with ${w.wait.miniApp.name}`
+                  : "Waiting for your answers"
+                : "Waiting for a webhook"}
+        </span>
         <span className="text-subtle">
           {number ? `Run #${number} · ` : ""}
           {since}

@@ -106,6 +106,34 @@ pub struct Wait {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub deadline: Option<i64>,
+    /// For a form wait asking with a mini app (**Ask with mini app**):
+    /// which app and revision its `fields` came from, and the answers the
+    /// run already knew. Kept across a restart, so the answer is checked
+    /// against the revision that was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mini_app: Option<Box<WaitMiniApp>>,
+}
+
+/// The mini app a form wait asks with (docs/MINI-APPS-PLAN.md, Phase 4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitMiniApp {
+    pub id: String,
+    pub name: String,
+    /// The revision whose fields are asked; the answer is checked
+    /// against it.
+    #[ts(type = "number")]
+    pub revision: i64,
+    /// Answers filled in to start with, keyed by field: what the run
+    /// already knew, each one that passes its field's check.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[ts(as = "Option<Value>", optional)]
+    pub prefill: Value,
+    /// Whether the answer is added to the app as a record.
+    #[serde(default)]
+    pub save: bool,
 }
 
 impl Wait {

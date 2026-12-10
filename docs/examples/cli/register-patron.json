@@ -1,30 +1,118 @@
 {
   "id": "cli-register-patron",
   "name": "Register patron",
-  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email, and emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP mini app, its Gala Night event and an Outlook connection named outlook with Also send mail. Once you turn triggers on or publish the workflow, review and approve each email in Inbox.",
+  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email. It first looks for an earlier RSVP from the same email with Find records: a second one is shown as Already registered and gets no email. Otherwise it emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP mini app, its Gala Night event and an Outlook connection named outlook with Also send mail. Once you turn triggers on or publish the workflow, review and approve each email in Inbox.",
   "nodes": [
     {
       "id": "submitted",
       "kind": "trigger.mini_app",
       "label": "Gala RSVP submitted",
-      "position": { "x": 0, "y": 0 },
+      "position": {
+        "x": 0,
+        "y": 0
+      },
       "config": {
         "miniApp": "gala-rsvp",
-        "fields": ["patron_name", "email", "contact_number", "event", "guests"]
+        "fields": [
+          "patron_name",
+          "email",
+          "contact_number",
+          "event",
+          "guests"
+        ]
+      }
+    },
+    {
+      "id": "earlier",
+      "kind": "data.mini_app_find",
+      "label": "Find RSVPs from this email",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "miniApp": "gala-rsvp",
+        "filters": [
+          {
+            "field": "email",
+            "op": "equals",
+            "value": "{{ nodes.submitted.output.email }}"
+          }
+        ],
+        "createdAfter": "",
+        "createdBefore": "",
+        "sort": "newest",
+        "limit": 20
+      }
+    },
+    {
+      "id": "again",
+      "kind": "logic.if",
+      "label": "Already registered?",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "condition": "{{ input > 1 }}"
+      }
+    },
+    {
+      "id": "note",
+      "kind": "data.transform",
+      "label": "Say so",
+      "position": {
+        "x": 900,
+        "y": -200
+      },
+      "config": {
+        "template": "{{ nodes.submitted.output.patron_name }} ({{ nodes.submitted.output.email }}) is already registered: {{ nodes.earlier.output.count }} RSVPs from this email. No email sent for {{ nodes.submitted.output.confirmation }}."
+      }
+    },
+    {
+      "id": "already",
+      "kind": "output.display",
+      "label": "Already registered",
+      "position": {
+        "x": 1200,
+        "y": -200
+      },
+      "config": {
+        "title": "Already registered"
+      }
+    },
+    {
+      "id": "record",
+      "kind": "data.transform",
+      "label": "The record",
+      "position": {
+        "x": 900,
+        "y": 0
+      },
+      "config": {
+        "template": "{{ nodes.submitted.output.record }}"
       }
     },
     {
       "id": "confirmed",
       "kind": "logic.if",
       "label": "Got a seat?",
-      "position": { "x": 300, "y": 0 },
-      "config": { "condition": "{{ input.status == \"confirmed\" }}" }
+      "position": {
+        "x": 1200,
+        "y": 0
+      },
+      "config": {
+        "condition": "{{ input.status == \"confirmed\" }}"
+      }
     },
     {
       "id": "email_registered",
       "kind": "output.mini_app_email",
       "label": "Email: you're registered",
-      "position": { "x": 600, "y": -100 },
+      "position": {
+        "x": 1500,
+        "y": -100
+      },
       "config": {
         "miniApp": "gala-rsvp",
         "connection": "outlook",
@@ -41,7 +129,10 @@
       "id": "email_full",
       "kind": "output.mini_app_email",
       "label": "Email: sorry, it's full",
-      "position": { "x": 600, "y": 100 },
+      "position": {
+        "x": 1500,
+        "y": 100
+      },
       "config": {
         "miniApp": "gala-rsvp",
         "connection": "outlook",
@@ -56,8 +147,61 @@
     }
   ],
   "edges": [
-    { "id": "e1", "source": "submitted", "sourcePort": "record", "target": "confirmed", "targetPort": "in" },
-    { "id": "e2", "source": "confirmed", "sourcePort": "true", "target": "email_registered", "targetPort": "record" },
-    { "id": "e3", "source": "confirmed", "sourcePort": "false", "target": "email_full", "targetPort": "record" }
+    {
+      "id": "e1",
+      "source": "submitted",
+      "sourcePort": "record",
+      "target": "earlier",
+      "targetPort": "in"
+    },
+    {
+      "id": "e2",
+      "source": "earlier",
+      "sourcePort": "count",
+      "target": "again",
+      "targetPort": "in"
+    },
+    {
+      "id": "e3",
+      "source": "again",
+      "sourcePort": "true",
+      "target": "note",
+      "targetPort": "in"
+    },
+    {
+      "id": "e4",
+      "source": "note",
+      "sourcePort": "out",
+      "target": "already",
+      "targetPort": "in"
+    },
+    {
+      "id": "e5",
+      "source": "again",
+      "sourcePort": "false",
+      "target": "record",
+      "targetPort": "in"
+    },
+    {
+      "id": "e6",
+      "source": "record",
+      "sourcePort": "out",
+      "target": "confirmed",
+      "targetPort": "in"
+    },
+    {
+      "id": "e7",
+      "source": "confirmed",
+      "sourcePort": "true",
+      "target": "email_registered",
+      "targetPort": "record"
+    },
+    {
+      "id": "e8",
+      "source": "confirmed",
+      "sourcePort": "false",
+      "target": "email_full",
+      "targetPort": "record"
+    }
   ]
 }

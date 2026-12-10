@@ -276,7 +276,7 @@ function AnswersRow({ w }: { w: OpenWait }) {
       <div className="inbox-row-meta">
         <span className="font-medium text-text">{workflow ?? "Workflow"}</span>
         <span>·</span>
-        <span>Waiting for your answers</span>
+        <span>{w.wait.miniApp ? `Ask with ${w.wait.miniApp.name}` : "Waiting for your answers"}</span>
         <span className="flex-1" />
         <span title={new Date(w.wait.since).toLocaleString()}>paused {relativeTime(w.wait.since)}</span>
       </div>

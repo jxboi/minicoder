@@ -233,22 +233,32 @@ pub(crate) async fn answer(
         return already_answered();
     };
     let fields = flow_nodes::nodes::form::fields(&json!({ "fields": wait.fields }));
+    // Asked with a mini app: its name heads the page.
+    let title = wait
+        .mini_app
+        .as_ref()
+        .map_or("Your answers, please".to_string(), |a| a.name.clone());
     let show = |given: &Map<String, Value>, wrong: &[(String, String)]| {
         page(
-            "Your answers, please",
+            &title,
             &format!(
-                r#"<h1>Your answers, please</h1><pre>{}</pre><form method="post">{}<button type="submit">Send</button></form>"#,
+                r#"<h1>{}</h1><pre>{}</pre><form method="post">{}<button type="submit">Send</button></form>"#,
+                escape(&title),
                 escape(&wait.message),
                 fields_html(&fields, given, wrong)
             ),
         )
     };
     if method != Method::POST {
-        let start: Map<String, Value> = fields
+        let mut start: Map<String, Value> = fields
             .iter()
             .filter(|f| !f.value.is_null() && f.ty == "hidden")
             .map(|f| (f.name.clone(), f.value.clone()))
             .collect();
+        // What the run already knew (Ask with mini app's prefill).
+        if let Some(Value::Object(known)) = wait.mini_app.as_ref().map(|a| &a.prefill) {
+            start.extend(known.clone());
+        }
         return show(&start, &[]);
     }
     let given = form_body(&headers, &body);
