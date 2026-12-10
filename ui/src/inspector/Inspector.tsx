@@ -61,7 +61,7 @@ function NodeInspector({ id }: { id: string }) {
         <p className="text-muted">{d.description}</p>
         <div className="flex items-center gap-1.5 text-[11px] text-subtle">
           <span className="rounded border border-line px-1.5 py-px">{CATEGORY_LABELS[d.category]}</span>
-          <span className="font-mono">{d.kind}</span>
+          {data.label?.trim() && data.label.trim() !== d.label && <span data-step-type-label>{d.label} step</span>}
         </div>
       </div>
 
@@ -120,7 +120,31 @@ function NodeInspector({ id }: { id: string }) {
           </div>
         </section>
       )}
+
+      <TechnicalDetailsView id={id} kind={d.kind} />
     </div>
+  );
+}
+
+/** A step's internal identifiers, for diagnostics and support (#292): folded
+ * away so the header shows only what the step is and does. */
+export function TechnicalDetailsView({ id, kind }: { id: string; kind: string }) {
+  return (
+    <details className="inspector-tech border-t border-line px-3 py-2 text-[11.5px] text-subtle" data-technical-details>
+      <summary className="cursor-pointer select-none py-0.5 hover:text-text">Technical details</summary>
+      <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt>Step type</dt>
+        <dd className="flex min-w-0 items-center gap-1">
+          <code className="truncate font-mono text-text">{kind}</code>
+          <CopyButton text={kind} />
+        </dd>
+        <dt>Step id</dt>
+        <dd className="flex min-w-0 items-center gap-1">
+          <code className="truncate font-mono text-text">{id}</code>
+          <CopyButton text={id} />
+        </dd>
+      </dl>
+    </details>
   );
 }
 
