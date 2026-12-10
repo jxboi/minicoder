@@ -6,7 +6,7 @@
 // Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { AppWindow, ChevronRight, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { errorMessage } from "../lib/errors";
@@ -319,20 +319,28 @@ export function OrganizerContactFieldView({
   );
 }
 
-function SettingsPane() {
+/** What **Advanced form options** has changed from the defaults, for its
+ * folded summary: `Prefix VOLQA · Numbers in order · 10 submissions a minute`. */
+export function advancedFormSummary(s: MiniAppSettings, countLabel?: string): string {
+  const parts: string[] = [];
+  const prefix = s.confirmation.prefix.trim();
+  if (prefix) parts.push(`Prefix ${prefix}`);
+  if (s.confirmation.style === "in_order") parts.push("Numbers in order");
+  if (s.maxPerMinute > 0) parts.push(`${s.maxPerMinute} submission${s.maxPerMinute === 1 ? "" : "s"} a minute`);
+  if (s.countBy) parts.push(`Overview counts ${countLabel ?? s.countBy}`);
+  return parts.length ? parts.join(" · ") : "URL, confirmation numbers and rate limit use their defaults";
+}
+
+export function SettingsPane() {
   const draft = useMiniApps((s) => s.draft)!;
   const published = useMiniApps((s) => s.saved?.published);
   const s = draft.settings;
   const set = (patch: Partial<MiniAppSettings>) => useMiniApps.getState().edit({ settings: { ...s, ...patch } });
   const prefix = s.confirmation.prefix.trim() || defaultPrefix(draft.name);
   const example = s.confirmation.style === "in_order" ? `${prefix}-0042` : `${prefix}-7K3QX`;
+  const countLabel = s.countBy ? formFields(draft.fields).find((f) => f.name === s.countBy)?.label : undefined;
   return (
     <div className="mini-app-pane flex max-w-[560px] flex-col gap-4">
-      <Labeled label="URL slug" hint={published
-        ? "Changing the published URL breaks existing links and printed QR codes."
-        : "Letters, digits, - and _. Its page will be /apps/<slug>."}>
-        <input className="field" value={draft.slug} onChange={(e) => useMiniApps.getState().edit({ slug: e.target.value })} />
-      </Labeled>
       <Labeled label="Description" hint="Shown above the fields.">
         <textarea className="field py-1.5" rows={2} value={s.description} onChange={(e) => set({ description: e.target.value })} />
       </Labeled>
@@ -346,55 +354,11 @@ function SettingsPane() {
         <textarea className="field py-1.5" rows={2} value={s.thanks} onChange={(e) => set({ thanks: e.target.value })} />
       </Labeled>
       <EventSettings />
-      <CountSetting />
-      <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
-        <legend className="px-1 text-[11.5px] font-medium text-muted">Confirmation numbers</legend>
-        <div className="flex gap-3">
-          <Labeled label="Prefix">
-            <input
-              className="field w-32"
-              placeholder={defaultPrefix(draft.name)}
-              value={s.confirmation.prefix}
-              onChange={(e) => set({ confirmation: { ...s.confirmation, prefix: e.target.value } })}
-            />
-          </Labeled>
-          <Labeled label="Numbers">
-            <select
-              className="field w-40"
-              value={s.confirmation.style}
-              onChange={(e) => set({ confirmation: { ...s.confirmation, style: e.target.value as "random" | "in_order" } })}
-            >
-              <option value="random">Random</option>
-              <option value="in_order">In order</option>
-            </select>
-          </Labeled>
-          <Labeled label="Looks like">
-            <code className="field grid place-items-start content-center font-mono text-[12px]" data-confirmation-example>
-              {example}
-            </code>
-          </Labeled>
-        </div>
-        <p className="text-[11px] text-subtle">
-          Random numbers don't tell a guest how many others signed up or let them guess someone else's. A number is never given
-          out twice, even after its record is deleted.
-        </p>
-      </fieldset>
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">When the page is published</legend>
-        <div className="flex gap-3">
-          <Labeled label="Access code">
-            <input className="field w-40" placeholder="None" value={s.accessCode} onChange={(e) => set({ accessCode: e.target.value })} />
-          </Labeled>
-          <Labeled label="Submissions a minute">
-            <input
-              className="field w-32"
-              type="number"
-              min={0}
-              value={s.maxPerMinute}
-              onChange={(e) => set({ maxPerMinute: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
-            />
-          </Labeled>
-        </div>
+        <Labeled label="Access code" hint={s.accessCode.trim() ? "Guests must enter this code with their answers." : "Anyone with the link can open the form."}>
+          <input className="field w-40" placeholder="None" value={s.accessCode} onChange={(e) => set({ accessCode: e.target.value })} />
+        </Labeled>
         <Labeled
           label="What guests see after submitting"
           hint="With one connected published workflow, the page waits up to 30 seconds for its result."
@@ -413,6 +377,66 @@ function SettingsPane() {
           tab.
         </p>
       </fieldset>
+      <details className="form-advanced rounded-lg border border-line" data-form-advanced>
+        <summary className="form-advanced-summary flex cursor-pointer list-none items-start gap-2 px-3 py-2.5">
+          <ChevronRight size={14} className="form-advanced-chevron mt-[2px] shrink-0 text-subtle" aria-hidden />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-[12.5px] font-medium text-text">Advanced form options</span>
+            <span className="truncate text-[11.5px] text-subtle" data-form-advanced-summary>
+              {advancedFormSummary(s, countLabel)}
+            </span>
+          </span>
+        </summary>
+        <div className="flex flex-col gap-4 border-t border-line p-3">
+          <Labeled label="URL slug" hint={published
+            ? "Changing the published URL breaks existing links and printed QR codes."
+            : "Letters, digits, - and _. Its page will be /apps/<slug>."}>
+            <input className="field" value={draft.slug} onChange={(e) => useMiniApps.getState().edit({ slug: e.target.value })} />
+          </Labeled>
+          <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
+            <legend className="px-1 text-[11.5px] font-medium text-muted">Confirmation numbers</legend>
+            <div className="flex gap-3">
+              <Labeled label="Prefix">
+                <input
+                  className="field w-32"
+                  placeholder={defaultPrefix(draft.name)}
+                  value={s.confirmation.prefix}
+                  onChange={(e) => set({ confirmation: { ...s.confirmation, prefix: e.target.value } })}
+                />
+              </Labeled>
+              <Labeled label="Numbers">
+                <select
+                  className="field w-40"
+                  value={s.confirmation.style}
+                  onChange={(e) => set({ confirmation: { ...s.confirmation, style: e.target.value as "random" | "in_order" } })}
+                >
+                  <option value="random">Random</option>
+                  <option value="in_order">In order</option>
+                </select>
+              </Labeled>
+              <Labeled label="Looks like">
+                <code className="field grid place-items-start content-center font-mono text-[12px]" data-confirmation-example>
+                  {example}
+                </code>
+              </Labeled>
+            </div>
+            <p className="text-[11px] text-subtle">
+              Random numbers don't tell a guest how many others signed up or let them guess someone else's. A number is never given
+              out twice, even after its record is deleted.
+            </p>
+          </fieldset>
+          <Labeled label="Submissions a minute" hint="0 for no limit. Past it, the published page asks guests to try again in a moment.">
+            <input
+              className="field w-32"
+              type="number"
+              min={0}
+              value={s.maxPerMinute}
+              onChange={(e) => set({ maxPerMinute: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+            />
+          </Labeled>
+          <CountSetting />
+        </div>
+      </details>
     </div>
   );
 }
