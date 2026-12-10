@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Check, ChevronDown, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { handleDialogKey } from "../lib/modal";
@@ -259,52 +259,65 @@ export function AiSectionView({
       </div>
 
       <div className="flex flex-col gap-3">
-        {PROVIDERS.map((p) => (
-          <ProviderCard
-            key={p.kind}
-            spec={p}
-            status={providers.find((s) => s.provider === p.kind)}
-            isDefault={settings.defaultProvider === p.kind}
-            settings={settings}
-            update={update}
-          />
+        {/* The selected provider's setup sits right under the selector; the
+            others fold into a quieter list below it (#278). */}
+        {orderedProviders(settings.defaultProvider).map((p, i) => (
+          <Fragment key={p.kind}>
+            {i === 1 && <h3 className="section-title !mb-0 mt-3" data-other-providers>Other providers</h3>}
+            <ProviderCard
+              spec={p}
+              status={providers.find((s) => s.provider === p.kind)}
+              isDefault={settings.defaultProvider === p.kind}
+              collapsed={i > 0}
+              settings={settings}
+              update={update}
+            />
+          </Fragment>
         ))}
       </div>
     </div>
   );
 }
 
+/** Providers with the selected default first, the rest in their usual order (#278). */
+export function orderedProviders(selected: ProviderKind): (typeof PROVIDERS)[number][] {
+  return [...PROVIDERS.filter((p) => p.kind === selected), ...PROVIDERS.filter((p) => p.kind !== selected)];
+}
+
 function ProviderCard({
   spec,
   status,
   isDefault,
+  collapsed = false,
   settings,
   update,
 }: {
   spec: (typeof PROVIDERS)[number];
   status: ProviderStatus | undefined;
   isDefault: boolean;
+  collapsed?: boolean;
   settings: AiSettings;
   update: (patch: Partial<AiSettings>) => void;
 }) {
   const ready = status?.hasKey ?? false;
   const listId = `models-${spec.kind}`;
-  return (
-    <section className="rounded-lg border border-line" data-provider={spec.kind}>
-      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
-        <ProviderMark kind={spec.kind} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 font-medium">
-            {PROVIDER_LABELS[spec.kind]}
-            {isDefault && <span className="rounded border border-line px-1.5 text-[10.5px] font-normal text-subtle">Default</span>}
-          </div>
-          <div className="truncate text-[12px] text-muted">{spec.blurb}</div>
+  const header = (
+    <>
+      <ProviderMark kind={spec.kind} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 font-medium">
+          {PROVIDER_LABELS[spec.kind]}
+          {isDefault && <span className="rounded border border-line px-1.5 text-[10.5px] font-normal text-subtle">Default</span>}
         </div>
-        <span className="key-status" data-ready={ready}>
-          <span className="key-status-dot" />
-          {!status?.needsKey ? "Local" : ready ? "Key saved" : "No key"}
-        </span>
+        <div className="truncate text-[12px] text-muted">{spec.blurb}</div>
       </div>
+      <span className="key-status" data-ready={ready}>
+        <span className="key-status-dot" />
+        {!status?.needsKey ? "Local" : ready ? "Key saved" : "No key"}
+      </span>
+    </>
+  );
+  const body = (
       <div className="flex flex-col gap-3 border-t border-line px-4 py-3">
         {status?.needsKey && <KeyField kind={spec.kind} hint={spec.keyHint} hasKey={ready} keyUrl={spec.keyUrl} keyUrlLabel={spec.keyUrlLabel} />}
         {spec.kind === "ollama" && (
@@ -344,6 +357,22 @@ function ProviderCard({
           </datalist>
         </Row>
       </div>
+  );
+  if (collapsed) {
+    return (
+      <details className="provider-card is-other rounded-lg border border-line" data-provider={spec.kind}>
+        <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5">
+          {header}
+          <ChevronDown size={14} className="provider-card-chevron shrink-0 text-subtle" aria-hidden />
+        </summary>
+        {body}
+      </details>
+    );
+  }
+  return (
+    <section className="provider-card rounded-lg border border-line-strong" data-provider={spec.kind} data-selected-provider>
+      <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">{header}</div>
+      {body}
     </section>
   );
 }
