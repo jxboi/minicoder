@@ -139,7 +139,7 @@ minicoder-cli --memory import --template github-issues-digest
 | Echo hook | `cli/echo-hook.json` | — |
 | GitHub issues digest | `templates/github-issues-digest.json` | connection `github` |
 | Greet | `cli/greet.json` (calls `cli/shout.json`) | — |
-| Publish note | `cli/approve.json` | — |
+| Review a note | `cli/approve.json` | — |
 | Standup to Slack | `templates/standup-to-slack.json` | connection `slack_webhook` |
 
 To add one, drop a workflow file with a `description` under `docs/examples`. The test `every_template_imports_without_issues` imports every template into an empty app and fails if one has a validation problem or a node type this build lacks; `every_example_is_usable` fails if a template's sub-workflow can't be found.

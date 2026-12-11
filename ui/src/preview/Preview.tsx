@@ -44,7 +44,7 @@ export function Preview() {
         <Tests />
         <History />
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col bg-bg">
+      <main className="preview-main flex min-w-0 flex-1 flex-col bg-bg">
         {comparing ? (
           <Compare runs={comparing} />
         ) : (

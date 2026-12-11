@@ -29,6 +29,7 @@ import { DEFAULT_SETTINGS, EMPTY_RECORD_FILTERS, isDirty, useMiniApps, type Mini
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
 import { toast } from "../store/toast";
+import { modalOpen } from "../lib/modal";
 
 
 /** Deduplicates paged records by id while preserving order (#156). */
@@ -841,6 +842,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const [retrying, setRetrying] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // The record open in the detail drawer, and the button to refocus after (#327).
+  const [viewing, setViewing] = useState<string | null>(null);
+  const viewButtons = useRef(new Map<string, HTMLButtonElement>());
+  const closeViewing = () => {
+    const id = viewing;
+    setViewing(null);
+    if (id) requestAnimationFrame(() => viewButtons.current.get(id)?.focus());
+  };
   const request = useRef(0);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const prevQuery = useRef<RecordQuery | null>(null);
@@ -1071,7 +1080,8 @@ function RecordsPane({ app }: { app: MiniApp }) {
                     {oneEvent && <td>{events.find((e) => e.id === r.eventId)?.name ?? ""}</td>}
                     {fields.map((f) => (
                       <td key={f.name} className="mini-app-cell">
-                        {cellText(values[f.name])}
+                        {/* Two lines at most; View submission shows it all (#327). */}
+                        <span className="mini-app-clip">{cellText(values[f.name])}</span>
                       </td>
                     ))}
                     {linked && (
@@ -1090,6 +1100,21 @@ function RecordsPane({ app }: { app: MiniApp }) {
                       {relativeTime(r.createdAt)}
                     </td>
                     <td className="w-0 whitespace-nowrap">
+                      <span className="flex items-center gap-1">
+                      <button
+                        ref={(el) => {
+                          if (el) viewButtons.current.set(r.id, el);
+                          else viewButtons.current.delete(r.id);
+                        }}
+                        type="button"
+                        className="mini-app-view"
+                        aria-label={`View submission ${r.confirmation}`}
+                        aria-haspopup="dialog"
+                        onClick={() => setViewing(r.id)}
+                        data-view-record={r.id}
+                      >
+                        View
+                      </button>
                       {confirming === r.id ? (
                         <span className="flex items-center gap-1">
                           <button className="rounded bg-[var(--danger)] px-1.5 text-[11px] font-medium text-white" onClick={() => void remove(r.id)}>
@@ -1108,6 +1133,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
                           <Trash2 size={12} />
                         </button>
                       )}
+                      </span>
                     </td>
                   </tr>
                 );
@@ -1115,6 +1141,14 @@ function RecordsPane({ app }: { app: MiniApp }) {
             </tbody>
           </table>
         </div>
+      )}
+      {viewing && records.some((r) => r.id === viewing) && (
+        <RecordDetailView
+          record={records.find((r) => r.id === viewing)!}
+          fields={fields}
+          eventName={(id) => events.find((e) => e.id === id)?.name ?? null}
+          onClose={closeViewing}
+        />
       )}
       {next && (
         <div className="flex justify-center">
@@ -1124,6 +1158,79 @@ function RecordsPane({ app }: { app: MiniApp }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** One submission in full, in a drawer beside Records: its rows stay as they
+ * were, filters and scroll included (#327). */
+export function RecordDetailView({
+  record: r,
+  fields,
+  eventName,
+  onClose,
+}: {
+  record: MiniAppRecord;
+  fields: RecordColumn[];
+  eventName: (id: string) => string | null;
+  onClose: () => void;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closeRef.current?.focus();
+    // Capture: Escape closes the drawer before anything else hears it.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  const values = (r.values ?? {}) as Record<string, JsonValue>;
+  const event = r.eventId ? eventName(r.eventId) : null;
+  return (
+    <aside className="record-drawer" role="dialog" aria-modal="false" aria-label={`Submission ${r.confirmation}`} data-record-drawer>
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4">
+        <span className="font-mono text-[12.5px] font-medium">{r.confirmation}</span>
+        <span className="mini-app-source" data-source={r.source}>{recordSourceLabel(r.source)}</span>
+        <span className="flex-1" />
+        <button
+          ref={closeRef}
+          type="button"
+          className="grid size-7 place-items-center rounded text-subtle hover:bg-hover hover:text-text"
+          aria-label="Close submission"
+          title="Close (Esc)"
+          onClick={onClose}
+        >
+          <X size={14} />
+        </button>
+      </div>
+      <dl className="record-drawer-body">
+        <dt>Received</dt>
+        <dd>{new Date(r.createdAt).toLocaleString()}</dd>
+        {event && (
+          <>
+            <dt>Event</dt>
+            <dd>{event}</dd>
+          </>
+        )}
+        {r.status && (
+          <>
+            <dt>Status</dt>
+            <dd>{statusText(r)}</dd>
+          </>
+        )}
+        {fields.map((f) => (
+          <div key={f.name} className="contents">
+            <dt>{f.label}</dt>
+            <dd className="whitespace-pre-wrap" data-record-value={f.name}>
+              {cellText(values[f.name]) || <span className="text-subtle">No answer</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
   );
 }
 
@@ -1172,12 +1279,18 @@ export function RecordsEmptyView({
 
 export function TryConfirmationView({
   done,
+  workflowAnswers = false,
   onViewRecord,
   onAgain,
+  onOpenShare,
 }: {
   done: Submitted;
+  /** It waits for a workflow result: live guests may see that, not this (#350). */
+  workflowAnswers?: boolean;
   onViewRecord: (confirmation: string) => void;
   onAgain: () => void;
+  /** Where the guest link is, to test exactly what guests see. */
+  onOpenShare?: () => void;
 }) {
   const full = done.record.status === "full";
   return (
@@ -1188,7 +1301,25 @@ export function TryConfirmationView({
       >
         <div className="min-w-0">
           <p className="font-medium text-text">Practice submission saved</p>
-          <p className="text-[11.5px] text-muted">Saved in Records as practice. Below is what guests see:</p>
+          <p className="text-[11.5px] text-muted" data-try-result-note>
+            {workflowAnswers ? (
+              <>
+                Saved in Records as practice. Below is the form's confirmation. A published workflow can answer live guests
+                instead, so they may see its result.
+                {onOpenShare && (
+                  <>
+                    {" "}To check exactly, submit on the guest link in{" "}
+                    <button type="button" className="underline hover:text-text" onClick={onOpenShare} data-try-open-share>
+                      Share
+                    </button>
+                    .
+                  </>
+                )}
+              </>
+            ) : (
+              "Saved in Records as practice. Below is what guests see:"
+            )}
+          </p>
         </div>
         <button
           type="button"
@@ -1215,6 +1346,7 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
   const fields = all.filter((f) => f.type !== "hidden");
   const events = useEvents((s) => s.list);
   const eventsLoaded = useEvents((s) => s.loaded);
+  const published = useMiniApps((s) => s.saved?.id === app.id && s.saved.published);
   const link = app.settings.event ?? DEFAULT_SETTINGS.event;
   const pick = link.mode === "guest_picks" ? eventField(app.fields) : null;
   const options = useMemo(() => pickOptions(events, link, Date.now()), [events, link]);
@@ -1333,8 +1465,10 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
         {done ? (
           <TryConfirmationView
             done={done}
+            workflowAnswers={app.settings.respond === "with the result"}
             onViewRecord={(confirmation) => useMiniApps.getState().showRecord(confirmation)}
             onAgain={again}
+            onOpenShare={published ? () => useMiniApps.getState().setTab("share") : undefined}
           />
         ) : (
           <form

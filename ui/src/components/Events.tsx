@@ -293,8 +293,9 @@ export function Events() {
               <>
                 <p className="font-medium">No events yet.</p>
                 <p className="max-w-[440px] text-muted">
-                  An event has dates and a quota of seats. Link it to a mini app's form, and every sign-up takes a seat until
-                  there are none left; later ones are kept as full, so you can tell them.
+                  {/* No waitlist promise: a full event may refuse sign-ups before any record (#351). */}
+                  Set dates and seats, then link a sign-up form. When the event fills, your form can stop accepting sign-ups
+                  or record them as full.
                 </p>
                 <button className="btn-primary mt-2" onClick={() => useEvents.getState().startNew()}>
                   <Plus size={13} className="mr-1" /> New event

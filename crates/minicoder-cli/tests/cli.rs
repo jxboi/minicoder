@@ -319,7 +319,7 @@ fn a_paused_run_is_picked_up_and_answered_through_serve() {
     stream.read_to_string(&mut reply).unwrap();
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
 
-    let done = next(&|l: &str| l.contains("Publish note") && l.contains("succeeded"));
+    let done = next(&|l: &str| l.contains("Review a note") && l.contains("succeeded"));
     assert!(done.contains(&run_id[..8]), "{done}");
     let _ = serve.kill();
     let _ = serve.wait();

@@ -7,7 +7,7 @@
 //! - Singapore Shift Brief with its triggers switched on (legacy mode),
 //!   and two finished runs: one from its Manual trigger, one from its
 //!   schedule;
-//! - Publish note, with a run paused on its approval.
+//! - Publish note (now Review a note), with a run paused on its approval.
 //!
 //! These tests copy it to a temp folder and check that the current build
 //! opens it, still runs the legacy workflow (by hand and from its

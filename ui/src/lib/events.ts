@@ -140,6 +140,22 @@ export function eventWhen(e: Pick<Event, "startsAt" | "endsAt" | "timeZone" | "a
   return `${formatEventTime(e.startsAt, e.timeZone, false)} – ${formatEventTime(e.endsAt, e.timeZone, false)}`;
 }
 
+/** Above this many events, choosing one gets a search box (#330). */
+export const EVENT_SEARCH_AT = 8;
+
+/** An event's name, start and status as a picker lists it. */
+export function eventChoiceLabel(e: Pick<Event, "name" | "startsAt" | "endsAt" | "timeZone" | "allDay" | "closed" | "open" | "seatsLeft">): string {
+  const status = e.closed ? " · Closed" : e.seatsLeft === 0 ? " · Full" : !e.open ? " · Not taking sign-ups" : "";
+  return `${e.name} · ${eventWhen(e).split(" – ")[0]}${status}`;
+}
+
+/** Whether every word of `query` is in its listed name, date or status,
+ * ignoring case: "24 feb" finds the 24 February session (#330). */
+export function eventMatches(e: Parameters<typeof eventChoiceLabel>[0], query: string): boolean {
+  const text = eventChoiceLabel(e).toLowerCase().replace(/,/g, "");
+  return query.toLowerCase().replace(/,/g, "").split(/\s+/).filter(Boolean).every((w) => text.includes(w));
+}
+
 /** `{{confirmation}}`, `{{status}}` and `{{event.*}}` in a thank-you
  * message, as `fill_thanks` fills them. */
 export function fillThanks(template: string, record: Pick<MiniAppRecord, "confirmation" | "status">, event: Event | null): string {

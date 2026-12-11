@@ -32,7 +32,7 @@ export function TracePanel() {
   const graph = useViewGraph();
   const exists = selected && graph.nodes.some((n) => n.id === selected);
   return (
-    <aside className="flex w-[328px] shrink-0 flex-col overflow-hidden border-l border-line bg-surface">
+    <aside className="flex w-[328px] min-w-[240px] shrink flex-col overflow-hidden border-l border-line bg-surface">
       {exists ? <NodeTrace key={selected} id={selected} /> : <Timeline />}
     </aside>
   );

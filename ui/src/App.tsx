@@ -13,6 +13,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { EditTestDialog, SaveTestDialog } from "./preview/SaveTest";
 import { Topbar } from "./components/Topbar";
+import { RoutineHistoryDock } from "./components/Routine";
 import { Inspector } from "./inspector/Inspector";
 import { useShortcuts } from "./lib/shortcuts";
 import { useThemeClass } from "./lib/theme";
@@ -55,6 +56,7 @@ function Shell() {
               ) : (
                 <Preview />
               )}
+              <RoutineHistoryDock />
             </div>
           </>
         )}

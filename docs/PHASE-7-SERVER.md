@@ -66,7 +66,7 @@ Its own data folder keeps dev workflows apart from the desktop app's. The OS key
 
 ![pnpm dev:ui with the examples seeded](media/p7-2-dev-ui-walkthrough.gif)
 
-`pnpm dev:ui -- --memory` right after start: the four examples are already there, Greet runs on the server, and Publish note pauses for an approval answered in Preview (`media/p7-2-dev-ui-*.jpg`, `media/p7-2-dev-ui-walkthrough.mp4`).
+`pnpm dev:ui -- --memory` right after start: the four examples are already there, Greet runs on the server, and Review a note pauses for an approval answered in Preview (`media/p7-2-dev-ui-*.jpg`, `media/p7-2-dev-ui-walkthrough.mp4`).
 
 ### The simulators: `pnpm dev:ui:sim`
 

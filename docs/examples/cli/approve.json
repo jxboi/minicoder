@@ -1,7 +1,7 @@
 {
   "id": "cli-approve",
-  "name": "Publish note",
-  "description": "Asks for approval before showing a note; the run pauses until someone answers in Preview or on the approval link.",
+  "name": "Review a note",
+  "description": "Asks for approval, then shows the approved note here. It doesn't post the note anywhere; the run pauses until someone answers in Preview or on the approval link.",
   "nodes": [
     {
       "id": "start",
@@ -14,14 +14,14 @@
       "kind": "logic.approve",
       "label": "Approve note",
       "position": { "x": 260, "y": 0 },
-      "config": { "message": "Publish “{{ input.note }}”?", "options": ["Approve", "Reject"] }
+      "config": { "message": "Approve “{{ input.note }}”?", "options": ["Approve", "Reject"] }
     },
     {
       "id": "show",
       "kind": "output.display",
-      "label": "Published",
+      "label": "Approved note",
       "position": { "x": 520, "y": 0 },
-      "config": { "title": "Published" }
+      "config": { "title": "Approved note" }
     }
   ],
   "edges": [
