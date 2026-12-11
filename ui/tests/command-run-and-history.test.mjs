@@ -125,7 +125,8 @@ test("HistoryRowView keeps Replay one-click and gates deletion behind explicit c
     }),
   );
   assert.ok(idleHtml.includes('title="Replay with the same input"'));
-  assert.ok(idleHtml.includes('title="Review run for a saved test"'));
+  // The flask only reopened the run, like clicking it; it's gone (#334).
+  assert.ok(!idleHtml.includes('title="Review run for a saved test"'));
   assert.ok(idleHtml.includes('title="Delete this run"'));
   assert.ok(!idleHtml.includes("Delete #2"));
 

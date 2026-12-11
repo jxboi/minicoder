@@ -607,6 +607,8 @@ function TestShareLink({ appId, eventId }: { appId: string; eventId?: string }) 
 }
 
 /** The code, with the app's name and the link under it. */
+/** The on-screen code and the form's name. The full link is shown once, in
+ * the Link field beside Copy link and Open; the downloaded PNG keeps it (#336). */
 function QrCard({ link, name, onShown }: { link: string; name: string; onShown: () => void }) {
   const m = useMemo(() => qrMatrix(link), [link]);
   const d = useMemo(() => qrPath(m), [m]);
@@ -621,7 +623,6 @@ function QrCard({ link, name, onShown }: { link: string; name: string; onShown: 
       </svg>
       <figcaption>
         <strong>{name}</strong>
-        <span className="font-mono">{link}</span>
       </figcaption>
     </figure>
   );

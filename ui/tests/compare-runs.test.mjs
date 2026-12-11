@@ -75,3 +75,15 @@ test("CompareView does not claim Same outcome everywhere when failed runs have d
   assert.ok(sameHtml.includes("Same outcome everywhere"));
   assert.ok(!sameHtml.includes('data-changed="true"'));
 });
+
+test("CompareView prints a matching input once and a changed input per run (#333)", () => {
+  const runA = { ...makeRun("r-1", "same"), input: { message: "hello", city: "Lisbon", count: 3 } };
+  const runB = { ...makeRun("r-2", "same"), input: { message: "hi", city: "Lisbon", count: 3 } };
+  const html = renderToStaticMarkup(h(CompareView, { runs: [runA, runB], catalog: {}, onClose: () => {} }));
+
+  assert.equal(html.split(">Lisbon<").length - 1, 1);
+  assert.equal(html.split(">3<").length - 1, 1);
+  assert.equal(html.split('class="compare-shared').length - 1, 2);
+  assert.ok(html.includes(">hello<"));
+  assert.ok(html.includes(">hi<"));
+});

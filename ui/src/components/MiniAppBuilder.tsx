@@ -37,7 +37,7 @@ import {
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { FIELD_TYPES, formFields, initialValue, nameFromLabel, optionList, type FormField } from "../lib/form-fields";
-import { EVENT_FIELD_TYPE, eventWhen, pickOptions, seatsText } from "../lib/events";
+import { EVENT_FIELD_TYPE, pickOptions } from "../lib/events";
 import {
   PALETTE,
   asFields,
@@ -61,7 +61,6 @@ import { FieldInput } from "../preview/InputForm";
 import { EventPicker } from "./MiniAppEventPicker";
 import { DEFAULT_SETTINGS, useMiniApps } from "../store/miniApps";
 import { useEvents } from "../store/events";
-import { useApp } from "../store/app";
 import { toast } from "../store/toast";
 
 const ICONS: Record<string, typeof Type> = {
@@ -94,7 +93,7 @@ const RULES: Record<string, string> = {
   rating: "A whole number from 1 to 5.",
   url: "A web address starting with http:// or https://.",
   hidden: "Not shown on the page. A link sets it with ?key=…, else it's the value below.",
-  [EVENT_FIELD_TYPE]: "One of the events ticked below that still takes sign-ups. Each record takes a seat.",
+  [EVENT_FIELD_TYPE]: "One of the events chosen in Settings that still takes sign-ups. Each record takes a seat.",
 };
 
 /** What's being dragged: a type from the left, or a field of the form.
@@ -707,40 +706,27 @@ export function AdvancedFieldOptions({
   );
 }
 
-/** The Event field's events: the ones guests may pick. */
+/** The Event field's events, read-only: they are chosen in Settings, next
+ * to the event mode, so there is one place to edit the list (#331). */
 function EventChoices() {
   const draft = useMiniApps((st) => st.draft)!;
   const events = useEvents((st) => st.list);
   const link = draft.settings.event ?? DEFAULT_SETTINGS.event;
-  const tick = (id: string, on: boolean) =>
-    useMiniApps.getState().edit({
-      settings: {
-        ...draft.settings,
-        event: { ...link, mode: "guest_picks", eventIds: on ? [...link.eventIds.filter((x) => x !== id), id] : link.eventIds.filter((x) => x !== id) },
-      },
-    });
+  const picked = events.filter((e) => link.eventIds.includes(e.id));
   return (
-    <div className="flex flex-col gap-1.5" role="group" aria-label="Events guests may pick" data-builder-events>
+    <div className="flex flex-col gap-1.5" data-builder-events>
       <span className="text-[11.5px] font-medium text-muted">Events guests may pick</span>
-      {events.length === 0 ? (
-        <p className="text-[12px] text-muted">
-          No events yet.{" "}
-          <button type="button" className="text-accent underline" onClick={() => useApp.getState().setEvents(true)}>
-            Make one in Events
-          </button>
-          .
-        </p>
-      ) : (
-        events.map((e) => (
-          <label key={e.id} className="flex items-center gap-2 text-[12px]">
-            <input type="checkbox" checked={link.eventIds.includes(e.id)} onChange={(x) => tick(e.id, x.target.checked)} />
-            <span className="min-w-0 flex-1 truncate">
-              <span className="font-medium">{e.name}</span> <span className="text-subtle">{eventWhen(e).split(" – ")[0]}</span>
-            </span>
-            <span className="shrink-0 tabular-nums text-[11px] text-subtle">{seatsText(e)}</span>
-          </label>
-        ))
-      )}
+      <p className="text-[12px] text-muted">
+        {picked.length === 0
+          ? "None chosen yet."
+          : picked.length <= 3
+            ? picked.map((e) => e.name).join(", ")
+            : `${picked.slice(0, 2).map((e) => e.name).join(", ")} and ${picked.length - 2} more`}
+        {" · "}
+        <button type="button" className="text-accent underline" onClick={() => useMiniApps.getState().setTab("settings")}>
+          Choose in Settings
+        </button>
+      </p>
     </div>
   );
 }

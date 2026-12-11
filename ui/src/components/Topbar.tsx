@@ -282,7 +282,9 @@ function RunControl() {
           Draft changed<span className="topbar-wide-label"> since last run</span>
         </span>
       )}
-      {!stale && status in RESULT_LABEL && (
+      {/* Preview's result header already shows success and its duration, so
+          the top bar repeats only outcomes it can act on there (#332). */}
+      {!stale && status in RESULT_LABEL && !(quiet && status === "succeeded") && (
         <button
           onClick={showFailure}
           title={error ?? undefined}

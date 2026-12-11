@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { Columns2, FlaskConical, History as HistoryIcon, Play, Search, Trash2, X } from "lucide-react";
+import { Columns2, History as HistoryIcon, Play, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../canvas/FlowNode";
 import { modalOpen } from "../lib/modal";
@@ -390,17 +390,6 @@ export function HistoryRowView({
           </>
         ) : (
           <>
-            {run.status === "succeeded" && !run.fromNode && (
-              <button
-                title="Review run for a saved test"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpen();
-                }}
-              >
-                <FlaskConical size={11} />
-              </button>
-            )}
             <button
               title="Replay with the same input"
               onClick={(e) => {

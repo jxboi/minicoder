@@ -1315,6 +1315,7 @@ select.field {
   padding: 0 16px;
 }
 .compare-input { min-height: 26px; font-size: 12px; }
+.compare-shared { grid-column: 2 / -1; }
 .compare-row { min-height: 36px; transition: background-color 100ms ease-out; }
 .compare-row:hover { background: var(--hover); }
 [data-changed] > .compare-row,
@@ -2791,7 +2792,6 @@ select.field {
   text-align: center;
 }
 .qr-card figcaption strong { font-size: 13px; font-weight: 600; }
-.qr-card figcaption span { font-size: 10.5px; color: #555; word-break: break-all; }
 
 /* #285: Settings → Routines' folded Advanced runner settings. */
 .runner-advanced-summary::-webkit-details-marker { display: none; }

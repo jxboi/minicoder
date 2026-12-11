@@ -33,7 +33,7 @@ Preconditions: a debug MiniCoder CLI and the repository's Greet and Shout exampl
 Preconditions: start the [Rust-backed browser](../SKILL.md#browser-with-rust-backend) with the in-memory store and seeded examples. Greet and Shout must both be present.
 
 1. In the workflow sidebar open **Shout**, choose **Fit view (F)** by tooltip, then **Preview**. Fill the textbox labelled **Text** with `Maya`. Use the button with tooltip **Run with these inputs (⌘↵)**. Check **Shouted** reads `MAYA!` and **History** contains one run.
-2. On the run row, use the button titled **Review run for a saved test** to open it, then click **Save as test** in the run header. In the **Save as test** dialog fill **Name** with `Shout Maya`, keep the Shouted expectation, and click **Save test**. Check that the **Tests** region shows the test. Clearing **Name** before saving must disable **Save test**.
+2. Click the run row's number to open it, then click **Save as test** in the run header. In the **Save as test** dialog fill **Name** with `Shout Maya`, keep the Shouted expectation, and click **Save test**. Check that the **Tests** region shows the test. Clearing **Name** before saving must disable **Save test**.
 3. Click **Run tests**. Check **1 passed**, and that test execution did not create a second History row. Confirm from the same backend:
 
    ```bash
