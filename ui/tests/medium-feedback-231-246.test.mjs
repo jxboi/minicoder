@@ -341,7 +341,6 @@ test("#235 surfaces linked sign-up forms separately on Events and preselects Eve
   );
   assert.ok(linkedHtml.includes("Linked sign-up forms"));
   assert.ok(linkedHtml.includes("Workshop RSVP"));
-  assert.ok(linkedHtml.includes("/apps/workshop-rsvp"));
   assert.ok(linkedHtml.includes(">Published<"));
   assert.ok(linkedHtml.includes(">Draft<"));
 

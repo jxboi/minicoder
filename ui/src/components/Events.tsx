@@ -432,12 +432,15 @@ function SeatsBar({ event: e }: { event: Event }) {
 export function EventLinkedFormsView({
   appsState,
   linkedApps,
+  counts = "loading",
   onCreateForm,
   onOpenApp,
   onLinkExisting,
 }: {
   appsState: "loading" | "error" | "ready";
   linkedApps: MiniApp[];
+  /** Records per form that filled its seats; forms no longer linked keep their row (#337). */
+  counts?: "loading" | "error" | EventAppCount[];
   onCreateForm: () => void;
   onOpenApp: (appId: string) => void;
   /** Absent when there's no other form to link (#317). */
@@ -449,13 +452,24 @@ export function EventLinkedFormsView({
       Link existing form
     </button>
   );
+  const counted = Array.isArray(counts) ? counts : [];
+  // Forms that took sign-ups here but aren't linked now (unlinked or deleted).
+  const formerly = counted.filter((c) => !linkedApps.some((a) => a.id === c.appId));
+  const cells = (appId: string) => {
+    if (!Array.isArray(counts)) {
+      const text = counts === "error" ? "–" : "…";
+      return [0, 1, 2, 3, 4].map((i) => <td key={i} className="text-subtle">{text}</td>);
+    }
+    const c = counted.find((x) => x.appId === appId);
+    return [c?.records, c?.confirmed, c?.seats, c?.noSeats, c?.closed].map((n, i) => <td key={i}>{n ?? 0}</td>);
+  };
   return (
     <div className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-2.5 text-[12px]" data-event-forms>
       {appsState === "loading" ? (
         <span className="text-muted">Checking linked sign-up forms…</span>
       ) : appsState === "error" ? (
         <span className="text-muted">Couldn't check linked sign-up forms.</span>
-      ) : linkedApps.length === 0 ? (
+      ) : linkedApps.length === 0 && formerly.length === 0 ? (
         <>
           <span className="text-muted">No sign-up form is linked to this event yet. Link a form you have or create one to share a guest link.</span>
           <span className="ml-auto" />
@@ -473,7 +487,11 @@ export function EventLinkedFormsView({
       ) : (
         <div className="flex w-full flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-subtle">Linked sign-up {linkedApps.length === 1 ? "form" : "forms"}</span>
+            <span className="text-[11px] text-subtle">
+              {linkedApps.length === 0
+                ? "No sign-up form is linked now"
+                : `Linked sign-up ${linkedApps.length === 1 ? "form" : "forms"}`}
+            </span>
             <span className="ml-auto" />
             {linkExisting}
             <button
@@ -486,23 +504,48 @@ export function EventLinkedFormsView({
               Create sign-up form
             </button>
           </div>
-          <ul className="flex flex-wrap gap-2">
-            {linkedApps.map((app) => (
-              <li key={app.id}>
-                <button
-                  type="button"
-                  className="btn h-7 gap-1.5 text-[12px]"
-                  onClick={() => onOpenApp(app.id)}
-                  data-open-linked-form={app.id}
-                >
-                  <ExternalLink size={11} className="text-subtle" />
-                  <span className="font-medium">{app.name}</span>
-                  <span className="font-mono text-[11px] text-subtle">/apps/{app.slug}</span>
-                  <span className="event-tag">{app.published ? "Published" : "Draft"}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <table className="event-apps w-full" aria-label="Sign-up forms and the seats they filled" data-event-apps>
+            <thead>
+              <tr>
+                <th>Form</th>
+                <th>Records</th>
+                <th>Got a seat</th>
+                <th>Seats</th>
+                <th>Arrived full</th>
+                <th>Arrived closed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {linkedApps.map((app) => (
+                <tr key={app.id} data-event-form-row={app.id}>
+                  <td>
+                    <button
+                      type="button"
+                      className="event-form-open"
+                      onClick={() => onOpenApp(app.id)}
+                      data-open-linked-form={app.id}
+                    >
+                      <ExternalLink size={11} className="shrink-0 text-subtle" />
+                      <span className="truncate font-medium">{app.name}</span>
+                      <span className="event-tag shrink-0">{app.published ? "Published" : "Draft"}</span>
+                    </button>
+                  </td>
+                  {cells(app.id)}
+                </tr>
+              ))}
+              {formerly.map((c) => (
+                <tr key={c.appId} data-event-form-row={c.appId} data-former-form>
+                  <td>
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-muted">{c.appName || "Deleted mini app"}</span>
+                      <span className="event-tag shrink-0">{c.appName ? "Not linked" : "Deleted"}</span>
+                    </span>
+                  </td>
+                  {cells(c.appId)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
@@ -569,10 +612,13 @@ export function EventSummary({
           </span>
         )}
       </div>
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[11px] text-subtle">Left</span>
-        <span className="text-[15px] font-semibold tabular-nums">{e.seatsLeft == null ? "No limit" : e.seatsLeft}</span>
-      </div>
+      {/* Full already says 0 seats left (#346). */}
+      {!full && (
+        <div className="flex flex-col gap-0.5" data-seats-left>
+          <span className="text-[11px] text-subtle">Left</span>
+          <span className="text-[15px] font-semibold tabular-nums">{e.seatsLeft == null ? "No limit" : e.seatsLeft}</span>
+        </div>
+      )}
       <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Records</span>
         <span className="text-[15px] font-semibold tabular-nums">{e.records}</span>
@@ -604,6 +650,7 @@ export function EventSummary({
       <EventLinkedFormsView
         appsState={appsState.status}
         linkedApps={linkedApps}
+        counts={apps ?? (counts.status === "error" ? "error" : "loading")}
         onCreateForm={onCreateForm}
         onOpenApp={onOpenApp}
         onLinkExisting={appsState.status === "ready" && appsState.apps.length > linkedApps.length ? () => setLinking(true) : undefined}
@@ -618,32 +665,6 @@ export function EventSummary({
         </div>
       )}
       {over && <p className="w-full text-[11.5px] text-[var(--warn)]">Over quota: the quota is below the seats already taken, so it takes no more.</p>}
-      {apps && apps.length > 0 && (
-        <table className="event-apps w-full" aria-label="Mini apps filling its seats" data-event-apps>
-          <thead>
-            <tr>
-              <th>Mini app</th>
-              <th>Records</th>
-              <th>Got a seat</th>
-              <th>Seats</th>
-              <th>Arrived full</th>
-              <th>Arrived closed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {apps.map((a) => (
-              <tr key={a.appId}>
-                <td>{a.appName || "Deleted mini app"}</td>
-                <td>{a.records}</td>
-                <td>{a.confirmed}</td>
-                <td>{a.seats}</td>
-                <td>{a.noSeats}</td>
-                <td>{a.closed}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </div>
   );
 }

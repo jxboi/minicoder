@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 import { useRun, useStaleResult } from "../store/run";
-import { ArrowLeft, Check, CornerLeftUp, Pencil, Play, X } from "lucide-react";
+import { ArrowLeft, Check, CornerLeftUp, Play, X } from "lucide-react";
 import { formatDuration } from "../canvas/FlowNode";
-import { useApp } from "../store/app";
 import { useBundles } from "../store/bundles";
 import { openRun, replay, usePreview } from "../store/preview";
 import { useGraph } from "../store/graph";
@@ -75,13 +74,12 @@ const RESULT = {
   interrupted: "Interrupted",
 } as const;
 
+/** The Editor tab is the one way to edit it; no second button here (#339). */
 export function TemplateCreatedNoticeView({
   workflowName,
-  onOpenEditor,
   onDismiss,
 }: {
   workflowName: string;
-  onOpenEditor: () => void;
   onDismiss: () => void;
 }) {
   return (
@@ -94,15 +92,6 @@ export function TemplateCreatedNoticeView({
       <span className="font-medium text-text">Created from template</span>
       <span className="text-muted">“{workflowName}” is ready to try.</span>
       <span className="flex-1" />
-      <button
-        type="button"
-        className="btn h-6 px-2 text-[11.5px]"
-        onClick={onOpenEditor}
-        data-template-editor-link
-      >
-        <Pencil size={11} />
-        Open editor
-      </button>
       <button
         type="button"
         className="grid size-6 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
@@ -123,7 +112,6 @@ function TemplateCreatedNotice() {
   return (
     <TemplateCreatedNoticeView
       workflowName={notice.name}
-      onOpenEditor={() => useApp.getState().setMode("editor")}
       onDismiss={() => useBundles.getState().dismissTemplateNotice()}
     />
   );

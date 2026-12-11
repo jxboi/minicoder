@@ -293,14 +293,14 @@ test("#248 opens no-setup templates directly in runnable Preview with Created fr
   const noticeHtml = renderToStaticMarkup(
     h(TemplateCreatedNoticeView, {
       workflowName: "Workshop sign-up",
-      onOpenEditor: () => {},
       onDismiss: () => {},
     }),
   );
   assert.ok(noticeHtml.includes("Created from template"));
   assert.ok(noticeHtml.includes("Workshop sign-up"));
-  assert.ok(noticeHtml.includes("Open editor"));
-  assert.ok(noticeHtml.includes('data-template-editor-link="true"'));
+  // The Editor tab is the one way to edit it (#339).
+  assert.ok(!noticeHtml.includes("Open editor"));
+  assert.ok(!noticeHtml.includes("data-template-editor-link"));
 });
 
 test("#250 Share explains what Local network exposes, links directly to focused setting, and never enables it silently", () => {

@@ -90,6 +90,8 @@ export function MiniApps() {
   const { list, loaded, listError, currentId, draft, saved, tab, saving, galleryPreset } = useMiniApps();
   const [tryId, setTryId] = useState<string | null>(null);
   const trying = !!currentId && tryId === currentId;
+  // An unused Overview has its own Test form as the one next step (#344).
+  const [overviewUnused, setOverviewUnused] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [gallery, setGallery] = useState(false);
   const dirty = isDirty(draft, saved);
@@ -190,16 +192,9 @@ export function MiniApps() {
                 value={draft.name}
                 onChange={(e) => useMiniApps.getState().edit({ name: e.target.value })}
               />
-              <span
-                className="mini-app-slug gap-1 text-[11.5px] text-subtle"
-                title={`/apps/${saved.slug} · revision ${saved.revision} — Its page, once published`}
-              >
-                <span className="min-w-0 truncate">/apps/{saved.slug}</span>
-                <span className="shrink-0 whitespace-nowrap">· revision {saved.revision}</span>
-              </span>
               <span className="flex-1" />
               {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">Unsaved changes</span>}
-              <button
+              {!(tab === "overview" && overviewUnused && !trying) && <button
                 className="btn shrink-0 whitespace-nowrap"
                 onClick={() => setTryId(trying ? null : draft.id)}
                 aria-pressed={trying}
@@ -207,7 +202,7 @@ export function MiniApps() {
                 title="Check answers or save a practice submission"
               >
                 <Play size={12} /> Test form
-              </button>
+              </button>}
               <button
                 className="btn-primary h-7 shrink-0 whitespace-nowrap"
                 onClick={() => void useMiniApps.getState().save()}
@@ -265,7 +260,7 @@ export function MiniApps() {
             <div className="flex min-h-0 flex-1">
               <div role="tabpanel" id={`mini-app-panel-${tab}`} aria-labelledby={`mini-app-tab-${tab}`}
                 className={clsx("min-w-0 flex-1", tab === "fields" ? "flex min-h-0" : "overflow-y-auto")}>
-                {tab === "overview" && <MiniAppOverview app={saved} onTestForm={trying ? undefined : () => setTryId(draft.id)} />}
+                {tab === "overview" && <MiniAppOverview app={saved} onTestForm={trying ? undefined : () => setTryId(draft.id)} onUnusedChange={setOverviewUnused} />}
                 {tab === "fields" && <MiniAppBuilder key={draft.id} compact={trying} />}
                 {tab === "settings" && <SettingsPane />}
                 {tab === "share" && <MiniAppShare key={saved.id} app={saved} />}
