@@ -1106,6 +1106,8 @@ function RoutinesSection() {
   // A port or queue size that can't be saved keeps Advanced runner settings
   // open so its error shows (and stays open once fixed).
   const advancedProblem = runnerAdvancedProblem(port, capacity);
+  // Open, each error shows beside its field; folded, the summary carries it (#387).
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   useEffect(() => {
     if (advancedProblem && advancedRef.current) advancedRef.current.open = true;
   }, [advancedProblem]);
@@ -1221,12 +1223,13 @@ function RoutinesSection() {
         className="runner-advanced rounded-lg border border-line"
         data-runner-advanced
         ref={advancedRef}
+        onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
         <summary className="runner-advanced-summary flex cursor-pointer list-none items-start gap-2 px-3 py-2.5">
           <ChevronRight size={14} className="runner-advanced-chevron mt-[2px] shrink-0 text-subtle" aria-hidden />
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="text-[12.5px] font-medium text-text">Advanced runner settings</span>
-            {advancedProblem ? (
+            {advancedProblem && !advancedOpen ? (
               <span className="text-[11.5px] text-[var(--danger)]" role="alert" data-runner-advanced-summary="problem">
                 {runnerAdvancedProblemText(port, capacity)}
               </span>
@@ -1253,7 +1256,7 @@ function RoutinesSection() {
               />
               <span className="font-mono text-[12px] text-subtle">/hooks/…</span>
             </div>
-            <p className={clsx("mt-2 text-[12px]", portValid ? "text-subtle" : "text-[var(--danger)]")}>
+            <p className={clsx("mt-2 text-[12px]", portValid ? "text-subtle" : "text-[var(--danger)]")} role={portValid ? undefined : "alert"}>
               {portValid
                 ? "Not the editor's webhook port (Triggers): the app and the runner can listen at the same time."
                 : "Use a port between 1024 and 65535."}
@@ -1273,7 +1276,7 @@ function RoutinesSection() {
               />
               <span className="text-[12px] text-subtle">runs waiting or going</span>
             </div>
-            <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")}>
+            <p className={clsx("mt-2 text-[12px]", capacityValid ? "text-subtle" : "text-[var(--danger)]")} role={capacityValid ? undefined : "alert"}>
               {capacityValid ? "Requests beyond this are refused with 429 and Retry-After, and not saved." : "Use a number from 1 to 10000."}
             </p>
           </div>

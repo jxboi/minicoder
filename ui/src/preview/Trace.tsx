@@ -47,6 +47,8 @@ function NodeTrace({ id }: { id: string }) {
   const decision = approvalDecision(node.kind, run);
   const notionOutcome = notionWriteNodeOutcome(node.kind, run);
   const display = run?.outputs?.display as { title?: string; value?: JsonValue } | undefined;
+  const kindLabel = d?.label ?? node.kind;
+  const name = node.label || kindLabel;
 
   return (
     <>
@@ -55,8 +57,9 @@ function NodeTrace({ id }: { id: string }) {
           <Icon size={14} strokeWidth={2} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-medium leading-tight">{node.label || d?.label || node.kind}</div>
-          <div className="truncate text-[11px] text-subtle">{d?.label ?? node.kind}</div>
+          <div className="truncate font-medium leading-tight">{name}</div>
+          {/* The type only when a custom name differs from it (#383). */}
+          {name !== kindLabel && <div className="truncate text-[11px] text-subtle" data-trace-kind>{kindLabel}</div>}
         </div>
         {run && (
           <span className="run-status" data-status={run.status}>

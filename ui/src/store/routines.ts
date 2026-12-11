@@ -39,9 +39,6 @@ interface RoutinesState {
   repair: (workflowId: string) => Promise<void>;
   /** Approves or skips a suggested label, then reloads Live and History. */
   decideLabel: (workflowId: string, id: string, approve: boolean) => Promise<void>;
-  /** The Routine popover's last tab per workflow, kept across closing it (#329). */
-  panelTab: Record<string, "live" | "history">;
-  setPanelTab: (workflowId: string, tab: "live" | "history") => void;
   /** The workflow whose published History is docked beside the canvas or
    * Preview, or null (#329). */
   docked: string | null;
@@ -73,8 +70,6 @@ export const useRoutines = create<RoutinesState>()((set, get) => {
     repairing: false,
     testing: {},
     checks: {},
-    panelTab: {},
-    setPanelTab: (workflowId, tab) => set((s) => ({ panelTab: { ...s.panelTab, [workflowId]: tab } })),
     docked: null,
     setDocked: (docked) => set({ docked }),
 

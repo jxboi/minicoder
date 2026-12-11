@@ -457,7 +457,7 @@ export function SettingsPane() {
         </Labeled>
         <Labeled
           label="What guests see after submitting"
-          hint="With one connected published workflow, the page waits up to 30 seconds for its result."
+          hint={s.respond === "with the result" ? "With one connected published workflow, the page waits up to 30 seconds for its result." : undefined}
         >
           <select className="field w-48" value={s.respond} onChange={(e) => set({ respond: e.target.value })}>
             <option value="right away">Show the confirmation right away</option>

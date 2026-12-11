@@ -126,15 +126,21 @@ export function History() {
         </h3>
         {picked.length > 0 && (
           <>
-            <button
-              onClick={() => void usePreview.getState().compare()}
-              disabled={picked.length < 2}
-              className="history-action"
-              data-primary={picked.length === 2 || undefined}
-              title={picked.length < 2 ? "Tick one more run" : "Compare the two runs side by side"}
-            >
-              <Columns2 size={12} /> Compare {picked.length}/2
-            </button>
+            {/* One pick is a prompt, not a button that can't be used yet (#388). */}
+            {picked.length < 2 ? (
+              <span className="text-[11.5px] text-subtle" data-compare-prompt>
+                Pick one more run
+              </span>
+            ) : (
+              <button
+                onClick={() => void usePreview.getState().compare()}
+                className="history-action"
+                data-primary
+                title="Compare the two runs side by side"
+              >
+                <Columns2 size={12} /> Compare runs
+              </button>
+            )}
             <button
               onClick={() => usePreview.setState({ picked: [] })}
               className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text"
