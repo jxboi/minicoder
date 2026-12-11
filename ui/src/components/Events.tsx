@@ -244,15 +244,18 @@ export function Events() {
       </header>
       <div className="flex min-h-0 flex-1">
         <nav className="mini-app-list event-list" aria-label="Events">
-          <button
-            className="btn mb-2 w-full justify-center"
-            onClick={() => {
-              useEvents.getState().startNew();
-              setConfirming(false);
-            }}
-          >
-            <Plus size={13} /> New event
-          </button>
+          {/* With no events yet, the empty state's New event is the one way in (#335). */}
+          {!(loaded && !listError && list.length === 0) && (
+            <button
+              className="btn mb-2 w-full justify-center"
+              onClick={() => {
+                useEvents.getState().startNew();
+                setConfirming(false);
+              }}
+            >
+              <Plus size={13} /> New event
+            </button>
+          )}
           {listError && (
             <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
               <p>Couldn't load events.</p>

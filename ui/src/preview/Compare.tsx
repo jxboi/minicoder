@@ -201,7 +201,8 @@ function Outcome({ trace, other }: { trace?: NodeTrace; other?: NodeTrace }) {
   );
 }
 
-/** The two inputs field by field, differing fields marked. */
+/** The two inputs field by field: differing fields marked and shown per run,
+ * matching ones shown once. */
 function InputRows({ a, b }: { a: JsonValue; b: JsonValue }) {
   const obj = (v: JsonValue) => (v && typeof v === "object" && !Array.isArray(v) ? v : { input: v });
   const oa = obj(a);
@@ -218,8 +219,15 @@ function InputRows({ a, b }: { a: JsonValue; b: JsonValue }) {
               <span className="truncate font-normal text-muted">{k}</span>
               {differs && <span className="compare-dot" title="Differs between the runs" />}
             </span>
-            <span className="truncate" title={show(oa[k])}>{show(oa[k])}</span>
-            <span className="truncate" title={show(ob[k])}>{show(ob[k])}</span>
+            {differs ? (
+              <>
+                <span className="truncate" title={show(oa[k])}>{show(oa[k])}</span>
+                <span className="truncate" title={show(ob[k])}>{show(ob[k])}</span>
+              </>
+            ) : (
+              // The same value in both runs is printed once, across both columns (#333).
+              <span className="compare-shared truncate" title={show(oa[k])}>{show(oa[k])}</span>
+            )}
           </div>
         );
       })}

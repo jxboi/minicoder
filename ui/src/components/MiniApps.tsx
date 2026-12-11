@@ -125,16 +125,19 @@ export function MiniApps() {
       </header>
       <div className="flex min-h-0 flex-1">
         <nav className="mini-app-list" aria-label="Mini apps">
-          <button
-            className="btn mb-2 w-full justify-center"
-            disabled={saving}
-            onClick={() => {
-              setTryId(null);
-              setGallery(true);
-            }}
-          >
-            <Plus size={13} /> New mini app
-          </button>
+          {/* With no mini apps yet, the empty state's New mini app is the one way in (#335). */}
+          {!(loaded && !listError && list.length === 0) && (
+            <button
+              className="btn mb-2 w-full justify-center"
+              disabled={saving}
+              onClick={() => {
+                setTryId(null);
+                setGallery(true);
+              }}
+            >
+              <Plus size={13} /> New mini app
+            </button>
+          )}
           {listError && (
             <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
               <p>Couldn't load mini apps.</p>
