@@ -627,20 +627,21 @@ export function EventSummary({
         <span className="text-[11px] text-subtle">Registration</span>
         <span className={clsx("event-state", full ? "is-secondary" : e.open ? "is-open" : "is-closed")} data-registration-state>{state}</span>
       </div>
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[11px] text-subtle">Sign-up form</span>
-        {appsState.status === "loading" ? (
-          <span className="text-[13px] text-muted">Checking…</span>
-        ) : appsState.status === "error" ? (
-          <span className="text-[13px] text-muted">Unavailable</span>
-        ) : linkedApps.length === 0 ? (
-          <span className="event-state is-closed" data-no-linked-form>No sign-up form linked</span>
-        ) : (
-          <span className="event-state is-open" data-linked-form-count>
-            {linkedApps.length} {linkedApps.length === 1 ? "form" : "forms"} linked
-          </span>
-        )}
-      </div>
+      {/* With no form linked, the linked-forms section below says so and offers the next step (#363). */}
+      {!(appsState.status === "ready" && linkedApps.length === 0) && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] text-subtle">Sign-up form</span>
+          {appsState.status === "loading" ? (
+            <span className="text-[13px] text-muted">Checking…</span>
+          ) : appsState.status === "error" ? (
+            <span className="text-[13px] text-muted">Unavailable</span>
+          ) : (
+            <span className="event-state is-open" data-linked-form-count>
+              {linkedApps.length} {linkedApps.length === 1 ? "form" : "forms"} linked
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-col gap-0.5">
         <span className="text-[11px] text-subtle">Arrived full or closed</span>
         <span className="text-[15px] font-semibold tabular-nums" data-turned-away>

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useLayoutEffect, useState } from "react";
-import { Play, RotateCcw, Square } from "lucide-react";
+import { Play, RotateCcw } from "lucide-react";
 import clsx from "clsx";
 import { useGraph } from "../store/graph";
 import { updateConfig } from "../canvas/commands";
@@ -57,7 +57,8 @@ export function InputForm() {
       className="flex flex-col gap-3 p-4"
       onSubmit={(e) => {
         e.preventDefault();
-        runFromForm();
+        // Submitting only starts a run; stopping is the toolbar's job (#366).
+        if (!running) runFromForm();
       }}
     >
       <div className="flex items-center">
@@ -122,24 +123,18 @@ export function InputForm() {
           />
         ))
       )}
-      <button
-        type="submit"
-        disabled={(!running && invalid) || nodeCount === 0}
-        className={clsx("run-button", running && "is-running")}
-        title={running ? "Stop the run (⌘.)" : "Run with these inputs (⌘↵)"}
-      >
-        {running ? (
-          <>
-            <span className="run-mark" data-status="running" /> Stop
-            <Square size={10} fill="currentColor" className="ml-auto opacity-60" />
-          </>
-        ) : (
-          <>
-            <Play size={12} fill="currentColor" /> Run
-            <kbd className="ml-auto text-[11px] font-normal opacity-70">⌘↵</kbd>
-          </>
-        )}
-      </button>
+      {/* While a run is active the toolbar's Stop (and ⌘.) is the one stop control (#366). */}
+      {!running && (
+        <button
+          type="submit"
+          disabled={invalid || nodeCount === 0}
+          className="run-button"
+          title="Run with these inputs (⌘↵)"
+        >
+          <Play size={12} fill="currentColor" /> Run
+          <kbd className="ml-auto text-[11px] font-normal opacity-70">⌘↵</kbd>
+        </button>
+      )}
     </form>
   );
 }

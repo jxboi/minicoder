@@ -1,6 +1,6 @@
-import { CalendarDays, CircleAlert } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { DateTimePicker } from "./DateTimePicker";
-import { datePresetOf, datePresetRange, formatDateFilterSummary, invalidDateRangeMessage, isInvalidDateRange, type DatePreset } from "../lib/local-date-range";
+import { datePresetOf, datePresetRange, invalidDateRangeMessage, isInvalidDateRange, type DatePreset } from "../lib/local-date-range";
 
 /** Shared From/To day pickers keeping the exact accessible labels and invalid-range flags (#218, #219, #347). */
 export function DateRangeInputs({
@@ -88,23 +88,15 @@ export function DatePresetSelect({
   );
 }
 
-/** Visible spelled-out month summary or reversed-range alert beside/under the date controls (#218, #219). */
+/** The reversed-range alert under the date controls (#218). A valid range
+ * says nothing more: the pickers already spell the dates out (#361). */
 export function DateRangeStatus({ from, to, locale }: { from: string; to: string; locale?: string }) {
   const error = invalidDateRangeMessage(from, to, locale);
-  if (error) {
-    return (
-      <p className="flex items-center gap-1.5 text-[11.5px] text-[var(--danger)]" role="alert" data-date-range-error>
-        <CircleAlert size={12} className="shrink-0" />
-        <span>{error}</span>
-      </p>
-    );
-  }
-  const summary = formatDateFilterSummary(from, to, locale);
-  if (!summary) return null;
+  if (!error) return null;
   return (
-    <p className="flex items-center gap-1.5 text-[11.5px] text-muted" data-date-summary>
-      <CalendarDays size={12} className="shrink-0 text-subtle" />
-      <span>{summary}</span>
+    <p className="flex items-center gap-1.5 text-[11.5px] text-[var(--danger)]" role="alert" data-date-range-error>
+      <CircleAlert size={12} className="shrink-0" />
+      <span>{error}</span>
     </p>
   );
 }

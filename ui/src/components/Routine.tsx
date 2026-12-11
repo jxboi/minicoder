@@ -103,7 +103,6 @@ export function RoutineButton() {
       >
         {published ? <span className="trigger-dot" data-health={dotHealth(health)} /> : <CloudUpload size={13} />}
         {busy === "publish" ? (testing ? "Testing…" : "Publishing…") : HEALTH_LABEL[health]}
-        {published && <span className="routine-rev">r{status!.revision!.number}</span>}
         {status?.unpublishedEdits && <span className="routine-edits" title="The draft has edits that aren't published" />}
         <ChevronDown size={12} className={clsx("text-subtle transition-transform", open && "rotate-180")} />
       </button>
