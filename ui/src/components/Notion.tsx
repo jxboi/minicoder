@@ -18,8 +18,9 @@ export function NotionMark({ size = 13 }: { size?: number }) {
 }
 
 /** What a Notion integration lets MiniCoder do, said before the token is
- * saved. */
-export function NotionAccess({ approvedWrites = false }: { approvedWrites?: boolean }) {
+ * saved. `approvalBeside`: the write checkbox below already says what
+ * approval takes, so it isn't repeated here (#372). */
+export function NotionAccess({ approvedWrites = false, approvalBeside = false }: { approvedWrites?: boolean; approvalBeside?: boolean }) {
   return (
     <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-relaxed text-muted" data-notion-access>
       <li>
@@ -29,14 +30,13 @@ export function NotionAccess({ approvedWrites = false }: { approvedWrites?: bool
       <li>
         Read-only by default. MiniCoder reads <b className="font-medium text-text">only the database each routine is bound to</b>: titles,
         properties, edit times and links, not page bodies.{" "}
-        {approvedWrites ? (
-          <>
-            With approved writes enabled, an opted-in saved manual workflow writes{" "}
-            <b className="font-medium text-text">only after you approve the target and proposed change</b>.
-          </>
+        {!approvedWrites ? (
+          "With approved writes off, it does not write."
+        ) : approvalBeside ? (
+          "With approved writes enabled, an opted-in saved manual workflow can write."
         ) : (
           <>
-            With approved writes off, it does not write; an opted-in saved manual workflow writes{" "}
+            With approved writes enabled, an opted-in saved manual workflow writes{" "}
             <b className="font-medium text-text">only after you approve the target and proposed change</b>.
           </>
         )}
@@ -56,8 +56,7 @@ function WriteAccess({ enabled, onChange }: { enabled: boolean; onChange: (enabl
         Allow approved Notion writes
         {enabled && (
           <span className="block text-muted">
-            Enable Insert content for creation or Update content for updates in Notion. Share only the targets this integration needs. Notion
-            checks permissions when the approved action runs.
+            Each write waits until you approve its target and the proposed change.
           </span>
         )}
       </span>
@@ -119,7 +118,7 @@ export function NotionConnect({ onDone, onConnected, initialApprovedWrites = fal
           <div className="text-[13px] font-medium">Connect Notion</div>
           <div className="text-[12px] text-muted" data-notion-subtitle>
             {approvedWrites
-              ? "Read shared pages and databases, or write in an opted-in saved manual workflow after you approve the target and proposed change."
+              ? "Read shared pages and databases, and write from an opted-in saved manual workflow."
               : "Read a database you share with a Notion integration. Read-only by default; approved manual writes are opt-in."}
           </div>
         </div>
@@ -151,11 +150,11 @@ export function NotionConnect({ onDone, onConnected, initialApprovedWrites = fal
             </li>
           )}
           <li>
-            {approvedWrites ? "Open each page or database to share" : "Open the database to read"}, then{" "}
+            {approvedWrites ? "Open each page or database it needs, and only those" : "Open the database to read"}, then{" "}
             <b className="font-medium">Actions → More → Connections</b> and add the integration.
           </li>
         </ol>
-        <NotionAccess approvedWrites={approvedWrites} />
+        <NotionAccess approvedWrites={approvedWrites} approvalBeside={!onConnected} />
         {!onConnected && <WriteAccess enabled={approvedWrites} onChange={setApprovedWrites} />}
         <label className="grid grid-cols-[112px_1fr] items-center gap-3">
           <span className="text-[12.5px] text-muted">Token</span>

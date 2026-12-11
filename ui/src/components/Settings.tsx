@@ -267,7 +267,6 @@ export function AiSectionView({
             <ProviderCard
               spec={p}
               status={providers.find((s) => s.provider === p.kind)}
-              isDefault={settings.defaultProvider === p.kind}
               collapsed={i > 0}
               settings={settings}
               update={update}
@@ -287,14 +286,12 @@ export function orderedProviders(selected: ProviderKind): (typeof PROVIDERS)[num
 function ProviderCard({
   spec,
   status,
-  isDefault,
   collapsed = false,
   settings,
   update,
 }: {
   spec: (typeof PROVIDERS)[number];
   status: ProviderStatus | undefined;
-  isDefault: boolean;
   collapsed?: boolean;
   settings: AiSettings;
   update: (patch: Partial<AiSettings>) => void;
@@ -307,7 +304,6 @@ function ProviderCard({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 font-medium">
           {PROVIDER_LABELS[spec.kind]}
-          {isDefault && <span className="rounded border border-line px-1.5 text-[10.5px] font-normal text-subtle">Default</span>}
         </div>
         <div className="truncate text-[12px] text-muted">{spec.blurb}</div>
       </div>

@@ -43,7 +43,8 @@ test("with Ollama selected, its card and setup come right after the selector, be
   assert.ok(selector >= 0 && selected > selector && others > selected, "selector, then Ollama card, then Other providers");
   const card = html.slice(selected, others);
   assert.match(card, /data-selected-provider/);
-  assert.match(card, />Default</);
+  // #373: the selector marks the default; the card doesn't repeat it.
+  assert.doesNotMatch(card, />Default</);
   assert.match(card, /Base URL/);
   assert.match(card, /http:\/\/localhost:11434/);
   assert.match(card, />Local</);
@@ -61,5 +62,5 @@ test("other providers are collapsed rows that still show name, status and their 
   assert.match(rest, />Key saved</); // Anthropic's status stays visible while collapsed
   assert.match(rest, />No key</);
   assert.match(rest, /https:\/\/openrouter\.ai\/keys/); // its key field is still there inside the row
-  assert.equal((html.match(/>Default</g) ?? []).length, 1);
+  assert.equal((html.match(/>Default</g) ?? []).length, 0);
 });

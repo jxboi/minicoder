@@ -253,7 +253,6 @@ export function MiniApps() {
                 >
                   {t === "overview" ? "Overview" : t === "fields" ? "Fields" : t === "settings" ? "Settings" : t === "share" ? "Share" : "Records"}
                   {t === "share" && saved.published && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,#16a34a)]" title="Published" />}
-                  {t === "records" && <span className="ml-1.5 tabular-nums text-subtle">{saved.records}</span>}
                 </button>
               ))}
             </div>

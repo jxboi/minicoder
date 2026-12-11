@@ -5,6 +5,8 @@ import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
 import { useApp } from "../store/app";
 import { useWorkflows } from "../store/workflows";
+import { useGraph } from "../store/graph";
+import { useCopilot } from "../store/copilot";
 import { healthOf, useTriggers } from "../store/triggers";
 import { useInbox } from "../store/inbox";
 import { useApprovals } from "./Inbox";
@@ -34,7 +36,8 @@ function SidebarInbox() {
     >
       <Inbox size={14} className="shrink-0 text-subtle" />
       <span className="flex-1 text-left">Inbox</span>
-      {total > 0 && (
+      {/* While Inbox is open its header carries the count (#374). */}
+      {total > 0 && !active && (
         <span className="inbox-badge" data-failing={failing || undefined} aria-label={`${total} waiting on you`}>
           {total > 99 ? "99+" : total}
         </span>
@@ -80,6 +83,10 @@ export function Sidebar() {
   const startup = useWorkflows((s) => s.startup);
   const currentId = useWorkflows((s) => s.currentId);
   const inInbox = useApp((s) => s.inbox || s.miniApps || s.events);
+  const inEditor = useApp((s) => s.mode === "editor");
+  const graphEmpty = useGraph((s) => s.nodes.length === 0);
+  const composing = useCopilot((s) => s.open);
+  const emptyCanvas = !inInbox && inEditor && graphEmpty && !composing && currentId !== null;
   const { open, create, rename, remove } = useWorkflows.getState();
   const [confirming, setConfirming] = useState<string | null>(null);
 
@@ -112,7 +119,8 @@ export function Sidebar() {
           >
             <FileUp size={13} />
           </button>
-          <button
+          {/* The empty canvas has its own labeled Browse templates (#377). */}
+          {!emptyCanvas && <button
             onClick={(e) => {
               e.currentTarget.focus();
               void useBundles.getState().openGallery();
@@ -121,7 +129,7 @@ export function Sidebar() {
             title="New from template"
           >
             <LayoutTemplate size={13} />
-          </button>
+          </button>}
           <button
             onClick={() => void create()}
             className="grid size-5 place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-text"
@@ -166,7 +174,6 @@ export function Sidebar() {
             {w.triggersEnabled && <SidebarTriggerDot id={w.id} />}
             {confirming !== w.id && (
               <>
-                <span className="text-[11px] text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">{w.nodeCount || ""}</span>
                 <button
                   title="Duplicate as draft"
                   onClick={(event) => {

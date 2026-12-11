@@ -115,7 +115,7 @@ export function InboxView({
         <InboxIcon size={15} className="text-subtle" />
         <h1>Inbox</h1>
         {total > 0 && (
-          <span className="text-muted">
+          <span className={failures.length > 0 ? "text-[var(--danger)]" : "text-muted"} data-inbox-total data-failing={failures.length > 0 || undefined}>
             {total} waiting on you
           </span>
         )}

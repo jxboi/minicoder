@@ -85,9 +85,12 @@ export function NodeAssist({ id }: { id: string }) {
     <section className="border-b border-line p-3">
       <div className="mb-2.5 flex items-center">
         <h4 className="section-title !mb-0 flex-1">Copilot</h4>
-        <SparkButton onClick={() => void loadExplanation(id)} busy={explanation?.state === "loading"} title="Explain what this node does here">
-          Explain
-        </SparkButton>
+        {/* With no key the callout below is the one setup action (#371). */}
+        {!missing && (
+          <SparkButton onClick={() => void loadExplanation(id)} busy={explanation?.state === "loading"} title="Explain what this node does here">
+            Explain
+          </SparkButton>
+        )}
       </div>
 
       {issues && (
@@ -108,7 +111,7 @@ export function NodeAssist({ id }: { id: string }) {
         </div>
       )}
 
-      {explanation && (
+      {explanation && !missing && (
         <div className="mb-3 rounded-md border border-line bg-[var(--bg)] p-2.5">
           {explanation.state === "loading" ? (
             <div className="flex flex-col gap-1.5">
