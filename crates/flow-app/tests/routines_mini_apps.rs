@@ -96,12 +96,20 @@ fn runner(app: &AppServices, settings: RoutineSettings) -> Runner {
 }
 
 fn start(runner: &Runner) -> CancellationToken {
+    start_joinable(runner).0
+}
+
+/// Like `start`, with the task to await once cancelled: a cancelled runner
+/// keeps polling until its loop sees the token.
+fn start_joinable(runner: &Runner) -> (CancellationToken, tokio::task::JoinHandle<()>) {
     let cancel = CancellationToken::new();
-    tokio::spawn({
+    let task = tokio::spawn({
         let (runner, cancel) = (runner.clone(), cancel.clone());
-        async move { runner.run(cancel).await }
+        async move {
+            let _ = runner.run(cancel).await;
+        }
     });
-    cancel
+    (cancel, task)
 }
 
 /// (status, lower-cased head, body)
@@ -331,7 +339,7 @@ fn records_admit_their_runs_once() {
         assert_eq!(share.network_url, None, "Local network is off");
 
         let runner = runner(&app, settings());
-        let cancel = start(&runner);
+        let (cancel, running) = start_joinable(&runner);
         runner.serve_webhooks().await;
         let port = runner.webhook_port().await.unwrap();
         let (code, _, page) = post(port, "/apps/gala-rsvp", &rsvp("Ada")).await;
@@ -362,7 +370,10 @@ fn records_admit_their_runs_once() {
         let run_id = starts[0].run_id.clone().unwrap();
 
         // Retried (a runner that stopped before settling it): the same run.
+        // Wait for the runner to stop, or it can claim the retried start
+        // before the restarted one does.
         cancel.cancel();
+        running.await.unwrap();
         let retried = app
             .db
             .with(|s| {
