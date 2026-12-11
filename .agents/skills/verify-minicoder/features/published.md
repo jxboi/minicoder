@@ -32,7 +32,7 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
      -d '{"msg":"map verification"}' http://127.0.0.1:15319/hooks/echo
    ```
 
-   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result. In the Editor, modify the webhook secret and Display title, reopen **Live**, and select **Review changes** to verify secrets are masked (`set (masked)`) and step/output diffs appear before clicking **Publish r2**.
+   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result. From the **History** tab choose **Open published history**: the panel docks beside the editor, stays open across **Editor** and **Preview**, and marks the run open in Preview. In the Editor, modify the webhook secret and Display title, reopen **Live**, and select **Review changes** to verify secrets are masked (`set (masked)`) and step/output diffs appear before clicking **Publish r2**.
 4. In **Live**, choose **Pause**. Verify **Paused** and **Resume**. Repeat the delivery with `curl -i` in place of `curl -fsS`; confirm HTTP 503 with `Retry-After` and no new History row. Choose **Unpublish**, confirm, and check the top bar returns to **Publish**. Confirm the historical run remains available in Preview and the route no longer accepts the delivery.
 5. Save the Live and History evidence and the HTTP statuses. Stop both foreground processes before removing the disposable directory.
 

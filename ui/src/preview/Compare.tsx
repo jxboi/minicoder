@@ -61,6 +61,24 @@ export function CompareView({
   }, [a, b]);
   const changes = rows.filter((r) => r.changed).length;
   const inputChanged = !same(a.input, b.input);
+  // Changed steps lead; unchanged ones wait behind one disclosure (#328).
+  const [showUnchanged, setShowUnchanged] = useState(false);
+  const unchanged = rows.length - changes;
+  const folding = changes > 0 && unchanged > 0;
+  const renderRow = ({ node, a: ta, b: tb, changed }: (typeof rows)[number]) => {
+    const d = catalog[node.kind];
+    return (
+      <CompareRow
+        key={node.id}
+        icon={d?.icon ?? "box"}
+        category={d?.category}
+        name={node.label || d?.label || node.kind}
+        a={ta}
+        b={tb}
+        changed={changed}
+      />
+    );
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -84,20 +102,24 @@ export function CompareView({
           <RunHead run={b} label="Later" />
         </div>
         <InputRows a={a.input} b={b.input} />
-        {rows.map(({ node, a: ta, b: tb, changed }) => {
-          const d = catalog[node.kind];
-          return (
-            <CompareRow
-              key={node.id}
-              icon={d?.icon ?? "box"}
-              category={d?.category}
-              name={node.label || d?.label || node.kind}
-              a={ta}
-              b={tb}
-              changed={changed}
-            />
-          );
-        })}
+        {folding ? (
+          <>
+            {rows.filter((r) => r.changed).map(renderRow)}
+            <button
+              type="button"
+              className="compare-unchanged-toggle"
+              aria-expanded={showUnchanged}
+              onClick={() => setShowUnchanged((v) => !v)}
+              data-compare-unchanged
+            >
+              <ChevronRight size={12} className={clsx("transition-transform", showUnchanged && "rotate-90")} />
+              {showUnchanged ? "Hide" : "Show"} {unchanged} unchanged {unchanged === 1 ? "step" : "steps"}
+            </button>
+            {showUnchanged && rows.filter((r) => !r.changed).map(renderRow)}
+          </>
+        ) : (
+          rows.map(renderRow)
+        )}
       </div>
     </div>
   );

@@ -5,7 +5,7 @@ import { formatDuration } from "../canvas/FlowNode";
 import { addTriggerBesideManual } from "../canvas/commands";
 import { relativeTime } from "../preview/History";
 import type { Binding, JsonValue, LabelProposal, LinkTest, PublishCheck, PublishedWebhook, RevisionChanges, RoutineRun, RoutineStatus, RunnerStatus } from "../lib/types";
-import { openRun } from "../store/preview";
+import { openRun, usePreview } from "../store/preview";
 import { Markdown } from "../preview/Markdown";
 import { SaveTestButton } from "../preview/Tests";
 import { routineHealth, useRoutines } from "../store/routines";
@@ -123,7 +123,10 @@ const dotHealth = (h: ReturnType<typeof routineHealth>) =>
 const ClosePanel = createContext<() => void>(() => {});
 
 function RoutinePanel({ workflowId, status }: { workflowId: string; status: RoutineStatus | undefined }) {
-  const [tab, setTab] = useState<"live" | "history">("live");
+  // The last tab stays chosen when the popover closes and reopens (#329).
+  const tab = useRoutines((s) => s.panelTab[workflowId] ?? "live");
+  const setTab = (t: "live" | "history") => useRoutines.getState().setPanelTab(workflowId, t);
+  const close = useContext(ClosePanel);
   const history = useRoutines((s) => s.history[workflowId]);
   const published = !!status?.revision;
   return (
@@ -148,9 +151,56 @@ function RoutinePanel({ workflowId, status }: { workflowId: string; status: Rout
       ) : tab === "live" ? (
         <Live workflowId={workflowId} status={status} />
       ) : (
-        <History workflowId={workflowId} runs={history ?? []} />
+        <>
+          <History workflowId={workflowId} runs={history ?? []} />
+          <div className="flex justify-end border-t border-line px-3 py-2">
+            <button
+              type="button"
+              className="routine-rerun"
+              onClick={() => {
+                useRoutines.getState().setDocked(workflowId);
+                close();
+              }}
+              data-open-published-history
+            >
+              Open published history
+            </button>
+          </div>
+        </>
       )}
     </div>
+  );
+}
+
+/** Published History docked beside the canvas or Preview: it stays open
+ * while you switch between them and open its runs (#329). */
+export function RoutineHistoryDock() {
+  const docked = useRoutines((s) => s.docked);
+  const current = useWorkflows((s) => s.currentId);
+  const workflowId = docked && docked === current ? docked : null;
+  const runs = useRoutines((s) => (workflowId ? s.history[workflowId] : undefined));
+  usePoll(workflowId, !!workflowId);
+  if (!workflowId) return null;
+  return (
+    <aside className="routine-dock" aria-label="Published history" data-routine-dock>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+        <span className="font-medium">Published history</span>
+        {runs?.length ? <span className="tabular-nums text-subtle">{runs.length}</span> : null}
+        <span className="flex-1" />
+        <button
+          type="button"
+          className="grid size-6 place-items-center rounded text-subtle hover:bg-hover hover:text-text"
+          aria-label="Close published history"
+          title="Close"
+          onClick={() => useRoutines.getState().setDocked(null)}
+        >
+          <X size={13} />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {runs ? <History workflowId={workflowId} runs={runs} docked /> : <p className="px-3 py-3 text-[12px] text-muted">Loading…</p>}
+      </div>
+    </aside>
   );
 }
 
@@ -961,13 +1011,15 @@ function RunnerRow({ runner, workflowId }: { runner: RunnerStatus; workflowId: s
   );
 }
 
-function History({ workflowId, runs }: { workflowId: string; runs: RoutineRun[] }) {
+function History({ workflowId, runs, docked = false }: { workflowId: string; runs: RoutineRun[]; docked?: boolean }) {
+  // The run open in Preview stays marked while you inspect it (#329).
+  const opened = usePreview((s) => s.opened?.record.id);
   if (!runs.length)
     return <p className="px-3 pb-3 text-[12px] text-muted">No runs yet. Runs from its schedule or webhook show here with the revision they ran.</p>;
   return (
-    <div className="routine-history">
+    <div className={clsx("routine-history", docked && "is-docked")}>
       {runs.map((r) => (
-        <div key={r.run.id} className="routine-run" data-status={r.run.status}>
+        <div key={r.run.id} className="routine-run" data-status={r.run.status} data-opened={opened === r.run.id || undefined}>
           <button className="routine-run-head" onClick={() => void openRun(r.run.id)} title="Open this run in Preview">
             <span className="run-mark" data-status={markOf(r.run.status)} />
             <span className="font-medium">{STATUS_WORD[r.run.status] ?? r.run.status}</span>

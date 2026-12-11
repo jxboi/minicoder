@@ -8,7 +8,7 @@ import { Check, FilePlus2, LayoutTemplate, Pencil, Trash2, X } from "lucide-reac
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { formFields, initialValue } from "../lib/form-fields";
-import { eventWhen, pickOptions, seatsText } from "../lib/events";
+import { EVENT_SEARCH_AT, eventChoiceLabel, eventMatches, eventWhen, pickOptions, seatsText } from "../lib/events";
 import { BUILTIN_TEMPLATES, templateSettings } from "../lib/mini-app-templates";
 import { asFields, isEventField } from "../lib/builder";
 import type { Event, JsonValue, MiniAppSettings, MiniAppTemplate } from "../lib/types";
@@ -196,6 +196,43 @@ export function MiniAppGalleryView({
   const choice = all.find((c) => c.id === picked) ?? BUILTIN[0];
   const mode = choice.settings.event?.mode ?? "none";
   const missingFirstEvent = mode === "one" && events.length === 0;
+  // A long list gets a search box; the chosen event always stays listed (#330).
+  const [eventQuery, setEventQuery] = useState("");
+  const searchable = events.length > EVENT_SEARCH_AT;
+  const shown = searchable && eventQuery.trim()
+    ? events.filter((e) => eventMatches(e, eventQuery) || (mode === "one" ? e.id === eventId : eventIds.includes(e.id)))
+    : events;
+  const matches = searchable && eventQuery.trim() ? events.filter((e) => eventMatches(e, eventQuery)) : null;
+  const search = searchable && (
+    <span className="flex flex-col gap-1">
+      <input
+        type="search"
+        className="field"
+        placeholder="Search by name or date, e.g. 24 Feb"
+        aria-label="Search events"
+        value={eventQuery}
+        onChange={(e) => setEventQuery(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter takes the only match.
+          if (e.key === "Enter" && matches?.length === 1) {
+            e.preventDefault();
+            if (mode === "one") onEventChange(matches[0].id);
+            else if (!eventIds.includes(matches[0].id)) onToggleEvent(matches[0].id, true);
+          }
+        }}
+        data-gallery-event-search
+      />
+      {matches && (
+        <span className="text-[11px] text-subtle" role="status" data-gallery-event-matches>
+          {matches.length === 0
+            ? "No event matches."
+            : matches.length === 1
+              ? "1 event matches. Press Enter to choose it."
+              : `${matches.length} of ${events.length} events match.`}
+        </span>
+      )}
+    </span>
+  );
 
   return (
     <ModalDialog label="New mini app" width={900} className="h-[600px]" onClose={onClose}>
@@ -246,11 +283,12 @@ export function MiniAppGalleryView({
             {mode === "guest_picks" && (
               <div className="flex min-h-0 flex-col gap-1" role="group" aria-label="Events guests may pick" data-gallery-events>
                 <span className="text-[11.5px] font-medium text-muted">Which events can guests pick?</span>
+                {search}
                 {events.length === 0 ? (
                   <p className="text-[12px] text-muted">No events yet. Link them later in the Event field's settings.</p>
                 ) : (
                   <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pr-1" data-gallery-events-list>
-                    {events.map((e) => (
+                    {shown.map((e) => (
                       <label key={e.id} className="flex items-center gap-2 text-[12px]">
                         <input
                           type="checkbox"
@@ -280,9 +318,11 @@ export function MiniAppGalleryView({
                   </div>
                 </div>
               ) : (
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11.5px] font-medium text-muted">Which event is it for?</span>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="gallery-event" className="text-[11.5px] font-medium text-muted">Which event is it for?</label>
+                  {search}
                   <select
+                    id="gallery-event"
                     ref={eventSelectRef}
                     className={clsx("field", eventError && "is-invalid")}
                     aria-invalid={eventError ? true : undefined}
@@ -290,9 +330,9 @@ export function MiniAppGalleryView({
                     onChange={(e) => onEventChange(e.target.value || null)}
                   >
                     <option value="">Pick an event</option>
-                    {events.map((e) => (
+                    {shown.map((e) => (
                       <option key={e.id} value={e.id}>
-                        {e.name} · {eventWhen(e).split(" – ")[0]}
+                        {eventChoiceLabel(e)}
                       </option>
                     ))}
                   </select>
@@ -301,7 +341,7 @@ export function MiniAppGalleryView({
                       {eventError}
                     </span>
                   )}
-                </label>
+                </div>
               )
             )}
           </div>
