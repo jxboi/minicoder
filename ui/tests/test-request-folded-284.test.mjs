@@ -36,12 +36,13 @@ test("the sample request sits inside a folded Show test request", () => {
 test("address, Copy URL and warnings stay outside the fold", () => {
   const html = render();
   const fold = html.indexOf("<details");
-  for (const visible of ["http://127.0.0.1:4321/hooks/echo", "data-copy-webhook-url", "This computer only", "data-webhook-secret-note", "data-webhook-local-note"]) {
+  for (const visible of ["http://127.0.0.1:4321/hooks/echo", "data-copy-webhook-url", "This computer only", "data-webhook-secret-note"]) {
     const at = html.indexOf(visible);
     assert.ok(at >= 0, `${visible} is shown`);
-    assert.ok(at < fold || visible === "data-webhook-local-note", `${visible} is outside the fold`);
+    assert.ok(at < fold, `${visible} is outside the fold`);
   }
-  assert.ok(html.indexOf("data-webhook-local-note") > html.indexOf("</details>"));
+  // The badge beside the URL is the one local-only warning (#359).
+  assert.ok(!html.includes("data-webhook-local-note"));
 });
 
 test("the runner-offline notice stays visible", () => {

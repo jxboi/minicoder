@@ -24,7 +24,7 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
      "$map_cli" --data-dir "$map_dir" --no-keychain serve --published
    ```
 
-2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1, an active runner, and the published `POST` Webhook endpoint URL with **This computer only**, **Copy URL**, **Copy sample POST**, and loopback note without exposing any secret. Open **History** and check **No runs yet** before sending.
+2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1, an active runner, and the published `POST` Webhook endpoint URL with **This computer only** beside the URL (the only local-only warning), **Copy URL** and **Show test request**, without exposing any secret. Open **History** and check **No runs yet** before sending.
 3. Deliver to the runner, using its loopback port rather than the editor or Vite port.
 
    ```bash

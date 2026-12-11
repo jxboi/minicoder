@@ -182,7 +182,6 @@ async function verify() {
     await webhooksBox.locator("[data-local-only-badge]").waitFor();
     await webhooksBox.locator("[data-copy-webhook-url]").waitFor();
     await webhooksBox.locator("[data-copy-webhook-sample]").waitFor();
-    await webhooksBox.locator("[data-webhook-local-note]").waitFor();
     const hookUrl = await webhooksBox.locator("[data-webhook-endpoint] code").first().innerText();
     await shot("m237-live-webhook-endpoint.jpg");
 

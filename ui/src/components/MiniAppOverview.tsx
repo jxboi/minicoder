@@ -362,7 +362,7 @@ const dayLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { da
 
 /** Records per day (or week), stacked by source. Hovering a bar shows its
  * day and counts. */
-function Chart({ series, unit }: { series: SummaryBucket[]; unit: Overview["unit"] }) {
+export function Chart({ series, unit }: { series: SummaryBucket[]; unit: Overview["unit"] }) {
   const [hover, setHover] = useState<number | null>(null);
   const totals = series.map((b) => SOURCES.reduce((total, source) => total + b[source.key], 0));
   const max = Math.max(1, ...totals);
@@ -376,8 +376,8 @@ function Chart({ series, unit }: { series: SummaryBucket[]; unit: Overview["unit
       <div className="flex items-center gap-3">
         <h3 className="overview-h">Records per {unit}</h3>
         <span className="flex-1" />
-        {SOURCES.map((s) => (
-          <span key={s.key} className={clsx("flex items-center gap-1.5 text-[11.5px]", shown.has(s.key) ? "text-muted" : "text-subtle opacity-60")}>
+        {SOURCES.filter((s) => shown.has(s.key)).map((s) => (
+          <span key={s.key} className="flex items-center gap-1.5 text-[11.5px] text-muted" data-legend-source={s.key}>
             <span className="overview-swatch" data-source={s.key} />
             {s.label}
           </span>

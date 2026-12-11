@@ -9,7 +9,6 @@ import { totalTokens } from "../lib/trace";
 import type { JsonValue, NodeDescriptor, NodeTrace, RunRecord } from "../lib/types";
 import { useCatalog } from "../store/catalog";
 import { usePreview } from "../store/preview";
-import { inputPreview } from "./History";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -143,7 +142,6 @@ function RunHead({ run, label }: { run: RunRecord; label: string }) {
         {cost !== null && cost > 0 && <span>≈ {formatCost(cost)}</span>}
         {run.fromNode && <span className="history-tag">re-run</span>}
       </div>
-      <div className="truncate text-[11.5px] text-subtle">{inputPreview(run.input)}</div>
     </div>
   );
 }

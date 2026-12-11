@@ -627,7 +627,6 @@ export function LiveWebhookLinksView({
   online: boolean;
 }) {
   if (!webhooks.length) return null;
-  const hasLoopback = webhooks.some((w) => isLoopbackUrl(w.url));
   const copyText = (text: string, message: string, failMessage: string) => {
     void navigator.clipboard?.writeText(text).then(
       () => toast(message),
@@ -724,11 +723,6 @@ export function LiveWebhookLinksView({
           </div>
         );
       })}
-      {hasLoopback && (
-        <p className="text-[11px] leading-relaxed text-subtle" data-webhook-local-note>
-          Loopback <code className="font-mono">127.0.0.1</code> endpoints work on this computer only.
-        </p>
-      )}
     </div>
   );
 }
