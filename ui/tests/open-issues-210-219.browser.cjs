@@ -197,12 +197,16 @@ async function verify() {
       const fromInput = page.getByLabel("From", { exact: true });
       const toInput = page.getByLabel("To", { exact: true });
       await fromInput.fill("2026-12-08");
+      await fromInput.press("Enter");
       await toInput.fill("2026-12-09");
+      await toInput.press("Enter");
       await page.locator("[data-date-summary]").getByText("From 8 Dec 2026 to 9 Dec 2026").waitFor();
       await shot("i219-records-month-names.jpg");
 
       await fromInput.fill("2026-12-09");
+      await fromInput.press("Enter");
       await toInput.fill("2026-12-08");
+      await toInput.press("Enter");
       await page.locator("[data-date-range-error]").getByText(/From \(9 Dec 2026\) is after To \(8 Dec 2026\)/).waitFor();
       assert.equal(await fromInput.getAttribute("aria-invalid"), "true");
       assert.equal(await toInput.getAttribute("aria-invalid"), "true");

@@ -13,6 +13,8 @@ import { useApp } from "../store/app";
 import { draftOf, isEventDraftDirty, NEW_EVENT_KEY, useEvents } from "../store/events";
 import { isDirty, useMiniApps } from "../store/miniApps";
 import { ModalDialog } from "./ModalDialog";
+import { DateTimePicker } from "./DateTimePicker";
+import { keepEndAfterStart } from "../lib/date-picker";
 import { errorMessage } from "../lib/errors";
 import { toast } from "../store/toast";
 
@@ -642,13 +644,29 @@ export function EventSummary({
   );
 }
 
-function Labeled({ label, hint, children, className }: { label: string; hint?: string; children: React.ReactNode; className?: string }) {
+function Labeled({
+  label,
+  hint,
+  children,
+  className,
+  picker = false,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+  className?: string;
+  /** A date picker names its own text box; a <label> around its calendar would pull clicks to that box (#347). */
+  picker?: boolean;
+}) {
+  const Tag = picker ? "div" : "label";
   return (
-    <label className={clsx("flex flex-col gap-1", className)}>
-      <span className="text-[11.5px] font-medium text-muted">{label}</span>
+    <Tag className={clsx("flex flex-col gap-1", className)}>
+      <span className="text-[11.5px] font-medium text-muted" aria-hidden={picker || undefined}>
+        {label}
+      </span>
       {children}
       {hint && <span className="text-[11px] text-subtle">{hint}</span>}
-    </label>
+    </Tag>
   );
 }
 
@@ -689,9 +707,12 @@ export function RegistrationTimingView({
   onExpand,
   onUseDefault,
   onChange,
+  timeZone,
 }: {
   opens: string | null;
   closes: string | null;
+  /** The event's zone, shown in the calendar (#347). */
+  timeZone?: string;
   expanded: boolean;
   onExpand: () => void;
   onUseDefault: () => void;
@@ -716,23 +737,38 @@ export function RegistrationTimingView({
       </div>
       {expanded && (
         <div className="flex flex-wrap gap-3">
-          <Labeled label="Opens" hint="Empty: right away.">
-            <input
-              className={clsx("field w-[200px]", timing.problem && "is-invalid")}
-              type="datetime-local"
-              max={closes || undefined}
+          <Labeled picker label="Opens" hint="Empty: right away.">
+            <DateTimePicker
+              className="w-[220px]"
+              label="Opens"
+              mode="datetime"
+              clearable
+              placeholder="Right away"
               value={opens ?? ""}
-              onChange={(e) => onChange({ opens: e.target.value || null })}
+              limits={{ max: closes, maxExclusive: true }}
+              range={{ start: opens, end: closes }}
+              timeZone={timeZone}
+              invalid={!!timing.problem}
+              onChange={(v) => onChange({ opens: v || null })}
             />
           </Labeled>
-          <Labeled label="Closes" hint="Empty: when the event starts.">
-            <input
-              className={clsx("field w-[200px]", timing.problem && "is-invalid")}
-              type="datetime-local"
-              aria-invalid={!!timing.problem || undefined}
-              min={opens || undefined}
+          <span className="mt-[30px] text-subtle" aria-hidden>
+            →
+          </span>
+          <Labeled picker label="Closes" hint="Empty: when the event starts.">
+            <DateTimePicker
+              className="w-[220px]"
+              label="Closes"
+              mode="datetime"
+              clearable
+              placeholder="When the event starts"
               value={closes ?? ""}
-              onChange={(e) => onChange({ closes: e.target.value || null })}
+              limits={{ min: opens, minExclusive: true }}
+              range={{ start: opens, end: closes }}
+              timeZone={timeZone}
+              invalid={!!timing.problem}
+              defaultTime="18:00"
+              onChange={(v) => onChange({ closes: v || null })}
             />
           </Labeled>
         </div>
@@ -786,22 +822,33 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
       <fieldset ref={when} className="flex flex-col gap-3 rounded-lg border border-line p-3" data-event-when>
         <legend className="px-1 text-[11.5px] font-medium text-muted">When</legend>
         <div className="flex flex-wrap items-start gap-3">
-          <Labeled label="Starts">
-            <input
-              className="field w-[200px]"
-              type={draft.allDay ? "date" : "datetime-local"}
+          <Labeled picker label="Starts">
+            <DateTimePicker
+              className="w-[220px]"
+              label="Starts"
+              mode={draft.allDay ? "date" : "datetime"}
               value={draft.starts}
-              onChange={(e) => set({ starts: e.target.value })}
+              range={{ start: draft.starts, end: draft.ends }}
+              timeZone={draft.timeZone}
+              defaultTime="19:00"
+              onChange={(starts) => set({ starts, ends: keepEndAfterStart(draft.starts, starts, draft.ends, draft.allDay) })}
             />
           </Labeled>
-          <Labeled label="Ends">
-            <input
-              className={clsx("field w-[200px]", timesProblem && "is-invalid")}
-              type={draft.allDay ? "date" : "datetime-local"}
-              min={draft.starts || undefined}
-              aria-invalid={!!timesProblem || undefined}
+          <span className="mt-[30px] text-subtle" aria-hidden>
+            →
+          </span>
+          <Labeled picker label="Ends">
+            <DateTimePicker
+              className="w-[220px]"
+              label="Ends"
+              mode={draft.allDay ? "date" : "datetime"}
               value={draft.ends}
-              onChange={(e) => set({ ends: e.target.value })}
+              limits={{ min: draft.starts || null, minExclusive: !draft.allDay }}
+              range={{ start: draft.starts, end: draft.ends }}
+              timeZone={draft.timeZone}
+              invalid={!!timesProblem}
+              defaultTime="23:00"
+              onChange={(ends) => set({ ends })}
             />
           </Labeled>
           <label className="mt-[26px] flex h-8 items-center gap-2 text-[12px]">
@@ -887,6 +934,7 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
             setCustomTiming(false);
           }}
           onChange={set}
+          timeZone={draft.timeZone}
         />
         <div className="flex flex-wrap gap-3">
           <Labeled label="Status">

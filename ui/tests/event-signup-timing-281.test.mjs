@@ -6,6 +6,7 @@ import { mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { uiServer } from "./support/vite.mjs";
+import { dayAllowed, valueAllowed } from "../src/lib/date-picker.ts";
 
 globalThis.window = new EventTarget();
 globalThis.window.setTimeout = setTimeout;
@@ -49,8 +50,8 @@ test("custom times show the inputs, the summary and Use default timing", () => {
   const html = render({ opens: "2027-01-05T09:00", expanded: true });
   assert.match(html, /data-signup-timing="custom"/);
   assert.match(html, /Opens 5 Jan 2027, 09:00 · closes when the event starts/);
-  assert.equal((html.match(/type="datetime-local"/g) ?? []).length, 2);
-  assert.match(html, /value="2027-01-05T09:00"/);
+  assert.equal((html.match(/data-date-picker="(Opens|Closes)"/g) ?? []).length, 2);
+  assert.match(html, /value="Tue 5 Jan 2027, 09:00"/);
   assert.match(html, /Use default timing/);
   assert.doesNotMatch(html, /Set custom sign-up times/);
 });
@@ -72,13 +73,19 @@ test("the editor opens custom timing for events that have it, and keeps Status v
   assert.match(reg, /set\(\{ opens: null, closes: null \}\)/);
 });
 
-test("the date pickers can't go backwards: Closes starts at Opens, Opens stops at Closes", () => {
-  const html = render({ opens: "2027-01-05T09:00", closes: "2027-01-11T18:00", expanded: true });
-  assert.match(html, /max="2027-01-11T18:00"[^>]*value="2027-01-05T09:00"/);
-  assert.match(html, /min="2027-01-05T09:00"[^>]*value="2027-01-11T18:00"/);
+test("the date pickers can't go backwards: Closes starts at Opens, Opens stops at Closes (#347)", async () => {
+  const src = await readFile(new URL("../src/components/Events.tsx", import.meta.url), "utf8");
+  assert.match(src, /label="Opens"[\s\S]*?limits=\{\{ max: closes, maxExclusive: true \}\}/);
+  assert.match(src, /label="Closes"[\s\S]*?limits=\{\{ min: opens, minExclusive: true \}\}/);
+  const closes = { min: "2027-01-05T09:00", minExclusive: true };
+  assert.equal(dayAllowed("2027-01-04", closes, "datetime"), false);
+  assert.equal(valueAllowed("2027-01-05T09:00", closes, "datetime"), false);
+  assert.equal(valueAllowed("2027-01-05T09:05", closes, "datetime"), true);
+  const opens = { max: "2027-01-11T18:00", maxExclusive: true };
+  assert.equal(dayAllowed("2027-01-12", opens, "datetime"), false);
+  assert.equal(valueAllowed("2027-01-11T18:00", opens, "datetime"), false);
   // With only one set, the other has no limit.
-  const one = render({ opens: "2027-01-05T09:00", expanded: true });
-  assert.doesNotMatch(one, /max="/);
+  assert.equal(dayAllowed("2099-01-01", { max: null, maxExclusive: true }, "datetime"), true);
 });
 
 test("eventDraftProblem catches backwards event and registration times", () => {
@@ -106,5 +113,5 @@ test("Save refuses a backwards window without calling the server, and Save is di
 
   const src = await readFile(new URL("../src/components/Events.tsx", import.meta.url), "utf8");
   assert.match(src, /disabled=\{!dirty \|\| !!saving \|\| changingRegistration \|\| !!eventDraftProblem\(draft\)\}/);
-  assert.match(src, /min=\{draft\.starts \|\| undefined\}/);
+  assert.match(src, /limits=\{\{ min: draft\.starts \|\| null, minExclusive: !draft\.allDay \}\}/);
 });
