@@ -16,7 +16,7 @@ Every PR includes screenshots and a short video of what it changes, and has Auto
 
 ### Screenshots and video
 
-- For each UI issue fixed, capture at least one new screenshot of the running, fixed application showing the corrected behavior. Embed it in the PR description as described below. Caption it with the issue number, what the screenshot demonstrates, and the test environment. Original issue screenshots document the bug and do not count toward this requirement.
+- For each UI issue fixed, capture at least one new screenshot of the running, fixed application showing the corrected behavior. Embed it in the PR description as described below. Caption it with the issue number and what the screenshot demonstrates. Name the test environment once for the whole set, under the table; name it in a caption only for a shot taken somewhere else. Original issue screenshots document the bug and do not count toward this requirement.
 - For a platform-specific UI issue, capture the fix on the affected platform. If capture is blocked, explain why in the PR and explicitly mark visual verification for that issue as pending.
 - Use only sanitized test data. Review screenshots, recordings, captions, and logs for private information before publishing.
 - Capture what the PR changes or adds: new nodes in the inspector, new Settings panes, a run that uses the feature, and the dark theme when the PR touches the UI.

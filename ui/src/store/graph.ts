@@ -289,12 +289,44 @@ function toWireNode(n: FlowNode): WireNode {
 }
 
 /** Pins mock outputs on a node (or unpins with null), as one undo step. */
+/** The inputs of the run a saved result came from, per workflow and step,
+ * kept on this computer so a later run can say they changed (#306). They
+ * stay out of the workflow file: only the saved result itself is shared. */
+const SAVED_INPUTS_KEY = "minicoder.savedResultInputs";
+
+function savedInputs(): Record<string, Ports | null> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAVED_INPUTS_KEY) ?? "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The inputs the saved result of `nodeId` came from; undefined when unknown
+ * (typed by hand, or saved elsewhere). */
+export function savedResultInputs(workflowId: string, nodeId: string): Ports | null | undefined {
+  return savedInputs()[`${workflowId}/${nodeId}`];
+}
+
+/** Records (or with `undefined`, forgets) a saved result's source inputs. */
+export function rememberSavedResultInputs(workflowId: string, nodeId: string, inputs: Ports | null | undefined) {
+  try {
+    const all = savedInputs();
+    if (inputs === undefined) delete all[`${workflowId}/${nodeId}`];
+    else all[`${workflowId}/${nodeId}`] = inputs;
+    localStorage.setItem(SAVED_INPUTS_KEY, JSON.stringify(all));
+  } catch {
+    // Only a convenience.
+  }
+}
+
 export function pinNode(id: string, pinned: Ports | null) {
   const node = useGraph.getState().nodes.find((n) => n.id === id);
   if (!node) return;
   const { pinned: _, ...rest } = node.data;
   const next: FlowNode = { ...node, data: pinned ? { ...rest, pinned } : rest };
-  useGraph.getState().exec(pinned ? "Pin data" : "Unpin data", { nodes: { [id]: [node, next] }, edges: {} });
+  useGraph.getState().exec(pinned ? "Reuse saved result" : "Run step for real again", { nodes: { [id]: [node, next] }, edges: {} });
 }
 
 export function fromWireFrame(f: WireFrame): FrameNode {

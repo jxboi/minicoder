@@ -536,6 +536,14 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             }
         }
     }
+    // A saved result replays without running the step, published or not,
+    // so a forgotten one would freeze the step in the routine (#306).
+    for node in workflow.nodes.iter().filter(|n| n.pinned.is_some()) {
+        let name = node.label.as_deref().unwrap_or(&node.id);
+        problems.push(format!(
+            "“{name}” uses a saved result instead of running. Choose Run it for real again on that step before publishing"
+        ));
+    }
     if !workflow.nodes.iter().any(|n| {
         n.kind == SCHEDULE || n.kind == WEBHOOK || n.kind == FORM || n.kind == MINI_APP_SUBMITTED
     }) {
@@ -3135,7 +3143,7 @@ fn diff_revision(published: &Workflow, draft: &Workflow) -> RevisionChanges {
                     ));
                 }
                 if old.pinned != n.pinned {
-                    details.push("Pinned data updated".into());
+                    details.push("Saved result updated".into());
                 }
                 let props = catalog
                     .get(&n.kind)

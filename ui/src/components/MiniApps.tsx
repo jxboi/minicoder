@@ -720,6 +720,9 @@ export function RecordsFiltersBarView({
   onToChange,
   onRangeChange,
   onSourceChange,
+  eventId = null,
+  eventOptions = [],
+  onEventChange,
   onClear,
   onExport,
 }: {
@@ -737,6 +740,10 @@ export function RecordsFiltersBarView({
   onToChange: (value: string) => void;
   onRangeChange?: (from: string, to: string) => void;
   onSourceChange: (value: RecordQuery["source"]) => void;
+  /** Only one event's records (#319); listed when there's a choice. */
+  eventId?: string | null;
+  eventOptions?: { id: string; name: string }[];
+  onEventChange?: (value: string | null) => void;
   onClear: () => void;
   onExport: () => void;
 }) {
@@ -774,6 +781,25 @@ export function RecordsFiltersBarView({
           ))}
         </select>
       </label>
+      {eventOptions.length > 0 && onEventChange && (
+        <label className="flex items-center gap-2 text-[12px] text-muted">
+          Event
+          <select
+            className="field"
+            aria-label="Event"
+            value={eventId ?? ""}
+            onChange={(e) => onEventChange(e.currentTarget.value || null)}
+            data-records-event
+          >
+            <option value="">All events</option>
+            {eventOptions.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {filtered && (
         <button type="button" className="btn h-7 text-[11.5px]" onClick={onClear}>
           <X size={11} /> Clear
@@ -801,7 +827,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const version = useMiniApps((s) => s.recordsVersion);
   const asked = useMiniApps((s) => s.recordSearch);
   const filters = useMiniApps((s) => s.recordFilters[app.id] ?? EMPTY_RECORD_FILTERS);
-  const { typed, search, from, to, source } = filters;
+  const { typed, search, from, to, source, eventId } = filters;
   const setFilters = (patch: Partial<RecordFilters>) => useMiniApps.getState().setRecordFilters(app.id, patch);
   const [records, setRecords] = useState<MiniAppRecord[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -817,13 +843,17 @@ function RecordsPane({ app }: { app: MiniApp }) {
   const prevQuery = useRef<RecordQuery | null>(null);
   const [fields, setFields] = useState<RecordColumn[]>([]);
   const events = useEvents((s) => s.list);
+  // Names for the Event filter and column (#319).
+  useEffect(() => {
+    void useEvents.getState().refresh();
+  }, [app.id]);
   const linked = (app.settings.event?.mode ?? "none") !== "none" || records.some((r) => r.status);
   const oneEvent = app.settings.event?.mode === "one";
 
   const invalidRange = isInvalidDateRange(from, to);
   const query = useMemo<RecordQuery>(() => ({
-    after: null, limit: PAGE, ...localDateRange(from, to), search: search || null, source,
-  }), [from, to, search, source]);
+    after: null, limit: PAGE, ...localDateRange(from, to), search: search || null, source, eventId,
+  }), [from, to, search, source, eventId]);
   const queryRef = useRef({ appId: app.id, query });
   queryRef.current = { appId: app.id, query };
   const pageLoader = useMemo(
@@ -851,6 +881,7 @@ function RecordsPane({ app }: { app: MiniApp }) {
       from: "",
       to: "",
       source: null,
+      eventId: null,
     });
     useMiniApps.setState({ recordSearch: null });
   }, [app.id, asked]);
@@ -938,11 +969,13 @@ function RecordsPane({ app }: { app: MiniApp }) {
   };
 
   const more = () => pageLoader.loadMore(next);
+  const eventName = (id: string) => events.find((e) => e.id === id)?.name ?? "the selected event";
 
   const exportCsv = async () => {
     try {
       const where = await api.exportMiniAppRecords(app.id, app.name, { ...query, after: null, limit: null });
-      if (where) toast(`Exported ${total} records to ${where}`);
+      const only = eventId ? ` for ${eventName(eventId)}` : "";
+      if (where) toast(`Exported ${total} ${total === 1 ? "record" : "records"}${only} to ${where}`);
     } catch (e) {
       toast(`Couldn't export: ${e}`);
     }
@@ -958,7 +991,10 @@ function RecordsPane({ app }: { app: MiniApp }) {
     }
   };
 
-  const filtered = !!(search || from || to || source);
+  const filtered = !!(search || from || to || source || eventId);
+  const linkedEvents = events.filter((e) =>
+    app.settings.event?.mode === "one" ? e.id === app.settings.event.eventId : app.settings.event?.eventIds.includes(e.id),
+  );
   return (
     <div className="mini-app-pane flex flex-col gap-3">
       <RecordsFiltersBarView
@@ -976,6 +1012,11 @@ function RecordsPane({ app }: { app: MiniApp }) {
         onToChange={(value) => setFilters({ to: value })}
         onRangeChange={(nextFrom, nextTo) => setFilters({ from: nextFrom, to: nextTo })}
         onSourceChange={(value) => setFilters({ source: value })}
+        eventId={eventId}
+        eventOptions={linkedEvents.length > 1 || (eventId && !linkedEvents.some((e) => e.id === eventId))
+          ? [...linkedEvents.map((e) => ({ id: e.id, name: e.name })), ...(eventId && !linkedEvents.some((e) => e.id === eventId) ? [{ id: eventId, name: eventName(eventId) }] : [])]
+          : []}
+        onEventChange={(value) => setFilters({ eventId: value })}
         onClear={() => useMiniApps.getState().clearRecordFilters(app.id)}
         onExport={() => void exportCsv()}
       />
@@ -1267,7 +1308,7 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <h2 className="text-[15px] font-semibold">{app.name}</h2>
-        <p className="mt-1 text-[12px] text-muted">Practice submissions appear in Records and can take seats or start workflows. Submitting also saves any pending form edits.</p>
+        <p className="mt-1 text-[12px] text-muted">Check your answers here without saving anything.</p>
         {app.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{app.settings.description}</p>}
         {one && (
           <div className="mini-app-event" data-try-event>
@@ -1332,11 +1373,23 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
               </p>
             )}
             {checked && <p role="status" className="mini-app-thanks">The answers look good. Nothing was saved.</p>}
-            <div className="flex flex-wrap gap-2">
-              <button type="submit" className="btn" disabled={busy}>Check answers</button>
-              <button type="button" className="btn-primary" disabled={busy || !!refused || missingOneEvent || !eventsLoaded && link.mode !== "none"} onClick={() => void test(true)}>
-                {busy ? "Sending…" : "Save practice submission"}
+            <div className="flex flex-col gap-2">
+              <button type="submit" className="btn-primary self-start" disabled={busy} data-try-check>
+                Check answers
               </button>
+              <div className="mt-1 flex flex-col gap-1.5 border-t border-line pt-3" data-try-practice-save>
+                <button
+                  type="button"
+                  className="btn self-start"
+                  disabled={busy || !!refused || missingOneEvent || !eventsLoaded && link.mode !== "none"}
+                  onClick={() => void test(true)}
+                >
+                  {busy ? "Sending…" : "Save practice submission"}
+                </button>
+                <p className="text-[11.5px] text-muted">
+                  Saves a record marked as practice. It can take seats or start workflows, and also saves any pending form edits.
+                </p>
+              </div>
             </div>
           </form>
         )}

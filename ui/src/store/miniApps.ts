@@ -16,6 +16,8 @@ export interface RecordFilters {
   from: string;
   to: string;
   source: RecordQuery["source"];
+  /** Only one event's records, e.g. a session picked on Overview (#319). */
+  eventId: string | null;
 }
 
 export const EMPTY_RECORD_FILTERS: RecordFilters = {
@@ -24,6 +26,7 @@ export const EMPTY_RECORD_FILTERS: RecordFilters = {
   from: "",
   to: "",
   source: null,
+  eventId: null,
 };
 
 export { DEFAULT_SETTINGS };
@@ -80,6 +83,8 @@ interface MiniAppsState {
   recordsChanged: () => void;
   /** Opens Records on one record, by its confirmation number. */
   showRecord: (confirmation: string) => void;
+  /** Opens Records filtered to one event's records (#319). */
+  showEventRecords: (eventId: string) => void;
   /** The **Published** switch changed (Phase 5): it's kept outside
    * revisions, so it changes no draft. */
   setPublished: (id: string, published: boolean) => void;
@@ -290,6 +295,14 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     }
   },
 
+  showEventRecords: (eventId) =>
+    set((s) => ({
+      tab: "records",
+      recordSearch: null,
+      ...(s.currentId
+        ? { recordFilters: { ...s.recordFilters, [s.currentId]: { ...EMPTY_RECORD_FILTERS, eventId } } }
+        : {}),
+    })),
   showRecord: (confirmation) =>
     set((s) => ({
       tab: "records",

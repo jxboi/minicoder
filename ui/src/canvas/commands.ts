@@ -340,3 +340,20 @@ export function duplicateSelection() {
 export function selectAll() {
   g().setSelection(g().nodes.map((n) => n.id));
 }
+
+/** Adds a `kind` trigger below the workflow's Manual trigger and selects it,
+ * so its setup opens in the inspector (#323). It isn't wired in: the first
+ * step's inputs were made for the Manual trigger, so the user connects it.
+ * Turns nothing on: the draft still needs publishing. */
+export function addTriggerBesideManual(kind: string): string | null {
+  const manual = g().nodes.find((n) => n.data.kind === "trigger.manual");
+  const at = manual
+    ? freePosition(kind, { x: manual.position.x, y: manual.position.y + GRID * 8 })
+    : freePosition(kind, { x: 0, y: 0 });
+  const node = makeNode(kind, at);
+  if (!node) return null;
+  const diff = emptyDiff();
+  diff.nodes[node.id] = [null, node];
+  g().exec(`Add ${describe(kind)?.label ?? "trigger"}`, diff, { select: [node.id] });
+  return node.id;
+}

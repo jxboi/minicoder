@@ -1,6 +1,6 @@
 // Run with node --test ui/tests/step-debug-tools-282.test.mjs
 // #282: a step's result comes first; re-run, pin and mock sit folded in "Debug tools",
-// while an active pin stays visible with Unpin.
+// while an active saved result stays visible with Run it for real again (#306).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -34,23 +34,30 @@ test("rerun, pin and mock are folded into a closed Debug tools section", () => {
   assert.ok(fold, "has a Debug tools disclosure");
   assert.doesNotMatch(fold.slice(0, fold.indexOf(">") + 1), /\sopen(=|>|\s)/, "closed by default");
   assert.match(fold, /<summary[^>]*>[\s\S]*Debug tools<\/summary>/);
-  for (const label of ["Re-run from here", "Pin these outputs", "Mock…"]) {
+  for (const label of ["Re-run from here", "Reuse this result"]) {
     assert.ok(fold.includes(label), `${label} is inside the fold`);
     assert.equal(html.split(label).length - 1, 1, `${label} appears once`);
   }
   assert.doesNotMatch(html, /data-pinned-state/);
 });
 
-test("an active pin stays visible outside the fold, with Unpin", () => {
+test("one Reuse this result action: it saves the result, or opens the editor when there is none (#306)", () => {
+  const html = render({ canPin: false });
+  assert.match(debugTools(html), /data-reuse-result/);
+  assert.doesNotMatch(html, /Mock…|Pin these outputs/);
+  assert.doesNotMatch(debugTools(html), /<button[^>]*data-reuse-result[^>]*disabled/);
+});
+
+test("an active saved result stays visible outside the fold, with Run it for real again", () => {
   const html = render({ pinned: { out: "cached" } });
   const fold = debugTools(html);
   const outside = html.replace(fold, "");
   assert.match(outside, /data-pinned-state/);
-  assert.match(outside, /later runs use this data instead of running this step/);
-  assert.match(outside, /<button[^>]*data-unpin[^>]*>[\s\S]*?Unpin<\/button>/);
-  assert.match(outside, /Edit pinned data/);
-  assert.match(outside, /Pinned data/);
-  assert.doesNotMatch(fold, /Pin these outputs|Mock…|Unpin/, "no pin tools in the fold while pinned");
+  assert.match(outside, /later runs reuse it instead of running this step/);
+  assert.match(outside, /<button[^>]*data-unpin[^>]*>[\s\S]*?Run it for real again<\/button>/);
+  assert.match(outside, /Edit saved result/);
+  assert.match(outside, /Saved result/);
+  assert.doesNotMatch(fold, /Reuse this result|Run it for real again/, "no reuse tools in the fold while one is saved");
   assert.match(fold, /Re-run from here/);
 });
 
@@ -62,7 +69,7 @@ test("editing pinned data shows the editor outside the fold; mocking opens the f
   const fold = debugTools(mock);
   assert.match(fold.slice(0, fold.indexOf(">") + 1), /\sopen/);
   assert.match(fold, /data-editor/);
-  assert.doesNotMatch(fold, /Pin these outputs/);
+  assert.doesNotMatch(fold, /Reuse this result/);
 });
 
 test("disabled rerun keeps its reason, and the step-change note stays outside the fold", () => {
@@ -74,7 +81,7 @@ test("disabled rerun keeps its reason, and the step-change note stays outside th
 test("the trace leads with the result and wires the view in", async () => {
   const src = await readFile(new URL("../src/preview/Trace.tsx", import.meta.url), "utf8");
   const trace = src.slice(src.indexOf("function NodeTrace"), src.indexOf("function Metrics"));
-  for (const part of ["<Metrics", "Decision:", "<RunError", "PortsBlock", "Used pinned data instead of running."]) {
+  for (const part of ["<Metrics", "Decision:", "<RunError", "PortsBlock", "Used a saved result instead of running."]) {
     assert.ok(trace.indexOf(part) < trace.indexOf("<Actions"), `${part} comes before the tools`);
   }
   assert.match(src, /<StepDebugView/);

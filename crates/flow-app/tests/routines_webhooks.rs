@@ -508,6 +508,27 @@ fn disallowed_kinds_are_refused_at_publish() {
             assert_eq!(app.db.with(|s| s.published(&wf.id)).unwrap(), None);
         }
 
+        // A step reusing a saved result would never run once published (#306).
+        let mut frozen = shipments("after run");
+        frozen.id = "frozen".into();
+        let hook = frozen.nodes.iter_mut().find(|n| n.id == "hook").unwrap();
+        hook.config["path"] = json!("p-frozen");
+        let step = frozen.nodes.iter_mut().find(|n| n.id != "hook").unwrap();
+        step.label = Some("Frozen".into());
+        step.pinned = Some(serde_json::Map::from_iter([(
+            "out".to_string(),
+            json!("saved"),
+        )]));
+        app.db.with(|s| s.import(&frozen)).unwrap();
+        let refused = routines::publish_with(&app.db, app.runtime.engine(), "frozen", &on)
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("“Frozen” uses a saved result instead of running"),
+            "{refused}"
+        );
+        assert_eq!(app.db.with(|s| s.published("frozen")).unwrap(), None);
+
         // Shipment Intake itself publishes; a second routine on its path
         // doesn't.
         publish(&app, &shipments("after run"), &on).await;

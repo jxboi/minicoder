@@ -58,7 +58,7 @@ function MapNodeCard({ id, data }: NodeProps<MapNode>) {
         <span className="map-node-sub">
           {run?.origin === "pinned" || (data.pinned && !run) ? (
             <span className="map-chip" data-kind="pinned">
-              <Pin size={9} /> Pinned
+              <Pin size={9} /> Saved result
             </span>
           ) : run?.origin === "reused" ? (
             <span className="map-chip" data-kind="reused">

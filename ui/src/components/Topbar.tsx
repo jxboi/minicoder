@@ -85,6 +85,7 @@ export function Topbar() {
       </div>
 
       <div data-tauri-drag-region className="topbar-right flex shrink-0 items-center justify-end gap-1">
+        <ContinueSetupButton currentId={currentId} />
         <span className="topbar-inline-actions flex items-center gap-1">
           <IconButton title="Undo (⌘Z)" disabled={!canUndo} onClick={() => useGraph.getState().undo()}>
             <Undo2 size={14} />
@@ -333,6 +334,24 @@ function IconButton({
       className="grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-35"
     >
       {children}
+    </button>
+  );
+}
+
+/** **Continue setup** while an imported workflow's checklist is open (#318). */
+function ContinueSetupButton({ currentId }: { currentId: string | null }) {
+  const pending = useBundles((s) => (currentId ? s.pendingSetup[currentId] : undefined));
+  const showing = useBundles((s) => !!s.report);
+  if (!currentId || !pending || showing) return null;
+  const left = pending.templateId === "register-patron" ? 3 - pending.done.length : null;
+  return (
+    <button
+      className="btn h-7 shrink-0 whitespace-nowrap text-[12px]"
+      onClick={() => useBundles.getState().continueSetup(currentId)}
+      title="Reopen this workflow's setup checklist"
+      data-continue-setup
+    >
+      Continue setup{left != null && left > 0 ? ` · ${left} left` : ""}
     </button>
   );
 }

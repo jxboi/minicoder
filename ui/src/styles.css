@@ -824,13 +824,18 @@ select.field {
 }
 .run-button.is-running:hover { background: var(--hover); }
 .node-pinned {
-  display: grid;
-  place-items: center;
-  width: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   height: 18px;
+  padding: 0 5px;
   border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 /* Execution map: compact read-only cards. */
