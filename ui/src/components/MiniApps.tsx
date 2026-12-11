@@ -1327,7 +1327,10 @@ export function TryConfirmationView({
       </div>
       <div className={clsx(full ? "mini-app-full" : "mini-app-thanks", "!mt-0")} data-try-thanks data-status={done.record.status ?? undefined}>
         <p className="whitespace-pre-wrap">{done.message}</p>
-        <p className="mt-2 font-mono text-[12px] text-muted">{done.record.confirmation}</p>
+        {/* The number once: only when the message doesn't already say it (#364). */}
+        {!done.message.includes(done.record.confirmation) && (
+          <p className="mt-2 font-mono text-[12px] text-muted" data-try-confirmation>{done.record.confirmation}</p>
+        )}
         <button className="btn mt-3" onClick={onAgain}>
           Submit another
         </button>

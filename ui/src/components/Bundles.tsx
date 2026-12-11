@@ -603,21 +603,27 @@ function ExportTestReviewDialog({ bundle, onClose }: { bundle: Bundle; onClose: 
       <div className="min-h-0 space-y-3 overflow-auto p-5 text-[12.5px]">
         <p className="text-muted">Review and select the tests to include from “{bundle.name}”. Inputs, expectations and recorded outputs may contain sensitive examples.</p>
         {tests.map((test, index) => (
-          <div className="rounded-md border border-line p-3" key={index}>
-            <details>
-              <summary className="cursor-pointer font-medium">{test.name}</summary>
+          // One row per test: Include and the named disclosure. Opening the details never selects it (#365).
+          <div className="flex items-start gap-3 rounded-md border border-line p-3" key={index} data-export-test>
+            <label className="flex shrink-0 items-center gap-1.5 text-muted">
+              <input
+                type="checkbox"
+                checked={selected.includes(index)}
+                aria-labelledby={`export-test-include-${index} export-test-name-${index}`}
+                onChange={(event) => {
+                  setSelected(event.target.checked ? [...selected, index] : selected.filter((item) => item !== index));
+                }}
+              />
+              <span id={`export-test-include-${index}`}>Include</span>
+            </label>
+            <details className="min-w-0 flex-1">
+              <summary className="cursor-pointer font-medium" id={`export-test-name-${index}`}>{test.name}</summary>
               <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words text-[11.5px]">{JSON.stringify({
                 input: test.input,
                 expectations: test.expectations,
                 recorded: test.recorded,
               }, null, 2)}</pre>
             </details>
-            <label className="mt-2 flex items-center gap-2">
-              <input type="checkbox" checked={selected.includes(index)} onChange={(event) => {
-                setSelected(event.target.checked ? [...selected, index] : selected.filter((item) => item !== index));
-              }} />
-              Include {test.name}
-            </label>
           </div>
         ))}
         {error && <p role="alert" className="text-danger">{error}</p>}

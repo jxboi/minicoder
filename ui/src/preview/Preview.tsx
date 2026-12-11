@@ -192,11 +192,7 @@ function RunBar() {
           {notionOutcome}
         </span>
       )}
-      {summary.error && status === "failed" && (
-        <span className="min-w-0 truncate text-[var(--danger)]" title={summary.error}>
-          {summary.error}
-        </span>
-      )}
+      {/* The failure banner below carries the full cause (#367). */}
       <span className="flex-1" />
       {opened?.record.trigger?.parent && (
         <button

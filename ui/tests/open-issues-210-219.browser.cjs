@@ -200,7 +200,9 @@ async function verify() {
       await fromInput.press("Enter");
       await toInput.fill("2026-12-09");
       await toInput.press("Enter");
-      await page.locator("[data-date-summary]").getByText("From 8 Dec 2026 to 9 Dec 2026").waitFor();
+      // #361: the pickers themselves spell the dates out; no repeated summary.
+      if (!(await fromInput.inputValue()).includes("8 Dec 2026")) throw new Error("From should read 8 Dec 2026");
+      if (await page.locator("[data-date-summary]").count()) throw new Error("the date summary should be gone");
       await shot("i219-records-month-names.jpg");
 
       await fromInput.fill("2026-12-09");

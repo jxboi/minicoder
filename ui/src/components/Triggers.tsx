@@ -236,14 +236,14 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
       <div className="mb-2 flex items-center justify-between">
         <h4 className="section-title !mb-0">Trigger</h4>
         {workflowId && (
-          <span className="flex items-center gap-2 text-[11.5px] text-muted">
-            {failedForm ? "Failed to start" : on ? "Live" : "Off"}
-            <Switch
-              on={on}
-              busy={useTriggers.getState().busy[workflowId]}
-              onClick={() => void useTriggers.getState().toggle(workflowId)}
-              title={on ? "Turn this workflow's triggers off" : "Turn this workflow's triggers on"}
-            />
+          // Read-only: the switch is workflow-wide, so it lives in the toolbar (#360).
+          <span
+            className="flex items-center gap-1.5 text-[11.5px] text-muted"
+            title="Triggers turn on and off for the whole workflow, from the toolbar"
+            data-trigger-state={failedForm ? "failed" : on ? "on" : "off"}
+          >
+            <span className="trigger-dot" data-health={failedForm ? "error" : on ? "active" : "off"} />
+            {failedForm ? "Failed to start" : on ? "Workflow triggers on" : "Workflow triggers off"}
           </span>
         )}
       </div>
@@ -273,7 +273,7 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
             <CopyButton text={url} title="Copy the webhook URL" />
           </div>
           <div className="flex items-center justify-between text-[11.5px] text-subtle">
-            <span>{on ? "Listening on this computer only" : "Turn triggers on to start listening"}</span>
+            <span>{on ? "Listening on this computer only" : "Turn triggers on in the toolbar to start listening"}</span>
             <span className="flex items-center gap-1">
               curl <CopyButton text={curl} title="Copy a curl command that calls it" />
             </span>
@@ -298,7 +298,7 @@ export function TriggerPanel({ id, kind, config }: { id: string; kind: string; c
           <span className="text-[11.5px] text-subtle">
             {on
               ? "Works on this computer only — sending this link to someone else won't work. To share it, put a tunnel in front of this address; each submission starts a run."
-              : "Turn triggers on to open the form on this computer; each submission starts a run."}
+              : "Turn triggers on in the toolbar to open the form on this computer; each submission starts a run."}
           </span>
         </div>
       )}

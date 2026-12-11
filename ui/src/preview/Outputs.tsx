@@ -352,8 +352,10 @@ const DisplayCard = memo(function DisplayCard({ node, source }: { node: WireNode
   // While the value is on its way, show what the node before it streams.
   const streaming = !display && upstream?.tokens ? upstream.tokens : null;
   const live = upstream?.status === "running";
-  const failed = run?.status === "failed" ? run.error : upstream?.status === "failed" ? upstream.error : null;
-  const state = display ? "done" : failed ? "failed" : streaming || live || run?.status === "running" ? "running" : run?.status;
+  const failed = run?.status === "failed" ? run.error : null;
+  // The failure banner above already says why the step before failed (#367).
+  const upstreamFailed = !failed && upstream?.status === "failed";
+  const state = display ? "done" : failed || upstreamFailed ? "failed" : streaming || live || run?.status === "running" ? "running" : run?.status;
 
   return (
     <article className="display-card pop-in" data-state={state} onClick={() => usePreview.getState().select(node.id)}>
@@ -367,6 +369,8 @@ const DisplayCard = memo(function DisplayCard({ node, source }: { node: WireNode
           <DisplayBody value={display.value ?? null} format={display.format} title={String(title)} />
         ) : failed ? (
           <RunError message={failed} />
+        ) : upstreamFailed ? (
+          <p className="text-[12px] text-muted" data-display-upstream-failed>Nothing to show: the step before it failed.</p>
         ) : streaming ? (
           <StreamingText text={streaming} live={live} />
         ) : (

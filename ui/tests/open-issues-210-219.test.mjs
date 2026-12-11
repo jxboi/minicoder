@@ -234,7 +234,8 @@ test("DateFilters and RecordsEmptyView surface localized month names and flag re
   const validStatusHtml = renderToStaticMarkup(
     h(DateRangeStatus, { from: "2026-12-08", to: "2026-12-09", locale: "en-GB" }),
   );
-  assert.ok(validStatusHtml.includes("From 8 Dec 2026 to 9 Dec 2026"));
+  // The pickers spell the dates out, so a valid range adds no summary (#361).
+  assert.equal(validStatusHtml, "");
 
   const invalidInputsHtml = renderToStaticMarkup(
     h(DateRangeInputs, { from: "2026-12-09", to: "2026-12-08", onFromChange: () => {}, onToChange: () => {} }),

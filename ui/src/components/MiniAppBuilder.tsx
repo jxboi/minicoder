@@ -339,6 +339,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
                     selected={sel === i}
                     focusable={sel === i || (sel == null && i === 0)}
                     menu={menu === i}
+                    actionsElsewhere={!compact && sel === i}
                     options={options}
                     onSelect={() => setSelected(i)}
                     onKeyDown={(e) => onFieldKey(e, i)}
@@ -413,6 +414,7 @@ function FieldCard({
   selected,
   focusable,
   menu,
+  actionsElsewhere = false,
   options,
   onSelect,
   onKeyDown,
@@ -428,6 +430,8 @@ function FieldCard({
   selected: boolean;
   focusable: boolean;
   menu: boolean;
+  /** The settings column shows this field's actions, so the row menu would repeat them (#362). */
+  actionsElsewhere?: boolean;
   options: ReturnType<typeof pickOptions>;
   onSelect: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -475,7 +479,9 @@ function FieldCard({
         {body}
         {duplicateKey && <p className="mt-1 text-[11.5px] text-danger">Duplicate key “{key}”</p>}
       </div>
-      <div className="relative">
+      {/* Keeps the menu's width so the selected row doesn't shift. */}
+      {actionsElsewhere && <span className="builder-menu-button invisible" aria-hidden />}
+      {!actionsElsewhere && <div className="relative">
         <button
           type="button"
           className="builder-menu-button"
@@ -498,7 +504,7 @@ function FieldCard({
             <MenuItem icon={<Trash2 size={12} />} label="Delete" hint="⌫" danger onClick={() => onAction("delete")} />
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
