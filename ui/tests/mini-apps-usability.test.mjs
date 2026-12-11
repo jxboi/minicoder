@@ -226,7 +226,8 @@ test("LatestView differentiates filtered-empty from truly-empty and exposes a ke
     }),
   );
   assert.ok(filteredEmptyHtml.includes("No records match these filters."));
-  assert.ok(filteredEmptyHtml.includes(">Clear<"));
+  assert.ok(!filteredEmptyHtml.includes(">Clear<"));
+  assert.ok(filteredEmptyHtml.includes("Use Clear dates above"));
   assert.ok(!filteredEmptyHtml.includes("Use Test form to add one."));
 
   const populatedHtml = renderToStaticMarkup(

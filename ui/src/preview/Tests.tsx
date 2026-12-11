@@ -44,12 +44,12 @@ export function Tests() {
           title="Run every saved test against the draft. Nothing is saved to History."
         >
           {running ? <span className="run-mark" data-status="running" /> : <Play size={11} />}
-          {running ? "Running…" : "Run tests"}
+          {running ? "Running…" : tests.length === 1 ? "Run test" : "Run tests"}
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {tests.map((t) => (
-          <TestRow key={t.id} test={t} result={results.get(t.id)} workflowId={workflowId} running={running} />
+          <TestRow key={t.id} test={t} result={results.get(t.id)} workflowId={workflowId} running={running} only={tests.length === 1} />
         ))}
       </div>
     </section>
@@ -61,11 +61,14 @@ const TestRow = memo(function TestRow({
   result,
   workflowId,
   running,
+  only,
 }: {
   test: TestCase;
   result: CaseResult | undefined;
   workflowId: string;
   running: boolean;
+  /** The only saved test: the heading's Run test runs it (#342). */
+  only: boolean;
 }) {
   const label = useNodeLabel();
   const [open, setOpen] = useState<boolean | null>(null);
@@ -91,7 +94,7 @@ const TestRow = memo(function TestRow({
       detailId={detailId}
       label={label}
       onToggle={() => setOpen(!show)}
-      onRun={() => void useTests.getState().run(workflowId, [test.id])}
+      onRun={only ? undefined : () => void useTests.getState().run(workflowId, [test.id])}
       onEdit={() => useTests.getState().openEdit(test)}
       onUseActual={(preset) => useTests.getState().openEdit(test, preset)}
       onDelete={() => {
@@ -145,7 +148,8 @@ export function TestRowView({
   detailId: string;
   label: (id: string) => string;
   onToggle: () => void;
-  onRun: () => void;
+  /** Absent for the only test: the heading's Run test covers it (#342). */
+  onRun?: () => void;
   onEdit: () => void;
   onUseActual?: (preset: Expectation) => void;
   onDelete: () => void;
@@ -195,14 +199,16 @@ export function TestRowView({
           >
             <Pencil size={11} />
           </button>
-          <button
-            title="Run this test"
-            aria-label={`Run test ${test.name}`}
-            disabled={running}
-            onClick={onRun}
-          >
-            <Play size={11} />
-          </button>
+          {onRun && (
+            <button
+              title="Run this test"
+              aria-label={`Run test ${test.name}`}
+              disabled={running}
+              onClick={onRun}
+            >
+              <Play size={11} />
+            </button>
+          )}
           <button
             title="Delete this test"
             aria-label={`Delete test ${test.name}`}

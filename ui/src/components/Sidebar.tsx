@@ -1,20 +1,15 @@
 import { useState } from "react";
-import { AppWindow, CalendarDays, Copy, Download, FileUp, Inbox, LayoutTemplate, Moon, Monitor, Plus, Settings, Sun, Trash2, Workflow } from "lucide-react";
+import { AppWindow, CalendarDays, Copy, Download, FileUp, Inbox, LayoutTemplate, Plus, Settings, Trash2, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
-import { useApp, type ThemePref } from "../store/app";
+import { useApp } from "../store/app";
 import { useWorkflows } from "../store/workflows";
 import { healthOf, useTriggers } from "../store/triggers";
 import { useInbox } from "../store/inbox";
 import { useApprovals } from "./Inbox";
 import { InlineName } from "./InlineName";
 
-const THEMES: { value: ThemePref; icon: typeof Sun; label: string }[] = [
-  { value: "light", icon: Sun, label: "Light" },
-  { value: "dark", icon: Moon, label: "Dark" },
-  { value: "system", icon: Monitor, label: "System" },
-];
 
 /** A workflow whose triggers are on: green, pulsing while a run goes. */
 function SidebarTriggerDot({ id }: { id: string }) {
@@ -81,8 +76,6 @@ function SidebarEvents() {
 }
 
 export function Sidebar() {
-  const theme = useApp((s) => s.theme);
-  const setTheme = useApp((s) => s.setTheme);
   const list = useWorkflows((s) => s.list);
   const startup = useWorkflows((s) => s.startup);
   const currentId = useWorkflows((s) => s.currentId);
@@ -226,32 +219,18 @@ export function Sidebar() {
       </nav>
 
       <div className="flex items-center justify-between border-t border-line px-2 py-2">
-        <div className="flex rounded-md bg-hover p-0.5">
-          {THEMES.map(({ value, icon: Icon, label }) => (
-            <button
-              key={value}
-              title={label}
-              onClick={() => setTheme(value)}
-              className={clsx(
-                "grid h-6 w-7 place-items-center rounded-[5px] transition-colors",
-                theme === value
-                  ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]"
-                  : "text-subtle hover:text-text",
-              )}
-            >
-              <Icon size={13} />
-            </button>
-          ))}
-        </div>
+        {/* Theme lives in Settings → Appearance (#341). */}
+        <span className="flex-1" />
         <button
           onClick={(e) => {
             e.currentTarget.focus();
             useAi.getState().setOpen(true);
           }}
-          className="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-text"
+          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-subtle transition-colors hover:bg-hover hover:text-text"
           title="Settings (⌘,)"
         >
-          <Settings size={15} />
+          <Settings size={14} />
+          Settings
         </button>
       </div>
     </aside>

@@ -390,15 +390,19 @@ export function HistoryRowView({
           </>
         ) : (
           <>
-            <button
-              title="Replay with the same input"
-              onClick={(e) => {
-                e.stopPropagation();
-                onReplay();
-              }}
-            >
-              <Play size={11} />
-            </button>
+            {/* The open run has Replay in its result toolbar (#343). */}
+            {!opened && (
+              <button
+                title="Replay with the same input"
+                aria-label={`Replay run #${number}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReplay();
+                }}
+              >
+                <Play size={11} />
+              </button>
+            )}
             <button
               title="Delete this run"
               aria-label={`Delete run #${number}`}

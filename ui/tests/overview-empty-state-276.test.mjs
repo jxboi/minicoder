@@ -43,7 +43,7 @@ test("the empty state leads with Test form, worded for draft and published forms
   assert.doesNotMatch(noAction, /data-overview-test-form/);
 });
 
-test("the empty state replaces the chart and tiles; filtered results keep Clear", async () => {
+test("the empty state replaces the chart and tiles; filtered results point at Clear dates", async () => {
   const src = await readFile(new URL("../src/components/MiniAppOverview.tsx", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export function MiniAppOverview("));
   const unused = body.indexOf("isUnusedOverview(app, data, filtered)");
@@ -54,5 +54,7 @@ test("the empty state replaces the chart and tiles; filtered results keep Clear"
     h(LatestView, { app, records: [], filtered: true, onClearFilters() {}, onOpenRecord() {}, onOpenRun() {} }),
   );
   assert.match(html, /data-latest-empty="filtered"/);
-  assert.match(html, />Clear</);
+  // One Clear dates action, beside the dates (#338).
+  assert.doesNotMatch(html, /<button/);
+  assert.match(html, /Clear dates/);
 });
