@@ -464,9 +464,10 @@ function Preview({ choice, events, eventIds }: { choice: Choice; events: Event[]
           ),
         )}
       </div>
-      <button type="button" className="btn-primary mt-4">
-        {choice.settings.submitLabel || "Submit"}
-      </button>
+      {/* A label, not a button: this preview is read-only (#354). */}
+      <p className="mt-4 text-[11.5px] text-subtle" data-gallery-submit-label>
+        Submit button: “{choice.settings.submitLabel || "Submit"}”
+      </p>
     </div>
   );
 }

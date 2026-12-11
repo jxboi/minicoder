@@ -93,13 +93,6 @@ export function Topbar() {
           <IconButton title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={() => useGraph.getState().redo()}>
             <Redo2 size={14} />
           </IconButton>
-          <IconButton
-            title="Export as a .minicoder file (saved tests stay on this machine)"
-            disabled={!currentId}
-            onClick={() => currentId && void useBundles.getState().exportWorkflow(currentId)}
-          >
-            <Download size={14} />
-          </IconButton>
         </span>
         <OverflowActions currentId={currentId} canUndo={canUndo} canRedo={canRedo} />
         <button

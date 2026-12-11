@@ -405,7 +405,8 @@ test("#237 shows published Webhook URLs, sample curl, and local-only guidance wi
   assert.ok(html.includes("Copy URL"));
   assert.ok(html.includes("Copy sample"));
   assert.ok(html.includes("the secret stays hidden here"));
-  assert.ok(html.includes("endpoints work on this computer only"));
+  // The badge is the one local-only warning; the restatement below is gone (#359).
+  assert.ok(!html.includes("endpoints work on this computer only"));
 });
 
 test("#241 filters History by status and search query while preserving original run numbers", () => {

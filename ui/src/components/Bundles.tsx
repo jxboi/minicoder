@@ -275,7 +275,7 @@ export function TemplateGalleryView({ templates, error, onClose }: { templates: 
                 </span>
                 {hasFilters && (
                   <button type="button" className="btn h-6 px-2 text-[11px]" onClick={resetFilters} data-template-clear>
-                    Clear
+                    Reset filters
                   </button>
                 )}
               </div>
@@ -283,9 +283,6 @@ export function TemplateGalleryView({ templates, error, onClose }: { templates: 
             {filtered.length === 0 ? (
               <div className="grid justify-items-center gap-2.5 rounded-lg border border-line py-10 text-center text-[12.5px] text-muted" data-template-empty>
                 <span>No templates match your search or filters.</span>
-                <button type="button" className="btn h-7" onClick={resetFilters}>
-                  Clear filters
-                </button>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3">
