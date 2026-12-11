@@ -1,10 +1,11 @@
 // The Form trigger's field list: add, edit, reorder and remove fields,
-// with a live preview of the form below.
+// with a read-only look at the form below.
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Copy, Plus, X } from "lucide-react";
 import clsx from "clsx";
 import type { JsonValue } from "../lib/types";
-import { FIELD_TYPES, FIELD_TYPE_LABELS, RATING_MAX, fieldError, formFields, initialValue, nameFromLabel, optionList, type FieldValue } from "../lib/form-fields";
+import { FIELD_TYPES, FIELD_TYPE_LABELS, RATING_MAX, formFields, initialValue, nameFromLabel, optionList } from "../lib/form-fields";
+import { useApp } from "../store/app";
 import { FieldInput } from "../preview/InputForm";
 
 type Item = Record<string, JsonValue>;
@@ -103,7 +104,10 @@ export function FormFieldsEditor({ value, onChange }: { value: JsonValue; onChan
                 {/* A mini app's Event field (Phase 1b), added from its Settings. */}
                 {!(FIELD_TYPES as readonly string[]).includes(type) && <option value={type}>{type === "event" ? "Event" : type}</option>}
               </select>
-              <code className={clsx(dupes.has(key) && "text-[var(--danger)]")}>{key || "no key"}</code>
+              {/* A key that just follows its label is in the details; show custom, missing or clashing ones (#376). */}
+              {(!key || dupes.has(key) || (s(it.name).trim() !== "" && s(it.name).trim() !== nameFromLabel(s(it.label)))) && (
+                <code className={clsx(dupes.has(key) && "text-[var(--danger)]")} data-field-key>{key || "no key"}</code>
+              )}
               {it.required === true && <span>required</span>}
               {(type === "select" || type === "multiple") && <span>{optionList(it.options).length} options</span>}
               {dupes.has(key) && <span className="text-[var(--danger)]">key used twice: only the first counts</span>}
@@ -233,38 +237,37 @@ function Details({ item, type, onPatch, onDuplicate }: { item: Item; type: strin
   );
 }
 
-/** The form as people will see it, to try out right here. Answers typed
- * here aren't kept. Hidden fields are left out, as on the real page: their
- * test value is set in the field's details. */
+/** The form as people will see it, read-only: answers are typed and run
+ * from the Preview tab (#370). Hidden fields are left out, as on the real
+ * page: their test value is set in the field's details. */
 function FormPreview({ value }: { value: JsonValue }) {
   const all = useMemo(() => formFields(value), [value]);
   const fields = all.filter((f) => f.type !== "hidden");
   const hidden = all.length - fields.length;
-  const [typed, setTyped] = useState<Record<string, FieldValue>>({});
   if (all.length === 0) return null;
   return (
     <div className="form-preview" data-form-preview>
-      <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-subtle">Preview</div>
+      <div className="mb-2 flex items-center text-[11px] font-medium uppercase tracking-wide text-subtle">
+        <span className="flex-1">How it looks</span>
+        <button
+          type="button"
+          className="text-[11.5px] font-normal normal-case tracking-normal text-[var(--accent)] hover:underline"
+          onClick={() => useApp.getState().setMode("preview")}
+          data-form-preview-open
+        >
+          Fill in and run in Preview
+        </button>
+      </div>
       {hidden > 0 && (
         <p className="mb-2 text-[11.5px] text-subtle" data-form-preview-hidden>
           {hidden === 1 ? "1 hidden field isn't" : `${hidden} hidden fields aren't`} shown to respondents.
         </p>
       )}
-      <div className="flex flex-col gap-3">
-        {fields.map((f) => {
-          const v = initialValue(f, Object.hasOwn(typed, f.name) ? typed[f.name] : f.value);
-          return (
-            <FieldInput
-              key={f.name}
-              idPrefix="form-preview"
-              field={f}
-              value={v}
-              error={Object.hasOwn(typed, f.name) ? fieldError(f, v) : null}
-              onChange={(nv) => setTyped((t) => ({ ...t, [f.name]: nv }))}
-            />
-          );
-        })}
-      </div>
+      <fieldset disabled className="flex flex-col gap-3" aria-label="Form preview (read-only)">
+        {fields.map((f) => (
+          <FieldInput key={f.name} idPrefix="form-preview" field={f} value={initialValue(f, f.value)} error={null} onChange={() => {}} />
+        ))}
+      </fieldset>
     </div>
   );
 }

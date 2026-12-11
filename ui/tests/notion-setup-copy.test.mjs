@@ -29,7 +29,6 @@ test("NotionAccess keeps scope and describes default read-only vs approved manua
   assert.match(unchecked, /only the pages and databases you share with the integration/i);
   assert.match(unchecked, /read-only by default/i);
   assert.match(unchecked, /with approved writes off, it does not write/i);
-  assert.match(unchecked, /opted-in saved manual workflow writes only after you approve the target and proposed change/i);
   assert.doesNotMatch(unchecked, /never writes to Notion/i);
 
   const checked = plain(renderToStaticMarkup(h(NotionAccess, { approvedWrites: true })));
@@ -52,11 +51,13 @@ test("NotionConnect updates subtitle, steps, and access copy when Allow approved
 
   const checkedHtml = renderToStaticMarkup(h(NotionConnect, { onDone: () => {}, initialApprovedWrites: true }));
   const checked = plain(checkedHtml);
-  assert.match(checked, /Read shared pages and databases, or write in an opted-in saved manual workflow after you approve the target and proposed change/i);
+  assert.match(checked, /Read shared pages and databases, and write from an opted-in saved manual workflow\./i);
   assert.match(checked, /turn on Insert content for creation or Update content for updates/i);
-  assert.match(checked, /Open each page or database to share/i);
-  assert.match(checked, /Enable Insert content for creation or Update content for updates in Notion/i);
-  assert.match(checked, /With approved writes enabled, an opted-in saved manual workflow writes only after you approve the target and proposed change/i);
+  assert.match(checked, /Open each page or database it needs, and only those/i);
+  // #372: capability names live in the checklist, the approval rule beside the checkbox, each once.
+  assert.equal(checked.match(/Insert content/g).length, 1);
+  assert.equal(checked.match(/approve its target and the proposed change|approve the target and proposed change/g).length, 1);
+  assert.match(checked, /Each write waits until you approve its target and the proposed change/i);
   assert.doesNotMatch(checked, /never writes to Notion/i);
   assert.doesNotMatch(checked, /does not write/i);
   assert.doesNotMatch(checked, /Read a database you share with a Notion integration\./i);
