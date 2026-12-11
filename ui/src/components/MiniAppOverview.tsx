@@ -67,7 +67,16 @@ export function OverviewEmptyView({ published, onTestForm }: { published: boolea
 /** Overview's group key for the linked event (`flow_app::overview::GROUP_EVENT`). */
 const GROUP_EVENT = "@event";
 
-export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?: () => void }) {
+export function MiniAppOverview({
+  app,
+  onTestForm,
+  onUnusedChange,
+}: {
+  app: MiniApp;
+  onTestForm?: () => void;
+  /** Whether the unused-form next step (with its own Test form) is showing (#344). */
+  onUnusedChange?: (unused: boolean) => void;
+}) {
   const version = useMiniApps((s) => s.recordsVersion);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -148,12 +157,12 @@ export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?
   }, [version]);
 
   const filtered = !!(from || to);
+  const unused = !invalidRange && !!data && isUnusedOverview(app, data, filtered);
+  useEffect(() => {
+    onUnusedChange?.(unused);
+  }, [unused, onUnusedChange]);
+  useEffect(() => () => onUnusedChange?.(false), [onUnusedChange]);
   const hasFilters = filtered || (data?.groupValue != null);
-  const clearFilters = () => {
-    setFrom("");
-    setTo("");
-    setGroupValue(null);
-  };
   const filterText = [from && `from ${from}`, to && `to ${to}`, data?.groupBy && data.groupValue != null && `${data.groupBy.label}: ${data.groups.find((g) => g.value === data.groupValue)?.label ?? data.groupValue}`]
     .filter(Boolean)
     .join(", ") || "all records";
@@ -180,7 +189,7 @@ export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?
               setTo("");
             }}
           >
-            <X size={11} /> Clear
+            <X size={11} /> Clear dates
           </button>
         )}
         {grouping && grouping.groupOptions.length > 0 && (
@@ -213,13 +222,13 @@ export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?
 
       {invalidRange ? (
         <p className="text-[12px] text-muted" data-overview-invalid-range>
-          Adjust the From or To date above, or clear the filters to load the overview.
+          Adjust the From or To date above, or use Clear dates to load the overview.
         </p>
       ) : failed && !data ? (
         <p className="text-[12px] text-danger">Couldn't load the overview: {failed}</p>
       ) : !data ? (
         <p className="text-[12px] text-muted">Loading…</p>
-      ) : isUnusedOverview(app, data, filtered) ? (
+      ) : unused ? (
         <OverviewEmptyView published={app.published} onTestForm={onTestForm} />
       ) : (
         <>
@@ -297,7 +306,7 @@ export function MiniAppOverview({ app, onTestForm }: { app: MiniApp; onTestForm?
             app={app}
             records={data.latest}
             filtered={hasFilters}
-            onClearFilters={clearFilters}
+            groupFiltered={data.groupValue != null}
             onOpenRecord={(confirmation) => useMiniApps.getState().showRecord(confirmation)}
             onOpenRun={(runId) => {
               useApp.getState().setMiniApps(false);
@@ -472,14 +481,15 @@ export function LatestView({
   app,
   records,
   filtered,
-  onClearFilters,
+  groupFiltered = false,
   onOpenRecord,
   onOpenRun,
 }: {
   app: MiniApp;
   records: MiniAppRecord[];
   filtered: boolean;
-  onClearFilters: () => void;
+  /** A group chip other than All is on (#338). */
+  groupFiltered?: boolean;
   onOpenRecord: (confirmation: string) => void;
   onOpenRun: (runId: string) => void;
 }) {
@@ -491,16 +501,12 @@ export function LatestView({
         filtered || app.records > 0 ? (
           <p className="text-[12px] text-muted" data-latest-empty="filtered">
             No records match these filters.{" "}
-            {filtered ? (
-              <>
-                <button type="button" className="text-accent underline" onClick={onClearFilters}>
-                  Clear
-                </button>{" "}
-                or adjust the date range.
-              </>
-            ) : (
-              "Adjust the date range to see existing records."
-            )}
+            {/* One Clear dates action, beside the dates; a group resets with All (#338). */}
+            {!filtered
+              ? "Adjust the date range to see existing records."
+              : groupFiltered
+                ? "Choose All above to see every group, or use Clear dates beside the dates."
+                : "Use Clear dates above, or adjust the date range."}
           </p>
         ) : (
           <p className="text-[12px] text-muted" data-latest-empty="empty">
