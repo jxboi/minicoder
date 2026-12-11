@@ -1,8 +1,8 @@
-import clsx from "clsx";
 import { CalendarDays, CircleAlert } from "lucide-react";
+import { DateTimePicker } from "./DateTimePicker";
 import { datePresetOf, datePresetRange, formatDateFilterSummary, invalidDateRangeMessage, isInvalidDateRange, type DatePreset } from "../lib/local-date-range";
 
-/** Shared From/To native calendar inputs preserving exact accessible labels and invalid-range flags (#218, #219). */
+/** Shared From/To day pickers keeping the exact accessible labels and invalid-range flags (#218, #219, #347). */
 export function DateRangeInputs({
   from,
   to,
@@ -17,28 +17,36 @@ export function DateRangeInputs({
   const invalid = isInvalidDateRange(from, to);
   return (
     <>
-      <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
-        From
-        <input
-          className={clsx("field h-7 w-[136px]", invalid && "is-invalid")}
-          type="date"
-          aria-label="From"
-          aria-invalid={invalid || undefined}
+      <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
+        <span aria-hidden>From</span>
+        <DateTimePicker
+          className="w-[168px] text-[12px] text-[var(--text)]"
+          label="From"
+          mode="date"
+          clearable
+          placeholder="Any day"
           value={from}
-          onChange={(e) => onFromChange(e.target.value)}
+          limits={{ max: to || null }}
+          range={{ start: from, end: to }}
+          invalid={invalid}
+          onChange={onFromChange}
         />
-      </label>
-      <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
-        To
-        <input
-          className={clsx("field h-7 w-[136px]", invalid && "is-invalid")}
-          type="date"
-          aria-label="To"
-          aria-invalid={invalid || undefined}
+      </div>
+      <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
+        <span aria-hidden>To</span>
+        <DateTimePicker
+          className="w-[168px] text-[12px] text-[var(--text)]"
+          label="To"
+          mode="date"
+          clearable
+          placeholder="Any day"
           value={to}
-          onChange={(e) => onToChange(e.target.value)}
+          limits={{ min: from || null }}
+          range={{ start: from, end: to }}
+          invalid={invalid}
+          onChange={onToChange}
         />
-      </label>
+      </div>
     </>
   );
 }

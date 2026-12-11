@@ -64,7 +64,9 @@ async function verify() {
     }
     async function dates(day) {
       await page.getByLabel("From", { exact: true }).fill(day);
+      await page.getByLabel("From", { exact: true }).press("Enter");
       await page.getByLabel("To", { exact: true }).fill(day);
+      await page.getByLabel("To", { exact: true }).press("Enter");
     }
 
     const disposable = await create("QA disposable signup");
@@ -149,6 +151,7 @@ async function verify() {
       await route.fulfill({ response });
     });
     await page.getByLabel("From", { exact: true }).fill("2026-11-01");
+    await page.getByLabel("From", { exact: true }).press("Enter");
     try {
       await pending.promise;
       await overview.getByText("Loading…", { exact: true }).waitFor();

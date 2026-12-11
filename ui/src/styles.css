@@ -2810,3 +2810,91 @@ select.field {
 .form-advanced-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .form-advanced-chevron { transition: transform 120ms ease; }
 .form-advanced[open] .form-advanced-chevron { transform: rotate(90deg); }
+
+/* ── Date and time picker (#347) ──────────────────────────────── */
+.dtp { position: relative; display: inline-flex; flex-direction: column; gap: 4px; }
+.dtp-field { display: flex; align-items: center; gap: 2px; padding: 0 2px 0 8px; }
+.dtp-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.dtp-field.is-invalid:focus-within { border-color: var(--danger); }
+.dtp-input {
+  min-width: 0;
+  flex: 1;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.dtp-input::placeholder { color: var(--subtle); }
+.dtp-toggle, .dtp-nav {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.dtp-toggle:hover, .dtp-nav:hover { background: var(--hover); color: var(--text); }
+.dtp-toggle:focus-visible, .dtp-nav:focus-visible, .dtp-day:focus-visible, .dtp-text-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.dtp-type-error { font-size: 11.5px; color: var(--danger); }
+.dtp-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: 264px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 12px;
+}
+.dtp-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.dtp-month, .dtp-year, .dtp-select {
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: 500 12px/1 var(--font-sans);
+  padding: 0 6px;
+  outline: none;
+}
+.dtp-month { flex: 1; min-width: 0; }
+.dtp-year { width: 56px; text-align: center; }
+.dtp-month:focus, .dtp-year:focus, .dtp-select:focus { border-color: var(--accent); }
+.dtp-grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.dtp-grid th { padding: 4px 0; font-size: 10.5px; font-weight: 500; color: var(--subtle); text-align: center; }
+.dtp-grid td { padding: 1px 0; text-align: center; }
+.dtp-day {
+  width: 100%;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.dtp-day:hover:not([aria-disabled]) { background: var(--hover); }
+.dtp-day.in-range { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 0; }
+.dtp-day.range-start { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+.dtp-day.range-end { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+.dtp-day.is-today { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.dtp-day.is-selected, .dtp-day.is-selected:hover { background: var(--accent); color: var(--accent-fg); border-radius: 6px; }
+.dtp-day[aria-disabled] { color: var(--subtle); opacity: 0.45; cursor: not-allowed; text-decoration: line-through; }
+.dtp-time { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.dtp-time .text-muted { margin-right: auto; }
+.dtp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.dtp-zone { font-size: 11px; color: var(--subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dtp-text-btn { height: 24px; padding: 0 8px; border-radius: 5px; font-size: 12px; color: var(--muted); }
+.dtp-text-btn:hover { background: var(--hover); color: var(--text); }
+.dtp-text-btn.is-primary { color: var(--accent); font-weight: 500; }
+.dtp-pop.is-above { top: auto; bottom: calc(100% + 4px); }
