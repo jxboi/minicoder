@@ -197,18 +197,15 @@ export function editStep(id: string) {
   useEditor.getState().focusNode(id);
 }
 
+/** A step removed from the draft keeps only its note: there is nothing left to edit (#381). */
 export function EditStepView({ change, onEdit }: { change: "removed" | "changed" | null; onEdit: () => void }) {
   return (
     <>
-      <button
-        className="trace-action"
-        disabled={change === "removed"}
-        onClick={onEdit}
-        title={change === "removed" ? "This step is no longer in the workflow" : "Open this step in the editor"}
-        data-edit-step
-      >
-        <Pencil size={12} /> Edit this step
-      </button>
+      {change !== "removed" && (
+        <button className="trace-action" onClick={onEdit} title="Open this step in the editor" data-edit-step>
+          <Pencil size={12} /> Edit this step
+        </button>
+      )}
       {change && (
         <p className="text-[11.5px] text-muted" data-edit-step-note={change}>
           {change === "removed"
@@ -241,9 +238,7 @@ function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | u
     return Object.fromEntries((d?.outputs ?? []).map((p) => [p.id, null]));
   }, [pinned, run, d]);
 
-  const rerunTitle = !current
-    ? "This node is no longer in the workflow"
-    : !hasRun
+  const rerunTitle = !hasRun
       ? "Run the workflow once first"
       : "Run this node and everything after it, reusing earlier outputs";
 
@@ -253,6 +248,7 @@ function Actions({ id, kind, run }: { id: string; kind: string; run: NodeRun | u
       editing={editing}
       canRerun={!busy && hasRun && !!current}
       rerunTitle={rerunTitle}
+      removed={!current}
       showPinTools={!!current && !isSink}
       canPin={!!run?.outputs && run.status === "done"}
       onRerun={() => rerunFrom(id)}
@@ -299,6 +295,7 @@ export function StepDebugView({
   stepChange,
   editor,
   initiallyOpen = false,
+  removed = false,
 }: {
   pinned: JsonValue | null;
   editing: boolean;
@@ -316,6 +313,8 @@ export function StepDebugView({
   stepChange?: ReactNode;
   editor?: ReactNode;
   initiallyOpen?: boolean;
+  /** The step is no longer in the draft: nothing to re-run or reuse, so no Debug tools (#381). */
+  removed?: boolean;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   // Typing a result with none to reuse opens the editor inside the fold.
@@ -343,7 +342,7 @@ export function StepDebugView({
           {editing && editor}
         </div>
       )}
-      <details
+      {!removed && <details
         className="trace-debug"
         data-debug-tools
         open={open || mocking}
@@ -373,7 +372,7 @@ export function StepDebugView({
           )}
           {mocking && editor}
         </div>
-      </details>
+      </details>}
     </section>
   );
 }

@@ -130,7 +130,7 @@ test("#256 Edit this step explains changed and removed steps", () => {
   const changed = renderToStaticMarkup(h(EditStepView, { change: "changed", onEdit() {} }));
   assert.ok(changed.includes("changed after this run"));
   const removed = renderToStaticMarkup(h(EditStepView, { change: "removed", onEdit() {} }));
-  assert.ok(removed.includes("disabled") && removed.includes("removed from the workflow"));
+  assert.ok(!removed.includes("Edit this step") && removed.includes("removed from the workflow"));
 });
 
 test("#261 Duplicate event copies reusable details into an unsaved draft only", () => {

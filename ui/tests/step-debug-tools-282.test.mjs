@@ -87,3 +87,10 @@ test("the trace leads with the result and wires the view in", async () => {
   assert.match(src, /<StepDebugView/);
   assert.doesNotMatch(src, /<h4 className="section-title !mb-0">Debug<\/h4>/);
 });
+
+test("#381 a step removed from the draft keeps its note but no Debug tools", () => {
+  const html = render({ removed: true, showPinTools: false, canRerun: false, stepChange: h("p", null, "This step was removed from the workflow after this run.") });
+  assert.ok(!html.includes("data-debug-tools") && !html.includes("Re-run from here"));
+  assert.ok(html.includes("removed from the workflow"));
+  assert.ok(render({}).includes("data-debug-tools"), "steps still in the draft keep Debug tools");
+});
