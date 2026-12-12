@@ -108,7 +108,15 @@ export function RoutineButton() {
       </button>
       {open && (
         <ClosePanel.Provider value={() => setOpen(false)}>
-          <RoutinePanel workflowId={id} status={status} />
+          <RoutinePanel
+            workflowId={id}
+            status={status}
+            onOpenHistory={() => {
+              useRoutines.getState().setDocked(id);
+              setOpen(false);
+              trigger.current?.focus();
+            }}
+          />
         </ClosePanel.Provider>
       )}
     </div>
@@ -121,11 +129,17 @@ const dotHealth = (h: ReturnType<typeof routineHealth>) =>
 /** Closes the Routine popover, e.g. once Review failed test has opened Preview. */
 const ClosePanel = createContext<() => void>(() => {});
 
-function RoutinePanel({ workflowId, status }: { workflowId: string; status: RoutineStatus | undefined }) {
-  // The last tab stays chosen when the popover closes and reopens (#329).
-  const tab = useRoutines((s) => s.panelTab[workflowId] ?? "live");
-  const setTab = (t: "live" | "history") => useRoutines.getState().setPanelTab(workflowId, t);
-  const close = useContext(ClosePanel);
+/** History opens the docked Published history straight away: the popover
+ * keeps Live status only, with no second copy of the run list (#382). */
+function RoutinePanel({
+  workflowId,
+  status,
+  onOpenHistory,
+}: {
+  workflowId: string;
+  status: RoutineStatus | undefined;
+  onOpenHistory: () => void;
+}) {
   const history = useRoutines((s) => s.history[workflowId]);
   const published = !!status?.revision;
   return (
@@ -133,39 +147,18 @@ function RoutinePanel({ workflowId, status }: { workflowId: string; status: Rout
       <div className="flex items-center justify-between px-3 pb-2 pt-3">
         <span className="font-medium">Routine</span>
         {published && (
-          <div className="routine-tabs" role="tablist">
-            {(["live", "history"] as const).map((t) => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-                {t === "live" ? "Live" : "History"}
-                {t === "history" && history?.length ? <span className="tabular-nums text-subtle"> {history.length}</span> : null}
-              </button>
-            ))}
-          </div>
+          <button type="button" className="routine-history-open" onClick={onOpenHistory} title="Open published history beside the canvas" data-open-published-history>
+            History
+            {history?.length ? <span className="tabular-nums text-subtle"> {history.length}</span> : null}
+          </button>
         )}
       </div>
       {!status ? (
         <p className="px-3 pb-3 text-[12px] text-muted">Loading…</p>
       ) : !published ? (
         <Unpublished workflowId={workflowId} status={status} />
-      ) : tab === "live" ? (
-        <Live workflowId={workflowId} status={status} />
       ) : (
-        <>
-          <History workflowId={workflowId} runs={history ?? []} />
-          <div className="flex justify-end border-t border-line px-3 py-2">
-            <button
-              type="button"
-              className="routine-rerun"
-              onClick={() => {
-                useRoutines.getState().setDocked(workflowId);
-                close();
-              }}
-              data-open-published-history
-            >
-              Open published history
-            </button>
-          </div>
-        </>
+        <Live workflowId={workflowId} status={status} />
       )}
     </div>
   );

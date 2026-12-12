@@ -453,7 +453,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           <div>
             <h3 className="section-title !mb-0">Published</h3>
             <p className="mt-1 text-[12px] text-subtle">
-              The background runner serves the page at <code className="font-mono">/apps/{app.slug}</code>, with the editor closed.
+              The background runner serves the page even with the editor closed.
               Off, the page says it isn't taking answers.
             </p>
           </div>
@@ -477,12 +477,15 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           {share.published && share.publishedWebhooks && share.registrationNote && (
             <li>{share.registrationNote}</li>
           )}
-          <li>
+          <li data-share-routines>
             {share.routines.length === 0
-              ? "No published routine listens to it: records are kept, and no workflow runs."
+              ? "Submissions are saved. No workflow runs, so guests see your confirmation message."
               : `Each sign-up runs ${share.routines.map((r) => `“${r}”`).join(", ")}.`}
           </li>
-          {share.respondNote && <li className="text-[var(--warning-fg,inherit)]">{share.respondNote}</li>}
+          {/* With no workflow, the line above already says guests see the confirmation (#385). */}
+          {share.respondNote && share.routines.length > 1 && (
+            <li className="text-[var(--warning-fg,inherit)]">{share.respondNote}</li>
+          )}
         </ul>
       </section>
 
@@ -528,15 +531,10 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
 
         {full && share.published && (
           <div className="flex flex-wrap items-start gap-5">
-            {withQr ? (
+            {withQr && (
               <QrCard link={full} name={app.name} onShown={() => {
                   if (share.networkAddress && address === "network") rememberAddress(app.id, share.networkAddress);
                 }} />
-            ) : (
-              <p className="max-w-[360px] rounded-lg border border-line p-3 text-[12px] text-muted" data-share-no-qr>
-                No QR code for this address: a phone that scans it opens its own 127.0.0.1, not this computer. Pick Local network or
-                your own address to put the page on a phone.
-              </p>
             )}
             <div className="flex min-w-[260px] flex-1 flex-col gap-2">
               <span className="text-[11.5px] font-medium text-muted">Link</span>
@@ -551,6 +549,13 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
                 </a>
                 {address === "public" && !error && <TestShareLink key={testKey} appId={app.id} eventId={picked?.id} />}
               </div>
+              {!withQr && (
+                /* A local-only address has no QR card: the note sits by the link instead (#386). */
+                <p className="flex items-start gap-1.5 text-[12px] text-muted" data-share-no-qr>
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                  This link works only on this computer. To open it on a phone, pick Local network or your own address above.
+                </p>
+              )}
               {moved && (
                 <p className="flex items-start gap-1.5 text-[12px] text-[var(--danger)]" data-share-moved>
                   <AlertTriangle size={12} className="mt-0.5 shrink-0" />

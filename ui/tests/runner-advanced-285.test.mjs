@@ -62,5 +62,9 @@ test("a problem also shows in the folded summary, so closing the section can't h
   const { runnerAdvancedProblemText } = await server.ssrLoadModule("/src/components/Settings.tsx");
   assert.equal(runnerAdvancedProblemText("80", "32"), "Not saved: the port must be between 1024 and 65535.");
   assert.equal(runnerAdvancedProblemText("80", "0"), "Not saved: the port must be between 1024 and 65535, and the queue size must be from 1 to 10000.");
-  assert.match(section, /advancedProblem \? \([\s\S]*?role="alert"[\s\S]*?runnerAdvancedProblemText\(port, capacity\)/);
+  // #387: only while folded; open, each error shows (and is announced) beside its field.
+  assert.match(section, /advancedProblem && !advancedOpen \? \([\s\S]*?role="alert"[\s\S]*?runnerAdvancedProblemText\(port, capacity\)/);
+  assert.match(section, /onToggle=\{\(e\) => setAdvancedOpen\(/);
+  assert.match(section, /role=\{portValid \? undefined : "alert"\}/);
+  assert.match(section, /role=\{capacityValid \? undefined : "alert"\}/);
 });
