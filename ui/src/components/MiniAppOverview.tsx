@@ -520,13 +520,13 @@ export function LatestView({
               {records.map((r) => {
                 const values = (r.values ?? {}) as Record<string, JsonValue>;
                 return (
-                  <tr key={r.id} className="overview-row" onClick={() => onOpenRecord(r.confirmation)} title="Open in Records">
+                  <tr key={r.id} className="overview-row" onClick={() => onOpenRecord(r.confirmation)} title="Open this submission">
                     <td className="font-mono text-[11.5px]">
                       <button
                         type="button"
                         className="overview-open"
-                        aria-label={`Open ${r.confirmation} in Records`}
-                        title="Open in Records"
+                        aria-label={`Open submission ${r.confirmation}`}
+                        title="Open this submission"
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenRecord(r.confirmation);
