@@ -60,10 +60,11 @@ export function CompareView({
   }, [a, b]);
   const changes = rows.filter((r) => r.changed).length;
   const inputChanged = !same(a.input, b.input);
-  // Changed steps lead; unchanged ones wait behind one disclosure (#328).
+  // Changed steps lead; matching ones wait behind one disclosure (#328),
+  // also when every step matches (#404). Inputs and run details stay shown.
   const [showUnchanged, setShowUnchanged] = useState(false);
   const unchanged = rows.length - changes;
-  const folding = changes > 0 && unchanged > 0;
+  const folding = unchanged > 0;
   const renderRow = ({ node, a: ta, b: tb, changed }: (typeof rows)[number]) => {
     const d = catalog[node.kind];
     return (
@@ -112,7 +113,8 @@ export function CompareView({
               data-compare-unchanged
             >
               <ChevronRight size={12} className={clsx("transition-transform", showUnchanged && "rotate-90")} />
-              {showUnchanged ? "Hide" : "Show"} {unchanged} unchanged {unchanged === 1 ? "step" : "steps"}
+              {showUnchanged ? "Hide" : "Show"} {unchanged === rows.length && unchanged > 1 ? `all ${unchanged}` : unchanged} matching{" "}
+              {unchanged === 1 ? "step" : "steps"}
             </button>
             {showUnchanged && rows.filter((r) => !r.changed).map(renderRow)}
           </>

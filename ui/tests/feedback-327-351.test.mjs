@@ -37,15 +37,15 @@ test("#328 Compare leads with the changed step; the unchanged ones wait behind o
   });
   const html = renderToStaticMarkup(h(CompareView, { runs: [run("a", "Old title"), run("b", "New title")], catalog: {}, onClose() {} }));
   assert.match(html, /1 node differs/);
-  assert.match(html, /Show 11 unchanged steps/);
+  assert.match(html, /Show 11 matching steps/);
   assert.match(html, /aria-expanded="false"/);
   assert.ok(html.includes("Step 12"));
   for (let i = 1; i <= 11; i++) assert.ok(!html.includes(`>Step ${i}<`), `Step ${i} is folded`);
 
-  // Nothing differs: every step shows, no disclosure.
+  // Nothing differs: the steps fold too (#404), behind the same disclosure.
   const same = renderToStaticMarkup(h(CompareView, { runs: [run("a", "x"), run("b", "x")], catalog: {}, onClose() {} }));
-  assert.doesNotMatch(same, /unchanged step/);
-  assert.ok(same.includes("Step 1<") && same.includes("Step 12"));
+  assert.match(same, /Show all 12 matching steps/);
+  assert.ok(!same.includes(">Step 1<") && !same.includes(">Step 12<"));
 });
 
 test("#330 event search matches names and displayed dates, word by word", () => {
