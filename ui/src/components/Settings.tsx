@@ -481,8 +481,8 @@ function ConnectionsSection() {
     <div className="flex flex-col gap-6">
       <p className="text-[12.5px] leading-relaxed text-muted">
         {realBackend
-          ? "Credentials for HTTP requests, sign-ins for mail and Notion integration tokens. Values go to your system keychain and never come back to this window; workflows only store the connection's name. Pick one in an HTTP node's Auth field, or write {{ secrets.name }} in its URL, headers or body. A value is only ever sent to the hosts you list, and is masked in run traces."
-          : "Browser preview: connection values aren't stored here, and HTTP nodes that use a connection won't run. Use the desktop app for real requests."}
+          ? "Connect the apps your workflows read from and write to. Sign-ins and tokens go to your system keychain and never come back to this window; workflows only store the connection's name."
+          : "Browser preview: connection values aren't stored here, so steps that use a connection won't run. Use the desktop app to connect for real."}
       </p>
       <div className="flex flex-col gap-3">
         {list.map((c) =>
@@ -542,8 +542,11 @@ function ConnectionsSection() {
       </section>
       <section className="flex flex-col gap-2 border-t border-line pt-4" data-connect-custom>
         <h4 className="text-[12.5px] font-medium text-muted">Custom API connection (advanced)</h4>
-        <p className="text-[12px] text-subtle">
-          For HTTP requests to another service: pick a credential type and the hosts the value may be sent to.
+        {/* The HTTP credential details live with the custom connection (#406). */}
+        <p className="text-[12px] leading-relaxed text-subtle" data-custom-help>
+          For HTTP requests to another service: pick a credential type and the hosts the value may be sent to. Use it from an
+          HTTP node's Auth field, or write <code className="font-mono text-[11.5px]">{"{{ secrets.name }}"}</code> in its URL,
+          headers or body. A value is only ever sent to the hosts you list, and is masked in run traces.
         </p>
         {adding ? (
           <ConnectionCard
