@@ -66,7 +66,7 @@ async function verify() {
       await button("Mini apps").click();
       await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${app.name}`) }).click();
       await tab("Share").click();
-      const group = page.getByRole("radiogroup", { name: "Address" });
+      const group = page.getByRole("radiogroup", { name: "Who should open the link?" });
       const radios = group.getByRole("radio");
       await radios.nth(0).waitFor();
       assert.equal(await radios.nth(0).getAttribute("tabindex"), "0");

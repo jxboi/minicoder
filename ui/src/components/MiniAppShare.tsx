@@ -1,9 +1,10 @@
-// A mini app's **Share** tab (docs/MINI-APPS-PLAN.md, Phase 5): the
-// **Published** switch, then where guests reach the page. The runner
-// serves `/apps/<slug>` with the editor closed. It listens on 127.0.0.1,
-// so the panel first picks an address (this computer, the local network,
-// or the user's own public address) and only then shows a link with a QR
-// code, made here with no network call.
+// A mini app's **Share** tab (docs/MINI-APPS-PLAN.md, Phase 5). It starts
+// with who should open the link (#396): just me, people on my Wi-Fi, or
+// people elsewhere. That picks the address, since the runner serves
+// `/apps/<slug>` on 127.0.0.1 unless the user turns on more. Then come the
+// steps that audience still needs, **Publish** first. The link, and a QR
+// code made here with no network call, appear only once those are done,
+// so publishing never looks like the end of sharing with a phone.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Download, ExternalLink, Globe, Laptop, Wifi } from "lucide-react";
 import clsx from "clsx";
@@ -31,19 +32,22 @@ export function nextShareAddressIndex(index: number, count: number, key: string)
   return null;
 }
 
-/** Roving-tabIndex address selector supporting Left/Right/Up/Down/Home/End (#210). */
+/** Roving-tabIndex audience picker supporting Left/Right/Up/Down/Home/End
+ * (#210). Nothing is picked until the user says who the link is for (#396). */
 export function ShareAddressRadioGroupView({
   address,
   onSelect,
 }: {
-  address: ShareAddress;
+  address: ShareAddress | null;
   onSelect: (next: ShareAddress) => void;
 }) {
+  const focusable = address ?? ADDRESSES[0].id;
   return (
     <div
-      className="inline-flex self-start rounded-md bg-hover p-0.5"
+      className="grid max-w-[680px] grid-cols-3 gap-2"
       role="radiogroup"
-      aria-label="Address"
+      aria-label="Who should open the link?"
+      data-share-audience
       onKeyDown={(e) => {
         const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
         const index = radios.findIndex((button) => button === e.target);
@@ -60,27 +64,124 @@ export function ShareAddressRadioGroupView({
           type="button"
           role="radio"
           aria-checked={address === a.id}
-          tabIndex={address === a.id ? 0 : -1}
+          aria-describedby={`share-audience-${a.id}`}
+          tabIndex={focusable === a.id ? 0 : -1}
           data-active={address === a.id || undefined}
+          data-audience={a.id}
           className={clsx(
-            "flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]",
-            address === a.id ? "bg-surface text-text shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:text-text",
+            "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]",
+            address === a.id
+              ? "border-[var(--accent)] bg-surface text-text shadow-[0_0_0_1px_var(--accent)]"
+              : "border-line text-muted hover:bg-hover hover:text-text",
           )}
           onClick={() => onSelect(a.id)}
         >
-          {a.icon}
-          {a.label}
+          <span className="flex items-center gap-1.5 text-[12.5px] font-medium">
+            {a.icon}
+            {a.label}
+          </span>
+          <span id={`share-audience-${a.id}`} className="text-[11.5px] text-subtle">
+            {a.hint}
+          </span>
         </button>
       ))}
     </div>
   );
 }
 
-const ADDRESSES: { id: ShareAddress; label: string; icon: React.ReactNode }[] = [
-  { id: "local", label: "This computer", icon: <Laptop size={13} /> },
-  { id: "network", label: "Local network", icon: <Wifi size={13} /> },
-  { id: "public", label: "Your own address", icon: <Globe size={13} /> },
+const ADDRESSES: { id: ShareAddress; label: string; hint: string; icon: React.ReactNode }[] = [
+  { id: "local", label: "Just me", hint: "Opens on this computer only", icon: <Laptop size={13} /> },
+  { id: "network", label: "People on my Wi-Fi", hint: "Phones and laptops on this network", icon: <Wifi size={13} /> },
+  { id: "public", label: "People elsewhere", hint: "Anyone, through your own address", icon: <Globe size={13} /> },
 ];
+
+/** Who the link is for, as a phrase: "people on your Wi-Fi". */
+export const AUDIENCE_PHRASE: Record<ShareAddress, string> = {
+  local: "just you",
+  network: "people on your Wi-Fi",
+  public: "people elsewhere",
+};
+
+/** Where the panel remembers who each app's link is for (#396). */
+const AUDIENCE_KEY = "minicoder.share.audience";
+
+export function savedAudience(appId: string): ShareAddress | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(AUDIENCE_KEY) ?? "{}")[appId];
+    return v === "local" || v === "network" || v === "public" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberAudience(appId: string, audience: ShareAddress) {
+  try {
+    const all = JSON.parse(localStorage.getItem(AUDIENCE_KEY) ?? "{}");
+    localStorage.setItem(AUDIENCE_KEY, JSON.stringify({ ...all, [appId]: audience }));
+  } catch {
+    // Only a convenience.
+  }
+}
+
+/** The audience Share opens on: the one picked before for this app, else
+ * one an address set up already implies. Never "Just me" by default, so a
+ * this-computer-only link is shown only when asked for (#396). */
+export function initialAudience(
+  saved: ShareAddress | null,
+  share: Pick<AppShare, "publicUrl" | "networkUrl" | "localNetwork">,
+): ShareAddress | null {
+  if (saved) return saved;
+  if (share.publicUrl) return "public";
+  if (share.localNetwork && share.networkUrl) return "network";
+  return null;
+}
+
+/** What `audience` still needs before its link works: publishing, and for
+ * Wi-Fi or elsewhere, the address step. Never turns anything on (#396). */
+export function audienceSteps(
+  share: Pick<AppShare, "published" | "localNetwork" | "networkUrl" | "publicUrl">,
+  audience: ShareAddress,
+): { published: boolean; setup: { done: boolean; title: string } | null; left: number } {
+  const setup =
+    audience === "network"
+      ? { done: share.localNetwork && !!share.networkUrl, title: "Let people on your Wi-Fi open it" }
+      : audience === "public"
+        ? { done: !!share.publicUrl, title: "Give it an address people elsewhere can reach" }
+        : null;
+  const left = (share.published ? 0 : 1) + (setup && !setup.done ? 1 : 0);
+  return { published: share.published, setup, left };
+}
+
+/** The toast after Publish: published, plus what is left for the audience. */
+export function publishedToast(name: string, audience: ShareAddress | null, setupDone: boolean): string {
+  if (audience === "network" && !setupDone) return `${name} is published. One step left before people on your Wi-Fi can open it.`;
+  if (audience === "public" && !setupDone) return `${name} is published. One step left before people elsewhere can open it.`;
+  return `${name} is published`;
+}
+
+/** One numbered step of the audience's checklist, ticked when done. */
+function ShareStep({ n, done, title, children, data }: { n: number; done: boolean; title: string; children?: React.ReactNode; data: string }) {
+  return (
+    <li className="flex gap-3" data-share-step={data} data-done={done || undefined}>
+      <span
+        className={clsx(
+          "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold",
+          done ? "bg-[var(--success,#16a34a)] text-white" : "border border-line text-muted",
+        )}
+        aria-hidden
+      >
+        {done ? <Check size={11} /> : n}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <span className="text-[13px] font-medium text-text">
+          {title}
+          <span className="sr-only">{done ? " (done)" : " (to do)"}</span>
+        </span>
+        {children}
+      </div>
+    </li>
+  );
+}
 
 /** Where the panel remembers the network address it last showed a code
  * for, per app, so it can say when a printed code stopped working. */
@@ -119,8 +220,13 @@ export function ShareReachabilityView({
   onOpenSettings,
   actionRef,
   notReady = false,
+  audience = null,
+  setupDone = true,
 }: {
   state: ShareReachability;
+  /** Who the link is for (#396): "ready" says so only when that audience can open it. */
+  audience?: ShareAddress | null;
+  setupDone?: boolean;
   onOpenSettings: () => void;
   actionRef?: React.Ref<HTMLButtonElement>;
   /** No event is linked yet (#321): the page opens, but guests can't sign up. */
@@ -130,10 +236,21 @@ export function ShareReachabilityView({
   if (state === "ready") {
     return (
       <li className="flex items-center gap-1.5" data-share-reachability="ready">
-        <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,#16a34a)]" />
+        <span
+          className={clsx(
+            "inline-block h-1.5 w-1.5 shrink-0 rounded-full",
+            audience && audience !== "local" && !setupDone ? "bg-[var(--warning,#d97706)]" : "bg-[var(--success,#16a34a)]",
+          )}
+        />
         {notReady
           ? "The background runner is serving the page, but guests can't sign up until an event is linked."
-          : "Ready to open on this computer: the background runner is serving the page."}
+          : audience && audience !== "local" && !setupDone
+            ? `Published: the background runner is serving the page. It isn't open to ${AUDIENCE_PHRASE[audience]} until the next step is done.`
+            : audience === "network"
+              ? "Ready: people on your Wi-Fi can open it. The background runner is serving the page."
+              : audience === "public"
+                ? "Ready: the background runner is serving the page at your own address."
+                : "Ready to open on this computer: the background runner is serving the page."}
       </li>
     );
   }
@@ -313,7 +430,11 @@ export function ShareBlockedNoticeView({
 export function MiniAppShare({ app }: { app: MiniApp }) {
   const [share, setShare] = useState<AppShare | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [address, setAddress] = useState<ShareAddress>("local");
+  const [address, setAddressState] = useState<ShareAddress | null>(() => savedAudience(app.id));
+  const setAddress = (next: ShareAddress) => {
+    setAddressState(next);
+    rememberAudience(app.id, next);
+  };
   const [event, setEvent] = useState("");
   const [busy, setBusy] = useState(false);
   const events = useEvents((s) => s.list);
@@ -338,9 +459,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
   };
   useEffect(() => {
     void load().then((s) => {
-      // Open on the first address that has a QR code.
-      if (s?.publicUrl) setAddress("public");
-      else if (s?.networkUrl) setAddress("network");
+      if (s) setAddressState(initialAudience(savedAudience(app.id), s));
     });
     void useEvents.getState().refresh();
     const t = setInterval(() => {
@@ -394,8 +513,9 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
     try {
       const updated = await api.publishMiniApp(app.id, !share.published);
       useMiniApps.getState().setPublished(app.id, updated.published);
-      await load();
-      toast(updated.published ? `${app.name} is published` : `${app.name} isn't taking answers now`);
+      const fresh = await load();
+      const setupDone = !address || !fresh || !audienceSteps(fresh, address).setup || audienceSteps(fresh, address).setup!.done;
+      toast(updated.published ? publishedToast(app.name, address, setupDone) : `${app.name} isn't taking answers now`);
     } catch (e) {
       toast(`Couldn't change it: ${errorMessage(e)}`);
     } finally {
@@ -403,7 +523,8 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
     }
   };
 
-  const { link: base, why } = addressLink(share, address);
+  const { link: base, why } = address ? addressLink(share, address) : { link: null, why: null };
+  const steps = address ? audienceSteps(share, address) : null;
   const prefill: Record<string, string> = {};
   const picked = pickable.find((e) => e.id === event);
   if (picked && eventKey) prefill[eventKey] = picked.id;
@@ -448,54 +569,89 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           onCreateEvent={() => useApp.getState().setEvents(true)}
         />
       )}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h3 className="section-title !mb-0">Published</h3>
-            <p className="mt-1 text-[12px] text-subtle">
-              The background runner serves the page even with the editor closed.
-              Off, the page says it isn't taking answers.
-            </p>
-          </div>
-          <Switch
-            on={share.published}
-            busy={busy}
-            title={share.published ? "Stop taking answers on the page" : "Publish the page"}
-            onClick={() => void toggle()}
-          />
-        </div>
-        <ul className="flex flex-col gap-1 text-[12px] text-muted" data-share-status>
-          <ShareReachabilityView
-            state={shareReachability(share)}
-            notReady={!!notReady}
-            actionRef={servingButtonRef}
-            onOpenSettings={() => {
-              openedFromShareRef.current = true;
-              useAi.getState().openSettings("routines", undefined, "publishedWebhooks");
-            }}
-          />
-          {share.published && share.publishedWebhooks && share.registrationNote && (
-            <li>{share.registrationNote}</li>
-          )}
-          <li data-share-routines>
-            {share.routines.length === 0
-              ? "Submissions are saved. No workflow runs, so guests see your confirmation message."
-              : `Each sign-up runs ${share.routines.map((r) => `“${r}”`).join(", ")}.`}
-          </li>
-          {/* With no workflow, the line above already says guests see the confirmation (#385). */}
-          {share.respondNote && share.routines.length > 1 && (
-            <li className="text-[var(--warning-fg,inherit)]">{share.respondNote}</li>
-          )}
-        </ul>
+      <section ref={shareSectionRef} className="flex flex-col gap-2">
+        <h3 className="section-title !mb-0">Who should open the link?</h3>
+        <ShareAddressRadioGroupView address={address} onSelect={setAddress} />
+        {!address && (
+          <p className="text-[12px] text-muted" data-share-choose-audience>
+            Choose who it's for. The steps and the link below follow from it.
+          </p>
+        )}
       </section>
 
-      <section ref={shareSectionRef} className="flex flex-col gap-3">
-        <h3 className="section-title !mb-0">Share</h3>
-        <ShareAddressRadioGroupView
-          address={address}
-          onSelect={setAddress}
-        />
+      <section className="flex flex-col gap-3">
+        <h3 className="section-title !mb-0">
+          {address
+            ? steps!.left === 0
+              ? `Ready for ${AUDIENCE_PHRASE[address]}`
+              : `To share with ${AUDIENCE_PHRASE[address]}: ${steps!.left} ${steps!.left === 1 ? "step" : "steps"} left`
+            : "Publish"}
+        </h3>
+        <ol className="flex flex-col gap-4" data-share-steps>
+          <ShareStep n={1} done={share.published} title="Publish the page" data="publish">
+            <div className="flex items-center justify-between gap-4">
+              <p className="text-[12px] text-subtle">
+                The background runner serves the page even with the editor closed.
+                Off, the page says it isn't taking answers.
+              </p>
+              <Switch
+                on={share.published}
+                busy={busy}
+                title={share.published ? "Stop taking answers on the page" : "Publish the page"}
+                onClick={() => void toggle()}
+              />
+            </div>
+            <ul className="flex flex-col gap-1 text-[12px] text-muted" data-share-status>
+              <ShareReachabilityView
+                state={shareReachability(share)}
+                notReady={!!notReady}
+                audience={address}
+                setupDone={!steps?.setup || steps.setup.done}
+                actionRef={servingButtonRef}
+                onOpenSettings={() => {
+                  openedFromShareRef.current = true;
+                  useAi.getState().openSettings("routines", undefined, "publishedWebhooks");
+                }}
+              />
+              {share.published && share.publishedWebhooks && share.registrationNote && (
+                <li>{share.registrationNote}</li>
+              )}
+              <li data-share-routines>
+                {share.routines.length === 0
+                  ? "Submissions are saved. No workflow runs, so guests see your confirmation message."
+                  : `Each sign-up runs ${share.routines.map((r) => `“${r}”`).join(", ")}.`}
+              </li>
+              {/* With no workflow, the line above already says guests see the confirmation (#385). */}
+              {share.respondNote && share.routines.length > 1 && (
+                <li className="text-[var(--warning-fg,inherit)]">{share.respondNote}</li>
+              )}
+            </ul>
+          </ShareStep>
+          {steps?.setup && (
+            <ShareStep n={2} done={steps.setup.done} title={steps.setup.title} data="setup">
+              {why ? (
+                <ShareBlockedNoticeView
+                  why={why}
+                  actionLabel={blockedAction?.label}
+                  onAction={blockedAction?.onClick}
+                  actionRef={actionButtonRef}
+                  actionDataAttr={blockedAction?.dataAttr}
+                />
+              ) : (
+                <p className="text-[12px] text-muted" data-share-setup-done>
+                  {address === "network"
+                    ? "Local network sharing is on: devices on this network can open published pages."
+                    : "Your own address is set in Settings → Routines."}
+                </p>
+              )}
+            </ShareStep>
+          )}
+        </ol>
+      </section>
 
+      {address && (
+      <section className="flex flex-col gap-3" data-share-link-section>
+        <h3 className="section-title !mb-0">Link</h3>
         {(pickable.length > 0 || selectionUnavailable) && (
           <label className="flex items-center gap-2 self-start whitespace-nowrap text-[12px] text-muted">
             Preselect event
@@ -518,13 +674,9 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         )}
 
         {why && (
-          <ShareBlockedNoticeView
-            why={why}
-            actionLabel={blockedAction?.label}
-            onAction={blockedAction?.onClick}
-            actionRef={actionButtonRef}
-            actionDataAttr={blockedAction?.dataAttr}
-          />
+          <p className="text-[12px] text-muted" data-share-link-pending>
+            The link appears here once step 2 is done.
+          </p>
         )}
 
         {full && !share.published && <InactiveLinkView link={full} />}
@@ -553,7 +705,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
                 /* A local-only address has no QR card: the note sits by the link instead (#386). */
                 <p className="flex items-start gap-1.5 text-[12px] text-muted" data-share-no-qr>
                   <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                  This link works only on this computer. To open it on a phone, pick Local network or your own address above.
+                  This link works only on this computer. To open it on a phone, choose People on my Wi-Fi or People elsewhere above.
                 </p>
               )}
               {moved && (
@@ -575,6 +727,7 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

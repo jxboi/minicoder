@@ -246,7 +246,7 @@ async function verify() {
     await page.getByTitle("Publish the page", { exact: true }).click();
     await page.getByText("Contact is published").waitFor();
 
-    const localNetRadio = page.getByRole("radio", { name: "Local network" });
+    const localNetRadio = page.getByRole("radio", { name: /^People on my Wi-Fi/ });
     await localNetRadio.click();
     const shareBlocked = page.locator("[data-share-blocked]");
     await shareBlocked.waitFor();
