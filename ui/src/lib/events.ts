@@ -212,3 +212,61 @@ export function matchEvent(answer: string, allowed: Event[]): Event {
   if (!named.length) throw `No open event called “${a}”`;
   throw `${named.length} events are called “${a}”; pick one by its id`;
 }
+
+/** The event **New mini app** saves for a one-off sign-up (#392): only
+ * what the guest needs, the rest left to the Events section. */
+export interface OneOffEvent {
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** `HH:MM`. */
+  time: string;
+  /** Blank for no limit. */
+  seats: string;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const localDay = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+/** A week from now at 19:00, with 50 seats. */
+export function blankOneOffEvent(now = Date.now()): OneOffEvent {
+  return { date: localDay(new Date(now + 7 * 86_400_000)), time: "19:00", seats: "50" };
+}
+
+/** Hours a one-off event lasts; edit it later under Events. */
+export const ONE_OFF_EVENT_HOURS = 4;
+
+/** The draft to save, or what stops it: a time still to come, so guests
+ * can sign up, and a whole number of seats or none. */
+export function oneOffEventDraft(
+  name: string,
+  e: OneOffEvent,
+  now = Date.now(),
+): { draft: EventDraft; error?: undefined } | { draft?: undefined; error: string } {
+  if (!e.date || !e.time) return { error: "Choose the event's date and start time." };
+  const start = new Date(`${e.date}T${e.time}`);
+  if (Number.isNaN(start.getTime())) return { error: "Choose the event's date and start time." };
+  if (start.getTime() <= now) return { error: "Choose a start time still to come, so guests can sign up." };
+  const seats = e.seats.trim();
+  if (seats && !/^\d+$/.test(seats)) return { error: "Seats must be a whole number, or blank for no limit." };
+  const quota = seats ? Number(seats) : null;
+  if (quota === 0) return { error: "Seats must be 1 or more, or blank for no limit." };
+  const end = new Date(start.getTime() + ONE_OFF_EVENT_HOURS * 3_600_000);
+  const at = (d: Date) => `${localDay(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return {
+    draft: {
+      id: null,
+      name: name.trim() || "Untitled event",
+      description: "",
+      location: "",
+      starts: at(start),
+      ends: at(end),
+      timeZone: localTimeZone(),
+      allDay: false,
+      quota,
+      seatsBy: null,
+      opens: null,
+      closes: null,
+      closed: false,
+    },
+  };
+}
