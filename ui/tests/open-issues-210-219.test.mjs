@@ -1,5 +1,5 @@
 // Run with node --test ui/tests/open-issues-210-219.test.mjs
-// Covers easy, low-risk fixes for #210, #211, #214, #215, #217, #218, #219.
+// Covers easy, low-risk fixes for #210, #211 (superseded by #392), #214, #215, #217, #218, #219.
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 import React from "react";
@@ -63,32 +63,8 @@ test("ShareAddressRadioGroupView implements roving tabIndex and arrow-key wrappi
   assert.match(html, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"[^>]*>.*Your own address/);
 });
 
-test("Event sign-up template without events disables Create and offers a direct Create an event button (#211)", () => {
-  const html = renderToStaticMarkup(
-    h(MiniAppGalleryView, {
-      yours: [],
-      events: [],
-      picked: "event_signup",
-      name: null,
-      eventIds: [],
-      eventId: null,
-      busy: false,
-      onClose: () => {},
-      onPick: () => {},
-      onNameChange: () => {},
-      onToggleEvent: () => {},
-      onEventChange: () => {},
-      onCreateEvent: () => {},
-      onCreate: () => {},
-      onRenameTemplate: async () => {},
-      onDeleteTemplate: async () => {},
-    }),
-  );
-  assert.ok(!html.includes("No events yet: pick one later in Settings"));
-  assert.ok(html.includes("No events yet. Create an event first, then come back to create this form."));
-  assert.ok(html.includes('data-gallery-create-event="true"'));
-  assert.match(html, /<button[^>]*disabled=""[^>]*data-gallery-create="true"/);
-});
+// #211's "Create an event first" hand-off is replaced by making the event in
+// the gallery itself (#392): see one-off-signup-392.test.mjs.
 
 test("MissingKeyCalloutView and AiSectionView explain optional AI, key purpose, setup links, and no-key shortcut (#214)", () => {
   const calloutHtml = renderToStaticMarkup(

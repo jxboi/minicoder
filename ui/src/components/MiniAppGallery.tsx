@@ -1,14 +1,26 @@
 // **New mini app** (docs/MINI-APPS-PLAN.md, Phase 2): a gallery of
 // **Blank**, the built-in templates and the user's own (**Yours**), with a
 // preview of the picked one. A template linked to events asks which ones,
-// since events belong to the user, not the template. Yours can be renamed
-// or deleted here.
+// since events belong to the user, not the template. **Event sign-up** can
+// also make its event here, from a date and seats, so a one-off sign-up
+// starts and ends in this dialog (#392). Yours can be renamed or deleted here.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FilePlus2, LayoutTemplate, Pencil, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { formFields, initialValue } from "../lib/form-fields";
-import { EVENT_SEARCH_AT, eventChoiceLabel, eventMatches, eventWhen, pickOptions, seatsText } from "../lib/events";
+import {
+  EVENT_SEARCH_AT,
+  blankOneOffEvent,
+  eventChoiceLabel,
+  eventMatches,
+  eventWhen,
+  oneOffEventDraft,
+  pickOptions,
+  seatsText,
+  type OneOffEvent,
+} from "../lib/events";
+import { errorMessage } from "../lib/errors";
 import { BUILTIN_TEMPLATES, templateSettings } from "../lib/mini-app-templates";
 import { asFields, isEventField } from "../lib/builder";
 import type { Event, JsonValue, MiniAppSettings, MiniAppTemplate } from "../lib/types";
@@ -16,7 +28,6 @@ import { FieldInput } from "../preview/InputForm";
 import { EventPicker } from "./MiniAppEventPicker";
 import { ModalDialog } from "./ModalDialog";
 import { DEFAULT_SETTINGS, useMiniApps } from "../store/miniApps";
-import { useApp } from "../store/app";
 import { useEvents } from "../store/events";
 import { toast } from "../store/toast";
 
@@ -59,6 +70,10 @@ export function MiniAppGallery({
   const [eventId, setEventId] = useState<string | null>(initialEventId);
   const [eventError, setEventError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The event made here for a one-off sign-up (#392). With no events yet it
+  // is the only way, so the view shows it whatever `makingEvent` says.
+  const [makingEvent, setMakingEvent] = useState(false);
+  const [newEvent, setNewEvent] = useState<OneOffEvent>(() => blankOneOffEvent());
   const events = useEvents((s) => s.list);
   const eventSelectRef = useRef<HTMLSelectElement | null>(null);
 
@@ -81,8 +96,31 @@ export function MiniAppGallery({
 
   const create = async (choice: Choice) => {
     const mode = choice.settings.event?.mode ?? "none";
-    if (mode === "one" && !eventId) {
-      setEventError(events.length ? "Pick an event before creating this form." : "Create an event first.");
+    const appName = (name ?? choice.name).trim() || choice.name;
+    const inline = mode === "one" && (makingEvent || events.length === 0);
+    let linked = eventId;
+    if (inline) {
+      const made = oneOffEventDraft(appName, newEvent);
+      if (made.error != null) {
+        setEventError(made.error);
+        return;
+      }
+      setEventError(null);
+      setBusy(true);
+      try {
+        const saved = await api.saveEvent(made.draft);
+        linked = saved.id;
+        // A retry after the form fails reuses this event, not a second one.
+        setEventId(saved.id);
+        setMakingEvent(false);
+        void useEvents.getState().refresh();
+      } catch (e) {
+        setBusy(false);
+        setEventError(`Couldn't save the event: ${errorMessage(e)}`);
+        return;
+      }
+    } else if (mode === "one" && !eventId) {
+      setEventError("Pick an event before creating this form.");
       eventSelectRef.current?.focus();
       return;
     }
@@ -90,9 +128,12 @@ export function MiniAppGallery({
     setBusy(true);
     const settings: MiniAppSettings = {
       ...choice.settings,
-      event: { ...choice.settings.event, eventIds: mode === "guest_picks" ? eventIds : [], eventId: mode === "one" ? eventId : null },
+      event: { ...choice.settings.event, eventIds: mode === "guest_picks" ? eventIds : [], eventId: mode === "one" ? linked : null },
     };
-    const ok = await useMiniApps.getState().create({ name: (name ?? choice.name).trim() || choice.name, fields: choice.fields, settings });
+    // A sign-up made in one go opens on Share, where it is tried and published (#392).
+    const ok = await useMiniApps
+      .getState()
+      .create({ name: appName, fields: choice.fields, settings }, inline ? { tab: "share" } : undefined);
     setBusy(false);
     if (ok) onClose();
   };
@@ -118,10 +159,16 @@ export function MiniAppGallery({
         setEventId(id);
         setEventError(null);
       }}
-      onCreateEvent={() => {
-        onClose();
-        useApp.getState().setEvents(true);
-        useEvents.getState().startNew();
+      makingEvent={makingEvent}
+      newEvent={newEvent}
+      onMakeEvent={(on) => {
+        setMakingEvent(on);
+        setEventError(null);
+      }}
+      onNewEventChange={(patch) => {
+        setNewEvent((e) => ({ ...e, ...patch }));
+        setMakingEvent(true);
+        setEventError(null);
       }}
       onCreate={(choice) => void create(choice)}
       onRenameTemplate={async (id, nextName) => {
@@ -160,7 +207,10 @@ export function MiniAppGalleryView({
   onNameChange,
   onToggleEvent,
   onEventChange,
-  onCreateEvent,
+  makingEvent = false,
+  newEvent,
+  onMakeEvent,
+  onNewEventChange,
   onCreate,
   onRenameTemplate,
   onDeleteTemplate,
@@ -179,7 +229,11 @@ export function MiniAppGalleryView({
   onNameChange: (name: string) => void;
   onToggleEvent: (id: string, checked: boolean) => void;
   onEventChange: (id: string | null) => void;
-  onCreateEvent?: () => void;
+  /** Making a new event here rather than picking a saved one (#392). */
+  makingEvent?: boolean;
+  newEvent?: OneOffEvent;
+  onMakeEvent?: (on: boolean) => void;
+  onNewEventChange?: (patch: Partial<OneOffEvent>) => void;
   onCreate: (choice: Choice) => void;
   onRenameTemplate: (id: string, name: string) => Promise<void>;
   onDeleteTemplate: (id: string, choiceId: string) => Promise<void>;
@@ -195,7 +249,8 @@ export function MiniAppGalleryView({
   const all = [BLANK, ...BUILTIN, ...mine];
   const choice = all.find((c) => c.id === picked) ?? BUILTIN[0];
   const mode = choice.settings.event?.mode ?? "none";
-  const missingFirstEvent = mode === "one" && events.length === 0;
+  const inlineEvent = mode === "one" && (makingEvent || events.length === 0);
+  const oneOff = newEvent ?? blankOneOffEvent();
   // A long list gets a search box; the chosen event always stays listed (#330).
   const [eventQuery, setEventQuery] = useState("");
   const searchable = events.length > EVENT_SEARCH_AT;
@@ -304,22 +359,25 @@ export function MiniAppGalleryView({
                 )}
               </div>
             )}
-            {mode === "one" && (
-              events.length === 0 ? (
-                <div className="flex flex-col gap-1.5" data-gallery-events>
-                  <span className="text-[11.5px] font-medium text-muted">Which event is it for?</span>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-[var(--bg)] px-3 py-2 text-[12px]">
-                    <span className="text-muted">No events yet. Create an event first, then come back to create this form.</span>
-                    {onCreateEvent && (
-                      <button type="button" className="btn h-7 shrink-0" onClick={onCreateEvent} data-gallery-create-event>
-                        Create an event
-                      </button>
-                    )}
-                  </div>
-                </div>
+            {mode === "one" &&
+              (inlineEvent ? (
+                <NewEventFields
+                  value={oneOff}
+                  eventName={(name ?? choice.name).trim() || choice.name}
+                  error={eventError ?? null}
+                  onChange={(patch) => onNewEventChange?.(patch)}
+                  onPickSaved={events.length > 0 ? () => onMakeEvent?.(false) : undefined}
+                />
               ) : (
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="gallery-event" className="text-[11.5px] font-medium text-muted">Which event is it for?</label>
+                  <span className="flex items-center justify-between gap-2">
+                    <label htmlFor="gallery-event" className="text-[11.5px] font-medium text-muted">Which event is it for?</label>
+                    {onMakeEvent && (
+                      <button type="button" className="text-[11.5px] font-medium text-accent hover:underline" onClick={() => onMakeEvent(true)} data-gallery-new-event>
+                        New event
+                      </button>
+                    )}
+                  </span>
                   {search}
                   <select
                     id="gallery-event"
@@ -342,8 +400,7 @@ export function MiniAppGalleryView({
                     </span>
                   )}
                 </div>
-              )
-            )}
+              ))}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-5">
             <Preview choice={choice} events={events} eventIds={eventIds} />
@@ -355,18 +412,91 @@ export function MiniAppGalleryView({
             <button
               type="button"
               className="btn-primary"
-              disabled={busy || missingFirstEvent}
-              title={missingFirstEvent ? "Create an event first" : undefined}
+              disabled={busy}
               onClick={() => onCreate(choice)}
               data-gallery-create
             >
               <FilePlus2 size={13} className="mr-1.5" />
-              {choice.id === "blank" ? "Create blank" : `Create from ${choice.name}`}
+              {choice.id === "blank" ? "Create blank" : inlineEvent ? "Create event and form" : `Create from ${choice.name}`}
             </button>
           </footer>
         </section>
       </div>
     </ModalDialog>
+  );
+}
+
+/** The event a one-off sign-up takes seats from, made with the form (#392).
+ * It is saved under Events, named after the form, and can be reused. */
+function NewEventFields({
+  value,
+  eventName,
+  error,
+  onChange,
+  onPickSaved,
+}: {
+  value: OneOffEvent;
+  eventName: string;
+  error: string | null;
+  onChange: (patch: Partial<OneOffEvent>) => void;
+  onPickSaved?: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5" role="group" aria-label="New event" data-gallery-new-event-fields>
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-[11.5px] font-medium text-muted">When is it, and how many seats?</span>
+        {onPickSaved && (
+          <button type="button" className="text-[11.5px] font-medium text-accent hover:underline" onClick={onPickSaved} data-gallery-pick-saved>
+            Use a saved event
+          </button>
+        )}
+      </span>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] text-subtle">Date</span>
+          <input
+            type="date"
+            className={clsx("field w-[150px]", error && "is-invalid")}
+            value={value.date}
+            onChange={(e) => onChange({ date: e.target.value })}
+            data-gallery-event-date
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] text-subtle">Starts</span>
+          <input
+            type="time"
+            className={clsx("field w-[110px]", error && "is-invalid")}
+            value={value.time}
+            onChange={(e) => onChange({ time: e.target.value })}
+            data-gallery-event-time
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] text-subtle">Seats</span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            className={clsx("field w-[96px]", error && "is-invalid")}
+            placeholder="No limit"
+            value={value.seats}
+            onChange={(e) => onChange({ seats: e.target.value })}
+            data-gallery-event-seats
+          />
+        </label>
+      </div>
+      {error ? (
+        <span className="text-[11.5px] text-[var(--danger)]" role="alert" data-gallery-event-error>
+          {error}
+        </span>
+      ) : (
+        <span className="text-[11px] text-subtle" data-gallery-new-event-note>
+          Saved under Events as “{eventName}”. Leave Seats blank for no limit.
+        </span>
+      )}
+    </div>
   );
 }
 

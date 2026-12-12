@@ -69,7 +69,8 @@ interface MiniAppsState {
   open: (id: string) => Promise<boolean>;
   /** Makes a new app, blank or from a template's fields and settings, and
    * opens it on Fields. */
-  create: (from?: { name: string; fields: JsonValue; settings: MiniAppSettings }) => Promise<boolean>;
+  /** `tab` is where the new app opens: Fields unless the caller has a reason (#392). */
+  create: (from?: { name: string; fields: JsonValue; settings: MiniAppSettings }, opts?: { tab?: MiniAppTab }) => Promise<boolean>;
   /** The builder's undo history, per app, kept while the page is open. */
   history: Record<string, History>;
   /** A builder edit: new fields, undoable. `group` merges a run of typing
@@ -169,7 +170,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     }
   },
 
-  create: async (from) => {
+  create: async (from, opts) => {
     const request = ++selection;
     if (!(await flushDraft(get, request))) return false;
     const taken = new Set(get().list.map((a) => a.name));
@@ -185,7 +186,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
         settings: from?.settings ?? DEFAULT_SETTINGS,
       });
       if (await flushDraft(get, request) && request === selection && !isDirty(get().draft, get().saved)) {
-        set({ currentId: app.id, saved: app, draft: asDraft(app), tab: "fields", recordSearch: null });
+        set({ currentId: app.id, saved: app, draft: asDraft(app), tab: opts?.tab ?? "fields", recordSearch: null });
       }
       await get().refresh(false);
       return true;

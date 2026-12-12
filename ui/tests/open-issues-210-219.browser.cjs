@@ -1,5 +1,5 @@
 // Run against a fresh, disposable Rust backend seeded with docs/examples/cli.
-// Verifies #210, #211, #214, #215, #217, #218, #219 in real Chrome.
+// Verifies #210, #211 (as changed by #392), #214, #215, #217, #218, #219 in real Chrome.
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const [base = "http://127.0.0.1:15317", mediaDir] = process.argv.slice(2);
@@ -84,7 +84,7 @@ async function verify() {
       await api("mini_app_delete", { id: app.id, confirmed: { records: 0, issued: 0 } });
     });
 
-    // #211: Event sign-up template without events disables Create and offers Create an event.
+    // #211, superseded by #392: with no events, Event sign-up makes its event in the gallery.
     await check(211, async ({ page, button, shot }) => {
       const existing = await api("event_list", {});
       assert.equal(existing.length, 0, "Expected fresh profile with 0 events for #211");
@@ -92,13 +92,10 @@ async function verify() {
       await button("New mini app").first().click();
       const dialog = page.getByRole("dialog", { name: "New mini app" });
       await dialog.locator('[data-template="event_signup"]').click();
-      await dialog.getByText("No events yet. Create an event first, then come back to create this form.").waitFor();
-      assert.equal(await dialog.locator("[data-gallery-create]").isDisabled(), true);
+      await dialog.locator("[data-gallery-new-event-fields]").waitFor();
+      assert.equal(await dialog.locator("[data-gallery-create-event]").count(), 0);
+      assert.equal(await dialog.locator("[data-gallery-create]").isDisabled(), false);
       await shot("i211-event-signup-no-events.jpg");
-      await dialog.locator("[data-gallery-create-event]").click();
-      await dialog.waitFor({ state: "hidden" });
-      await page.getByRole("heading", { name: "Events", exact: true }).waitFor();
-      await page.getByRole("textbox", { name: "Name", exact: true }).waitFor();
     });
 
     // #214: First-run Describe & Settings explain optional AI, key purpose, setup links, and no-key example shortcut.
