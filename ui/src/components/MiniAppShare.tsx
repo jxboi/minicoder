@@ -649,7 +649,9 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         </ol>
       </section>
 
-      {address && (
+      {/* Only with something to use: a link, or a preselected event to fix.
+          While setup is pending, step 2 says what's missing (#418). */}
+      {address && (full || selectionUnavailable) && (
       <section className="flex flex-col gap-3" data-share-link-section>
         <h3 className="section-title !mb-0">Link</h3>
         {(pickable.length > 0 || selectionUnavailable) && (
@@ -670,12 +672,6 @@ export function MiniAppShare({ app }: { app: MiniApp }) {
         {selectionUnavailable && (
           <p role="status" className="text-[12.5px] text-[var(--danger)]">
             The selected event is no longer available. Choose another event or select “None: the guest picks” to share the general link.
-          </p>
-        )}
-
-        {why && (
-          <p className="text-[12px] text-muted" data-share-link-pending>
-            The link appears here once step 2 is done.
           </p>
         )}
 
