@@ -403,7 +403,7 @@ export function MiniAppGalleryView({
               ))}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-5">
-            <Preview choice={choice} events={events} eventIds={eventIds} />
+            <Preview choice={choice} title={galleryPreviewTitle(name, choice)} events={events} eventIds={eventIds} />
           </div>
           <footer className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line px-4">
             <button type="button" className="btn" onClick={onClose}>
@@ -574,15 +574,21 @@ function GalleryItem({
   );
 }
 
+/** The preview's heading: the name being typed, as guests will see it
+ * (#416). The template list keeps the template's own name. */
+export function galleryPreviewTitle(name: string | null, choice: { id: string; name: string }): string {
+  return name?.trim() || (choice.id === "blank" ? "Untitled mini app" : choice.name);
+}
+
 /** The picked template's form, as a guest will see it. */
-function Preview({ choice, events, eventIds }: { choice: Choice; events: Event[]; eventIds: string[] }) {
+function Preview({ choice, title, events, eventIds }: { choice: Choice; title: string; events: Event[]; eventIds: string[] }) {
   const raw = asFields(choice.fields as JsonValue);
   const fields = useMemo(() => formFields(choice.fields as JsonValue).filter((f) => f.type !== "hidden"), [choice.fields]);
   const eventKeys = new Set(raw.filter(isEventField).map((f) => String(f.name ?? "")));
   const options = pickOptions(events, { ...choice.settings.event, eventIds }, Date.now());
   return (
     <div className={clsx("builder-page mx-auto max-w-[460px]")} inert data-gallery-preview>
-      <h3 className="text-[15px] font-semibold">{choice.id === "blank" ? "Untitled mini app" : choice.name}</h3>
+      <h3 className="text-[15px] font-semibold" data-gallery-preview-title>{title}</h3>
       {choice.settings.description && <p className="mt-1 text-[12.5px] text-muted">{choice.settings.description}</p>}
       <div className="mt-4 flex flex-col gap-3">
         {fields.length === 0 && <p className="text-[12px] text-muted">No fields yet. You'll add them in the builder.</p>}
