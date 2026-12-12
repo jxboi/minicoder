@@ -839,11 +839,20 @@ function RecordsPane({ app }: { app: MiniApp }) {
   // The record open in the detail drawer, and the button to refocus after (#327).
   const [viewing, setViewing] = useState<string | null>(null);
   const viewButtons = useRef(new Map<string, HTMLButtonElement>());
+  // Where Close goes back to when the drawer was opened from another tab (#394).
+  const returnTo = useRef<MiniAppTab | null>(null);
   const closeViewing = () => {
     const id = viewing;
     setViewing(null);
+    const back = returnTo.current;
+    returnTo.current = null;
+    if (back) {
+      useMiniApps.getState().setTab(back);
+      return;
+    }
     if (id) requestAnimationFrame(() => viewButtons.current.get(id)?.focus());
   };
+  const wanted = useMiniApps((s) => s.openRecord);
   const request = useRef(0);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const prevQuery = useRef<RecordQuery | null>(null);
@@ -897,6 +906,19 @@ function RecordsPane({ app }: { app: MiniApp }) {
     const t = setTimeout(() => useMiniApps.getState().setRecordFilters(app.id, { search: typed.trim() }), 200);
     return () => clearTimeout(t);
   }, [app.id, search, typed]);
+
+  // A submission picked on Overview or Test form opens in the drawer once it loads (#394).
+  useEffect(() => {
+    if (!wanted) return;
+    const hit = records.find((r) => r.confirmation === wanted.confirmation);
+    if (!hit) {
+      if (hasLoaded && !loading) useMiniApps.setState({ openRecord: null });
+      return;
+    }
+    returnTo.current = wanted.returnTo;
+    setViewing(hit.id);
+    useMiniApps.setState({ openRecord: null });
+  }, [wanted, records, hasLoaded, loading]);
 
   useEffect(() => {
     const r = ++request.current;

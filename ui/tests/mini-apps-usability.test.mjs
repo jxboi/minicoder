@@ -255,7 +255,7 @@ test("LatestView differentiates filtered-empty from truly-empty and exposes a ke
       onOpenRun: () => {},
     }),
   );
-  assert.match(populatedHtml, /<button[^>]*class="overview-open"[^>]*aria-label="Open WORK-7K3QX in Records"[^>]*>WORK-7K3QX<\/button>/);
+  assert.match(populatedHtml, /<button[^>]*class="overview-open"[^>]*aria-label="Open submission WORK-7K3QX"[^>]*>WORK-7K3QX<\/button>/);
 });
 
 test("required Choice and Multiple choice fields flag empty options and block saving (#172)", async () => {

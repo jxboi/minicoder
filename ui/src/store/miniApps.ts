@@ -55,6 +55,8 @@ interface MiniAppsState {
   /** What the Records tab searches for when it opens: a record picked
    * on Overview. */
   recordSearch: string | null;
+  /** A submission to open in Records' drawer once it loads, and the tab Close returns to (#394). */
+  openRecord: { confirmation: string; returnTo: MiniAppTab | null } | null;
   /** Records search and filter values keyed by mini app id (#244). */
   recordFilters: Record<string, RecordFilters>;
   setRecordFilters: (appId: string, patch: Partial<RecordFilters>) => void;
@@ -105,6 +107,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
   saving: false,
   recordsVersion: 0,
   recordSearch: null,
+  openRecord: null,
   recordFilters: {},
   galleryPreset: null,
   history: {},
@@ -307,6 +310,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     set((s) => ({
       tab: "records",
       recordSearch: confirmation,
+      openRecord: { confirmation, returnTo: s.tab === "records" ? null : s.tab },
       ...(s.currentId
         ? {
             recordFilters: {
