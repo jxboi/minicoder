@@ -5,6 +5,10 @@
 //! the records outlive a restart.
 
 mod common;
+#[path = "mini_apps/confirm.rs"]
+mod confirm;
+#[path = "mini_apps/nodes.rs"]
+mod nodes;
 
 use std::sync::Arc;
 

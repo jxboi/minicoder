@@ -13,13 +13,11 @@
 //! one. Patron values are escaped. **Approve each email in the Inbox**:
 //! approve one, edit and approve another, skip a third.
 
-mod common;
-
 use std::sync::Arc;
 
+use crate::common::microsoft::*;
+use crate::common::*;
 use chrono::Utc;
-use common::microsoft::*;
-use common::*;
 use flow_ai::testing::Scripted;
 use flow_app::AppServices;
 use flow_app::events::EventDraft;
