@@ -58,9 +58,10 @@ test("ShareAddressRadioGroupView implements roving tabIndex and arrow-key wrappi
     }),
   );
   assert.ok(html.includes('role="radiogroup"'));
-  assert.match(html, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"[^>]*>.*This computer/);
-  assert.match(html, /role="radio"[^>]*aria-checked="true"[^>]*tabindex="0"[^>]*>.*Local network/);
-  assert.match(html, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"[^>]*>.*Your own address/);
+  // #396 renamed the choices after who opens the link.
+  assert.match(html, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"[^>]*>.*Just me/);
+  assert.match(html, /role="radio"[^>]*aria-checked="true"[^>]*tabindex="0"[^>]*>.*People on my Wi-Fi/);
+  assert.match(html, /role="radio"[^>]*aria-checked="false"[^>]*tabindex="-1"[^>]*>.*People elsewhere/);
 });
 
 // #211's "Create an event first" hand-off is replaced by making the event in

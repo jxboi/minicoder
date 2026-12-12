@@ -113,6 +113,8 @@ async function verify() {
     await shot("p392-02-share-unpublished.jpg");
 
     await page.getByTitle("Publish the page", { exact: true }).click();
+    // #396: Share asks who the link is for; this runner is on this computer.
+    await page.getByRole("radio", { name: /^Just me/ }).click();
     const open = page.getByRole("link", { name: "Open", exact: true });
     await open.waitFor();
     await pause(900);

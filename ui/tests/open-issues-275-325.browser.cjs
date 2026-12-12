@@ -116,6 +116,8 @@ async function verify() {
         await page.reload();
         await openApp(contact.name);
         await tab("Share").click();
+        // #396: the link shows once Share knows who it is for.
+        await page.getByRole("radio", { name: /^Just me/ }).click();
         await page.locator("[data-share-inactive-tag]").waitFor();
         assert.equal(await button("Copy link").count(), 0);
         await page.getByText("Preview the inactive page").waitFor();
