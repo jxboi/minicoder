@@ -480,12 +480,16 @@ function NewEventFields({
             step={1}
             inputMode="numeric"
             className={clsx("field w-[96px]", error && "is-invalid")}
-            placeholder="No limit"
             value={value.seats}
             onChange={(e) => onChange({ seats: e.target.value })}
+            aria-describedby="gallery-seats-hint"
             data-gallery-event-seats
           />
         </label>
+        {/* One hint, beside the box it explains (#417). */}
+        <span id="gallery-seats-hint" className="pb-2 text-[11px] text-subtle" data-gallery-seats-hint>
+          Leave blank for no limit.
+        </span>
       </div>
       {error ? (
         <span className="text-[11.5px] text-[var(--danger)]" role="alert" data-gallery-event-error>
@@ -493,7 +497,7 @@ function NewEventFields({
         </span>
       ) : (
         <span className="text-[11px] text-subtle" data-gallery-new-event-note>
-          Saved under Events as “{eventName}”. Leave Seats blank for no limit.
+          Saved under Events as “{eventName}”.
         </span>
       )}
     </div>
