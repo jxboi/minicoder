@@ -210,7 +210,7 @@ async function verify() {
       assert.equal(await fromInput.getAttribute("aria-invalid"), "true");
       assert.equal(await toInput.getAttribute("aria-invalid"), "true");
       assert.equal(await page.getByText("No records match", { exact: false }).count(), 0);
-      assert.equal(await button("Download submissions CSV").isDisabled(), true);
+      assert.equal(await button("Download CSV").isDisabled(), true);
       await shot("i218-records-invalid-range.jpg");
 
       await button("Clear").click();
