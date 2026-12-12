@@ -6,7 +6,7 @@
 // Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, ChevronRight, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { AppWindow, ChevronRight, CopyPlus, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { errorMessage } from "../lib/errors";
@@ -25,7 +25,7 @@ import { ModalDialog } from "./ModalDialog";
 import { DatePresetSelect, DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
 import { MiniAppShare } from "./MiniAppShare";
-import { DEFAULT_SETTINGS, EMPTY_RECORD_FILTERS, isDirty, useMiniApps, type MiniAppTab, type RecordFilters } from "../store/miniApps";
+import { DEFAULT_SETTINGS, EMPTY_RECORD_FILTERS, duplicateFrom, isDirty, linksEvents, useMiniApps, type MiniAppTab, type RecordFilters } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
 import { toast } from "../store/toast";
@@ -93,6 +93,7 @@ export function MiniApps() {
   // An unused Overview has its own Test form as the one next step (#344).
   const [overviewUnused, setOverviewUnused] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const [gallery, setGallery] = useState(false);
   const dirty = isDirty(draft, saved);
 
@@ -213,6 +214,15 @@ export function MiniApps() {
                 {saving ? "Saving…" : "Save"}
               </button>
               <button
+                className="btn shrink-0 whitespace-nowrap"
+                disabled={saving}
+                onClick={() => setDuplicating(true)}
+                title="Make a separate copy of this form's questions and wording"
+                data-duplicate-app
+              >
+                <CopyPlus size={12} /> Duplicate form
+              </button>
+              <button
                 className="btn shrink-0"
                 aria-label={`Delete ${saved.name}`}
                 disabled={saving}
@@ -271,6 +281,7 @@ export function MiniApps() {
         )}
       </div>
       {deleting && saved && <DeleteDialog key={saved.id} app={saved} onClose={() => setDeleting(false)} />}
+      {duplicating && draft && <DuplicateDialog key={draft.id} draft={draft} onClose={() => setDuplicating(false)} />}
       {gallery && (
         <MiniAppGallery
           key={galleryPreset ? `${galleryPreset.picked}:${galleryPreset.eventId}` : "gallery"}
@@ -1576,6 +1587,133 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
         )}
       </div>
     </aside>
+  );
+}
+
+/** **Duplicate** (#400): one separate copy, with no template or gallery in
+ * between. Copies what is on screen, saving unsaved edits first as New
+ * mini app does. */
+function DuplicateDialog({ draft, onClose }: { draft: MiniAppDraft; onClose: () => void }) {
+  const events = useEvents((s) => s.list);
+  const [name, setName] = useState(`${draft.name} (copy)`);
+  const [keepEvents, setKeepEvents] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const link = draft.settings.event;
+  const linked = linksEvents(draft.settings)
+    ? events.filter((e) => (link.mode === "one" ? e.id === link.eventId : link.eventIds.includes(e.id))).map((e) => e.name)
+    : [];
+  useEffect(() => {
+    void useEvents.getState().refresh();
+  }, []);
+  return (
+    <DuplicateDialogView
+      source={draft.name}
+      name={name}
+      linkedEvents={linksEvents(draft.settings) ? linked : null}
+      keepEvents={keepEvents}
+      hasAccessCode={!!draft.settings.accessCode.trim()}
+      busy={busy}
+      onNameChange={setName}
+      onKeepEventsChange={setKeepEvents}
+      onClose={onClose}
+      onConfirm={async () => {
+        setBusy(true);
+        const copy = duplicateFrom(draft, { name, keepEvents });
+        const ok = await useMiniApps.getState().create(copy);
+        setBusy(false);
+        if (ok) {
+          toast(`Made “${copy.name}”, unpublished, with no records.`);
+          onClose();
+        }
+      }}
+    />
+  );
+}
+
+export function DuplicateDialogView({
+  source,
+  name,
+  linkedEvents,
+  keepEvents,
+  hasAccessCode,
+  busy,
+  onNameChange,
+  onKeepEventsChange,
+  onClose,
+  onConfirm,
+}: {
+  source: string;
+  name: string;
+  /** Names of the events the form takes sign-ups for, or null when it links none. */
+  linkedEvents: string[] | null;
+  keepEvents: boolean;
+  hasAccessCode: boolean;
+  busy: boolean;
+  onNameChange: (name: string) => void;
+  onKeepEventsChange: (keep: boolean) => void;
+  onClose: () => void;
+  onConfirm: () => void | Promise<void>;
+}) {
+  const eventNames = linkedEvents?.length ? linkedEvents.map((n) => `“${n}”`).join(", ") : "its event";
+  return (
+    <ModalDialog label={`Duplicate ${source}`} width={440} className="gap-3 p-5" onClose={onClose}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && name.trim()) void onConfirm();
+        }}
+        data-duplicate-dialog
+      >
+        <h2 className="text-[14px] font-semibold">Duplicate “{source}”</h2>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11.5px] font-medium text-muted">Name of the copy</span>
+          <input className="field" autoFocus data-modal-initial value={name} onChange={(e) => onNameChange(e.target.value)} />
+        </label>
+        <div className="grid grid-cols-2 gap-3 text-[12px]">
+          <div data-duplicate-copied>
+            <p className="mb-1 font-medium text-text">Copied</p>
+            <ul className="flex flex-col gap-0.5 text-muted">
+              <li>Questions</li>
+              <li>Description, button and thank-you wording</li>
+              <li>Confirmation numbers and limits</li>
+            </ul>
+          </div>
+          <div data-duplicate-not-copied>
+            <p className="mb-1 font-medium text-text">Not copied</p>
+            <ul className="flex flex-col gap-0.5 text-muted">
+              <li>Submissions</li>
+              <li>The link: the copy gets its own</li>
+              <li>Publishing: the copy starts off</li>
+              {hasAccessCode && <li>The access code</li>}
+              <li>Workflows that run on sign-ups</li>
+            </ul>
+          </div>
+        </div>
+        {linkedEvents && (
+          <label className="flex items-start gap-2 rounded-md border border-line bg-[var(--bg)] px-3 py-2 text-[12px]" data-duplicate-keep-events>
+            <input type="checkbox" className="mt-0.5" checked={keepEvents} onChange={(e) => onKeepEventsChange(e.target.checked)} />
+            <span>
+              <span className="font-medium text-text">Keep taking sign-ups for {eventNames}</span>
+              <span className="block text-muted">
+                {keepEvents
+                  ? "Both forms then fill the same seats."
+                  : "The copy asks for an event before guests can sign up."}
+              </span>
+            </span>
+          </label>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn-primary" disabled={busy || !name.trim()} data-duplicate-confirm>
+            <CopyPlus size={12} className="mr-1.5" />
+            {busy ? "Duplicating…" : "Duplicate"}
+          </button>
+        </div>
+      </form>
+    </ModalDialog>
   );
 }
 
