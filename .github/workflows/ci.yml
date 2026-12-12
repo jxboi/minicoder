@@ -7,7 +7,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Let main finish saving the cache even if another merge arrives.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   frontend:
@@ -40,14 +41,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Tauri system dependencies
-        timeout-minutes: 5
+      - name: Start installing Tauri system dependencies
         run: |
-          # The regional runner mirror stalled while downloading WebKit.
-          sudo sed -Ei 's@mirror[+]file:/etc/apt/apt-mirrors[.]txt|https?://[^ /]*archive[.]ubuntu[.]com/ubuntu/?@https://archive.ubuntu.com/ubuntu/@g' /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libayatana-appindicator3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev
+          sudo systemd-run --unit=tauri-deps --remain-after-exit \
+            --property=Type=exec timeout 5m /bin/bash -ec '
+              # The regional runner mirror stalled while downloading WebKit.
+              sed -Ei "s@mirror[+]file:/etc/apt/apt-mirrors[.]txt|https?://[^ /]*archive[.]ubuntu[.]com/ubuntu/?@https://archive.ubuntu.com/ubuntu/@g" /etc/apt/sources.list.d/ubuntu.sources
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                libayatana-appindicator3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev
+            '
 
       # rustup reads rust-toolchain.toml and installs the pinned toolchain.
       - name: Rust toolchain
@@ -58,6 +61,14 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: node scripts/check-layers.mjs
+      - name: Wait for Tauri system dependencies
+        timeout-minutes: 6
+        run: |
+          while [[ $(systemctl show tauri-deps --property=SubState --value) == running ]]; do
+            sleep 1
+          done
+          sudo journalctl --unit=tauri-deps --no-pager
+          systemctl is-active --quiet tauri-deps
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       # Benches only need to keep compiling here; run them locally with
