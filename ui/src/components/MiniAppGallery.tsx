@@ -44,6 +44,17 @@ interface Choice {
 const BLANK: Choice = { id: "blank", name: "Blank", description: "Start with no fields and build the form yourself.", fields: [], settings: DEFAULT_SETTINGS };
 const BUILTIN: Choice[] = BUILTIN_TEMPLATES.map((t) => ({ ...t, settings: templateSettings(t.settings) }));
 
+/** Opened from a saved event, the form starts named after it (#402). The
+ * name stays editable; from the general gallery the template's name is kept. */
+export function galleryDefaultName(
+  typed: string | null,
+  fromEventId: string | null,
+  events: { id: string; name: string }[],
+): string | null {
+  if (typed != null || !fromEventId) return typed;
+  return events.find((e) => e.id === fromEventId)?.name.trim() || null;
+}
+
 /** Selecting the already-picked template keeps any custom name typed so far (#179). */
 export function pickGalleryTemplate(
   currentId: string,
@@ -87,6 +98,8 @@ export function MiniAppGallery({
     void useEvents.getState().refresh();
   }, []);
 
+  const shownName = galleryDefaultName(name, initialEventId, events);
+
   const pick = (id: string) => {
     const next = pickGalleryTemplate(picked, id, name);
     setPicked(next.picked);
@@ -96,7 +109,7 @@ export function MiniAppGallery({
 
   const create = async (choice: Choice) => {
     const mode = choice.settings.event?.mode ?? "none";
-    const appName = (name ?? choice.name).trim() || choice.name;
+    const appName = (shownName ?? choice.name).trim() || choice.name;
     const inline = mode === "one" && (makingEvent || events.length === 0);
     let linked = eventId;
     if (inline) {
@@ -143,7 +156,7 @@ export function MiniAppGallery({
       yours={yours}
       events={events}
       picked={picked}
-      name={name}
+      name={shownName}
       eventIds={eventIds}
       eventId={eventId}
       eventError={eventError}
