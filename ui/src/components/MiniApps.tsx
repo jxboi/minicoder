@@ -1378,6 +1378,9 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<Submitted | null>(null);
+  // A practice record needs the saved form, so pending edits get written only after a yes (#399).
+  const dirty = useMiniApps((s) => isDirty(s.draft, s.saved));
+  const [confirmSave, setConfirmSave] = useState(false);
   const [focusInvalid, setFocusInvalid] = useState<{ field: string; seq: number } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -1406,10 +1409,11 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
   const refused =
     link.whenFull === "refuse" && one && (!one.open || one.seatsLeft === 0) ? fullMessage(one.name, one.open ? "no_seats" : "closed") : null;
 
-  const test = async (practice: boolean) => {
+  const test = async (practice: boolean, confirmed = false) => {
     setTried(true);
     setProblem(null);
     setCheckedFields(null);
+    setConfirmSave(false);
     const bad = firstInvalidField(fields, errors);
     if (bad) {
       setFocusInvalid((prev) => ({ field: bad.name, seq: (prev?.seq ?? 0) + 1 }));
@@ -1420,6 +1424,10 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
       return;
     }
     if (busy || refused || missingOneEvent) return;
+    if (dirty && !confirmed) {
+      setConfirmSave(true);
+      return;
+    }
     const values: Record<string, JsonValue> = {};
     for (const f of all) values[f.name] = typedValue(f, value(f.name));
     setBusy(true);
@@ -1542,9 +1550,26 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
                 >
                   {busy ? "Sending…" : "Save practice submission"}
                 </button>
-                <p className="text-[11.5px] text-muted">
-                  Saves a record marked as practice. It can take seats or start workflows, and also saves any pending form edits.
-                </p>
+                {confirmSave && dirty ? (
+                  <div className="flex flex-col gap-1.5 rounded-lg border border-line p-2.5" role="alert" data-try-confirm-save>
+                    <p className="text-[12px]">
+                      This form has unsaved changes. A practice submission is saved against the saved form, so they would be saved too.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className="btn-primary whitespace-nowrap" disabled={busy} onClick={() => void test(true, true)} data-try-confirm-yes>
+                        Save form and practice submission
+                      </button>
+                      <button type="button" className="btn" onClick={() => setConfirmSave(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11.5px] text-muted">
+                    Saves a record marked as practice. It can take seats or start workflows.
+                    {dirty && " Your unsaved form changes are saved only if you confirm."}
+                  </p>
+                )}
               </div>
             </div>
           </form>
