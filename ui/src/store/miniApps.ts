@@ -395,3 +395,28 @@ export function isDirty(draft: MiniAppDraft | null, saved: MiniApp | null): bool
   if (!draft || !saved) return false;
   return JSON.stringify(draft) !== JSON.stringify(asDraft(saved));
 }
+
+/** **Duplicate** (#400): a new, unpublished form from `source`'s questions
+ * and guest wording. Never copies records, the link (a new slug is made),
+ * publication or the access code. The event link is kept only when asked:
+ * without it the copy keeps its event mode with no event picked, so Share
+ * asks for one before guests can sign up. */
+export function duplicateFrom(
+  source: { name: string; fields: JsonValue; settings: MiniAppSettings },
+  opts: { name?: string; keepEvents: boolean },
+): { name: string; fields: JsonValue; settings: MiniAppSettings } {
+  const event = opts.keepEvents
+    ? { ...source.settings.event, eventIds: [...source.settings.event.eventIds] }
+    : { ...source.settings.event, eventId: null, eventIds: [] };
+  return {
+    name: opts.name?.trim() || `${source.name} (copy)`,
+    fields: structuredClone(source.fields),
+    settings: { ...structuredClone(source.settings), accessCode: "", event },
+  };
+}
+
+/** Whether `settings` links any event, so Duplicate asks about keeping it. */
+export function linksEvents(settings: MiniAppSettings): boolean {
+  const e = settings.event;
+  return (e.mode === "one" && !!e.eventId) || (e.mode === "guest_picks" && e.eventIds.length > 0);
+}
