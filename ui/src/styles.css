@@ -2914,3 +2914,19 @@ select.field {
 .event-form-open { display: inline-flex; max-width: 280px; align-items: center; gap: 6px; padding: 2px 0; color: var(--text); text-align: left; }
 .event-form-open:hover .font-medium { text-decoration: underline; }
 .event-form-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Records → Download CSV menu (#405). */
+.records-csv-menu { width: 300px; }
+.records-csv-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+}
+.records-csv-item:hover:not(:disabled), .records-csv-item:focus-visible { background: var(--hover); outline: none; }
+.records-csv-item:disabled { opacity: 0.4; }
+.records-csv-label { font-size: 12.5px; font-weight: 500; color: var(--text); }
+.records-csv-detail { font-size: 11.5px; line-height: 1.35; color: var(--muted); }

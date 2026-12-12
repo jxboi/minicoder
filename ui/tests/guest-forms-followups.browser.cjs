@@ -248,7 +248,7 @@ async function verify() {
     const row = (name) => page.getByRole("row").filter({ hasText: name });
     await row("Morgan Practice").getByText("practice", { exact: true }).waitFor();
     await row("Riley Guest").getByText("page", { exact: true }).waitFor();
-    const [download] = await Promise.all([page.waitForEvent("download"), button("Download submissions CSV").click()]);
+    const [download] = await Promise.all([page.waitForEvent("download"), (await button("Download CSV").click(), page.getByRole("menuitem", { name: /^Individual answers/ }).click())]);
     const csv = await readFile(await download.path(), "utf8");
     assert.match(csv, /,Morgan Practice,morgan@example\.test,practice,/);
     assert.match(csv, /,Riley Guest,riley@example\.test,page,/);
@@ -263,7 +263,7 @@ async function verify() {
     await source.selectOption("exclude_practice");
     await row("Morgan Practice").waitFor({ state: "detached" });
     await row("Riley Guest").waitFor();
-    const [guestDownload] = await Promise.all([page.waitForEvent("download"), button("Download submissions CSV").click()]);
+    const [guestDownload] = await Promise.all([page.waitForEvent("download"), (await button("Download CSV").click(), page.getByRole("menuitem", { name: /^Individual answers/ }).click())]);
     const guestCsv = await readFile(await guestDownload.path(), "utf8");
     assert.match(guestCsv, /,Riley Guest,riley@example\.test,page,/);
     assert.doesNotMatch(guestCsv, /Morgan Practice/);

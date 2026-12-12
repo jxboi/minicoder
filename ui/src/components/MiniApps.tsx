@@ -6,13 +6,14 @@
 // Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, ChevronRight, CopyPlus, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronRight, CopyPlus, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { errorMessage } from "../lib/errors";
 import { fieldError, formFields, initialValue, typedValue, type FieldValue } from "../lib/form-fields";
 import { cellText, statusText } from "../lib/csv";
-import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, pickOptions, seatsText } from "../lib/events";
+import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, localTimeZone, pickOptions, seatsText } from "../lib/events";
+import { overviewCsv } from "../lib/overview";
 import { RECORD_SOURCE_LABEL, recordSourceLabel } from "../lib/record-sources";
 import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppDraft, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { MiniAppBuilder } from "./MiniAppBuilder";
@@ -714,6 +715,135 @@ const RECORD_SOURCES: [NonNullable<RecordQuery["source"]> | "", string][] = [
   ["import", RECORD_SOURCE_LABEL.import],
 ];
 
+/** What each of Records' two CSV files covers, in words (#405). The
+ * answers file follows every Records filter; the summary counts follow only
+ * the dates, so it names the filters it leaves out. */
+export function csvScopes({
+  search,
+  from,
+  to,
+  source,
+  eventName,
+  total,
+}: {
+  search: string;
+  from: string;
+  to: string;
+  source: RecordQuery["source"];
+  eventName: string | null;
+  total: number;
+}): { answers: string; summary: string; summaryFilter: string } {
+  const dates = [from && `from ${from}`, to && `to ${to}`].filter(Boolean).join(" ");
+  const sourceLabel = source ? RECORD_SOURCES.find(([k]) => k === source)?.[1] ?? source : "";
+  const parts = [search && `“${search}”`, dates, sourceLabel, eventName].filter(Boolean);
+  const n = `${total} ${total === 1 ? "record" : "records"}`;
+  const answers = parts.length ? `One row per submission: the ${n} matching ${parts.join(", ")}.` : `One row per submission: all ${n}.`;
+  const skipped = [search && "search", source && "source", eventName && "event"].filter(Boolean) as string[];
+  const list = skipped.length > 1 ? `${skipped.slice(0, -1).join(", ")} and ${skipped.at(-1)}` : skipped[0];
+  const skippedText = skipped.length ? ` The ${list} ${skipped.length === 1 ? "filter doesn't" : "filters don't"} apply.` : "";
+  return {
+    answers,
+    summary: `Counts per answer for ${dates ? `records ${dates}` : "all records"}.${skippedText}`,
+    summaryFilter: dates || "all records",
+  };
+}
+
+/** **Download CSV** (#405): both exports where submissions are worked on,
+ * each saying what it covers. The two formats stay separate. */
+export function RecordsCsvMenu({
+  scopes,
+  answersDisabled,
+  summaryDisabled,
+  onExportAnswers,
+  onExportSummary,
+  defaultOpen = false,
+}: {
+  scopes: { answers: string; summary: string };
+  answersDisabled: boolean;
+  summaryDisabled: boolean;
+  onExportAnswers: () => void;
+  onExportSummary: () => void;
+  /** Rendered open, for static-markup tests. */
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+  const item = (label: string, detail: string, disabled: boolean, run: () => void, key: string) => (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={() => {
+        setOpen(false);
+        run();
+      }}
+      className="records-csv-item"
+      data-csv-item={key}
+    >
+      <span className="records-csv-label">{label}</span>
+      <span className="records-csv-detail">{detail}</span>
+    </button>
+  );
+  return (
+    <div ref={root} className="relative">
+      <button
+        ref={trigger}
+        type="button"
+        className="btn h-7"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={answersDisabled && summaryDisabled}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && !open) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        data-records-csv
+      >
+        <Download size={12} /> Download CSV <ChevronDown size={11} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Download CSV"
+          className="trigger-popover records-csv-menu pop-in flex flex-col gap-0.5 p-1"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+            const i = items.findIndex((b) => b === document.activeElement);
+            items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+          }}
+        >
+          {item("Individual answers", scopes.answers, answersDisabled, onExportAnswers, "answers")}
+          {item("Summary counts", scopes.summary, summaryDisabled, onExportSummary, "summary")}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function RecordsFiltersBarView({
   typed,
   from,
@@ -734,6 +864,9 @@ export function RecordsFiltersBarView({
   onEventChange,
   onClear,
   onExport,
+  csvScopes: scopes,
+  summaryDisabled = true,
+  onExportSummary,
 }: {
   typed: string;
   from: string;
@@ -755,6 +888,10 @@ export function RecordsFiltersBarView({
   onEventChange?: (value: string | null) => void;
   onClear: () => void;
   onExport: () => void;
+  /** What each CSV covers (#405); defaults to the unfiltered wording. */
+  csvScopes?: { answers: string; summary: string };
+  summaryDisabled?: boolean;
+  onExportSummary?: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -825,9 +962,13 @@ export function RecordsFiltersBarView({
           {filtered ? (total === 1 ? " matches" : " match") : ""}
         </span>
       )}
-      <button type="button" className="btn h-7" onClick={onExport} disabled={exportDisabled}>
-        <Download size={12} /> Download submissions CSV
-      </button>
+      <RecordsCsvMenu
+        scopes={scopes ?? { answers: `One row per submission: all ${total} ${total === 1 ? "record" : "records"}.`, summary: "Counts per answer for all records." }}
+        answersDisabled={exportDisabled}
+        summaryDisabled={summaryDisabled || !onExportSummary}
+        onExportAnswers={onExport}
+        onExportSummary={() => onExportSummary?.()}
+      />
     </div>
   );
 }
@@ -1020,6 +1161,22 @@ function RecordsPane({ app }: { app: MiniApp }) {
     }
   };
 
+  const scopes = csvScopes({ search, from, to, source, eventName: eventId ? eventName(eventId) : null, total });
+  // The summary counts, as Overview exports them, for these dates (#405).
+  const exportSummary = async () => {
+    try {
+      const data = await api.miniAppSummary(app.id, { ...localDateRange(from, to), groupBy: null, groupValue: null, timeZone: localTimeZone() });
+      if (data.totals.records === 0) {
+        toast(scopes.summaryFilter === "all records" ? "No records yet to count." : `No records ${scopes.summaryFilter} to count.`);
+        return;
+      }
+      const where = await api.exportMiniAppOverview(app.name, overviewCsv(data, scopes.summaryFilter));
+      if (where) toast(`Exported the summary counts to ${where}`);
+    } catch (e) {
+      toast(`Couldn't export: ${e}`);
+    }
+  };
+
   const remove = async (id: string) => {
     try {
       await api.deleteMiniAppRecord(id);
@@ -1058,6 +1215,9 @@ function RecordsPane({ app }: { app: MiniApp }) {
         onEventChange={(value) => setFilters({ eventId: value })}
         onClear={() => useMiniApps.getState().clearRecordFilters(app.id)}
         onExport={() => void exportCsv()}
+        csvScopes={scopes}
+        summaryDisabled={invalidRange || !!loadError}
+        onExportSummary={() => void exportSummary()}
       />
       <DateRangeStatus from={from} to={to} />
 
