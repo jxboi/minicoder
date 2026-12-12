@@ -53,6 +53,10 @@ Open Greet and repeat the run with **Name** set to `Maya`. Verify **Greeting** s
 
 In Preview History, Tab from **Pick for comparison** to **Open run #1**. Press Enter to show that run's stored result. Repeat with a failed run and verify its original error appears without adding another run. Comparison, Replay and Delete must remain separate controls.
 
+## Compare two matching runs (#404)
+
+Run **Shout** twice in Preview with the same **Text**. In **History** tick **Pick for comparison** on both and choose **Compare runs**. Expect **Same outcome everywhere**, the **Earlier** / **Later** run details and the input rows, then **Show all 3 matching steps** with no step rows under it. One click shows all three and turns it into **Hide all 3 matching steps**. With one changed step it reads **Show N matching steps** under the changed one (#328). [The browser regression](../../../../ui/tests/compare-all-match-404.browser.cjs) drives this.
+
 ## Copy workflows and export selected saved tests
 
 1. In **Shout** Preview, run with synthetic input and save two named tests. Use the standard **Export** action and confirm the file has no saved tests.
