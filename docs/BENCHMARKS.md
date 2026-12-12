@@ -1,7 +1,7 @@
 # Benchmarks
 
 Measured on 2026-12-01 on an Apple Silicon MacBook (toolchain 1.100.1).
-CI only checks that the benches compile (`cargo bench -p flow-engine -p flow-store --no-run`).
+CI only checks that the benches compile (`cargo test --workspace --benches --no-run`).
 Run them locally to compare.
 
 ## Canvas (`pnpm bench:ui`)
