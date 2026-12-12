@@ -55,7 +55,7 @@ async function verify() {
     await form.getByText(/Thanks, your answers were sent/).waitFor();
     await form.getByTitle("Close", { exact: true }).click();
 
-    await page.getByRole("tab", { name: "Fields" }).click();
+    await page.getByRole("tab", { name: "Form" }).click();
     const emailField = page.getByRole("option", { name: /^Email,/ });
     await emailField.getByRole("button", { name: "Field menu" }).click();
     await emailField.getByRole("menuitem", { name: /^Delete/ }).click();

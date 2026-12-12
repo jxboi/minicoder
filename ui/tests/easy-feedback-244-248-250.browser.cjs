@@ -212,7 +212,7 @@ async function verify() {
     await shot("ef-244-records-filtered.jpg", 1600);
 
     // Switch to Fields tab and return to Records -> filters & count stay intact.
-    await tab("Fields").click();
+    await tab("Form").click();
     await page.locator("[data-builder]").waitFor();
     await pause(600);
     await tab(/^Records/).click();

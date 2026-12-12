@@ -182,7 +182,7 @@ async function verify() {
     await guest.getByText("No events are available for registration right now.").waitFor();
     assert.equal(await guest.locator("form").count(), 0);
     await shot("i208-no-events-guest", guest);
-    await tab("Fields").click();
+    await tab("Form").click();
     await tab("Share").click();
     await page.getByText("No events are available for registration right now.").waitFor();
     await page.getByText("The background runner is online.").waitFor();
@@ -209,7 +209,7 @@ async function verify() {
     await testLink("The link reaches this Mini App, but registration is unavailable.");
     await shot("i209-closed-link");
     await publicAddress(`http://127.0.0.1:${placeholder.address().port}`);
-    await tab("Fields").click();
+    await tab("Form").click();
     await tab("Share").click();
     await testLink(/address responded, but it did not serve this Mini App/);
     await shot("i209-unrelated-link");

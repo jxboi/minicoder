@@ -166,7 +166,7 @@ async function verify() {
     await linkedFormBtn.waitFor();
     await linkedFormBtn.getByText("Draft", { exact: true }).waitFor();
     await linkedFormBtn.click();
-    await tab("Fields").waitFor();
+    await tab("Form").waitFor();
     console.log("PASS #235");
 
     // #237 & #245: Published Webhook endpoint card in Live + Review changes summary before republishing

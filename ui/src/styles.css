@@ -2753,6 +2753,18 @@ select.field {
 .builder-menu-item:hover:not(:disabled) { background: var(--hover); }
 .builder-menu-item:disabled { opacity: 0.4; }
 .builder-drop { height: 3px; margin: -2px 6px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+/* The intro, button and thank-you message on the form, picked like a question (#393). */
+.builder-copy { display: block; width: 100%; margin: 0; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; }
+.builder-copy.is-interactive { cursor: pointer; transition: border-color 0.12s, background-color 0.12s; }
+.builder-copy.is-interactive:hover { border-color: var(--line); }
+.builder-copy.is-interactive[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.builder-copy.is-interactive:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.builder-copy-intro { margin: 4px -8px 0; width: calc(100% + 16px); }
+.builder-copy-submit { width: auto; margin: 12px 0 0 -8px; }
+.builder-copy-empty { color: var(--subtle); font-size: 12px; font-style: italic; }
+.builder-after { max-width: 520px; margin: 16px auto 0; }
+.builder-after .builder-heading { margin-bottom: 6px; }
+.builder-copy-thanks { padding: 12px 14px; border-color: var(--line); background: var(--surface); }
 .builder-empty { padding: 32px 16px; border: 1.5px dashed var(--line-strong); border-radius: 8px; color: var(--muted); font-size: 12.5px; text-align: center; }
 .builder-settings { width: 300px; flex-shrink: 0; overflow-y: auto; border-left: 1px solid var(--line); background: var(--surface); }
 .builder-callout { max-width: 520px; margin: 0 auto 14px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }

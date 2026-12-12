@@ -256,7 +256,7 @@ export function MiniAppGalleryView({
             <GalleryItem key={c.id} choice={c} on={c.id === choice.id} onPick={() => onPick(c.id)} />
           ))}
           <div className="builder-heading mt-3">Yours</div>
-          {mine.length === 0 && <p className="px-2 text-[11.5px] text-subtle">Save a mini app's fields as a template from its Fields tab.</p>}
+          {mine.length === 0 && <p className="px-2 text-[11.5px] text-subtle">Save a mini app's fields as a template from its Form tab.</p>}
           {mine.map((c) => (
             <GalleryItem
               key={c.id}

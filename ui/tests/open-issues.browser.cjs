@@ -205,7 +205,7 @@ async function verify() {
       const fields = [field("first_name", "First name"), field("last_name", "Last name")];
       const app = await makeApp("Two required questions", fields);
       await open("Mini apps", app.name);
-      await tab("Fields").click();
+      await tab("Form").click();
       await page.getByRole("option", { name: /^Last name, Short text/ }).click();
       await page.locator("[data-builder-label]").fill("First name");
       assert.equal(await page.getByRole("option", { name: /duplicate key/ }).count(), 2);
@@ -227,7 +227,7 @@ async function verify() {
       const event = await makeEvent("Closed neighborhood workshop", { closed: true });
       const app = await subscribe("Workshop registration form", event, "refuse");
       await open("Mini apps", app.name);
-      await tab("Fields").click();
+      await tab("Form").click();
       await button("Test form").click();
       const form = page.getByRole("complementary", { name: "Test form" });
       await form.getByRole("textbox", { name: /^Name/ }).fill("Synthetic visitor");
@@ -334,9 +334,9 @@ async function verify() {
       await open("Mini apps", app.name);
       await tab("Overview").focus();
       await page.keyboard.press("ArrowRight");
-      assert.equal(await tab("Fields").getAttribute("aria-selected"), "true");
-      assert.equal(await tab("Fields").evaluate((node) => node === document.activeElement), true);
-      await page.getByRole("tabpanel", { name: "Fields" }).waitFor();
+      assert.equal(await tab("Form").getAttribute("aria-selected"), "true");
+      assert.equal(await tab("Form").evaluate((node) => node === document.activeElement), true);
+      await page.getByRole("tabpanel", { name: "Form" }).waitFor();
       await shot();
       await page.keyboard.press("ArrowLeft");
       assert.equal(await tab("Overview").getAttribute("aria-selected"), "true");

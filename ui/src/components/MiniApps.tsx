@@ -25,6 +25,9 @@ import { ModalDialog } from "./ModalDialog";
 import { DatePresetSelect, DateRangeInputs, DateRangeStatus } from "./DateFilters";
 import { isInvalidDateRange, localDateRange } from "../lib/local-date-range";
 import { MiniAppShare } from "./MiniAppShare";
+import { confirmationExample, defaultPrefix } from "./MiniAppGuestCopy";
+
+export { CONFIRMATION_TOKEN, THANKS_EVENT_PARTS, ThanksMessageFieldView, insertAt, thanksPreview } from "./MiniAppGuestCopy";
 import { DEFAULT_SETTINGS, EMPTY_RECORD_FILTERS, isDirty, useMiniApps, type MiniAppTab, type RecordFilters } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { useApp } from "../store/app";
@@ -251,7 +254,7 @@ export function MiniApps() {
                   className="mini-app-tab"
                   onClick={() => useMiniApps.getState().setTab(t)}
                 >
-                  {t === "overview" ? "Overview" : t === "fields" ? "Fields" : t === "settings" ? "Settings" : t === "share" ? "Share" : "Records"}
+                  {t === "overview" ? "Overview" : t === "fields" ? "Form" : t === "settings" ? "Settings" : t === "share" ? "Share" : "Records"}
                   {t === "share" && saved.published && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,#16a34a)]" title="Published" />}
                 </button>
               ))}
@@ -296,103 +299,6 @@ function Labeled({ label, hint, children }: { label: string; hint?: string; chil
   );
 }
 
-/** The parts of a message guests can be shown (#289): the confirmation
- * number always, event details only when the form is linked to events.
- * The message is still saved as `{{…}}` text, so existing ones keep working. */
-export const THANKS_EVENT_PARTS: { token: string; label: string }[] = [
-  { token: "{{status}}", label: "Registration status" },
-  { token: "{{event.name}}", label: "Event name" },
-  { token: "{{event.starts}}", label: "Event start" },
-  { token: "{{event.ends}}", label: "Event end" },
-  { token: "{{event.location}}", label: "Event location" },
-  { token: "{{event.seats_left}}", label: "Seats left" },
-];
-export const CONFIRMATION_TOKEN = "{{confirmation}}";
-
-/** The message as a guest reads it: the confirmation number becomes an
- * example number and event details become their names in brackets. */
-export function thanksPreview(message: string, example: string): string {
-  let out = message.split(CONFIRMATION_TOKEN).join(example);
-  for (const part of THANKS_EVENT_PARTS) out = out.split(part.token).join(`[${part.label}]`);
-  return out.replace(/\{\{\s*confirmation\s*\}\}/g, example);
-}
-
-/** `text` with `insert` put in place of the selection `start`–`end`, with a
- * space either side where it would otherwise touch a word. */
-export function insertAt(text: string, start: number, end: number, insert: string): { text: string; caret: number } {
-  const before = text.slice(0, start);
-  const after = text.slice(end);
-  const lead = before && !/\s$/.test(before) ? " " : "";
-  const trail = after && !/^[\s.,!?;:)]/.test(after) ? " " : "";
-  const piece = `${lead}${insert}${trail}`;
-  return { text: before + piece + after, caret: before.length + piece.length };
-}
-
-/** **After submitting**: the message guests see, with buttons that insert
- * the confirmation number (and, for event forms, event details) so nobody
- * has to type template code, and a preview of what guests read (#289). */
-export function ThanksMessageFieldView({
-  value,
-  onChange,
-  eventLinked,
-  example,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  eventLinked: boolean;
-  example: string;
-}) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const insert = (token: string) => {
-    const el = ref.current;
-    const start = el?.selectionStart ?? value.length;
-    const end = el?.selectionEnd ?? value.length;
-    const next = insertAt(value, start, end, token);
-    onChange(next.text);
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(next.caret, next.caret);
-    });
-  };
-  const preview = thanksPreview(value, example);
-  return (
-    <div className="flex flex-col gap-1" data-thanks-field>
-      <label htmlFor="mini-app-thanks" className="text-[11.5px] font-medium text-muted">
-        After submitting
-      </label>
-      <textarea id="mini-app-thanks" ref={ref} className="field py-1.5" rows={2} value={value} onChange={(e) => onChange(e.target.value)} />
-      <span className="text-[11px] text-subtle">This is what guests see after they submit.</span>
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        <button type="button" className="btn h-[26px] text-[12px]" onClick={() => insert(CONFIRMATION_TOKEN)} data-insert-confirmation>
-          <Plus size={12} /> Insert confirmation number
-        </button>
-        {eventLinked && (
-          <select
-            className="field h-[26px] py-0 text-[12px]"
-            style={{ width: "auto" }}
-            aria-label="Insert event detail"
-            value=""
-            onChange={(e) => e.target.value && insert(e.target.value)}
-            data-insert-event-detail
-          >
-            <option value="">Insert event detail…</option>
-            {THANKS_EVENT_PARTS.map((p) => (
-              <option key={p.token} value={p.token}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      {value.trim() && (
-        <p className="text-[11.5px] text-muted" data-thanks-preview>
-          Guests see: <span className="text-text">{preview}</span>
-        </p>
-      )}
-    </div>
-  );
-}
-
 export function OrganizerContactFieldView({
   value,
   onChange,
@@ -432,23 +338,17 @@ export function SettingsPane() {
   const published = useMiniApps((s) => s.saved?.published);
   const s = draft.settings;
   const set = (patch: Partial<MiniAppSettings>) => useMiniApps.getState().edit({ settings: { ...s, ...patch } });
-  const prefix = s.confirmation.prefix.trim() || defaultPrefix(draft.name);
-  const example = s.confirmation.style === "in_order" ? `${prefix}-0042` : `${prefix}-7K3QX`;
+  const example = confirmationExample(draft.name, s);
   const countLabel = s.countBy ? formFields(draft.fields).find((f) => f.name === s.countBy)?.label : undefined;
   return (
     <div className="mini-app-pane flex max-w-[560px] flex-col gap-4">
-      <Labeled label="Description" hint="Shown above the fields.">
-        <textarea className="field py-1.5" rows={2} value={s.description} onChange={(e) => set({ description: e.target.value })} />
-      </Labeled>
-      <Labeled label="Button">
-        <input className="field" value={s.submitLabel} onChange={(e) => set({ submitLabel: e.target.value })} />
-      </Labeled>
-      <ThanksMessageFieldView
-        value={s.thanks}
-        onChange={(thanks) => set({ thanks })}
-        eventLinked={(s.event ?? DEFAULT_SETTINGS.event).mode !== "none"}
-        example={example}
-      />
+      <p className="text-[11.5px] text-muted" data-guest-copy-moved>
+        The intro, questions, button text and thank-you message are edited together on the{" "}
+        <button className="underline hover:text-text" onClick={() => useMiniApps.getState().setTab("fields")}>
+          Form
+        </button>{" "}
+        tab.
+      </p>
       <EventSettings />
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">When the page is published</legend>
@@ -686,12 +586,6 @@ function CountSetting() {
       </select>
     </Labeled>
   );
-}
-
-/** `Gala RSVP` → `GALA`, as the Rust side picks a prefix. */
-function defaultPrefix(name: string): string {
-  const p = (name.trim().split(/\s+/)[0] ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
-  return p || "APP";
 }
 
 const RECORD_SOURCES: [NonNullable<RecordQuery["source"]> | "", string][] = [
@@ -1477,7 +1371,7 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
               void test(false);
             }}
           >
-            {fields.length === 0 && <p className="text-[12px] text-muted">This form has no fields yet. Add some under Fields.</p>}
+            {fields.length === 0 && <p className="text-[12px] text-muted">This form has no questions yet. Add some on the Form tab.</p>}
             {fields.map((f, i) => (
               <div key={f.name} data-try-field={f.name}>
                 {pick && f.name === pick.name ? (

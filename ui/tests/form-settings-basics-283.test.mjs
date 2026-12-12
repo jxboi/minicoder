@@ -40,7 +40,8 @@ test("basics come before the folded Advanced form options", () => {
   const html = render();
   const advanced = html.indexOf("data-form-advanced");
   assert.ok(advanced > 0, "Advanced form options is rendered");
-  for (const basic of ["Description", "Button", "After submitting", "data-event-settings", "Access code", "What guests see after submitting"]) {
+  // The intro, button and thank-you message moved to the Form tab (#393).
+  for (const basic of ["data-guest-copy-moved", "data-event-settings", "Access code", "What guests see after submitting"]) {
     const at = html.indexOf(basic);
     assert.ok(at >= 0 && at < advanced, `${basic} shows before Advanced form options`);
   }

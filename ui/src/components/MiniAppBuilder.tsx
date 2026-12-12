@@ -62,6 +62,7 @@ import { EventPicker } from "./MiniAppEventPicker";
 import { DEFAULT_SETTINGS, useMiniApps } from "../store/miniApps";
 import { useEvents } from "../store/events";
 import { toast } from "../store/toast";
+import { COPY_PARTS, GuestCopySettings, confirmationExample, thanksPreview, type CopyPart } from "./MiniAppGuestCopy";
 
 const ICONS: Record<string, typeof Type> = {
   text: Type,
@@ -119,6 +120,9 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
     const invalid = fields.findIndex((f) => fieldChoiceError(f) !== null);
     return invalid !== -1 ? invalid : fields.length ? 0 : null;
   });
+  // The intro, button or thank-you message, when one of them is picked
+  // instead of a question (#393).
+  const [copy, setCopy] = useState<CopyPart | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [saveAs, setSaveAs] = useState(false);
@@ -131,7 +135,11 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
     void useEvents.getState().refresh();
   }, []);
 
-  const sel = selected != null && selected < fields.length ? selected : null;
+  const sel = copy == null && selected != null && selected < fields.length ? selected : null;
+  const pickField = (i: number | null) => {
+    setCopy(null);
+    setSelected(i);
+  };
   // A field's menu closes on a click anywhere else.
   useEffect(() => {
     if (menu == null) return;
@@ -149,7 +157,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
     });
   const apply = (r: { fields: Field[]; index: number | null }, focus = false) => {
     if (r.fields !== fields) edit(r.fields);
-    setSelected(r.index);
+    pickField(r.index);
     if (focus) focusField(r.index);
   };
 
@@ -184,7 +192,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
     } else if (!mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       const j = Math.max(0, Math.min(fields.length - 1, i + (e.key === "ArrowUp" ? -1 : 1)));
-      setSelected(j);
+      pickField(j);
       focusField(j);
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
@@ -302,7 +310,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
               onUse={(replace) => {
                 const next = replace ? suggestion : [...fields, ...suggestion];
                 edit(uniqueKeys(next));
-                setSelected(replace ? 0 : fields.length);
+                pickField(replace ? 0 : fields.length);
                 setSuggestion(null);
               }}
               onDismiss={() => setSuggestion(null)}
@@ -310,7 +318,13 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
           )}
           <div className="builder-page">
             <h2 className="text-[15px] font-semibold">{draft.name || "Untitled"}</h2>
-            {draft.settings.description && <p className="mt-1 whitespace-pre-wrap text-[12.5px] text-muted">{draft.settings.description}</p>}
+            <CopyBlock part="intro" picked={copy} interactive={!compact} onPick={setCopy} className="builder-copy-intro">
+              {draft.settings.description ? (
+                <span className="whitespace-pre-wrap text-[12.5px] text-muted">{draft.settings.description}</span>
+              ) : (
+                <span className="builder-copy-empty">Add an intro guests read before the questions</span>
+              )}
+            </CopyBlock>
             <div
               ref={list}
               role="listbox"
@@ -341,7 +355,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
                     menu={menu === i}
                     actionsElsewhere={!compact && sel === i}
                     options={options}
-                    onSelect={() => setSelected(i)}
+                    onSelect={() => pickField(i)}
                     onKeyDown={(e) => onFieldKey(e, i)}
                     onMenu={(open) => setMenu(open ? i : null)}
                     onAction={(a) => {
@@ -354,7 +368,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
                       dragging.current = { index: i };
                       e.dataTransfer.setData(FIELD_MIME, String(i));
                       e.dataTransfer.effectAllowed = "move";
-                      setSelected(i);
+                      pickField(i);
                     }}
                     onDragEnd={endDrag}
                   />
@@ -362,11 +376,21 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
               ))}
               {fields.length > 0 && slot === fields.length && <div className="builder-drop" data-drop-slot={fields.length} />}
             </div>
-            <div className="mt-4">
-              <button type="button" className="btn-primary pointer-events-none" tabIndex={-1}>
-                {draft.settings.submitLabel || "Submit"}
-              </button>
-            </div>
+            <CopyBlock part="submit" picked={copy} interactive={!compact} onPick={setCopy} className="builder-copy-submit">
+              <span className="btn-primary pointer-events-none">{draft.settings.submitLabel || "Submit"}</span>
+            </CopyBlock>
+          </div>
+          <div className="builder-after">
+            <div className="builder-heading">After submitting</div>
+            <CopyBlock part="thanks" picked={copy} interactive={!compact} onPick={setCopy} className="builder-copy-thanks">
+              {draft.settings.thanks.trim() ? (
+                <span className="whitespace-pre-wrap text-[12.5px]">
+                  {thanksPreview(draft.settings.thanks, confirmationExample(draft.name, draft.settings))}
+                </span>
+              ) : (
+                <span className="builder-copy-empty">Add the message guests see after they submit</span>
+              )}
+            </CopyBlock>
           </div>
             <p className="mt-3 text-center text-[11px] text-subtle">
               ↑↓ pick a field · Alt+↑↓ move it · ⌘D duplicate · Delete remove · ⌘Z undo
@@ -376,10 +400,12 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
 
       {!compact && (
         <aside className="builder-settings" aria-label="Field settings">
-          {sel == null ? (
+          {copy != null ? (
+            <GuestCopySettings part={copy} />
+          ) : sel == null ? (
           <div className="p-4 text-[12px] text-muted">
-            <p className="font-medium text-text">No field selected</p>
-            <p className="mt-1">Pick a field on the form to edit its label, key and rules.</p>
+            <p className="font-medium text-text">Nothing picked</p>
+            <p className="mt-1">Pick a question to edit its label, key and rules, or the intro, button or message after submitting to change what guests read.</p>
             <p className="mt-3 text-[11.5px] text-subtle">
               Changing a label keeps the key, so earlier records keep their answers. Saving makes a new revision.
             </p>
@@ -405,6 +431,39 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
 }
 
 type Action = "up" | "down" | "duplicate" | "delete";
+
+/** A guest-facing part of the page that isn't a question: shown as guests
+ * see it, and picked like a question to edit it in the side panel. */
+function CopyBlock({
+  part,
+  picked,
+  interactive,
+  onPick,
+  className,
+  children,
+}: {
+  part: CopyPart;
+  picked: CopyPart | null;
+  interactive: boolean;
+  onPick: (part: CopyPart) => void;
+  className: string;
+  children: ReactNode;
+}) {
+  if (!interactive) return <div className={clsx("builder-copy", className)} data-copy={part}>{children}</div>;
+  return (
+    <button
+      type="button"
+      className={clsx("builder-copy is-interactive", className)}
+      data-copy={part}
+      aria-pressed={picked === part}
+      title={`Edit the ${COPY_PARTS[part].title.toLowerCase()}`}
+      onClick={() => onPick(part)}
+    >
+      <span className="sr-only">{COPY_PARTS[part].title}: </span>
+      {children}
+    </button>
+  );
+}
 
 function FieldCard({
   field,
