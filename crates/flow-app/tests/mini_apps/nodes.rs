@@ -5,13 +5,11 @@
 //! app**, the delete refusal, and field bindings checked when triggers go
 //! on.
 
-mod common;
-
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::microsoft::*;
-use common::*;
+use crate::common::microsoft::*;
+use crate::common::*;
 use flow_ai::testing::Scripted;
 use flow_app::AppServices;
 use flow_app::events::{EventDraft, RecordStatus};
