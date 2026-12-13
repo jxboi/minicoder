@@ -18,6 +18,7 @@ pub mod mini_apps;
 pub mod notion;
 pub mod outbox;
 pub mod overview;
+pub mod people;
 pub mod plugins;
 pub mod routines;
 pub mod seed;
@@ -145,6 +146,8 @@ pub struct AppServices {
     pub mini_apps: mini_apps::MiniApps,
     /// Events and their seats, which mini apps link to.
     pub events: events::Events,
+    /// People across forms, and their customer IDs.
+    pub people: people::People,
     /// Where trigger settings (the webhook port) are saved.
     pub trigger_settings_path: Option<PathBuf>,
 }
@@ -240,6 +243,7 @@ impl AppServices {
             mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
         let notion = notion::Notion::new(db.clone(), &vault, notion_api);
         let events = events::Events::new(db.clone());
+        let people = people::People::new(db.clone());
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));
         let triggers = TriggerHub::new(
             runtime.clone(),
@@ -312,6 +316,7 @@ impl AppServices {
             notion,
             mini_apps,
             events,
+            people,
             trigger_settings_path,
         }
     }

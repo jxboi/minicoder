@@ -53,7 +53,7 @@ pub struct Submitted {
     pub message: String,
 }
 
-/// Fills `{{confirmation}}`, `{{status}}`, `{{event.name}}`,
+/// Fills `{{confirmation}}`, `{{customer_id}}`, `{{status}}`, `{{event.name}}`,
 /// `{{event.starts}}`, `{{event.ends}}`, `{{event.location}}` and
 /// `{{event.seats_left}}` in a thank-you message. Without an event the
 /// event ones are empty.
@@ -61,6 +61,10 @@ pub fn fill_thanks(template: &str, record: &MiniAppRecord, event: Option<&Event>
     let status = record.status.map(RecordStatus::as_str).unwrap_or("");
     let mut out = template
         .replace("{{confirmation}}", &record.confirmation)
+        .replace(
+            "{{customer_id}}",
+            record.values["customer_id"].as_str().unwrap_or(""),
+        )
         .replace("{{status}}", status);
     let values = event.map(events::template_values);
     for key in ["name", "starts", "ends", "location", "seats_left"] {
@@ -98,6 +102,14 @@ fn record_columns(store: &flow_store::Store, id: &str) -> flow_store::Result<Vec
     let history = store.record_field_history(id, current.revision)?;
     let mut seen = HashSet::new();
     let mut columns = Vec::new();
+    // The person's customer ID, when the form adds it (people, Phase 1).
+    if current.settings.people.customer_id {
+        seen.insert("customer_id".to_string());
+        columns.push(RecordColumn {
+            name: "customer_id".into(),
+            label: "Customer ID".into(),
+        });
+    }
     for (revision, fields) in std::iter::once(current.fields).chain(history).enumerate() {
         for field in form::fields(&serde_json::json!({ "fields": fields })) {
             if seen.insert(field.name.clone()) {

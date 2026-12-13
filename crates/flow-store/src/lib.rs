@@ -26,6 +26,7 @@ pub mod mini_app_templates;
 pub mod mini_apps;
 pub mod outbox;
 pub mod page_items;
+pub mod people;
 pub mod replies;
 pub mod routines;
 pub mod summary;
@@ -173,7 +174,13 @@ const MIGRATIONS: &[&str] = &[
     outbox::MIGRATION,
     mini_apps::MIGRATION_PUBLISH,
     chats::MIGRATION,
+    people::MIGRATION,
 ];
+
+/// Work a migration needs that SQL alone can't do, run in the same
+/// transaction right after the migration with that index.
+type Backfill = fn(&Connection) -> Result<()>;
+const BACKFILLS: &[(usize, Backfill)] = &[(MIGRATIONS.len() - 1, people::backfill)];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
 pub const RUNS_KEPT: usize = 100;
@@ -209,6 +216,9 @@ impl Store {
         let tx = conn.transaction()?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
             tx.execute_batch(sql)?;
+            for (_, backfill) in BACKFILLS.iter().filter(|(at, _)| *at == i) {
+                backfill(&tx)?;
+            }
             tx.pragma_update(None, "user_version", i + 1)?;
         }
         tx.commit()?;
@@ -392,7 +402,22 @@ impl Store {
     /// Finished rows of the background runner's queue go with their runs
     /// ([`Store::prune_queue`]).
     pub fn save_run(&self, run: &RunRecord) -> Result<()> {
+        // One savepoint, so the people a run touched are noted with it.
+        self.conn.execute_batch("SAVEPOINT save_run")?;
+        match self.save_run_inner(run) {
+            Ok(()) => Ok(self.conn.execute_batch("RELEASE save_run")?),
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO save_run; RELEASE save_run");
+                Err(e)
+            }
+        }
+    }
+
+    fn save_run_inner(&self, run: &RunRecord) -> Result<()> {
         let status = status_name(run.status);
+        let record = serde_json::to_value(run)?;
         self.conn.execute(
             "INSERT OR REPLACE INTO runs
                (id, workflow_id, started_at, duration_ms, status, error, input, from_node, tokens, record, trigger)
@@ -407,10 +432,11 @@ impl Store {
                 serde_json::to_string(&run.input)?,
                 run.from_node,
                 run.total_tokens() as i64,
-                serde_json::to_string(run)?,
+                serde_json::to_string(&record)?,
                 run.trigger.as_ref().map(serde_json::to_string).transpose()?,
             ],
         )?;
+        people::link_run(&self.conn, &run.id, &record)?;
         self.conn.execute(
             "DELETE FROM runs WHERE workflow_id = ?1
                AND status NOT IN ('running', 'waiting') AND id NOT IN (

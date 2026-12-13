@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, X, Zap } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, CloudUpload, KeyRound, Link2, Mail, Monitor, Moon, Plug, Plus, Puzzle, Sparkles, Sun, Users, X, Zap } from "lucide-react";
 import clsx from "clsx";
 import { api, realBackend, transport, PROVIDER_LABELS } from "../lib/ipc";
 import { handleDialogKey } from "../lib/modal";
 import { toast } from "../store/toast";
 import type {
   AiSettings,
+  CustomerIdFormat,
   ConnectionKind,
   ConnectionStatus,
   McpServerStatus,
@@ -33,6 +34,7 @@ const TITLES: Record<Section, string> = {
   plugins: "Plugins",
   triggers: "Triggers",
   routines: "Routines",
+  people: "People",
   appearance: "Appearance",
 };
 
@@ -139,6 +141,9 @@ function SettingsDialog() {
         <NavItem active={section === "routines"} onClick={() => setSection("routines")} icon={<CloudUpload size={14} />}>
           Routines
         </NavItem>
+        <NavItem active={section === "people"} onClick={() => setSection("people")} icon={<Users size={14} />}>
+          People
+        </NavItem>
         <NavItem active={section === "appearance"} onClick={() => setSection("appearance")} icon={<Sun size={14} />}>
           Appearance
         </NavItem>
@@ -167,6 +172,8 @@ function SettingsDialog() {
             <TriggersSection />
           ) : section === "routines" ? (
             <RoutinesSection />
+          ) : section === "people" ? (
+            <PeopleSection />
           ) : (
             <AppearanceSection />
           )}
@@ -1288,6 +1295,75 @@ function RoutinesSection() {
       {transport === "simulator" && (
         <p className="text-[12px] text-subtle">Browser preview: there's no background runner here, so these are only remembered.</p>
       )}
+    </div>
+  );
+}
+
+/** How customer IDs look: one sequence for the whole workspace, set once
+ * before the first is given out (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1). */
+function PeopleSection() {
+  const [format, setFormat] = useState<CustomerIdFormat | null>(null);
+  const [prefix, setPrefix] = useState("");
+  const [width, setWidth] = useState(4);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.customerIdFormat().then((f) => {
+      setFormat(f);
+      setPrefix(f.prefix);
+      setWidth(f.width);
+    }, (e) => setError(String(e)));
+  }, []);
+  if (!format) return <p className="text-muted">{error ?? "Loading…"}</p>;
+  const changed = prefix !== format.prefix || width !== format.width;
+  const example = `${prefix}${"42".padStart(width, "0").slice(-width)}`;
+  const save = async () => {
+    try {
+      const f = await api.saveCustomerIdFormat(prefix, width);
+      setFormat(f);
+      setError(null);
+      toast("Customer ID format saved");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3" data-people-settings>
+      <h3 className="section-title">Customer IDs</h3>
+      <p className="text-[12.5px] text-muted">
+        Each person gets one customer ID for the whole workspace, the same on every form, and it's never given to anyone else.
+        Turn on <b>Customer ID</b> in a form's Settings to add it to its records and use <code>{"{{customer_id}}"}</code> in
+        thank-you messages and emails.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-[11.5px] font-medium text-muted">Prefix</span>
+          <input className="field w-[120px]" aria-label="Prefix" value={prefix} disabled={format.locked} onChange={(e) => setPrefix(e.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11.5px] font-medium text-muted">Digits</span>
+          <input
+            className="field w-[80px]"
+            aria-label="Digits"
+            type="number"
+            min={1}
+            max={9}
+            value={width}
+            disabled={format.locked}
+            onChange={(e) => setWidth(Number(e.target.value) || 1)}
+          />
+        </label>
+        {!format.locked && (
+          <button className="btn" disabled={!changed} onClick={() => void save()}>
+            Save
+          </button>
+        )}
+      </div>
+      <p className="text-[12.5px] text-muted" data-customer-id-example>
+        {format.locked
+          ? `Customer IDs have been given out, so the format stays as it is. The next is ${format.next}.`
+          : `They'll look like ${example}. The format can't change once the first one is given out.`}
+      </p>
+      {error && <p role="alert" className="text-[12.5px] text-danger">{error}</p>}
     </div>
   );
 }

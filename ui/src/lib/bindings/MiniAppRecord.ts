@@ -35,4 +35,9 @@ reason: FullReason | null,
 /**
  * Seats it holds: 0 unless `confirmed`.
  */
-seats: number, createdAt: number, };
+seats: number, createdAt: number, 
+/**
+ * The person it belongs to (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1);
+ * null when its form doesn't match people or it has no contact details.
+ */
+personId: string | null, };

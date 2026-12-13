@@ -11,6 +11,7 @@ import { recordColumns, recordsCsv } from "./csv";
 import { summarize } from "./overview";
 import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
 import * as events from "./simulate-events";
+import * as people from "./simulate-people";
 import type {
   AppShare,
   JsonValue,
@@ -34,6 +35,9 @@ import type {
   RecordStatus,
   FullReason,
   RoutineSettings,
+  ForgetCounts,
+  Person,
+  PersonDetail,
 } from "./types";
 
 export const MINI_APPS_KEY = "minicoder.dev.miniApps";
@@ -67,6 +71,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   confirmation: { prefix: "", style: "random" },
   event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
   countBy: null,
+  people: people.DEFAULT_PEOPLE,
 };
 
 function load(): Db {
@@ -292,6 +297,9 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     confirmation = style === "in_order" ? `${p}-${String(app.nextNumber++).padStart(4, "0")}` : `${p}-${randomCode()}`;
   } while (app.numbers.includes(confirmation));
   app.numbers.push(confirmation);
+  // Its person, as `add_record` links them; practice runs are the organiser's.
+  const person = source === "practice" ? null : people.link(rev.fields, rev.settings.people, typed, at);
+  if (person && rev.settings.people?.customerId) typed.customer_id = person.customerId;
   const record: MiniAppRecord = {
     id: newId(),
     appId: id,
@@ -305,6 +313,7 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     reason,
     seats,
     createdAt: at,
+    personId: person?.id ?? null,
   };
   db.records.push(record);
   store(db);
@@ -415,4 +424,46 @@ export async function eventApps(eventId: string): Promise<EventAppCount[]> {
     });
   }
   return out.sort((a, b) => b.records - a.records);
+}
+
+/** People across forms (Phase 1), with their record counts. */
+export async function listPeople(search?: string | null): Promise<Person[]> {
+  const db = load();
+  return people.list(search, (id) => db.records.filter((r) => r.personId === id).length);
+}
+
+export async function getPerson(id: string): Promise<PersonDetail> {
+  const db = load();
+  const p = people.find(id);
+  const records = db.records
+    .filter((r) => r.personId === p.id)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((record) => ({ record, appName: db.apps.find((a) => a.id === record.appId)?.name ?? "" }));
+  return { person: { ...p, records: records.length }, records };
+}
+
+/** The simulator keeps no runs, tests or mail: only records are wiped. */
+export async function forgetPreview(id: string): Promise<ForgetCounts> {
+  const p = people.find(id);
+  return { ...people.NO_COUNTS, records: load().records.filter((r) => r.personId === p.id).length };
+}
+
+const KEPT = ["number", "select", "multiple", "checkbox", "rating", "event"];
+
+export async function forgetPerson(id: string): Promise<ForgetCounts> {
+  const counts = await forgetPreview(id);
+  const p = people.find(id);
+  const db = load();
+  for (const r of db.records) {
+    if (r.personId !== p.id) continue;
+    const app = db.apps.find((a) => a.id === r.appId);
+    const fields = formFields(app?.revisions.find((v) => v.revision === r.revision)?.fields ?? []);
+    const values = r.values as Record<string, JsonValue>;
+    r.values = Object.fromEntries(fields.filter((f) => KEPT.includes(f.type) && f.name in values).map((f) => [f.name, values[f.name]]));
+    r.confirmation = "forgotten";
+    r.personId = null;
+  }
+  store(db);
+  people.remove(p.id);
+  return counts;
 }

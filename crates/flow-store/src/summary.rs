@@ -475,7 +475,7 @@ impl Store {
             args.push(Sql::Integer(spec.latest.into()));
             let mut stmt = tx.prepare(&format!(
                 "SELECT r.id, r.app_id, r.revision, r.\"values\", r.source, r.source_run,
-                        r.confirmation, r.event_id, r.status, r.reason, r.seats, r.created_at
+                        r.confirmation, r.event_id, r.status, r.reason, r.seats, r.created_at, r.person_id
                  FROM mini_app_records r WHERE {}
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?",
                 filter.sql

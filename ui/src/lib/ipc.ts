@@ -75,6 +75,10 @@ import type {
   RecordQuery,
   Submitted,
   Event as SignUpEvent,
+  CustomerIdFormat,
+  ForgetCounts,
+  Person,
+  PersonDetail,
   EventDraft,
 } from "./types";
 import { download, downloadBlob, fileStem } from "./files";
@@ -373,6 +377,18 @@ export interface Api {
   setEventClosed(id: string, closed: boolean): Promise<SignUpEvent>;
   /** Refused while it has records (close it instead) or a mini app links it. */
   deleteEvent(id: string): Promise<void>;
+  // People (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1).
+  /** People across forms, newest first, matching `search` when given. */
+  listPeople(search?: string | null): Promise<Person[]>;
+  /** A person, by id or customer ID, with their records across forms. */
+  getPerson(id: string): Promise<PersonDetail>;
+  /** What **Forget this person** would wipe. */
+  forgetPreview(id: string): Promise<ForgetCounts>;
+  /** Forgets the person everywhere; can't be undone. */
+  forgetPerson(id: string): Promise<ForgetCounts>;
+  customerIdFormat(): Promise<CustomerIdFormat>;
+  /** Refused once any customer ID has been given out. */
+  saveCustomerIdFormat(prefix: string, width: number): Promise<CustomerIdFormat>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -544,6 +560,12 @@ const tauriApi: Api = {
   saveEvent: (event) => invoke("event_save", { event }),
   setEventClosed: (id, closed) => invoke("event_set_closed", { id, closed }),
   deleteEvent: (id) => invoke("event_delete", { id }),
+  listPeople: (search) => invoke("people_list", { search: search ?? null }),
+  getPerson: (id) => invoke("person_get", { id }),
+  forgetPreview: (id) => invoke("person_forget_preview", { id }),
+  forgetPerson: (id) => invoke("person_forget", { id }),
+  customerIdFormat: () => invoke("customer_id_format"),
+  saveCustomerIdFormat: (prefix, width) => invoke("customer_id_format_save", { prefix, width }),
 };
 
 /** The simulators have no background runner: Live says so, and the
@@ -1023,6 +1045,12 @@ function browserMiniApps(): Pick<
   | "saveEvent"
   | "setEventClosed"
   | "deleteEvent"
+  | "listPeople"
+  | "getPerson"
+  | "forgetPreview"
+  | "forgetPerson"
+  | "customerIdFormat"
+  | "saveCustomerIdFormat"
 > {
   const sim = () => import("./simulate-mini-apps");
   const events = () => import("./simulate-events");
@@ -1079,6 +1107,12 @@ function browserMiniApps(): Pick<
     saveEvent: async (event) => (await events()).save(event),
     setEventClosed: async (id, closed) => (await events()).setClosed(id, closed),
     deleteEvent: async (id) => (await events()).remove(id, (await sim()).linkedApp),
+    listPeople: async (search) => (await sim()).listPeople(search),
+    getPerson: async (id) => (await sim()).getPerson(id),
+    forgetPreview: async (id) => (await sim()).forgetPreview(id),
+    forgetPerson: async (id) => (await sim()).forgetPerson(id),
+    customerIdFormat: async () => (await import("./simulate-people")).format(),
+    saveCustomerIdFormat: async (prefix, width) => (await import("./simulate-people")).saveFormat(prefix, width),
   };
 }
 

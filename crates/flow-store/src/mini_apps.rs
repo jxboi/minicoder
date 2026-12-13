@@ -72,6 +72,9 @@ pub struct MiniAppSettings {
     /// A number field the Overview sums, such as `guests` (Phase 1c).
     /// None: the linked event's **Counts seats by** field, if any.
     pub count_by: Option<String>,
+    /// How sign-ups are matched to people, and whether records carry the
+    /// person's customer ID (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1).
+    pub people: crate::people::PeopleSettings,
 }
 
 impl Default for MiniAppSettings {
@@ -88,6 +91,7 @@ impl Default for MiniAppSettings {
             confirmation: ConfirmationFormat::default(),
             event: EventLink::default(),
             count_by: None,
+            people: Default::default(),
         }
     }
 }
@@ -246,6 +250,10 @@ pub struct MiniAppRecord {
     pub seats: i64,
     #[ts(type = "number")]
     pub created_at: i64,
+    /// The person it belongs to (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1);
+    /// null when its form doesn't match people or it has no contact details.
+    #[serde(default)]
+    pub person_id: Option<String>,
 }
 
 /// The record set a user reviewed before deleting an app.
@@ -804,6 +812,21 @@ impl Store {
             |r| r.get(0),
         )?;
         let confirmation = issue_number(&tx, record.app_id, &name, &rev.settings.confirmation)?;
+        // Its person, found or made in the same transaction. A practice
+        // submission from **Try it** is the organiser's, not a guest's.
+        let person = match record.source {
+            RecordSource::Practice => None,
+            _ => {
+                let people = &rev.settings.people;
+                let c = crate::people::contact(&rev.fields, people, &values);
+                crate::people::link(&tx, people.match_by, &c, now)?
+            }
+        };
+        if let Some((_, customer_id)) = &person
+            && rev.settings.people.customer_id
+        {
+            values.insert("customer_id".into(), Value::String(customer_id.clone()));
+        }
         let out = MiniAppRecord {
             id: uuid::Uuid::new_v4().to_string(),
             app_id: record.app_id.to_string(),
@@ -817,12 +840,13 @@ impl Store {
             reason: seating.as_ref().and_then(|s| s.reason),
             seats: seating.as_ref().map_or(0, |s| s.seats),
             created_at: now,
+            person_id: person.map(|(id, _)| id),
         };
         tx.execute(
             "INSERT INTO mini_app_records
                (id, app_id, revision, \"values\", source, source_run, confirmation,
-                event_id, status, reason, seats, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                event_id, status, reason, seats, created_at, person_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 out.id,
                 out.app_id,
@@ -836,6 +860,7 @@ impl Store {
                 out.reason.map(FullReason::as_str),
                 out.seats,
                 out.created_at,
+                out.person_id,
             ],
         )?;
         // The runs it starts, in the same transaction: a crash keeps both
@@ -898,7 +923,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                        event_id, status, reason, seats, created_at
+                        event_id, status, reason, seats, created_at, person_id
                  FROM mini_app_records WHERE app_id = ?1
                  ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 [app_id],
@@ -1113,7 +1138,7 @@ impl Store {
         let (after_at, after_seq) = after.unzip();
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                    event_id, status, reason, seats, created_at, rowid
+                    event_id, status, reason, seats, created_at, person_id, rowid
              FROM mini_app_records
              WHERE {filter}
                AND (?6 IS NULL OR created_at < ?6 OR (created_at = ?6 AND rowid < ?7))
@@ -1132,7 +1157,7 @@ impl Store {
                 limit + 1,
                 query.event_id
             ],
-            |r| Ok((record_row(r)?, r.get::<_, i64>(12)?)),
+            |r| Ok((record_row(r)?, r.get::<_, i64>(13)?)),
         )?;
         let mut records = Vec::new();
         let mut cursors = Vec::new();
@@ -1254,7 +1279,7 @@ impl Store {
         let l = arg(&mut args, Sql::Integer(limit.into()));
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                    event_id, status, reason, seats, created_at
+                    event_id, status, reason, seats, created_at, person_id
              FROM mini_app_records
              WHERE {filter}
              ORDER BY created_at {order}, rowid {order}
@@ -1303,7 +1328,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                        event_id, status, reason, seats, created_at
+                        event_id, status, reason, seats, created_at, person_id
                  FROM mini_app_records WHERE id = ?1",
                 [id],
                 record_row,
@@ -1616,7 +1641,7 @@ pub(crate) fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRe
     let (source_run, confirmation, event_id) = (r.get(5)?, r.get(6)?, r.get(7)?);
     let status: Option<String> = r.get(8)?;
     let reason: Option<String> = r.get(9)?;
-    let (seats, created_at) = (r.get(10)?, r.get(11)?);
+    let (seats, created_at, person_id) = (r.get(10)?, r.get(11)?, r.get(12)?);
     Ok(serde_json::from_str(&values)
         .map_err(StoreError::from)
         .map(|values| MiniAppRecord {
@@ -1632,6 +1657,7 @@ pub(crate) fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRe
             reason: reason.as_deref().and_then(FullReason::parse),
             seats,
             created_at,
+            person_id,
         }))
 }
 

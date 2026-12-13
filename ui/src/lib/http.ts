@@ -352,5 +352,11 @@ export function httpApi(base: string): Api {
     saveEvent: (event) => call("event_save", { event }),
     setEventClosed: (id, closed) => call("event_set_closed", { id, closed }),
     deleteEvent: (id) => call("event_delete", { id }),
+    listPeople: (search) => call("people_list", { search: search ?? null }),
+    getPerson: (id) => call("person_get", { id }),
+    forgetPreview: (id) => call("person_forget_preview", { id }),
+    forgetPerson: (id) => call("person_forget", { id }),
+    customerIdFormat: () => call("customer_id_format"),
+    saveCustomerIdFormat: (prefix, width) => call("customer_id_format_save", { prefix, width }),
   };
 }

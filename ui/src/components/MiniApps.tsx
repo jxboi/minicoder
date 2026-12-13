@@ -17,7 +17,7 @@ import { cellText, statusText } from "../lib/csv";
 import { EVENT_FIELD_TYPE, eventField, eventWhen, fullMessage, localTimeZone, pickOptions, seatsText } from "../lib/events";
 import { overviewCsv } from "../lib/overview";
 import { RECORD_SOURCE_LABEL, recordSourceLabel } from "../lib/record-sources";
-import type { Event, EventLink, EventMode, JsonValue, MiniApp, MiniAppDraft, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
+import type { Event, EventLink, EventMode, JsonValue, MatchBy, PeopleSettings, MiniApp, MiniAppDraft, MiniAppDeleteState, MiniAppRecord, MiniAppSettings, RecordColumn, RecordQuery, Submitted } from "../lib/types";
 import { MiniAppBuilder } from "./MiniAppBuilder";
 import { MiniAppGallery } from "./MiniAppGallery";
 import { MiniAppOverview } from "./MiniAppOverview";
@@ -331,7 +331,9 @@ export const CONFIRMATION_TOKEN = "{{confirmation}}";
 export function thanksPreview(message: string, example: string): string {
   let out = message.split(CONFIRMATION_TOKEN).join(example);
   for (const part of THANKS_EVENT_PARTS) out = out.split(part.token).join(`[${part.label}]`);
-  return out.replace(/\{\{\s*confirmation\s*\}\}/g, example);
+  return out
+    .replace(/\{\{\s*confirmation\s*\}\}/g, example)
+    .replace(/\{\{\s*customer_id\s*\}\}/g, "C-0042");
 }
 
 /** `text` with `insert` put in place of the selection `start`–`end`, with a
@@ -467,6 +469,7 @@ export function SettingsPane() {
         example={example}
       />
       <EventSettings />
+      <PeopleSettingsView />
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">When the page is published</legend>
         <Labeled label="Access code" hint={s.accessCode.trim() ? "Guests must enter this code with their answers." : "Anyone with the link can open the form."}>
@@ -681,6 +684,66 @@ function EventSettings() {
 
 /** **Count**: a number field Overview sums, such as Guests, so it reads
  * "48 RSVPs, 112 guests". Unset, it's the linked event's seats field. */
+const MATCH_BY: { value: MatchBy; label: string; hint: string }[] = [
+  { value: "email", label: "Email", hint: "The Email field, ignoring case; with no email, the Phone field." },
+  { value: "name_and_email", label: "Name and email", hint: "Both must match: for families who share one email." },
+  { value: "phone", label: "Phone", hint: "The Phone field's digits." },
+  { value: "dont_match", label: "Don't match", hint: "Every sign-up is a new person." },
+];
+
+/** Who each sign-up is, across forms (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1). */
+function PeopleSettingsView() {
+  const draft = useMiniApps((s) => s.draft)!;
+  const people = draft.settings.people ?? DEFAULT_SETTINGS.people;
+  const set = (patch: Partial<PeopleSettings>) =>
+    useMiniApps.getState().edit({ settings: { ...draft.settings, people: { ...people, ...patch } } });
+  const fields = formFields(draft.fields);
+  const auto = (type: string) => fields.find((f) => f.type === type);
+  const named = fields.filter((f) => f.type === "text").find((f) => /name/i.test(`${f.name} ${f.label}`)) ?? fields.find((f) => f.type === "text");
+  const picker = (label: string, key: "nameField" | "emailField" | "phoneField", fallback: { label: string } | undefined, types: string[]) => (
+    <Labeled label={label}>
+      <select
+        className="field w-[170px]"
+        aria-label={label}
+        value={people[key] ?? ""}
+        onChange={(e) => set({ [key]: e.target.value || undefined })}
+      >
+        <option value="">{fallback ? `Automatic (${fallback.label})` : "Automatic (none)"}</option>
+        {fields.filter((f) => types.includes(f.type)).map((f) => (
+          <option key={f.name} value={f.name}>{f.label}</option>
+        ))}
+      </select>
+    </Labeled>
+  );
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-people-settings>
+      <legend className="px-1 text-[11.5px] font-medium text-muted">People</legend>
+      <Labeled label="Match people by" hint={MATCH_BY.find((m) => m.value === people.matchBy)?.hint}>
+        <select className="field w-[360px]" value={people.matchBy} onChange={(e) => set({ matchBy: e.target.value as MatchBy })}>
+          {MATCH_BY.map((m) => (
+            <option key={m.value} value={m.value}>{m.label}</option>
+          ))}
+        </select>
+      </Labeled>
+      <div className="flex flex-wrap gap-3">
+        {picker("Name field", "nameField", named, ["text"])}
+        {picker("Email field", "emailField", auto("email"), ["email", "text"])}
+        {picker("Phone field", "phoneField", auto("phone"), ["phone", "text"])}
+      </div>
+      <label className="flex items-start gap-2 text-[12.5px]">
+        <input type="checkbox" className="mt-[3px]" checked={people.customerId} onChange={(e) => set({ customerId: e.target.checked })} />
+        <span className="flex flex-col gap-0.5">
+          <span className="font-medium">Customer ID</span>
+          <span className="text-[11px] text-subtle">
+            Adds each person's customer ID, such as C-0042, to their records. Use <code>{"{{customer_id}}"}</code> in the thank-you
+            message and emails. It's the same on every form; set its format in Settings › People.
+          </span>
+        </span>
+      </label>
+    </fieldset>
+  );
+}
+
 function CountSetting() {
   const draft = useMiniApps((s) => s.draft)!;
   const numbers = formFields(draft.fields).filter((f) => f.type === "number");

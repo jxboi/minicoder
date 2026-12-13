@@ -395,6 +395,7 @@ fn event_times_read_in_the_event_time_zone_across_a_change() {
             reason: None,
             seats: 1,
             created_at: 0,
+            person_id: None,
         };
         assert_eq!(
             fill_thanks(

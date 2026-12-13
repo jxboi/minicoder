@@ -860,6 +860,42 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.events.delete(&id).await?)
         }
+        // People (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1)
+        "people_list" => {
+            #[derive(Deserialize, Default)]
+            struct List {
+                #[serde(default)]
+                search: Option<String>,
+            }
+            let List { search } = if body.is_null() {
+                List::default()
+            } else {
+                args(body)?
+            };
+            ok(s.people.list(search).await?)
+        }
+        "person_get" => {
+            let Id { id } = args(body)?;
+            ok(s.people.get(&id).await?)
+        }
+        "person_forget_preview" => {
+            let Id { id } = args(body)?;
+            ok(s.people.forget_preview(&id).await?)
+        }
+        "person_forget" => {
+            let Id { id } = args(body)?;
+            ok(s.people.forget(&id).await?)
+        }
+        "customer_id_format" => ok(s.people.customer_id_format().await?),
+        "customer_id_format_save" => {
+            #[derive(Deserialize)]
+            struct Format {
+                prefix: String,
+                width: u32,
+            }
+            let Format { prefix, width } = args(body)?;
+            ok(s.people.save_customer_id_format(prefix, width).await?)
+        }
         // Overview (docs/MINI-APPS-PLAN.md, Phase 1c)
         "mini_app_summary" => {
             #[derive(Deserialize)]

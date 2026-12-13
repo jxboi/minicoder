@@ -46,6 +46,7 @@ test("inserting puts the token at the caret, spaced from neighbouring words", ()
 test("the preview reads as a guest would see it, and existing templates still work", () => {
   assert.equal(thanksPreview("Thanks! Your reference is {{confirmation}}.", "VOLQA-7K3QX"), "Thanks! Your reference is VOLQA-7K3QX.");
   assert.equal(thanksPreview("{{ confirmation }} for {{event.name}} ({{status}})", "X-1"), "X-1 for [Event name] ([Registration status])");
+  assert.equal(thanksPreview("Your customer ID is {{customer_id}}.", "X-1"), "Your customer ID is C-0042.");
   const html = render({ value: "Thanks! Your reference is {{confirmation}}.", eventLinked: false });
   assert.match(html, /data-thanks-preview[^>]*>Guests see: <span[^>]*>Thanks! Your reference is VOLQA-7K3QX\.<\/span>/);
   assert.match(html, /<textarea[^>]*>Thanks! Your reference is \{\{confirmation\}\}\.<\/textarea>/, "the saved text keeps its format");

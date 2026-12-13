@@ -7,6 +7,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { Inbox, useInboxPoll } from "./components/Inbox";
 import { MiniApps } from "./components/MiniApps";
 import { Events } from "./components/Events";
+import { People } from "./components/People";
 import { Palette } from "./components/Palette";
 import { Preview } from "./preview/Preview";
 import { Settings } from "./components/Settings";
@@ -33,6 +34,7 @@ function Shell() {
   const inbox = useApp((s) => s.inbox);
   const miniApps = useApp((s) => s.miniApps);
   const events = useApp((s) => s.events);
+  const people = useApp((s) => s.people);
   const canvasReady = useWorkflows((s) => s.currentId !== null || s.startup.status === "loaded");
 
   return (
@@ -45,6 +47,8 @@ function Shell() {
           <MiniApps />
         ) : events ? (
           <Events />
+        ) : people ? (
+          <People />
         ) : (
           <>
             <Topbar />
