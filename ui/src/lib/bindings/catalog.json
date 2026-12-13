@@ -703,6 +703,20 @@
           "title": "To",
           "type": "string",
           "x-widget": "mini_app_email_field"
+        },
+        "waitlistBody": {
+          "default": "Hi,\n\n{% if event %}{{ event.name }}{% else %}The event{% endif %} is full, so you're on the waitlist{% if position %}, number **{{ position }}** in line{% endif %}. We'll email you if a seat frees up.",
+          "description": "Use {{ position }} for their place in line.",
+          "title": "Message (waitlisted)",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "waitlistSubject": {
+          "default": "You're on the waitlist{% if event %} for {{ event.name }}{% endif %}",
+          "description": "Sent when the event was full and the record joined its waitlist: its status is waitlisted.",
+          "title": "Subject (waitlisted)",
+          "type": "string",
+          "x-widget": "template"
         }
       },
       "type": "object",
@@ -715,6 +729,8 @@
         "body",
         "fullSubject",
         "fullBody",
+        "waitlistSubject",
+        "waitlistBody",
         "onFailure"
       ],
       "x-summary": "miniApp"
@@ -983,6 +999,12 @@
       {
         "id": "record",
         "label": "Record",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "event",
+        "label": "Event",
         "type": "object",
         "multiple": false
       },

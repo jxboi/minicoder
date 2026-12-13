@@ -32,6 +32,7 @@ pub mod replies;
 pub mod routines;
 pub mod summary;
 mod vectors;
+pub mod waitlist;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -177,6 +178,7 @@ const MIGRATIONS: &[&str] = &[
     chats::MIGRATION,
     people::MIGRATION,
     lists::MIGRATION,
+    events::MIGRATION_WAITLIST,
 ];
 
 /// Work a migration needs that SQL alone can't do, run in the same

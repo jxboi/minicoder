@@ -882,12 +882,17 @@ impl Store {
         let rev = revision_in(&tx, record.app_id, Some(record.revision))?;
         let mut values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
         check_gate(&tx, &rev, &values)?;
-        let seating = match pick_event(&tx, &rev, &mut values, now)? {
+        let mut overflow = None;
+        let mut seating = match pick_event(&tx, &rev, &mut values, now)? {
             None => None,
             Some(event) => {
                 let seats = events::seats_for(event.seats_by.as_deref(), &values);
                 let seating = events::take_seats(&tx, &event, seats, now)?;
+                // An event with a waitlist replaces the form's When full.
+                let waits =
+                    event.overflow_list.is_some() && seating.reason == Some(FullReason::NoSeats);
                 if seating.status == RecordStatus::Full
+                    && !waits
                     && rev.settings.event.when_full == WhenFull::Refuse
                     && matches!(record.source, RecordSource::Page | RecordSource::Practice)
                 {
@@ -895,6 +900,9 @@ impl Store {
                         &event.name,
                         seating.reason,
                     )));
+                }
+                if waits {
+                    overflow = Some(event);
                 }
                 Some(seating)
             }
@@ -905,20 +913,26 @@ impl Store {
             |r| r.get(0),
         )?;
         let confirmation = issue_number(&tx, record.app_id, &name, &rev.settings.confirmation)?;
-        // Its person, found or made in the same transaction. A practice
-        // submission from **Try it** is the organiser's, not a guest's.
-        let person = match record.source {
-            RecordSource::Practice => None,
-            _ => {
-                let people = &rev.settings.people;
-                let c = crate::people::contact(&rev.fields, people, &values);
-                crate::people::link(&tx, people.match_by, &c, now)?
-            }
+        // Its person, found or made in the same transaction. Practice
+        // submissions too, so **Try it** behaves as the page will: a
+        // waitlist needs a person to put in line.
+        let person = {
+            let people = &rev.settings.people;
+            let c = crate::people::contact(&rev.fields, people, &values);
+            crate::people::link(&tx, people.match_by, &c, now)?
         };
         if let Some((_, customer_id)) = &person
             && rev.settings.people.customer_id
         {
             values.insert("customer_id".into(), Value::String(customer_id.clone()));
+        }
+        // Past the quota with a waitlist: it waits (Phase 4). Without a
+        // person to put in line, it stays full.
+        let overflow = overflow.filter(|_| person.is_some());
+        if overflow.is_some()
+            && let Some(s) = seating.as_mut()
+        {
+            s.status = RecordStatus::Waitlisted;
         }
         let out = MiniAppRecord {
             id: uuid::Uuid::new_v4().to_string(),
@@ -956,6 +970,20 @@ impl Store {
                 out.person_id,
             ],
         )?;
+        if let (Some(event), Some(person)) = (&overflow, &out.person_id) {
+            crate::waitlist::join(
+                &tx,
+                event,
+                person,
+                &out.id,
+                &crate::lists::ChangeContext {
+                    reason: &format!("waiting for a seat on {}", event.name),
+                    run_id: record.source_run,
+                    workflow_id: record.source_workflow,
+                },
+                now,
+            )?;
+        }
         // The runs it starts, in the same transaction: a crash keeps both
         // or neither. Imported records arrived earlier and start none.
         let slug: String = tx.query_row(
@@ -1435,8 +1463,10 @@ impl Store {
     }
 
     /// Deletes one record. Its confirmation number is never given out
-    /// again, and the seats it held go back to its event. That doesn't
-    /// confirm a `full` record by itself.
+    /// again, and the seats it held go back to its event, where its
+    /// waitlist moves up into them in the same transaction (Phase 4). A
+    /// `full` record is never confirmed by this; a `waitlisted` one leaves
+    /// its list.
     pub fn delete_record(&self, id: &str) -> Result<()> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let held: Option<(Option<String>, i64)> = tx
@@ -1449,11 +1479,15 @@ impl Store {
         let Some((event_id, seats)) = held else {
             return Err(StoreError::Invalid(format!("record `{id}` not found")));
         };
+        let now = now_ms();
+        crate::waitlist::record_deleted(&tx, id, now)?;
         tx.execute("DELETE FROM mini_app_records WHERE id = ?1", [id])?;
         if let Some(event_id) = event_id
             && seats > 0
         {
             events::give_back(&tx, &event_id, seats)?;
+            // The freed seats go to the waitlist, in this transaction.
+            crate::waitlist::promote(&tx, &event_id, now)?;
         }
         tx.commit()?;
         Ok(())

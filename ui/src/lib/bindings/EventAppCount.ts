@@ -3,7 +3,7 @@
 /**
  * One mini app's records for an event, for the event's own page.
  */
-export type EventAppCount = { appId: string, appName: string, records: number, confirmed: number, noSeats: number, closed: number, 
+export type EventAppCount = { appId: string, appName: string, records: number, confirmed: number, noSeats: number, closed: number, waitlisted: number, 
 /**
  * Seats its `confirmed` records hold.
  */

@@ -341,7 +341,7 @@ function Tile({ label, value, hint, data }: { label: string; value: string; hint
 
 function Totals({ data }: { data: Overview }) {
   const t = data.totals;
-  const seated = data.events.length > 0 || t.confirmed + t.full > 0;
+  const seated = data.events.length > 0 || t.confirmed + t.full + t.waitlisted > 0;
   return (
     <div className="overview-tiles" aria-label="Totals">
       <Tile
@@ -354,6 +354,7 @@ function Totals({ data }: { data: Overview }) {
       <Tile label="Last 7 days" value={amount(t.week)} data="week" />
       <Tile label="Latest" value={t.latestAt == null ? "—" : relativeTime(t.latestAt)} hint={t.latestAt == null ? null : new Date(t.latestAt).toLocaleString()} data="latest" />
       {seated && <Tile label="Got a seat" value={amount(t.confirmed)} hint={t.full ? `${amount(t.full)} arrived full or closed` : "None turned away"} data="confirmed" />}
+      {t.waitlisted > 0 && <Tile label="On the waitlist" value={amount(t.waitlisted)} hint="Waiting for a seat, in order" data="waitlisted" />}
     </div>
   );
 }
@@ -466,6 +467,11 @@ function EventCard({ seats: s, countLabel }: { seats: EventSeats; countLabel: st
         {s.records} {s.records === 1 ? "record" : "records"} here
         {countLabel && s.countSum != null ? `, ${amount(s.countSum)} ${countLabel.toLowerCase()}` : ""}
       </p>
+      {(e.overflowList || e.waitlisted > 0) && (
+        <p className="text-[11.5px] text-[var(--accent)]" data-waitlisted>
+          Waitlist ({e.waitlisted})
+        </p>
+      )}
       <p className={clsx("text-[11.5px]", turned ? "text-[var(--warn)]" : "text-subtle")} data-turned-away>
         {turned === 0
           ? "None arrived when it was full or closed"

@@ -23,7 +23,9 @@ pub const BY: &[&str] = &["email", "record", "customer_id", "person"];
 /// What **List changed** fires on.
 pub const CHANGES: &[&str] = &["any", "joined", "left", "promoted", "expired"];
 /// **List changed**'s outputs.
-pub const CHANGED_PORTS: &[&str] = &["change", "person", "list", "position", "record", "reason"];
+pub const CHANGED_PORTS: &[&str] = &[
+    "change", "person", "list", "position", "record", "event", "reason",
+];
 
 fn list_of(config: &Value) -> Result<&str, NodeError> {
     match config["list"].as_str().map(str::trim) {
@@ -333,6 +335,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         port("list", "List", Object),
                         port("position", "Position", Number),
                         port("record", "Record", Object),
+                        port("event", "Event", Object),
                         port("reason", "Reason", Text),
                     ],
                 ),

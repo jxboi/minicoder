@@ -377,7 +377,7 @@ pub(crate) fn backfill(tx: &Connection) -> Result<()> {
     let rows: Vec<(String, String, i64, String, i64)> = {
         let mut stmt = tx.prepare(
             "SELECT id, app_id, revision, \"values\", created_at FROM mini_app_records
-             WHERE person_id IS NULL AND source != 'practice'
+             WHERE person_id IS NULL
              ORDER BY created_at, rowid",
         )?;
         stmt.query_map([], |r| {
@@ -1162,7 +1162,7 @@ mod tests {
         // Nothing to match by: not linked.
         let d = sign_up(&store, &survey, json!({"name": "Someone"}));
         assert_eq!(d.person_id, None);
-        // Practice submissions are the organiser's.
+        // Practice submissions are linked too, as the page will link them.
         let e = sign_up_from(
             &store,
             &rsvp,
@@ -1170,9 +1170,9 @@ mod tests {
             RecordSource::Practice,
             None,
         );
-        assert_eq!(e.person_id, None);
-        assert_eq!(store.people(None).unwrap().len(), 1);
-        assert_eq!(store.people(Some("EXAMPLE")).unwrap().len(), 1);
+        assert!(e.person_id.is_some());
+        assert_eq!(store.people(None).unwrap().len(), 2);
+        assert_eq!(store.people(Some("ADA@")).unwrap().len(), 1);
         assert!(store.people(Some("nobody")).unwrap().is_empty());
     }
 
@@ -1349,7 +1349,9 @@ mod tests {
             store
                 .conn
                 .execute_batch(&format!(
-                    "DROP TABLE lists; DROP TABLE list_members; DROP TABLE list_member_changes;
+                    "ALTER TABLE events DROP COLUMN overflow_list; ALTER TABLE events DROP COLUMN strict_order;
+                     ALTER TABLE events DROP COLUMN carry_over;
+                     DROP TABLE lists; DROP TABLE list_members; DROP TABLE list_member_changes;
                      ALTER TABLE mini_app_starts DROP COLUMN kind;
                      DROP TABLE people; DROP TABLE people_numbers; DROP TABLE people_counter;
                      DROP TABLE run_people; DROP INDEX mini_app_records_by_person;

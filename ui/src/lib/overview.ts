@@ -144,6 +144,7 @@ export function summarize(app: MiniApp, all: MiniAppRecord[], events: Event[], q
           confirmed: rs.filter((r) => r.status === "confirmed").length,
           noSeats: rs.filter((r) => r.reason === "no_seats").length,
           closed: rs.filter((r) => r.reason === "closed").length,
+          waitlisted: rs.filter((r) => r.status === "waitlisted").length,
           countSum: rs.length ? sumOf(rs) : null,
         },
       ];
@@ -159,6 +160,7 @@ export function summarize(app: MiniApp, all: MiniAppRecord[], events: Event[], q
       countSum: sumOf(records),
       confirmed: records.filter((r) => r.status === "confirmed").length,
       full: records.filter((r) => r.status === "full").length,
+      waitlisted: records.filter((r) => r.status === "waitlisted").length,
     },
     countBy,
     series,

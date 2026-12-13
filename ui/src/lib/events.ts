@@ -272,6 +272,9 @@ export function oneOffEventDraft(
       opens: null,
       closes: null,
       closed: false,
+      overflowList: null,
+      strictOrder: false,
+      carryOver: [],
     },
   };
 }

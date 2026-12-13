@@ -227,10 +227,23 @@ impl MiniApps {
                 record.confirmation, field.label
             ));
         }
-        let (subject, body) = flow_nodes::nodes::mini_app::compose(
+        let waitlisted = (
+            if req.waitlist_subject.is_empty() {
+                flow_nodes::nodes::mini_app::WAITLISTED_SUBJECT
+            } else {
+                &req.waitlist_subject
+            },
+            if req.waitlist_body.is_empty() {
+                flow_nodes::nodes::mini_app::WAITLISTED_BODY
+            } else {
+                &req.waitlist_body
+            },
+        );
+        let (subject, body) = flow_nodes::nodes::mini_app::compose_all(
             &submission,
             (&req.subject, &req.body),
             (&req.full_subject, &req.full_body),
+            waitlisted,
         )
         .map_err(|e| e.0)?;
         let workflow = (!req.run.workflow_id.is_empty()).then_some(req.run.workflow_id);
@@ -343,10 +356,18 @@ impl MiniApps {
                 Ok((settings, event))
             })
             .await?;
+        let position = match record.status {
+            Some(RecordStatus::Waitlisted) => {
+                let id = record.id.clone();
+                self.db.call(move |s| s.waitlist_position(&id)).await?
+            }
+            _ => None,
+        };
         let message = match (record.status, &event) {
             (Some(RecordStatus::Full), Some(e)) => {
                 flow_store::mini_apps::full_message(&e.name, record.reason)
             }
+            (Some(RecordStatus::Waitlisted), Some(e)) => waitlist_message(&e.name, position),
             _ => fill_thanks(&settings.thanks, &record, event.as_ref()),
         };
         Ok(Submitted {
@@ -442,7 +463,10 @@ impl MiniApps {
 
     pub async fn delete_record(&self, id: &str) -> AppResult<()> {
         let id = id.to_string();
-        self.db.call(move |s| s.delete_record(&id)).await
+        self.db.call(move |s| s.delete_record(&id)).await?;
+        // Promotions it made owe List changed runs.
+        self.start_owed().await;
+        Ok(())
     }
 }
 
@@ -487,7 +511,10 @@ pub(crate) fn submission_of(
         Some(status) => format!("{} from {source}, {}", record.confirmation, status.as_str()),
         None => format!("{} from {source}", record.confirmation),
     };
-    Ok((submission(&whole, event), detail))
+    let mut out = submission(&whole, event);
+    // A waitlisted record's place in line (Phase 4), for templates.
+    out["position"] = serde_json::json!(s.waitlist_position(&record.id)?);
+    Ok((out, detail))
 }
 
 /// What a start's run gets as input, and its one-line detail: a record as
@@ -500,7 +527,15 @@ pub fn start_input(
 ) -> flow_store::Result<(Value, String)> {
     match kind {
         flow_store::mini_apps::StartKind::Record => submission_of(s, &s.record(id)?),
-        flow_store::mini_apps::StartKind::ListChange => s.list_change_submission(id),
+        flow_store::mini_apps::StartKind::ListChange => {
+            let (mut input, detail) = s.list_change_submission(id)?;
+            // The event the record is for now: after a carry-over, the new one.
+            input["event"] = match input["record"]["eventId"].as_str() {
+                Some(e) => event_json(&s.event(e)?),
+                None => Value::Null,
+            };
+            Ok((input, detail))
+        }
     }
 }
 
@@ -1024,12 +1059,26 @@ pub fn add_from_page(
         (Some(RecordStatus::Full), Some(e)) => {
             flow_store::mini_apps::full_message(&e.name, record.reason)
         }
+        (Some(RecordStatus::Waitlisted), Some(e)) => {
+            waitlist_message(&e.name, s.waitlist_position(&record.id).ok().flatten())
+        }
         _ => fill_thanks(&app.settings.thanks, &record, event.as_ref()),
     };
     Ok(Some((record, message)))
 }
 
-/// `confirmed`, `full (no seats)` or `full (closed)`; empty with no event.
+/// What a guest is told when their sign-up joined the waitlist.
+pub fn waitlist_message(event: &str, position: Option<i64>) -> String {
+    match position {
+        Some(n) => format!(
+            "{event} is full, so you're on the waitlist: number {n} in line. We'll let you know if a seat frees up."
+        ),
+        None => format!("{event} is full, so you're on the waitlist."),
+    }
+}
+
+/// `confirmed`, `full (no seats)`, `full (closed)` or `waitlisted`; empty
+/// with no event.
 pub fn status_text(r: &MiniAppRecord) -> String {
     match (r.status, r.reason) {
         (None, _) => String::new(),
@@ -1037,6 +1086,7 @@ pub fn status_text(r: &MiniAppRecord) -> String {
         (Some(RecordStatus::Full), Some(events::FullReason::NoSeats)) => "full (no seats)".into(),
         (Some(RecordStatus::Full), Some(events::FullReason::Closed)) => "full (closed)".into(),
         (Some(RecordStatus::Full), None) => "full".into(),
+        (Some(RecordStatus::Waitlisted), _) => "waitlisted".into(),
     }
 }
 

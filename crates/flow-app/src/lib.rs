@@ -245,7 +245,7 @@ impl AppServices {
         let mail =
             mail::Mail::new(db.clone(), &vault, microsoft, data_dir.clone()).with_google(google);
         let notion = notion::Notion::new(db.clone(), &vault, notion_api);
-        let events = events::Events::new(db.clone());
+        let events = events::Events::new(db.clone()).with_apps(mini_apps.clone());
         let people = people::People::new(db.clone());
         let lists = lists::Lists::new(db.clone(), mini_apps.clone());
         let trigger_settings_path = data_dir.map(|d| d.join("trigger-settings.json"));

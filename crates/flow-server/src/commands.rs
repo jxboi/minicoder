@@ -860,6 +860,21 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.events.delete(&id).await?)
         }
+        // Waitlists (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4)
+        "event_waitlist" => {
+            let Id { id } = args(body)?;
+            ok(s.events.waitlist(&id).await?)
+        }
+        "event_promote" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Promote {
+                id: String,
+                person_id: String,
+            }
+            let Promote { id, person_id } = args(body)?;
+            ok(s.events.promote(&id, &person_id).await?)
+        }
         // People (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1)
         "people_list" => {
             #[derive(Deserialize, Default)]

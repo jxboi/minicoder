@@ -2717,6 +2717,7 @@ select.field {
 .mini-app-status { padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 500; white-space: nowrap; }
 .mini-app-status[data-status="confirmed"] { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 .mini-app-status[data-status="full"] { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.mini-app-status[data-status="waitlisted"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .mini-app-full { margin-top: 16px; padding: 14px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 13px; }
 .btn-danger { display: inline-flex; height: 28px; align-items: center; padding: 0 12px; border-radius: 6px; background: var(--danger); color: #fff; font-weight: 500; }
 .btn-danger:hover { background: color-mix(in srgb, var(--danger) 88%, black); }
@@ -2948,3 +2949,5 @@ select.field {
 .list-change-tag[data-kind="left"] { color: var(--danger); }
 .list-change-tag[data-kind="promoted"] { color: var(--accent); }
 .data-table tr[data-dragging] td { opacity: 0.4; }
+/* An event's waitlist, under its summary (people and lists, Phase 4). */
+.event-waitlist { margin: 12px 20px 0; max-width: 600px; }

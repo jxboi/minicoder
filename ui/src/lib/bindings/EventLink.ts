@@ -5,7 +5,12 @@ import type { WhenFull } from "./WhenFull";
 /**
  * How a mini app links to events, in its settings.
  */
-export type EventLink = { mode: EventMode, 
+export type EventLink = { 
+/**
+ * **Carry over without asking** (Phase 4): a waitlisted record may move
+ * to another event its event carries over to. On by default.
+ */
+carryOver: boolean, mode: EventMode, 
 /**
  * For **One event**: the event every record is for.
  */

@@ -78,6 +78,9 @@ pub struct SummaryTotals {
     pub confirmed: i64,
     #[ts(type = "number")]
     pub full: i64,
+    /// Records waiting on a waitlist (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+    #[ts(type = "number")]
+    pub waitlisted: i64,
 }
 
 /// One bar of the chart: records received in `[start, end)`, by source.
@@ -141,6 +144,9 @@ pub struct EventCount {
     /// Arrived when registration was closed.
     #[ts(type = "number")]
     pub closed: i64,
+    /// Waiting on the event's waitlist.
+    #[ts(type = "number")]
+    pub waitlisted: i64,
     pub count_sum: Option<f64>,
 }
 
@@ -174,6 +180,8 @@ pub struct EventAppCount {
     pub no_seats: i64,
     #[ts(type = "number")]
     pub closed: i64,
+    #[ts(type = "number")]
+    pub waitlisted: i64,
     /// Seats its `confirmed` records hold.
     #[ts(type = "number")]
     pub seats: i64,
@@ -343,7 +351,7 @@ impl Store {
                 &format!(
                     "SELECT COUNT(*), TOTAL(r.created_at >= ?), TOTAL(r.created_at >= ?),
                             MAX(r.created_at), {}, TOTAL(r.status = 'confirmed'),
-                            TOTAL(r.status = 'full')
+                            TOTAL(r.status = 'full'), TOTAL(r.status = 'waitlisted')
                      FROM mini_app_records r WHERE {}",
                     sum.sql, filter.sql
                 ),
@@ -357,6 +365,7 @@ impl Store {
                         count_sum: row.get(4)?,
                         confirmed: row.get::<_, f64>(5)? as i64,
                         full: row.get::<_, f64>(6)? as i64,
+                        waitlisted: row.get::<_, f64>(7)? as i64,
                     })
                 },
             )?
@@ -451,7 +460,8 @@ impl Store {
             let mut stmt = tx.prepare(&format!(
                 "SELECT r.event_id, COUNT(*), TOTAL(r.status = 'confirmed'),
                         TOTAL(r.status = 'full' AND r.reason = 'no_seats'),
-                        TOTAL(r.status = 'full' AND r.reason = 'closed'), {}
+                        TOTAL(r.status = 'full' AND r.reason = 'closed'), {},
+                        TOTAL(r.status = 'waitlisted')
                  FROM mini_app_records r
                  WHERE r.event_id IS NOT NULL AND {}
                  GROUP BY r.event_id ORDER BY COUNT(*) DESC, r.event_id",
@@ -465,6 +475,7 @@ impl Store {
                     no_seats: row.get::<_, f64>(3)? as i64,
                     closed: row.get::<_, f64>(4)? as i64,
                     count_sum: row.get(5)?,
+                    waitlisted: row.get::<_, f64>(6)? as i64,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?
@@ -502,7 +513,8 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT r.app_id, COALESCE(a.name, ''), COUNT(*), TOTAL(r.status = 'confirmed'),
                     TOTAL(r.status = 'full' AND r.reason = 'no_seats'),
-                    TOTAL(r.status = 'full' AND r.reason = 'closed'), TOTAL(r.seats)
+                    TOTAL(r.status = 'full' AND r.reason = 'closed'), TOTAL(r.seats),
+                    TOTAL(r.status = 'waitlisted')
              FROM mini_app_records r LEFT JOIN mini_apps a ON a.id = r.app_id
              WHERE r.event_id = ?1
              GROUP BY r.app_id ORDER BY COUNT(*) DESC, a.name",
@@ -516,6 +528,7 @@ impl Store {
                 no_seats: row.get::<_, f64>(4)? as i64,
                 closed: row.get::<_, f64>(5)? as i64,
                 seats: row.get::<_, f64>(6)? as i64,
+                waitlisted: row.get::<_, f64>(7)? as i64,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

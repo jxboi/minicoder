@@ -52,4 +52,23 @@ open: boolean,
 /**
  * Records saved for it, `confirmed` or `full`.
  */
-records: number, createdAt: number, updatedAt: number, };
+records: number, createdAt: number, updatedAt: number, 
+/**
+ * **When full, add to**: an ordered list sign-ups past the quota join
+ * (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+ */
+overflowList: string | null, 
+/**
+ * Promotion stops at the first member who doesn't fit instead of
+ * skipping ahead.
+ */
+strictOrder: boolean, 
+/**
+ * **Also offer seats on**: other events, in order, whose freed seats
+ * this event's waitlist may take when theirs has nobody who fits.
+ */
+carryOver: Array<string>, 
+/**
+ * Records waiting on its waitlist.
+ */
+waitlisted: number, };

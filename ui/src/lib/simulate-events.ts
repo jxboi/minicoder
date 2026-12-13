@@ -7,7 +7,7 @@ import type { Event, EventDraft } from "./types";
 
 export const EVENTS_KEY = "minicoder.dev.events";
 
-type Stored = Omit<Event, "seatsLeft" | "open" | "records">;
+type Stored = Omit<Event, "seatsLeft" | "open" | "records" | "waitlisted">;
 
 function load(): Stored[] {
   try {
@@ -22,10 +22,14 @@ const store = (list: Stored[]) => localStorage.setItem(EVENTS_KEY, JSON.stringif
 
 /** Records per event, from the mini apps simulator, so this file needn't load it. */
 function recordCounts(): Map<string, number> {
+  return countRecords(() => true);
+}
+
+function countRecords(keep: (r: { status?: string | null }) => boolean): Map<string, number> {
   const counts = new Map<string, number>();
   try {
     const db = JSON.parse(localStorage.getItem("minicoder.dev.miniApps") ?? "null");
-    for (const r of db?.records ?? []) if (r.eventId) counts.set(r.eventId, (counts.get(r.eventId) ?? 0) + 1);
+    for (const r of db?.records ?? []) if (r.eventId && keep(r)) counts.set(r.eventId, (counts.get(r.eventId) ?? 0) + 1);
   } catch {
     // No records yet.
   }
@@ -38,6 +42,10 @@ function view(e: Stored, counts: Map<string, number>, now = Date.now()): Event {
     seatsLeft: e.quota == null ? null : Math.max(0, e.quota - e.seatsTaken),
     open: registrationOpen(e, now),
     records: counts.get(e.id) ?? 0,
+    overflowList: e.overflowList ?? null,
+    strictOrder: e.strictOrder ?? false,
+    carryOver: e.carryOver ?? [],
+    waitlisted: countRecords((r) => r.status === "waitlisted").get(e.id) ?? 0,
   };
 }
 
@@ -104,6 +112,9 @@ export async function save(d: EventDraft): Promise<Event> {
     opensAt,
     closesAt,
     closed: d.closed,
+    overflowList: d.overflowList ?? null,
+    strictOrder: d.strictOrder ?? false,
+    carryOver: d.carryOver ?? [],
     updatedAt: now,
   };
   let saved: Stored;

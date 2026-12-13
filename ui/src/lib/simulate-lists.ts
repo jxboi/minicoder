@@ -179,3 +179,38 @@ export async function history(id: string, personId?: string | null): Promise<Mem
       return { id: c.id, listId: l.id, personId: c.personId, personName: p.name, customerId: p.customerId, change: c.change, reason: c.reason, runId: null, at: c.at };
     });
 }
+
+/** A sign-up past the quota joins an event's waitlist (Phase 4). */
+export function joinOverflow(listId: string, personId: string, recordId: string) {
+  const lists = load();
+  const l = lists.find((x) => x.id === listId);
+  if (!l) return;
+  const position = l.members.filter((x) => x.state === "active").length + 1;
+  const m = l.members.find((x) => x.personId === personId);
+  if (m) Object.assign(m, { state: "active", position, source: "overflow", recordId, addedAt: Date.now() });
+  else l.members.push({ personId, recordId, state: "active", position, source: "overflow", addedAt: Date.now() });
+  change(l, personId, "joined", "waiting for a seat");
+  store(lists);
+}
+
+/** Takes the member waiting with `recordId` off the list as `state`. */
+export function settle(recordId: string, state: "promoted" | "left", reason: string) {
+  const lists = load();
+  for (const l of lists) {
+    const m = l.members.find((x) => x.recordId === recordId && x.state === "active");
+    if (!m) continue;
+    m.state = state;
+    closeUp(l);
+    change(l, m.personId, state === "promoted" ? "promoted" : "left", reason);
+  }
+  store(lists);
+}
+
+/** The active members of a list with a record, in order. */
+export function waiting(listId: string): { personId: string; recordId: string; position: number }[] {
+  const l = load().find((x) => x.id === listId);
+  return (l?.members ?? [])
+    .filter((m) => m.state === "active" && m.recordId)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map((m) => ({ personId: m.personId, recordId: m.recordId!, position: m.position ?? 0 }));
+}

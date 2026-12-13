@@ -11,4 +11,8 @@ noSeats: number,
 /**
  * Arrived when registration was closed.
  */
-closed: number, countSum: number | null, };
+closed: number, 
+/**
+ * Waiting on the event's waitlist.
+ */
+waitlisted: number, countSum: number | null, };
