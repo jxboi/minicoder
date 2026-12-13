@@ -37,13 +37,18 @@ export async function simulateChat<T extends ChatInput>(input: T, api: Api): Pro
         items.push({ kind: input.scope, id: "", created: true, detail: prompt, name });
       }
     } else {
-      if (target?.kind === "event" || /workshop|event|seats|capacity/i.test(prompt)) add("event", "Coding workshop");
-      if (target?.kind === "app" || /registration form|feedback|mini app|dietary/i.test(prompt)) add("app", /feedback/i.test(prompt) ? "Feedback" : "Workshop registration");
+      if (target?.kind === "event" || /workshop|event|seats|capacity/i.test(prompt)) add("event", /christmas/i.test(prompt) ? "Christmas event" : "Coding workshop");
+      if (target?.kind === "app" || /registration form|feedback|mini app|dietary/i.test(prompt)) add("app", /feedback/i.test(prompt) ? "Feedback" : /christmas/i.test(prompt) ? "Christmas registration" : "Workshop registration");
       if (target?.kind === "workflow" || /workflow|email|summarize/i.test(prompt) || !items.length) add("workflow", /email/i.test(prompt) ? "Registration confirmation" : "Daily summary");
     }
     chat.title ||= prompt.slice(0, 54);
     chat.pending = !items.length ? null : items.some((i) => !i.created) ? ["Review the simulated changes."] : [];
-    chat.messages.push({ request, prompt, target, items, reply: items.length ? "Saved in the browser simulator." : "Continue in Chat to build connected items." });
+    let reply = items.length ? "Saved in the browser simulator." : "Continue in Chat to build connected items.";
+    // Like flow-app's planner: there is no waitlist yet, so sign-ups past the quota are saved as Full.
+    if (items.some((i) => i.kind === "app") && /wait ?list/i.test(prompt)) {
+      reply += " There's no waitlist yet, so people past the quota are saved as Full, with no waitlist.";
+    }
+    chat.messages.push({ request, prompt, target, items, reply });
   }
   if (input.action === "resolve" && chat.pending) {
     const turn = chat.messages.at(-1)!;
@@ -57,7 +62,8 @@ export async function simulateChat<T extends ChatInput>(input: T, api: Api): Pro
       if (item.kind === "event") {
         const previous = (await api.listEvents()).find((e) => e.id === item.id);
         const draft = previous ? draftOf(previous) : { ...blankEventDraft(), name: item.name };
-        draft.quota = Number(turn.prompt.match(/\d{2,}/)?.[0] ?? draft.quota);
+        const places = turn.prompt.match(/(\d+)\s*(?:places|seats|spots|guests)/i) ?? turn.prompt.match(/\d{2,}/);
+        draft.quota = Number(places?.[1] ?? places?.[0] ?? draft.quota);
         const event = await api.saveEvent(draft);
         item.name = event.name;
         eventId = item.id = event.id;

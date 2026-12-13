@@ -32,3 +32,17 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_RECORD_VIDEO=1 node ui/
 4. Retain the screenshots, snapshots and video, then follow [cleanup](../SKILL.md#cleanup).
 
 Recorded in Chrome 158 on macOS with the Rust backend and a scripted model. [Mini app prompt](../../../../docs/media/ai-mini-app.jpg) · [Generated fields](../../../../docs/media/ai-mini-app-created.jpg) · [Event clarification](../../../../docs/media/ai-event-question.jpg) · [Saved event](../../../../docs/media/ai-event-created.jpg) · [Dark theme](../../../../docs/media/ai-event-dark.jpg) · [Chat handoff](../../../../docs/media/ai-connected.jpg) · [Walkthrough](../../../../docs/media/module-ai-walkthrough.mp4)
+
+## Settings the app doesn't have
+
+Start a fresh seeded [Rust-backed browser server](../SKILL.md#browser-with-rust-backend) and run the scripted Christmas request from [the people and lists plan](../../../../docs/PEOPLE-AND-LISTS-PLAN.md#phase-0-chat-only-uses-settings-that-exist).
+
+```bash
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_SCREENCAST=1 node ui/tests/chat-waitlist.browser.cjs http://127.0.0.1:15317 /absolute/path/to/evidence
+```
+
+1. The model answers with `whenFull: "waitlist"`. Expect a reply naming the setting and its choices: *‘When the event is full’ on the form “Christmas registration” can be Tell them or Refuse; the AI asked for ‘waitlist’.* No serde text is shown, and no event or form is saved.
+2. Rephrased, the model uses `tell`. Expect a 30-place event, a form linked to it with **When the event is full** set to keep the attempt, and a reply saying there's no waitlist yet.
+3. Keep the light and dark screenshots and the screencast frames. Follow [cleanup](../SKILL.md#cleanup).
+
+Recorded in Chrome 159 on macOS with the Rust backend and a scripted model. [Readable error](../../../../docs/media/people-p0-01-readable-error.jpg) · [No-waitlist reply](../../../../docs/media/people-p0-02-no-waitlist-reply.jpg) · [Form setting](../../../../docs/media/people-p0-03-form-when-full.jpg) · [Dark theme](../../../../docs/media/people-p0-04-form-dark.jpg) · [Walkthrough](../../../../docs/media/people-p0-walkthrough.mp4)

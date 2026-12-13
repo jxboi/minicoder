@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 pub mod cases;
 pub mod chats;
+pub mod choice;
 pub mod digest;
 pub mod events;
 pub mod failures;
