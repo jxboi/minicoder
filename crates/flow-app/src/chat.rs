@@ -31,6 +31,7 @@ pub enum Request {
         prompt: String,
         zone: String,
         target: Option<Target>,
+        scope: Option<CreateScope>,
     },
     Resolve {
         id: String,
@@ -38,6 +39,23 @@ pub enum Request {
         accept: bool,
         confirmed: bool,
     },
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CreateScope {
+    App,
+    Event,
+}
+
+impl CreateScope {
+    fn allows(self, operations: &[Operation]) -> bool {
+        let kind = match self {
+            Self::App => "app",
+            Self::Event => "event",
+        };
+        matches!(operations, [op] if op.kind == kind && op.id.is_empty())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -206,12 +224,25 @@ async fn prepare(
     turn: &mut Turn,
     history: &[Turn],
     zone: &str,
+    scope: Option<CreateScope>,
 ) -> std::result::Result<Option<Pending>, CopilotError> {
-    let context = json!({"workspace":ws.context,"now":chrono::Utc::now().to_rfc3339(),"zone":zone,
+    let mut context = json!({"workspace":ws.context,"now":chrono::Utc::now().to_rfc3339(),"zone":zone,
         "history":&history[history.len().saturating_sub(12)..],"latest":turn});
-    let mut plan: Plan = c.chat_plan(SYSTEM, context, schema()).await?;
+    let system = if let Some(scope) = scope {
+        context["createOnly"] = json!(scope);
+        format!(
+            "{SYSTEM}\nThis composer creates exactly one NEW item of the createOnly kind. Interpret the description as that kind. If the request requires other items, multiple creations or edits, return no operations and suggest Continue in Chat. Never fulfill just part of a connected request."
+        )
+    } else {
+        SYSTEM.to_owned()
+    };
+    let mut plan: Plan = c.chat_plan(&system, context, schema()).await?;
     turn.reply = plan.reply;
     if plan.operations.is_empty() {
+        return Ok(None);
+    }
+    if scope.is_some_and(|kind| !kind.allows(&plan.operations)) {
+        turn.reply = "This composer creates one new item. Continue in Chat to edit or build connected items.".into();
         return Ok(None);
     }
     let mut p = Pending {
@@ -602,7 +633,11 @@ pub async fn handle(
             prompt,
             zone,
             target,
+            scope,
         } => {
+            if scope.is_some() && target.is_some() {
+                return Err("Creation cannot target an existing item.".into());
+            }
             if prompt.trim().is_empty() {
                 return Err("Describe what you want to build.".into());
             }
@@ -632,7 +667,7 @@ pub async fn handle(
             chat.pending = match c
                 .tracked(
                     Some(&request),
-                    prepare(c, ws, &mut turn, &chat.messages, &zone),
+                    prepare(c, ws, &mut turn, &chat.messages, &zone, scope),
                 )
                 .await
             {
@@ -700,6 +735,23 @@ pub async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creation_scope_only_allows_one_new_item_of_the_requested_kind() {
+        let op = |kind: &str, id: &str| -> Operation {
+            serde_json::from_value(json!({"kind":kind,"id":id,"name":"Test","detail":"","patch":"{}","instruction":""})).unwrap()
+        };
+        for (scope, kind, other) in [
+            (CreateScope::App, "app", "event"),
+            (CreateScope::Event, "event", "app"),
+        ] {
+            assert!(scope.allows(&[op(kind, "")]));
+            assert!(!scope.allows(&[op(kind, "existing")]));
+            assert!(!scope.allows(&[op(other, "")]));
+            assert!(!scope.allows(&[op("workflow", "")]));
+            assert!(!scope.allows(&[op(kind, ""), op(other, "")]));
+        }
+    }
 
     fn example(s: &Store) -> (Pending, Turn) {
         let event = EventDraft {

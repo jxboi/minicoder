@@ -4,6 +4,7 @@ Start with the control or result the user named.
 
 | What the user sees | Recipe | Entry point |
 | --- | --- | --- |
+| **Mini apps** or **Events** → **Create with AI**, **Continue in Chat** | [Create one item inside a module](chat.md#create-one-item-inside-a-module) | Browser with Rust backend and loopback model |
 | **Chat**, **New chat**, **Edit in Chat**, **Apply changes**, **Discard** | [Create and revise connected items](chat.md) | Browser with Rust backend and loopback model |
 | **Empty canvas**, **Try a sample workflow**, **Browse templates**, **Open editor** | [Draft and revise a workflow](describe.md) | Browser with Rust backend or simulator |
 | **Describe a workflow**, **Preview**, **Edit this one**, **Undo** | [Draft and revise a workflow](describe.md) | Browser simulator |
