@@ -1,5 +1,5 @@
 export type CreateScope = "app" | "event";
-export type ChatTarget = { kind: "app" | "workflow" | "event"; id: string };
+export type ChatTarget = { kind: "app" | "workflow" | "event" | "list"; id: string };
 export type ChatCard = ChatTarget & { name: string; detail: string; created: boolean };
 export type ChatTurn = { request: string; prompt: string; target?: ChatTarget | null; reply: string; items: ChatCard[] };
 export type Conversation = { id: string; title: string; messages: ChatTurn[]; pending: string[] | null };

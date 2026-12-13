@@ -144,7 +144,8 @@ fn revisions_are_published_from_drafts_and_survive_edits() {
             .await
             .unwrap_err();
         assert!(
-            refused.contains("no Schedule, Webhook, Form or Mini app submitted trigger"),
+            refused
+                .contains("no Schedule, Webhook, Form, Mini app submitted or List changed trigger"),
             "{refused}"
         );
         assert!(refused.contains("logic.approve"), "{refused}");

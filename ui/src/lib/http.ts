@@ -358,5 +358,13 @@ export function httpApi(base: string): Api {
     forgetPerson: (id) => call("person_forget", { id }),
     customerIdFormat: () => call("customer_id_format"),
     saveCustomerIdFormat: (prefix, width) => call("customer_id_format_save", { prefix, width }),
+    listLists: () => call("lists_list"),
+    saveList: (id, name, ordered) => call("list_save", { id, name, ordered }),
+    deleteList: (id) => call("list_delete", { id }),
+    listMembers: (id, all) => call("list_members", { id, all }),
+    addToList: (id, who) => call("list_add", { id, who }),
+    removeFromList: (id, personId) => call("list_remove", { id, personId }),
+    moveListMember: (id, personId, position) => call("list_move", { id, personId, position }),
+    listHistory: (id, personId) => call("list_history", { id, personId: personId ?? null }),
   };
 }

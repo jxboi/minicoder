@@ -7,6 +7,8 @@
 mod common;
 #[path = "mini_apps/confirm.rs"]
 mod confirm;
+#[path = "mini_apps/lists.rs"]
+mod lists;
 #[path = "mini_apps/nodes.rs"]
 mod nodes;
 

@@ -11,6 +11,7 @@ pub mod gmail;
 pub(crate) mod http;
 pub mod issue_labels;
 pub mod issue_summary;
+pub mod lists;
 mod logic;
 pub mod mail;
 mod mcp;
@@ -59,6 +60,7 @@ pub(crate) fn builtins() -> Vec<crate::Builtin> {
     [
         trigger::builtins(),
         mini_app::builtins(),
+        lists::builtins(),
         ai::builtins(),
         mcp::builtins(),
         logic::builtins(),

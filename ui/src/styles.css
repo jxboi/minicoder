@@ -2937,3 +2937,14 @@ select.field {
 .person-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
 .person-facts dt { color: var(--subtle); font-size: 11px; font-weight: 500; }
 .person-facts dd { font-size: 13px; overflow-wrap: anywhere; }
+
+/* Lists (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2). */
+.list-suggestions { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-pop, 0 8px 24px rgb(0 0 0 / 0.12)); font-size: 12.5px; }
+.list-suggestions button { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; border-radius: 6px; text-align: left; }
+.list-suggestions button:hover, .list-suggestions button:focus-visible { background: var(--hover); }
+.list-history { display: flex; width: 300px; flex-shrink: 0; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg); }
+.list-change-tag { display: inline-block; padding: 0 6px; border-radius: 999px; background: var(--hover); font-size: 11px; font-weight: 500; }
+.list-change-tag[data-kind="joined"] { color: var(--success, #15803d); }
+.list-change-tag[data-kind="left"] { color: var(--danger); }
+.list-change-tag[data-kind="promoted"] { color: var(--accent); }
+.data-table tr[data-dragging] td { opacity: 0.4; }

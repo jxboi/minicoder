@@ -34,14 +34,18 @@ use watch::WatchSpec;
 pub use watch::expand_home;
 pub use webhook::{AFTER_RUN_TIMEOUT, Route, SECRET_HEADER, route_path, url as webhook_url};
 
-pub use flow_nodes::kinds::{FILE_WATCH, FORM, MINI_APP, SCHEDULE, WEBHOOK};
+pub use flow_nodes::kinds::{FILE_WATCH, FORM, LIST_CHANGED, MINI_APP, SCHEDULE, WEBHOOK};
 pub use form::{FormRoute, url as form_url};
 
 /// Node kinds the hub starts. (Manual triggers only run from the editor.)
 /// A **Mini app submitted** node listens for nothing itself: the app hands
-/// the hub each new record's run ([`TriggerHub::fire`]).
+/// the hub each new record's run ([`TriggerHub::fire`]); nor does **List
+/// changed**, whose runs the app hands over for each list change.
 pub fn is_background(kind: &str) -> bool {
-    matches!(kind, SCHEDULE | WEBHOOK | FORM | FILE_WATCH | MINI_APP)
+    matches!(
+        kind,
+        SCHEDULE | WEBHOOK | FORM | FILE_WATCH | MINI_APP | LIST_CHANGED
+    )
 }
 
 /// Runs one workflow's triggers may have going at once; more are refused

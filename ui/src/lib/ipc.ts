@@ -79,6 +79,11 @@ import type {
   ForgetCounts,
   Person,
   PersonDetail,
+  PeopleList,
+  ListMember,
+  MemberChange,
+  MemberResult,
+  Who,
   EventDraft,
 } from "./types";
 import { download, downloadBlob, fileStem } from "./files";
@@ -389,6 +394,20 @@ export interface Api {
   customerIdFormat(): Promise<CustomerIdFormat>;
   /** Refused once any customer ID has been given out. */
   saveCustomerIdFormat(prefix: string, width: number): Promise<CustomerIdFormat>;
+  // Lists (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2).
+  listLists(): Promise<PeopleList[]>;
+  /** Creates (`id` null) or renames a list and sets whether it's ordered. */
+  saveList(id: string | null, name: string, ordered: boolean): Promise<PeopleList>;
+  /** Refused while a form or event uses it. */
+  deleteList(id: string): Promise<void>;
+  /** Active members in order, then (with `all`) everyone who left. */
+  listMembers(id: string, all: boolean): Promise<ListMember[]>;
+  addToList(id: string, who: Who): Promise<MemberResult>;
+  removeFromList(id: string, personId: string): Promise<MemberResult | null>;
+  /** Moves a member of an ordered list to `position` (1 is first). */
+  moveListMember(id: string, personId: string, position: number): Promise<ListMember[]>;
+  /** Newest first; one person's when given. */
+  listHistory(id: string, personId?: string | null): Promise<MemberChange[]>;
 }
 
 const channel = <T,>(fn: (v: T) => void) => {
@@ -566,6 +585,14 @@ const tauriApi: Api = {
   forgetPerson: (id) => invoke("person_forget", { id }),
   customerIdFormat: () => invoke("customer_id_format"),
   saveCustomerIdFormat: (prefix, width) => invoke("customer_id_format_save", { prefix, width }),
+  listLists: () => invoke("lists_list"),
+  saveList: (id, name, ordered) => invoke("list_save", { id, name, ordered }),
+  deleteList: (id) => invoke("list_delete", { id }),
+  listMembers: (id, all) => invoke("list_members", { id, all }),
+  addToList: (id, who) => invoke("list_add", { id, who }),
+  removeFromList: (id, personId) => invoke("list_remove", { id, personId }),
+  moveListMember: (id, personId, position) => invoke("list_move", { id, personId, position }),
+  listHistory: (id, personId) => invoke("list_history", { id, personId: personId ?? null }),
 };
 
 /** The simulators have no background runner: Live says so, and the
@@ -1051,6 +1078,14 @@ function browserMiniApps(): Pick<
   | "forgetPerson"
   | "customerIdFormat"
   | "saveCustomerIdFormat"
+  | "listLists"
+  | "saveList"
+  | "deleteList"
+  | "listMembers"
+  | "addToList"
+  | "removeFromList"
+  | "moveListMember"
+  | "listHistory"
 > {
   const sim = () => import("./simulate-mini-apps");
   const events = () => import("./simulate-events");
@@ -1113,6 +1148,14 @@ function browserMiniApps(): Pick<
     forgetPerson: async (id) => (await sim()).forgetPerson(id),
     customerIdFormat: async () => (await import("./simulate-people")).format(),
     saveCustomerIdFormat: async (prefix, width) => (await import("./simulate-people")).saveFormat(prefix, width),
+    listLists: async () => (await import("./simulate-lists")).all(),
+    saveList: async (id, name, ordered) => (await import("./simulate-lists")).save(id, name, ordered),
+    deleteList: async (id) => (await import("./simulate-lists")).remove(id),
+    listMembers: async (id, all) => (await import("./simulate-lists")).members(id, all),
+    addToList: async (id, who) => (await import("./simulate-lists")).add(id, who),
+    removeFromList: async (id, personId) => (await import("./simulate-lists")).leave(id, personId),
+    moveListMember: async (id, personId, position) => (await import("./simulate-lists")).move(id, personId, position),
+    listHistory: async (id, personId) => (await import("./simulate-lists")).history(id, personId),
   };
 }
 

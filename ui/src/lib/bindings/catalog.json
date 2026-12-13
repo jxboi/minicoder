@@ -949,6 +949,426 @@
     }
   },
   {
+    "kind": "trigger.list_changed",
+    "label": "List changed",
+    "category": "trigger",
+    "description": "Run when someone joins, leaves, is promoted or expires on a list",
+    "icon": "list-checks",
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "change",
+        "label": "Change",
+        "type": "text",
+        "multiple": false
+      },
+      {
+        "id": "person",
+        "label": "Person",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "list",
+        "label": "List",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "position",
+        "label": "Position",
+        "type": "number",
+        "multiple": false
+      },
+      {
+        "id": "record",
+        "label": "Record",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "reason",
+        "label": "Reason",
+        "type": "text",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "changes": {
+          "default": "any",
+          "description": "Which changes start a run: any, or one of joined, left, promoted (moved off a waitlist into a seat) or expired.",
+          "enum": [
+            "any",
+            "joined",
+            "left",
+            "promoted",
+            "expired"
+          ],
+          "title": "On",
+          "type": "string"
+        },
+        "list": {
+          "default": "",
+          "description": "A list from the Lists page, by name.",
+          "title": "List",
+          "type": "string",
+          "x-widget": "list"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "list",
+        "changes"
+      ],
+      "x-summary": "list"
+    }
+  },
+  {
+    "kind": "output.list_add",
+    "label": "Add to list",
+    "category": "output",
+    "description": "Put a person on a list; already on, nothing changes",
+    "icon": "list-plus",
+    "inputs": [
+      {
+        "id": "who",
+        "label": "Who",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "member",
+        "label": "Member",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "changed",
+        "label": "Changed",
+        "type": "boolean",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "by": {
+          "default": "email",
+          "description": "How Who names them: an email, a record (its person), a customer ID such as C-0042, or a person's id.",
+          "enum": [
+            "email",
+            "record",
+            "customer_id",
+            "person"
+          ],
+          "title": "Find the person by",
+          "type": "string"
+        },
+        "list": {
+          "default": "",
+          "description": "A list from the Lists page, by name.",
+          "title": "List",
+          "type": "string",
+          "x-widget": "list"
+        },
+        "who": {
+          "default": "",
+          "description": "Used when nothing is connected to Who, e.g. {{ nodes.trigger.output.email }}.",
+          "title": "Who",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "list",
+        "by",
+        "who"
+      ],
+      "x-summary": "list"
+    }
+  },
+  {
+    "kind": "output.list_remove",
+    "label": "Remove from list",
+    "category": "output",
+    "description": "Take a person off a list",
+    "icon": "list-minus",
+    "inputs": [
+      {
+        "id": "who",
+        "label": "Who",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "member",
+        "label": "Member",
+        "type": "object",
+        "multiple": false
+      },
+      {
+        "id": "changed",
+        "label": "Changed",
+        "type": "boolean",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "by": {
+          "default": "email",
+          "description": "How Who names them: an email, a record (its person), a customer ID such as C-0042, or a person's id.",
+          "enum": [
+            "email",
+            "record",
+            "customer_id",
+            "person"
+          ],
+          "title": "Find the person by",
+          "type": "string"
+        },
+        "list": {
+          "default": "",
+          "description": "A list from the Lists page, by name.",
+          "title": "List",
+          "type": "string",
+          "x-widget": "list"
+        },
+        "who": {
+          "default": "",
+          "description": "Used when nothing is connected to Who, e.g. {{ nodes.trigger.output.email }}.",
+          "title": "Who",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "list",
+        "by",
+        "who"
+      ],
+      "x-summary": "list"
+    }
+  },
+  {
+    "kind": "data.list_check",
+    "label": "Is on list",
+    "category": "data",
+    "description": "Whether a person is on a list, and where",
+    "icon": "list-filter",
+    "inputs": [
+      {
+        "id": "who",
+        "label": "Who",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "on",
+        "label": "On list",
+        "type": "boolean",
+        "multiple": false
+      },
+      {
+        "id": "position",
+        "label": "Position",
+        "type": "number",
+        "multiple": false
+      },
+      {
+        "id": "member",
+        "label": "Member",
+        "type": "object",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "by": {
+          "default": "email",
+          "description": "How Who names them: an email, a record (its person), a customer ID such as C-0042, or a person's id.",
+          "enum": [
+            "email",
+            "record",
+            "customer_id",
+            "person"
+          ],
+          "title": "Find the person by",
+          "type": "string"
+        },
+        "list": {
+          "default": "",
+          "description": "A list from the Lists page, by name.",
+          "title": "List",
+          "type": "string",
+          "x-widget": "list"
+        },
+        "who": {
+          "default": "",
+          "description": "Used when nothing is connected to Who, e.g. {{ nodes.trigger.output.email }}.",
+          "title": "Who",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "list",
+        "by",
+        "who"
+      ],
+      "x-summary": "list"
+    }
+  },
+  {
+    "kind": "data.list_members",
+    "label": "List members",
+    "category": "data",
+    "description": "A list's active members, in order",
+    "icon": "list",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "members",
+        "label": "Members",
+        "type": "list",
+        "multiple": false
+      },
+      {
+        "id": "count",
+        "label": "Count",
+        "type": "number",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "limit": {
+          "default": 100.0,
+          "description": "At most this many members, for For each and send steps.",
+          "maximum": 1000.0,
+          "minimum": 1.0,
+          "title": "Limit",
+          "type": "number"
+        },
+        "list": {
+          "default": "",
+          "description": "A list from the Lists page, by name.",
+          "title": "List",
+          "type": "string",
+          "x-widget": "list"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "list",
+        "limit"
+      ],
+      "x-summary": "list"
+    }
+  },
+  {
+    "kind": "output.list_email",
+    "label": "Email list members",
+    "category": "output",
+    "description": "Email each active member once through Outlook, within the sending limits",
+    "icon": "mails",
+    "inputs": [
+      {
+        "id": "in",
+        "label": "Input",
+        "type": "any",
+        "multiple": false
+      }
+    ],
+    "outputs": [
+      {
+        "id": "sent",
+        "label": "Sent",
+        "type": "number",
+        "multiple": false
+      },
+      {
+        "id": "emails",
+        "label": "Emails",
+        "type": "list",
+        "multiple": false
+      }
+    ],
+    "configSchema": {
+      "properties": {
+        "approve": {
+          "default": false,
+          "description": "Off: send automatically, at most once per member for this step. On: each waits in the Inbox.",
+          "title": "Approve each email in the Inbox",
+          "type": "boolean"
+        },
+        "body": {
+          "default": "Hi {{ name }},\n\n",
+          "description": "Plain text or simple Markdown. Values are escaped.",
+          "title": "Message",
+          "type": "string",
+          "x-widget": "textarea"
+        },
+        "connection": {
+          "default": "",
+          "description": "An Outlook connection with Also send mail (Settings → Connections). Each member gets their own email; no CC or BCC.",
+          "title": "Outlook connection",
+          "type": "string",
+          "x-placeholder": "Choose",
+          "x-widget": "connection"
+        },
+        "limit": {
+          "default": 1000.0,
+          "description": "Members emailed this run; the rest get theirs the next time it runs.",
+          "maximum": 1000.0,
+          "minimum": 1.0,
+          "title": "At most",
+          "type": "number"
+        },
+        "list": {
+          "default": "",
+          "description": "A list from the Lists page, by name.",
+          "title": "List",
+          "type": "string",
+          "x-widget": "list"
+        },
+        "subject": {
+          "default": "News from {{ list.name }}",
+          "description": "Use {{ name }}, {{ email }}, {{ customer_id }} and {{ list.name }}.",
+          "title": "Subject",
+          "type": "string",
+          "x-widget": "template"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "list",
+        "connection",
+        "approve",
+        "subject",
+        "body",
+        "limit"
+      ],
+      "x-summary": "list"
+    }
+  },
+  {
     "kind": "ai.prompt",
     "label": "Prompt",
     "category": "ai",

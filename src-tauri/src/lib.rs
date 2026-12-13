@@ -81,6 +81,7 @@ fn manage_services<R: tauri::Runtime>(
         mini_apps,
         events,
         people,
+        lists,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -98,6 +99,7 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(mini_apps);
     app.manage(events);
     app.manage(people);
+    app.manage(lists);
     (
         db,
         Triggers {
@@ -184,6 +186,15 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         people::person_forget,
         people::customer_id_format,
         people::customer_id_format_save,
+        people::lists_list,
+        people::list_get,
+        people::list_save,
+        people::list_delete,
+        people::list_members,
+        people::list_add,
+        people::list_remove,
+        people::list_move,
+        people::list_history,
         connection::connection_create,
         connection::connection_update,
         connection::connection_delete,
