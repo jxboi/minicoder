@@ -158,7 +158,7 @@ export function eventMatches(e: Parameters<typeof eventChoiceLabel>[0], query: s
 
 /** `{{confirmation}}`, `{{status}}` and `{{event.*}}` in a thank-you
  * message, as `fill_thanks` fills them. */
-export function fillThanks(template: string, record: Pick<MiniAppRecord, "confirmation" | "status">, event: Event | null): string {
+export function fillThanks(template: string, record: Pick<MiniAppRecord, "confirmation" | "status"> & { values?: JsonValue }, event: Event | null): string {
   const values: Record<string, JsonValue> = event
     ? {
         name: event.name,
@@ -168,7 +168,12 @@ export function fillThanks(template: string, record: Pick<MiniAppRecord, "confir
         seats_left: event.seatsLeft ?? "No limit",
       }
     : {};
-  let out = template.replaceAll("{{confirmation}}", record.confirmation).replaceAll("{{status}}", record.status ?? "");
+  const values_ = record.values && typeof record.values === "object" && !Array.isArray(record.values) ? record.values : {};
+  const customerId = typeof values_.customer_id === "string" ? values_.customer_id : "";
+  let out = template
+    .replaceAll("{{confirmation}}", record.confirmation)
+    .replaceAll("{{customer_id}}", customerId)
+    .replaceAll("{{status}}", record.status ?? "");
   for (const key of ["name", "starts", "ends", "location", "seats_left"]) out = out.replaceAll(`{{event.${key}}}`, String(values[key] ?? ""));
   return out;
 }

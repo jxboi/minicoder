@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   confirmation: { prefix: "", style: "random" },
   event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
   countBy: null,
+  people: { matchBy: "email", customerId: false },
 };
 
 export interface TemplateSpec {
