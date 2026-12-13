@@ -214,6 +214,27 @@ pub enum WhenFull {
     Refuse,
 }
 
+impl crate::choice::Choice for EventMode {
+    const ALL: &'static [Self] = &[Self::None, Self::One, Self::GuestPicks];
+    fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::One => "One event",
+            Self::GuestPicks => "Guest picks",
+        }
+    }
+}
+
+impl crate::choice::Choice for WhenFull {
+    const ALL: &'static [Self] = &[Self::Tell, Self::Refuse];
+    fn label(self) -> &'static str {
+        match self {
+            Self::Tell => "Tell them",
+            Self::Refuse => "Refuse",
+        }
+    }
+}
+
 /// The type of a mini app field that picks an event.
 pub const EVENT_FIELD_TYPE: &str = "event";
 

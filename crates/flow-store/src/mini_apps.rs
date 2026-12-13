@@ -122,6 +122,16 @@ pub enum ConfirmationStyle {
     Random,
 }
 
+impl crate::choice::Choice for ConfirmationStyle {
+    const ALL: &'static [Self] = &[Self::InOrder, Self::Random];
+    fn label(self) -> &'static str {
+        match self {
+            Self::InOrder => "In order",
+            Self::Random => "Random",
+        }
+    }
+}
+
 /// A row of the mini apps list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
