@@ -72,6 +72,22 @@ pub struct MiniAppSettings {
     /// A number field the Overview sums, such as `guests` (Phase 1c).
     /// None: the linked event's **Counts seats by** field, if any.
     pub count_by: Option<String>,
+    /// How sign-ups are matched to people, and whether records carry the
+    /// person's customer ID (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1).
+    pub people: crate::people::PeopleSettings,
+    /// **Who can submit**: anyone, or a list's members (Phase 3).
+    pub gate: Gate,
+}
+
+/// A form's **Who can submit** (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Gate {
+    /// The list whose active members may submit; none: anyone.
+    pub list_id: Option<String>,
+    /// What someone not on the list is told. Empty: a default naming the list.
+    pub message: String,
 }
 
 impl Default for MiniAppSettings {
@@ -88,6 +104,8 @@ impl Default for MiniAppSettings {
             confirmation: ConfirmationFormat::default(),
             event: EventLink::default(),
             count_by: None,
+            people: Default::default(),
+            gate: Gate::default(),
         }
     }
 }
@@ -246,6 +264,10 @@ pub struct MiniAppRecord {
     pub seats: i64,
     #[ts(type = "number")]
     pub created_at: i64,
+    /// The person it belongs to (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1);
+    /// null when its form doesn't match people or it has no contact details.
+    #[serde(default)]
+    pub person_id: Option<String>,
 }
 
 /// The record set a user reviewed before deleting an app.
@@ -396,10 +418,24 @@ pub const SUBMITTED_KIND: &str = "trigger.mini_app";
 /// written in the record's own transaction (Phase 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingStart {
+    /// The record, or for a list change the change's id.
     pub record_id: String,
+    /// The mini app, or for a list change the list's id.
     pub app_id: String,
     pub workflow_id: String,
     pub node_id: String,
+    pub kind: StartKind,
+}
+
+/// What a start is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StartKind {
+    /// A new record, for **Mini app submitted**.
+    #[default]
+    Record,
+    /// A list member joined, left, was promoted or expired, for **List
+    /// changed** (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2).
+    ListChange,
 }
 
 /// What became of a [`PendingStart`] once it was claimed.
@@ -472,6 +508,68 @@ fn random_code() -> String {
         .iter()
         .map(|b| RANDOM_ALPHABET[(*b as usize) % RANDOM_ALPHABET.len()] as char)
         .collect()
+}
+
+/// A gate names a list that exists.
+fn validate_gate(conn: &rusqlite::Connection, settings: &MiniAppSettings) -> Result<()> {
+    if let Some(list) = settings
+        .gate
+        .list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        crate::lists::list_in(conn, list).map_err(|_| {
+            StoreError::Invalid(format!(
+                "Who can submit: there's no list “{list}”; pick one, or let anyone submit"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Refuses a record from someone who isn't an active member of the
+/// form's gate list, checked by its Email field (else its Phone field) in
+/// the record's own transaction (Phase 3).
+fn check_gate(
+    tx: &rusqlite::Connection,
+    rev: &Revision,
+    values: &Map<String, Value>,
+) -> Result<()> {
+    let Some(list) = rev
+        .settings
+        .gate
+        .list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    else {
+        return Ok(());
+    };
+    let list = crate::lists::list_in(tx, list)?;
+    let c = crate::people::contact(&rev.fields, &rev.settings.people, values);
+    let member: bool = match (&c.email, &c.phone) {
+        (None, None) => false,
+        (email, phone) => tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM list_members m JOIN people p ON p.id = m.person_id
+               WHERE m.list_id = ?1 AND m.state = 'active'
+                 AND ((?2 IS NOT NULL AND p.email = ?2) OR (?3 IS NOT NULL AND p.phone = ?3)))",
+            params![list.id, email, phone],
+            |r| r.get(0),
+        )?,
+    };
+    if member {
+        return Ok(());
+    }
+    let message = rev.settings.gate.message.trim();
+    Err(StoreError::Invalid(if message.is_empty() {
+        format!(
+            "Sorry, this form is only for people on the {} list",
+            list.name
+        )
+    } else {
+        message.to_string()
+    }))
 }
 
 fn validate_event_link(settings: &MiniAppSettings) -> Result<()> {
@@ -568,6 +666,7 @@ impl Store {
         let name = clean_name(name)?;
         validate_fields(fields)?;
         validate_event_link(settings)?;
+        validate_gate(&self.conn, settings)?;
         let transaction = self.begin_if_needed()?;
         let tx = &self.conn;
         let slug = match slugify(slug) {
@@ -604,6 +703,7 @@ impl Store {
         let name = clean_name(name)?;
         validate_fields(fields)?;
         validate_event_link(settings)?;
+        validate_gate(&self.conn, settings)?;
         let slug = match slugify(slug) {
             s if s.is_empty() => {
                 return Err(StoreError::Invalid("Give the mini app a URL slug".into()));
@@ -781,12 +881,18 @@ impl Store {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let rev = revision_in(&tx, record.app_id, Some(record.revision))?;
         let mut values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
-        let seating = match pick_event(&tx, &rev, &mut values, now)? {
+        check_gate(&tx, &rev, &values)?;
+        let mut overflow = None;
+        let mut seating = match pick_event(&tx, &rev, &mut values, now)? {
             None => None,
             Some(event) => {
                 let seats = events::seats_for(event.seats_by.as_deref(), &values);
                 let seating = events::take_seats(&tx, &event, seats, now)?;
+                // An event with a waitlist replaces the form's When full.
+                let waits =
+                    event.overflow_list.is_some() && seating.reason == Some(FullReason::NoSeats);
                 if seating.status == RecordStatus::Full
+                    && !waits
                     && rev.settings.event.when_full == WhenFull::Refuse
                     && matches!(record.source, RecordSource::Page | RecordSource::Practice)
                 {
@@ -794,6 +900,9 @@ impl Store {
                         &event.name,
                         seating.reason,
                     )));
+                }
+                if waits {
+                    overflow = Some(event);
                 }
                 Some(seating)
             }
@@ -804,6 +913,27 @@ impl Store {
             |r| r.get(0),
         )?;
         let confirmation = issue_number(&tx, record.app_id, &name, &rev.settings.confirmation)?;
+        // Its person, found or made in the same transaction. Practice
+        // submissions too, so **Try it** behaves as the page will: a
+        // waitlist needs a person to put in line.
+        let person = {
+            let people = &rev.settings.people;
+            let c = crate::people::contact(&rev.fields, people, &values);
+            crate::people::link(&tx, people.match_by, &c, now)?
+        };
+        if let Some((_, customer_id)) = &person
+            && rev.settings.people.customer_id
+        {
+            values.insert("customer_id".into(), Value::String(customer_id.clone()));
+        }
+        // Past the quota with a waitlist: it waits (Phase 4). Without a
+        // person to put in line, it stays full.
+        let overflow = overflow.filter(|_| person.is_some());
+        if overflow.is_some()
+            && let Some(s) = seating.as_mut()
+        {
+            s.status = RecordStatus::Waitlisted;
+        }
         let out = MiniAppRecord {
             id: uuid::Uuid::new_v4().to_string(),
             app_id: record.app_id.to_string(),
@@ -817,12 +947,13 @@ impl Store {
             reason: seating.as_ref().and_then(|s| s.reason),
             seats: seating.as_ref().map_or(0, |s| s.seats),
             created_at: now,
+            person_id: person.map(|(id, _)| id),
         };
         tx.execute(
             "INSERT INTO mini_app_records
                (id, app_id, revision, \"values\", source, source_run, confirmation,
-                event_id, status, reason, seats, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                event_id, status, reason, seats, created_at, person_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 out.id,
                 out.app_id,
@@ -836,8 +967,23 @@ impl Store {
                 out.reason.map(FullReason::as_str),
                 out.seats,
                 out.created_at,
+                out.person_id,
             ],
         )?;
+        if let (Some(event), Some(person)) = (&overflow, &out.person_id) {
+            crate::waitlist::join(
+                &tx,
+                event,
+                person,
+                &out.id,
+                &crate::lists::ChangeContext {
+                    reason: &format!("waiting for a seat on {}", event.name),
+                    run_id: record.source_run,
+                    workflow_id: record.source_workflow,
+                },
+                now,
+            )?;
+        }
         // The runs it starts, in the same transaction: a crash keeps both
         // or neither. Imported records arrived earlier and start none.
         let slug: String = tx.query_row(
@@ -898,7 +1044,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                        event_id, status, reason, seats, created_at
+                        event_id, status, reason, seats, created_at, person_id
                  FROM mini_app_records WHERE app_id = ?1
                  ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 [app_id],
@@ -927,7 +1073,7 @@ impl Store {
             let mut stmt = tx.prepare(
                 "UPDATE mini_app_starts SET state = 'claimed'
                  WHERE state = 'pending' AND routine = ?1
-                 RETURNING record_id, app_id, workflow_id, node_id, created_at, rowid",
+                 RETURNING record_id, app_id, workflow_id, node_id, created_at, rowid, kind",
             )?;
             let rows = stmt.query_map([routine], |r| {
                 Ok((
@@ -936,6 +1082,10 @@ impl Store {
                         app_id: r.get(1)?,
                         workflow_id: r.get(2)?,
                         node_id: r.get(3)?,
+                        kind: match r.get::<_, String>(6)?.as_str() {
+                            "list_change" => StartKind::ListChange,
+                            _ => StartKind::Record,
+                        },
                     },
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,
@@ -1113,7 +1263,7 @@ impl Store {
         let (after_at, after_seq) = after.unzip();
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                    event_id, status, reason, seats, created_at, rowid
+                    event_id, status, reason, seats, created_at, person_id, rowid
              FROM mini_app_records
              WHERE {filter}
                AND (?6 IS NULL OR created_at < ?6 OR (created_at = ?6 AND rowid < ?7))
@@ -1132,7 +1282,7 @@ impl Store {
                 limit + 1,
                 query.event_id
             ],
-            |r| Ok((record_row(r)?, r.get::<_, i64>(12)?)),
+            |r| Ok((record_row(r)?, r.get::<_, i64>(13)?)),
         )?;
         let mut records = Vec::new();
         let mut cursors = Vec::new();
@@ -1254,7 +1404,7 @@ impl Store {
         let l = arg(&mut args, Sql::Integer(limit.into()));
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                    event_id, status, reason, seats, created_at
+                    event_id, status, reason, seats, created_at, person_id
              FROM mini_app_records
              WHERE {filter}
              ORDER BY created_at {order}, rowid {order}
@@ -1303,7 +1453,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, app_id, revision, \"values\", source, source_run, confirmation,
-                        event_id, status, reason, seats, created_at
+                        event_id, status, reason, seats, created_at, person_id
                  FROM mini_app_records WHERE id = ?1",
                 [id],
                 record_row,
@@ -1313,8 +1463,10 @@ impl Store {
     }
 
     /// Deletes one record. Its confirmation number is never given out
-    /// again, and the seats it held go back to its event. That doesn't
-    /// confirm a `full` record by itself.
+    /// again, and the seats it held go back to its event, where its
+    /// waitlist moves up into them in the same transaction (Phase 4). A
+    /// `full` record is never confirmed by this; a `waitlisted` one leaves
+    /// its list.
     pub fn delete_record(&self, id: &str) -> Result<()> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let held: Option<(Option<String>, i64)> = tx
@@ -1327,11 +1479,15 @@ impl Store {
         let Some((event_id, seats)) = held else {
             return Err(StoreError::Invalid(format!("record `{id}` not found")));
         };
+        let now = now_ms();
+        crate::waitlist::record_deleted(&tx, id, now)?;
         tx.execute("DELETE FROM mini_app_records WHERE id = ?1", [id])?;
         if let Some(event_id) = event_id
             && seats > 0
         {
             events::give_back(&tx, &event_id, seats)?;
+            // The freed seats go to the waitlist, in this transaction.
+            crate::waitlist::promote(&tx, &event_id, now)?;
         }
         tx.commit()?;
         Ok(())
@@ -1616,7 +1772,7 @@ pub(crate) fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRe
     let (source_run, confirmation, event_id) = (r.get(5)?, r.get(6)?, r.get(7)?);
     let status: Option<String> = r.get(8)?;
     let reason: Option<String> = r.get(9)?;
-    let (seats, created_at) = (r.get(10)?, r.get(11)?);
+    let (seats, created_at, person_id) = (r.get(10)?, r.get(11)?, r.get(12)?);
     Ok(serde_json::from_str(&values)
         .map_err(StoreError::from)
         .map(|values| MiniAppRecord {
@@ -1632,6 +1788,7 @@ pub(crate) fn record_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MiniAppRe
             reason: reason.as_deref().and_then(FullReason::parse),
             seats,
             created_at,
+            person_id,
         }))
 }
 

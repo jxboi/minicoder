@@ -9,6 +9,7 @@ pub mod mail;
 pub mod mcp;
 pub mod mini_app;
 pub mod notion;
+pub mod people;
 pub mod plugin;
 pub mod routine;
 pub mod run;

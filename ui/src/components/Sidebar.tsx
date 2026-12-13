@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppWindow, CalendarDays, Copy, Download, FileUp, Inbox, LayoutTemplate, Plus, Settings, Trash2, Workflow } from "lucide-react";
+import { AppWindow, CalendarDays, Copy, Download, FileUp, Inbox, LayoutTemplate, ListChecks, Plus, Settings, Trash2, Users, Workflow } from "lucide-react";
 import clsx from "clsx";
 import { useAi } from "../store/ai";
 import { useBundles } from "../store/bundles";
@@ -79,11 +79,43 @@ function SidebarEvents() {
   );
 }
 
+/** People: everyone who signed up, across forms. */
+function SidebarPeople() {
+  const active = useApp((s) => s.people);
+  return (
+    <button
+      className="sidebar-inbox"
+      data-active={active || undefined}
+      onClick={() => useApp.getState().setPeople(true)}
+      title="Everyone who signed up, across forms"
+    >
+      <Users size={14} className="shrink-0 text-subtle" />
+      <span className="flex-1 text-left">People</span>
+    </button>
+  );
+}
+
+/** Lists: waitlists, VIPs, newsletters and members. */
+function SidebarLists() {
+  const active = useApp((s) => s.lists);
+  return (
+    <button
+      className="sidebar-inbox"
+      data-active={active || undefined}
+      onClick={() => useApp.getState().setLists(true)}
+      title="Groups of people: waitlists, VIPs, newsletters, members"
+    >
+      <ListChecks size={14} className="shrink-0 text-subtle" />
+      <span className="flex-1 text-left">Lists</span>
+    </button>
+  );
+}
+
 export function Sidebar() {
   const list = useWorkflows((s) => s.list);
   const startup = useWorkflows((s) => s.startup);
   const currentId = useWorkflows((s) => s.currentId);
-  const inInbox = useApp((s) => s.chat || s.inbox || s.miniApps || s.events);
+  const inInbox = useApp((s) => s.chat || s.inbox || s.miniApps || s.events || s.people || s.lists);
   const inEditor = useApp((s) => s.mode === "editor");
   const graphEmpty = useGraph((s) => s.nodes.length === 0);
   const composing = useCopilot((s) => s.open);
@@ -107,6 +139,8 @@ export function Sidebar() {
       <SidebarInbox />
       <SidebarMiniApps />
       <SidebarEvents />
+      <SidebarPeople />
+      <SidebarLists />
 
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[11px] font-medium text-subtle">Workflows</span>

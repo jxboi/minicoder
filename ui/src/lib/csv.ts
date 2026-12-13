@@ -32,10 +32,11 @@ export function utcStamp(ms: number): string {
   return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 }
 
-/** `confirmed`, `full (no seats)` or `full (closed)`; empty with no event. */
+/** `confirmed`, `full (no seats)`, `full (closed)` or `waitlisted`; empty with no event. */
 export function statusText(r: Pick<MiniAppRecord, "status" | "reason">): string {
   if (!r.status) return "";
   if (r.status === "confirmed") return "confirmed";
+  if (r.status === "waitlisted") return "waitlisted";
   return r.reason ? `full (${r.reason === "no_seats" ? "no seats" : "closed"})` : "full";
 }
 

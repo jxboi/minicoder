@@ -36,4 +36,17 @@ opens: string | null, closes: string | null,
 /**
  * Closed by hand.
  */
-closed: boolean, };
+closed: boolean, 
+/**
+ * **When full, add to**: an ordered list (id or name) that sign-ups
+ * past the quota wait on (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+ */
+overflowList: string | null, 
+/**
+ * Promotion stops at the first member who doesn't fit.
+ */
+strictOrder: boolean, 
+/**
+ * **Also offer seats on**: event ids, in order.
+ */
+carryOver: Array<string>, };

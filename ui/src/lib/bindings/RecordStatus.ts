@@ -3,4 +3,4 @@
 /**
  * Whether a record that names an event got a seat.
  */
-export type RecordStatus = "confirmed" | "full";
+export type RecordStatus = "confirmed" | "full" | "waitlisted";

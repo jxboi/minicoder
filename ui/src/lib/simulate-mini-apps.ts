@@ -11,6 +11,7 @@ import { recordColumns, recordsCsv } from "./csv";
 import { summarize } from "./overview";
 import { eventField, fillThanks, fullMessage, matchEvent, seatsFor } from "./events";
 import * as events from "./simulate-events";
+import * as people from "./simulate-people";
 import type {
   AppShare,
   JsonValue,
@@ -34,6 +35,10 @@ import type {
   RecordStatus,
   FullReason,
   RoutineSettings,
+  ListMember,
+  ForgetCounts,
+  Person,
+  PersonDetail,
 } from "./types";
 
 export const MINI_APPS_KEY = "minicoder.dev.miniApps";
@@ -65,8 +70,10 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   accessCode: "",
   maxPerMinute: 0,
   confirmation: { prefix: "", style: "random" },
-  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
+  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell", carryOver: true },
   countBy: null,
+  people: people.DEFAULT_PEOPLE,
+  gate: { listId: null, message: "" },
 };
 
 function load(): Db {
@@ -248,6 +255,17 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     else typed[f.name] = got.ok;
   }
   if (wrong.length) throw wrong.join("; ");
+  // Who can submit (Phase 3), as `add_record` checks it.
+  const gate = rev.settings.gate;
+  if (gate?.listId) {
+    const [, emailKey, phoneKey] = people.contactFields(rev.fields, rev.settings.people ?? people.DEFAULT_PEOPLE);
+    const email = emailKey ? people.normalEmail(String(typed[emailKey] ?? "")) : null;
+    const phone = phoneKey ? people.normalPhone(String(typed[phoneKey] ?? "")) : null;
+    const lists = await import("./simulate-lists");
+    const list = (await lists.all()).find((l) => l.id === gate.listId);
+    const on = (await lists.members(gate.listId, false)).some((m) => (email && m.person.email === email) || (phone && m.person.phone === phone));
+    if (!on) throw gate.message.trim() || `Sorry, this form is only for people on the ${list?.name ?? ""} list`;
+  }
 
   // Seats, as `add_record` takes them in its transaction.
   let event: Event | null = null;
@@ -282,7 +300,8 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     if (!event.open) [status, reason] = ["full", "closed"];
     else if (event.quota != null && event.seatsTaken + want > event.quota) [status, reason] = ["full", "no_seats"];
     else [status, seats] = ["confirmed", want];
-    if (status === "full" && link.whenFull === "refuse" && (source === "page" || source === "practice")) throw fullMessage(event.name, reason);
+    const waits = !!event.overflowList && reason === "no_seats";
+    if (status === "full" && !waits && link.whenFull === "refuse" && (source === "page" || source === "practice")) throw fullMessage(event.name, reason);
   }
 
   const { prefix, style } = rev.settings.confirmation;
@@ -292,6 +311,12 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     confirmation = style === "in_order" ? `${p}-${String(app.nextNumber++).padStart(4, "0")}` : `${p}-${randomCode()}`;
   } while (app.numbers.includes(confirmation));
   app.numbers.push(confirmation);
+  // Its person, as `add_record` links them; practice runs are the organiser's.
+  const person = source === "practice" ? null : people.link(rev.fields, rev.settings.people, typed, at);
+  if (person && rev.settings.people?.customerId) typed.customer_id = person.customerId;
+  // Past the quota with a waitlist, it waits in line (Phase 4).
+  const overflow = event && status === "full" && reason === "no_seats" && event.overflowList && person ? event.overflowList : null;
+  if (overflow) status = "waitlisted";
   const record: MiniAppRecord = {
     id: newId(),
     appId: id,
@@ -305,12 +330,16 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     reason,
     seats,
     createdAt: at,
+    personId: person?.id ?? null,
   };
   db.records.push(record);
   store(db);
   if (event && seats) events.takeSeats(event.id, seats);
+  if (overflow && person) (await import("./simulate-lists")).joinOverflow(overflow, person.id, record.id);
   const after = event ? events.get(event.id) : null;
-  const message = status === "full" && after ? fullMessage(after.name, reason) : fillThanks(rev.settings.thanks, record, after);
+  const message = status === "waitlisted" && after
+    ? `${after.name} is full, so you're on the waitlist.`
+    : status === "full" && after ? fullMessage(after.name, reason) : fillThanks(rev.settings.thanks, record, after);
   return { record, event: after, message };
 }
 
@@ -369,8 +398,10 @@ export async function removeRecord(id: string): Promise<void> {
   const db = load();
   const r = db.records.find((x) => x.id === id);
   if (!r) throw `record \`${id}\` not found`;
+  if (r.status === "waitlisted") (await import("./simulate-lists")).settle(id, "left", "sign-up deleted");
   if (r.eventId && r.seats > 0) events.takeSeats(r.eventId, -r.seats);
   store({ ...db, records: db.records.filter((r) => r.id !== id) });
+  if (r.eventId && r.seats > 0) await promote(r.eventId);
 }
 
 /** Overview, counted the way `MiniApps::summary` counts it. */
@@ -408,6 +439,7 @@ export async function eventApps(eventId: string): Promise<EventAppCount[]> {
       appId: a.id,
       appName: a.name,
       records: rs.length,
+      waitlisted: rs.filter((r) => r.status === "waitlisted").length,
       confirmed: rs.filter((r) => r.status === "confirmed").length,
       noSeats: rs.filter((r) => r.reason === "no_seats").length,
       closed: rs.filter((r) => r.reason === "closed").length,
@@ -415,4 +447,94 @@ export async function eventApps(eventId: string): Promise<EventAppCount[]> {
     });
   }
   return out.sort((a, b) => b.records - a.records);
+}
+
+/** People across forms (Phase 1), with their record counts. */
+export async function listPeople(search?: string | null): Promise<Person[]> {
+  const db = load();
+  return people.list(search, (id) => db.records.filter((r) => r.personId === id).length);
+}
+
+export async function getPerson(id: string): Promise<PersonDetail> {
+  const db = load();
+  const p = people.find(id);
+  const records = db.records
+    .filter((r) => r.personId === p.id)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((record) => ({ record, appName: db.apps.find((a) => a.id === record.appId)?.name ?? "" }));
+  return { person: { ...p, records: records.length }, records };
+}
+
+/** The simulator keeps no runs, tests or mail: only records are wiped. */
+export async function forgetPreview(id: string): Promise<ForgetCounts> {
+  const p = people.find(id);
+  return { ...people.NO_COUNTS, records: load().records.filter((r) => r.personId === p.id).length };
+}
+
+const KEPT = ["number", "select", "multiple", "checkbox", "rating", "event"];
+
+export async function forgetPerson(id: string): Promise<ForgetCounts> {
+  const counts = await forgetPreview(id);
+  const p = people.find(id);
+  const db = load();
+  for (const r of db.records) {
+    if (r.personId !== p.id) continue;
+    const app = db.apps.find((a) => a.id === r.appId);
+    const fields = formFields(app?.revisions.find((v) => v.revision === r.revision)?.fields ?? []);
+    const values = r.values as Record<string, JsonValue>;
+    r.values = Object.fromEntries(fields.filter((f) => KEPT.includes(f.type) && f.name in values).map((f) => [f.name, values[f.name]]));
+    r.confirmation = "forgotten";
+    r.personId = null;
+  }
+  store(db);
+  people.remove(p.id);
+  return counts;
+}
+
+/** An event's waitlist, in order (Phase 4). */
+export async function eventWaitlist(id: string): Promise<ListMember[]> {
+  const event = events.get(id);
+  if (!event.overflowList) return [];
+  const db = load();
+  const waiting = (await import("./simulate-lists")).waiting(event.overflowList);
+  const out: ListMember[] = [];
+  for (const w of waiting) {
+    const r = db.records.find((x) => x.id === w.recordId && x.eventId === id && x.status === "waitlisted");
+    if (!r) continue;
+    const p = people.find(w.personId);
+    out.push({ listId: event.overflowList, person: { ...p, records: 0 }, recordId: r.id, state: "active", position: w.position, source: "overflow", addedAt: r.createdAt, expiresAt: null });
+  }
+  return out;
+}
+
+/** Confirms a waiting record if its seats fit. */
+async function confirmWaiting(eventId: string, recordId: string): Promise<boolean> {
+  const db = load();
+  const r = db.records.find((x) => x.id === recordId);
+  const event = events.get(eventId);
+  if (!r) return false;
+  const want = seatsFor(event.seatsBy, r.values as Record<string, JsonValue>);
+  if (event.quota != null && event.seatsTaken + want > event.quota) return false;
+  Object.assign(r, { status: "confirmed", reason: null, seats: want });
+  store(db);
+  events.takeSeats(eventId, want);
+  (await import("./simulate-lists")).settle(recordId, "promoted", `a seat freed on ${event.name}`);
+  return true;
+}
+
+/** Freed seats go to the waitlist, first who fits (no strict order or carry-over here). */
+async function promote(eventId: string) {
+  for (;;) {
+    const line = await eventWaitlist(eventId);
+    let moved = false;
+    for (const m of line) if (m.recordId && (await confirmWaiting(eventId, m.recordId))) { moved = true; break; }
+    if (!moved) return;
+  }
+}
+
+export async function promoteFromWaitlist(id: string, personId: string): Promise<Event> {
+  const m = (await eventWaitlist(id)).find((x) => x.person.id === personId);
+  if (!m?.recordId) throw "They're not waiting for this event";
+  if (!(await confirmWaiting(id, m.recordId))) throw "Not enough seats left for them";
+  return events.get(id);
 }

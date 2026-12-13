@@ -18,6 +18,12 @@ pub const MINI_APP_ADD: &str = "output.mini_app_add";
 pub const MINI_APP_EMAIL: &str = "output.mini_app_email";
 pub const EVENT_AVAILABILITY: &str = "data.event_availability";
 pub const MINI_APP_FIND: &str = "data.mini_app_find";
+pub const LIST_CHANGED: &str = "trigger.list_changed";
+pub const LIST_ADD: &str = "output.list_add";
+pub const LIST_REMOVE: &str = "output.list_remove";
+pub const LIST_CHECK: &str = "data.list_check";
+pub const LIST_MEMBERS: &str = "data.list_members";
+pub const LIST_EMAIL: &str = "output.list_email";
 
 /// Every constant above.
 pub const ALL: &[&str] = &[
@@ -38,4 +44,10 @@ pub const ALL: &[&str] = &[
     MINI_APP_EMAIL,
     EVENT_AVAILABILITY,
     MINI_APP_FIND,
+    LIST_CHANGED,
+    LIST_ADD,
+    LIST_REMOVE,
+    LIST_CHECK,
+    LIST_MEMBERS,
+    LIST_EMAIL,
 ];

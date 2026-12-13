@@ -860,6 +860,134 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.events.delete(&id).await?)
         }
+        // Waitlists (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4)
+        "event_waitlist" => {
+            let Id { id } = args(body)?;
+            ok(s.events.waitlist(&id).await?)
+        }
+        "event_promote" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Promote {
+                id: String,
+                person_id: String,
+            }
+            let Promote { id, person_id } = args(body)?;
+            ok(s.events.promote(&id, &person_id).await?)
+        }
+        // People (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1)
+        "people_list" => {
+            #[derive(Deserialize, Default)]
+            struct List {
+                #[serde(default)]
+                search: Option<String>,
+            }
+            let List { search } = if body.is_null() {
+                List::default()
+            } else {
+                args(body)?
+            };
+            ok(s.people.list(search).await?)
+        }
+        "person_get" => {
+            let Id { id } = args(body)?;
+            ok(s.people.get(&id).await?)
+        }
+        "person_forget_preview" => {
+            let Id { id } = args(body)?;
+            ok(s.people.forget_preview(&id).await?)
+        }
+        "person_forget" => {
+            let Id { id } = args(body)?;
+            ok(s.people.forget(&id).await?)
+        }
+        "customer_id_format" => ok(s.people.customer_id_format().await?),
+        "customer_id_format_save" => {
+            #[derive(Deserialize)]
+            struct Format {
+                prefix: String,
+                width: u32,
+            }
+            let Format { prefix, width } = args(body)?;
+            ok(s.people.save_customer_id_format(prefix, width).await?)
+        }
+        // Lists (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2)
+        "lists_list" => ok(s.lists.list().await?),
+        "list_get" => {
+            let Id { id } = args(body)?;
+            ok(s.lists.get(&id).await?)
+        }
+        "list_save" => {
+            #[derive(Deserialize)]
+            struct Save {
+                #[serde(default)]
+                id: Option<String>,
+                name: String,
+                #[serde(default)]
+                ordered: bool,
+            }
+            let Save { id, name, ordered } = args(body)?;
+            ok(s.lists.save(id, name, ordered).await?)
+        }
+        "list_delete" => {
+            let Id { id } = args(body)?;
+            ok(s.lists.delete(&id).await?)
+        }
+        "list_members" => {
+            #[derive(Deserialize)]
+            struct Members {
+                id: String,
+                #[serde(default)]
+                all: bool,
+            }
+            let Members { id, all } = args(body)?;
+            ok(s.lists.members(&id, all).await?)
+        }
+        "list_add" => {
+            #[derive(Deserialize)]
+            struct Add {
+                id: String,
+                who: flow_app::lists::Who,
+            }
+            let Add { id, who } = args(body)?;
+            ok(s.lists.add(&id, who).await?)
+        }
+        "list_remove" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Remove {
+                id: String,
+                person_id: String,
+            }
+            let Remove { id, person_id } = args(body)?;
+            ok(s.lists.remove(&id, &person_id).await?)
+        }
+        "list_move" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Move {
+                id: String,
+                person_id: String,
+                position: i64,
+            }
+            let Move {
+                id,
+                person_id,
+                position,
+            } = args(body)?;
+            ok(s.lists.move_member(&id, &person_id, position).await?)
+        }
+        "list_history" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct History {
+                id: String,
+                #[serde(default)]
+                person_id: Option<String>,
+            }
+            let History { id, person_id } = args(body)?;
+            ok(s.lists.history(&id, person_id).await?)
+        }
         // Overview (docs/MINI-APPS-PLAN.md, Phase 1c)
         "mini_app_summary" => {
             #[derive(Deserialize)]

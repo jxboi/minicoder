@@ -382,6 +382,7 @@ fn records_admit_their_runs_once() {
                     app_id: gala.clone(),
                     workflow_id: WELCOME.into(),
                     node_id: "signed".into(),
+                    kind: Default::default(),
                 };
                 s.settle_start(&pending, &StartOutcome::Retry)?;
                 Ok(pending)

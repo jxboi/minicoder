@@ -13,8 +13,10 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   accessCode: "",
   maxPerMinute: 0,
   confirmation: { prefix: "", style: "random" },
-  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
+  event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell", carryOver: true },
   countBy: null,
+  people: { matchBy: "email", customerId: false },
+  gate: { listId: null, message: "" },
 };
 
 export interface TemplateSpec {
@@ -42,7 +44,7 @@ export const BUILTIN_TEMPLATES: TemplateSpec[] = [
       description: "Tell us you're coming.",
       submitLabel: "RSVP",
       thanks: "Thanks! Your confirmation number is {{confirmation}}.",
-      event: { mode: "guest_picks", eventId: null, eventIds: [], whenFull: "tell" },
+      event: { mode: "guest_picks", eventId: null, eventIds: [], whenFull: "tell", carryOver: true },
       countBy: "guests",
     },
   },
@@ -81,7 +83,7 @@ export const BUILTIN_TEMPLATES: TemplateSpec[] = [
       description: "Save your place.",
       submitLabel: "Sign up",
       thanks: "You're signed up for {{event.name}} on {{event.starts}}. Your confirmation number is {{confirmation}}.",
-      event: { mode: "one", eventId: null, eventIds: [], whenFull: "tell" },
+      event: { mode: "one", eventId: null, eventIds: [], whenFull: "tell", carryOver: true },
     },
   },
   {

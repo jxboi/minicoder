@@ -34,7 +34,7 @@ use flow_core::ConnectionKind;
 use flow_nodes::nodes::outlook::{self, send};
 use flow_nodes::oauth::{self, Microsoft};
 use flow_store::outbox::{
-    Enqueued, FROM_MINI_APP, NewEmail, OutboxEmail, ProviderAnswer, Recipient,
+    Enqueued, FROM_LIST_MEMBER, FROM_MINI_APP, NewEmail, OutboxEmail, ProviderAnswer, Recipient,
 };
 
 use crate::connections::{self, Vault};
@@ -92,6 +92,20 @@ pub struct RecordEmail {
     pub workflow_id: Option<String>,
     pub run_id: Option<String>,
     /// Propose it for approval in the Inbox instead of queueing it.
+    pub approve: bool,
+}
+
+/// One list member's email: **Email list members**.
+pub struct MemberEmail {
+    /// What makes it one email: the list, the person, the workflow and node.
+    pub key: String,
+    pub connection: String,
+    pub person_id: String,
+    pub to: Recipient,
+    pub subject: String,
+    pub body: String,
+    pub workflow_id: Option<String>,
+    pub run_id: Option<String>,
     pub approve: bool,
 }
 
@@ -355,12 +369,53 @@ impl Outbox {
         Ok(e)
     }
 
+    /// Queues (or proposes) one list member's email, unless its key's
+    /// email is already on its way or sent: **Email list members**
+    /// (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2). The same limits apply.
+    pub async fn queue_for_member(&self, email: MemberEmail) -> AppResult<OutboxEmail> {
+        let key = email.key.clone();
+        if let Some(e) = self.db.call(move |s| s.outbox_email_by_key(&key)).await? {
+            return Ok(e);
+        }
+        let (connection, account) = self.sender(&email.connection, "")?;
+        let outgoing = send::Outgoing {
+            kind: send::Kind::New,
+            to: vec![(email.to.name.clone(), email.to.address.clone())],
+            subject: email.subject.clone(),
+            body: email.body.clone(),
+        };
+        send::check(&outgoing)?;
+        let now = self.now();
+        let new = NewEmail {
+            key: email.key,
+            connection,
+            account,
+            kind: flow_store::outbox::NEW.into(),
+            reply_to: None,
+            recipients: vec![email.to],
+            subject: email.subject,
+            body: email.body,
+            source: flow_store::outbox::FROM_LIST_MEMBER.into(),
+            source_id: Some(email.person_id),
+            workflow_id: email.workflow_id,
+            run_id: email.run_id,
+            expires_at: email.approve.then_some(now + RECORD_APPROVAL_TTL_MS),
+        };
+        let e = match self.db.call(move |s| s.enqueue_email(&new, now)).await? {
+            Enqueued::Now(e) | Enqueued::Already(e) => e,
+        };
+        if e.state == "queued" {
+            return self.dispatch(e).await;
+        }
+        Ok(e)
+    }
+
     /// Edits proposal `id` (a mini app email waiting for approval) to
     /// `subject` and `body`. The recipient stays the record's own. The
     /// edit has a new approval: one given for the old text sends nothing.
     pub async fn edit(&self, id: &str, subject: &str, body: &str) -> AppResult<OutboxEmail> {
         let e = self.load(id).await?;
-        if e.source != FROM_MINI_APP {
+        if e.source != FROM_MINI_APP && e.source != FROM_LIST_MEMBER {
             return Err("edit a reply in its draft".into());
         }
         if e.state != "proposed" {
@@ -412,7 +467,9 @@ impl Outbox {
     /// If mini app email `e` is over a limit now, holds it until a slot
     /// frees up and answers it; `None` when it may go.
     async fn held(&self, e: &OutboxEmail) -> AppResult<Option<OutboxEmail>> {
-        if e.source != FROM_MINI_APP {
+        // Confirmations and list mail share one budget.
+        const BULK: &[&str] = &[FROM_MINI_APP, FROM_LIST_MEMBER];
+        if !BULK.contains(&e.source.as_str()) {
             return Ok(None);
         }
         let now = self.now();
@@ -422,11 +479,10 @@ impl Outbox {
         let counts = self
             .db
             .call(move |s| {
-                let minute =
-                    s.sends_since(FROM_MINI_APP, Some(&connection), None, now - MINUTE_MS)?;
-                let day = s.sends_since(FROM_MINI_APP, Some(&connection), None, now - DAY_MS)?;
+                let minute = s.sends_since_any(BULK, Some(&connection), None, now - MINUTE_MS)?;
+                let day = s.sends_since_any(BULK, Some(&connection), None, now - DAY_MS)?;
                 let to = match &address {
-                    Some(a) => s.sends_since(FROM_MINI_APP, None, Some(a), now - DAY_MS)?,
+                    Some(a) => s.sends_since_any(BULK, None, Some(a), now - DAY_MS)?,
                     None => (0, None),
                 };
                 Ok((minute, day, to))

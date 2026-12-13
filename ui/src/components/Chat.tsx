@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AppWindow, ArrowUp, ArrowUpRight, CalendarDays, Check, LoaderCircle, MessageSquare,
+  AppWindow, ArrowUp, ArrowUpRight, CalendarDays, Check, ListChecks, LoaderCircle, MessageSquare,
   Pencil, Plus, Sparkles, Square, Trash2, Workflow, X,
 } from "lucide-react";
 import type { ChatCard, ChatTarget } from "../lib/chat";
@@ -14,6 +14,7 @@ const types = {
   workflow: { label: "Workflow", icon: Workflow, color: "var(--cat-ai)" },
   app: { label: "Mini app", icon: AppWindow, color: "var(--cat-data)" },
   event: { label: "Event", icon: CalendarDays, color: "var(--cat-trigger)" },
+  list: { label: "List", icon: ListChecks, color: "var(--cat-logic, var(--accent))" },
 };
 const examples = [
   ["workflow", "Automate a task", "Summarize the top Hacker News stories by topic every morning."],
@@ -58,7 +59,7 @@ function Result({ item, pending }: { item: ChatCard; pending: boolean }) {
     <Icon size={19} style={{ color }} />
     <div className="min-w-0 flex-1">
       <div className="text-xs text-muted">{label} · {pending ? "Proposed" : item.created ? "Created" : "Updated"}
-        {!pending && item.created && item.kind !== "event" && (item.kind === "app" ? " · Unpublished" : " · Triggers off")}
+        {!pending && item.created && item.kind !== "event" && item.kind !== "list" && (item.kind === "app" ? " · Unpublished" : " · Triggers off")}
       </div>
       <div className="my-0.5 font-semibold">{item.name}</div>
       <div className="text-[13px] text-muted">{item.detail}</div>

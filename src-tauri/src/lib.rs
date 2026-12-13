@@ -16,8 +16,8 @@ use tauri::Manager;
 use crate::commands::copilot::CopilotState;
 use crate::commands::trigger::{AppHost, Triggers};
 use crate::commands::{
-    ai, bundle, connection, copilot, mail, mcp, mini_app, notion, plugin, routine, run, trigger,
-    waits, workflow,
+    ai, bundle, connection, copilot, mail, mcp, mini_app, notion, people, plugin, routine, run,
+    trigger, waits, workflow,
 };
 
 /// Errors cross IPC as plain messages; the UI shows them in a toast.
@@ -80,6 +80,8 @@ fn manage_services<R: tauri::Runtime>(
         notion,
         mini_apps,
         events,
+        people,
+        lists,
         trigger_settings_path,
     } = services;
     waits::watch(app, &runtime, notifier);
@@ -96,6 +98,8 @@ fn manage_services<R: tauri::Runtime>(
     app.manage(notion);
     app.manage(mini_apps);
     app.manage(events);
+    app.manage(people);
+    app.manage(lists);
     (
         db,
         Triggers {
@@ -168,6 +172,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::event_save,
         mini_app::event_set_closed,
         mini_app::event_delete,
+        mini_app::event_waitlist,
+        mini_app::event_promote,
         mini_app::mini_app_summary,
         mini_app::mini_app_import,
         mini_app::mini_app_overview_csv_file,
@@ -176,6 +182,21 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::mini_app_template_save,
         mini_app::mini_app_template_rename,
         mini_app::mini_app_template_delete,
+        people::people_list,
+        people::person_get,
+        people::person_forget_preview,
+        people::person_forget,
+        people::customer_id_format,
+        people::customer_id_format_save,
+        people::lists_list,
+        people::list_get,
+        people::list_save,
+        people::list_delete,
+        people::list_members,
+        people::list_add,
+        people::list_remove,
+        people::list_move,
+        people::list_history,
         connection::connection_create,
         connection::connection_update,
         connection::connection_delete,

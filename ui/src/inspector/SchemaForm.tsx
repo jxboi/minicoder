@@ -12,7 +12,7 @@ import { NotionDataSourcePicker, NotionRulesEditor, NotionWriteTarget } from "..
 import { useMcp } from "../store/mcp";
 import { useWorkflows } from "../store/workflows";
 import { FormFieldsEditor } from "./FormFieldsEditor";
-import { AskedFieldsNote, EmailFieldPicker, EventPicker, FindFiltersEditor, MiniAppPicker } from "./MiniAppPickers";
+import { AskedFieldsNote, EmailFieldPicker, EventPicker, FindFiltersEditor, ListPicker, MiniAppPicker } from "./MiniAppPickers";
 
 export interface FieldSchema {
   type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -45,7 +45,8 @@ export interface FieldSchema {
     | "mini_app_ask"
     | "mini_app_filters"
     | "mini_app_email_field"
-    | "event";
+    | "event"
+    | "list";
   /** Set by another field's widget (e.g. a folder's name with its id); not shown. */
   "x-hidden"?: boolean;
   /** Shown only once this sibling setting is set (non-empty). */
@@ -286,6 +287,7 @@ function Control({
         // Wait for answers keeps its own `fields` (a form): the picker leaves them be.
         return <MiniAppPicker id={id} value={text} siblings={{}} onPatch={(p) => onChange(p.miniApp ?? "")} optional />;
       if (widget === "event") return <EventPicker id={id} value={text} onChange={onChange} />;
+      if (widget === "list") return <ListPicker id={id} value={text} onChange={onChange} />;
       if (widget === "mini_app_email_field")
         return <EmailFieldPicker id={id} value={text} app={typeof siblings?.miniApp === "string" ? siblings.miniApp : ""} onChange={onChange} />;
       if (widget === "mcp_server") return <McpServerPicker id={id} value={text} onChange={onChange} />;
