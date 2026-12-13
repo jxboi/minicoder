@@ -1255,4 +1255,133 @@ mod tests {
         store.delete_list("members").unwrap();
         assert!(store.lists().unwrap().is_empty());
     }
+
+    fn members_only(store: &Store, list: &str, message: &str) -> crate::mini_apps::MiniApp {
+        store
+            .create_mini_app(
+                "Members only",
+                "",
+                &json!([
+                    { "label": "Name", "name": "name", "type": "text" },
+                    { "label": "Email", "name": "email", "type": "email" }
+                ]),
+                &crate::mini_apps::MiniAppSettings {
+                    gate: crate::mini_apps::Gate {
+                        list_id: Some(list.into()),
+                        message: message.into(),
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    }
+
+    fn submit(
+        store: &Store,
+        app: &crate::mini_apps::MiniApp,
+        email: &str,
+        source: crate::mini_apps::RecordSource,
+    ) -> Result<crate::mini_apps::MiniAppRecord> {
+        let check = |fields: &Value, values: &serde_json::Map<String, Value>| {
+            Ok(fields
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    let k = f["name"].as_str().unwrap().to_string();
+                    let v = values.get(&k).cloned().unwrap_or(json!(""));
+                    (k, v)
+                })
+                .collect())
+        };
+        store.add_record(
+            crate::mini_apps::NewRecord {
+                app_id: &app.id,
+                revision: app.revision,
+                values: json!({ "name": "Guest", "email": email })
+                    .as_object()
+                    .unwrap(),
+                source,
+                source_run: None,
+                source_workflow: None,
+            },
+            &check,
+        )
+    }
+
+    /// Phase 3's release check: a *Members only* form refuses an email
+    /// that isn't on the list, accepts one that is, and accepts it again
+    /// right after the person is added.
+    #[test]
+    fn a_gated_form_accepts_only_the_lists_members() {
+        use crate::mini_apps::RecordSource::{Page, Workflow};
+        let store = Store::open_in_memory().unwrap();
+        let members = store.create_list("Members", false).unwrap();
+        store
+            .add_to_list(&members.id, &email("ann@x.io"), MemberSource::Hand, &hand())
+            .unwrap();
+        let form = members_only(&store, "Members", "");
+        let refused = submit(&store, &form, "bo@x.io", Page).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "Sorry, this form is only for people on the Members list"
+        );
+        assert!(
+            store
+                .records(&form.id, &Default::default())
+                .unwrap()
+                .records
+                .is_empty(),
+            "nothing saved"
+        );
+        assert!(submit(&store, &form, " ANN@x.io ", Page).is_ok());
+        // Added a moment ago: accepted at once.
+        store
+            .add_to_list(&members.id, &email("bo@x.io"), MemberSource::Hand, &hand())
+            .unwrap();
+        assert!(submit(&store, &form, "bo@x.io", Page).is_ok());
+        // Gone from the list: refused again, from a workflow too.
+        store
+            .remove_from_list(&members.id, &email("bo@x.io"), &hand())
+            .unwrap();
+        let e = submit(&store, &form, "bo@x.io", Workflow).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("only for people on the Members list"),
+            "{e}"
+        );
+        // Its own message, and a list in use can't be deleted.
+        let custom = members_only(&store, &members.id, "Members only: ask the desk to join.");
+        assert_eq!(
+            submit(&store, &custom, "cy@x.io", Page)
+                .unwrap_err()
+                .to_string(),
+            "Members only: ask the desk to join."
+        );
+        assert!(
+            store
+                .delete_list(&members.id)
+                .unwrap_err()
+                .to_string()
+                .contains("used by the form")
+        );
+        // A gate must name a list that exists.
+        let bad = store.create_mini_app(
+            "Bad",
+            "",
+            &json!([]),
+            &crate::mini_apps::MiniAppSettings {
+                gate: crate::mini_apps::Gate {
+                    list_id: Some("Nope".into()),
+                    message: String::new(),
+                },
+                ..Default::default()
+            },
+        );
+        assert!(
+            bad.unwrap_err()
+                .to_string()
+                .contains("there's no list “Nope”")
+        );
+    }
 }

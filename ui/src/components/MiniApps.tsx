@@ -470,6 +470,7 @@ export function SettingsPane() {
       />
       <EventSettings />
       <PeopleSettingsView />
+      <GateSettingsView />
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">When the page is published</legend>
         <Labeled label="Access code" hint={s.accessCode.trim() ? "Guests must enter this code with their answers." : "Anyone with the link can open the form."}>
@@ -684,6 +685,55 @@ function EventSettings() {
 
 /** **Count**: a number field Overview sums, such as Guests, so it reads
  * "48 RSVPs, 112 guests". Unset, it's the linked event's seats field. */
+/** **Who can submit**: anyone, or a list's members (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 3). */
+function GateSettingsView() {
+  const draft = useMiniApps((s) => s.draft)!;
+  const gate = draft.settings.gate ?? { listId: null, message: "" };
+  const set = (patch: Partial<typeof gate>) => useMiniApps.getState().edit({ settings: { ...draft.settings, gate: { ...gate, ...patch } } });
+  const [lists, setLists] = useState<{ id: string; name: string; members: number }[] | null>(null);
+  useEffect(() => {
+    api.listLists().then(setLists, () => setLists([]));
+  }, []);
+  const picked = lists?.find((l) => l.id === gate.listId);
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-gate-settings>
+      <legend className="px-1 text-[11.5px] font-medium text-muted">Who can submit</legend>
+      <Labeled
+        label="Accept answers from"
+        hint={gate.listId
+          ? "Their Email field (or Phone, with no email) is checked against the list as the answer arrives, from the page, Try it and workflows."
+          : "Anyone with the link."}
+      >
+        <select
+          className="field w-[360px]"
+          aria-label="Who can submit"
+          value={gate.listId ?? ""}
+          onChange={(e) => set({ listId: e.target.value || null })}
+        >
+          <option value="">Anyone</option>
+          {lists?.map((l) => (
+            <option key={l.id} value={l.id}>People on {l.name} ({l.members})</option>
+          ))}
+          {gate.listId && lists && !picked && <option value={gate.listId}>A deleted list</option>}
+        </select>
+      </Labeled>
+      {gate.listId && (
+        <Labeled label="Not on the list" hint="What anyone else sees. Nothing they sent is saved.">
+          <textarea
+            className="field py-1.5"
+            rows={2}
+            aria-label="Not on the list"
+            placeholder={`Sorry, this form is only for people on the ${picked?.name ?? "chosen"} list`}
+            value={gate.message}
+            onChange={(e) => set({ message: e.target.value })}
+          />
+        </Labeled>
+      )}
+      {lists?.length === 0 && <p className="text-[11px] text-subtle">Make a list on the Lists page to limit who can submit.</p>}
+    </fieldset>
+  );
+}
+
 const MATCH_BY: { value: MatchBy; label: string; hint: string }[] = [
   { value: "email", label: "Email", hint: "The Email field, ignoring case; with no email, the Phone field." },
   { value: "name_and_email", label: "Name and email", hint: "Both must match: for families who share one email." },

@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
   countBy: null,
   people: { matchBy: "email", customerId: false },
+  gate: { listId: null, message: "" },
 };
 
 export interface TemplateSpec {

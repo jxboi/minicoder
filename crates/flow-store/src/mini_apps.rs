@@ -75,6 +75,19 @@ pub struct MiniAppSettings {
     /// How sign-ups are matched to people, and whether records carry the
     /// person's customer ID (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1).
     pub people: crate::people::PeopleSettings,
+    /// **Who can submit**: anyone, or a list's members (Phase 3).
+    pub gate: Gate,
+}
+
+/// A form's **Who can submit** (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Gate {
+    /// The list whose active members may submit; none: anyone.
+    pub list_id: Option<String>,
+    /// What someone not on the list is told. Empty: a default naming the list.
+    pub message: String,
 }
 
 impl Default for MiniAppSettings {
@@ -92,6 +105,7 @@ impl Default for MiniAppSettings {
             event: EventLink::default(),
             count_by: None,
             people: Default::default(),
+            gate: Gate::default(),
         }
     }
 }
@@ -496,6 +510,68 @@ fn random_code() -> String {
         .collect()
 }
 
+/// A gate names a list that exists.
+fn validate_gate(conn: &rusqlite::Connection, settings: &MiniAppSettings) -> Result<()> {
+    if let Some(list) = settings
+        .gate
+        .list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        crate::lists::list_in(conn, list).map_err(|_| {
+            StoreError::Invalid(format!(
+                "Who can submit: there's no list “{list}”; pick one, or let anyone submit"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Refuses a record from someone who isn't an active member of the
+/// form's gate list, checked by its Email field (else its Phone field) in
+/// the record's own transaction (Phase 3).
+fn check_gate(
+    tx: &rusqlite::Connection,
+    rev: &Revision,
+    values: &Map<String, Value>,
+) -> Result<()> {
+    let Some(list) = rev
+        .settings
+        .gate
+        .list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    else {
+        return Ok(());
+    };
+    let list = crate::lists::list_in(tx, list)?;
+    let c = crate::people::contact(&rev.fields, &rev.settings.people, values);
+    let member: bool = match (&c.email, &c.phone) {
+        (None, None) => false,
+        (email, phone) => tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM list_members m JOIN people p ON p.id = m.person_id
+               WHERE m.list_id = ?1 AND m.state = 'active'
+                 AND ((?2 IS NOT NULL AND p.email = ?2) OR (?3 IS NOT NULL AND p.phone = ?3)))",
+            params![list.id, email, phone],
+            |r| r.get(0),
+        )?,
+    };
+    if member {
+        return Ok(());
+    }
+    let message = rev.settings.gate.message.trim();
+    Err(StoreError::Invalid(if message.is_empty() {
+        format!(
+            "Sorry, this form is only for people on the {} list",
+            list.name
+        )
+    } else {
+        message.to_string()
+    }))
+}
+
 fn validate_event_link(settings: &MiniAppSettings) -> Result<()> {
     if settings.event.mode == EventMode::One
         && settings
@@ -590,6 +666,7 @@ impl Store {
         let name = clean_name(name)?;
         validate_fields(fields)?;
         validate_event_link(settings)?;
+        validate_gate(&self.conn, settings)?;
         let transaction = self.begin_if_needed()?;
         let tx = &self.conn;
         let slug = match slugify(slug) {
@@ -626,6 +703,7 @@ impl Store {
         let name = clean_name(name)?;
         validate_fields(fields)?;
         validate_event_link(settings)?;
+        validate_gate(&self.conn, settings)?;
         let slug = match slugify(slug) {
             s if s.is_empty() => {
                 return Err(StoreError::Invalid("Give the mini app a URL slug".into()));
@@ -803,6 +881,7 @@ impl Store {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let rev = revision_in(&tx, record.app_id, Some(record.revision))?;
         let mut values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
+        check_gate(&tx, &rev, &values)?;
         let seating = match pick_event(&tx, &rev, &mut values, now)? {
             None => None,
             Some(event) => {
