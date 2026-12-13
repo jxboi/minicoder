@@ -276,3 +276,67 @@ fn a_newsletter_list_fills_from_sign_ups_and_mails_each_member_once() {
         "no repeats"
     );
 }
+
+/// Phase 3: a gated form refuses **Try it** and workflow sign-ups from
+/// anyone not on its list, in the same words, and saves nothing.
+#[test]
+fn a_gated_form_refuses_non_members_everywhere() {
+    let w = World::new("lists-gate");
+    let _rt = &w.rt;
+    session(async || {
+        let app = w.app();
+        let members = app.lists.save(None, "Members".into(), false).await.unwrap();
+        app.lists
+            .add(&members.id, Who::Email("ann@example.test".into()))
+            .await
+            .unwrap();
+        let mut draft: MiniAppDraft = serde_json::from_value(json!({
+            "name": "Members only", "slug": "",
+            "fields": [{ "name": "name", "label": "Name", "type": "text" }, { "name": "email", "label": "Email", "type": "email" }],
+            "settings": { "gate": { "listId": members.id, "message": "" } }
+        }))
+        .unwrap();
+        draft.id = None;
+        let form = app.mini_apps.save(draft).await.unwrap();
+        let values = |email: &str| {
+            json!({ "name": "Guest", "email": email })
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let refused = app
+            .mini_apps
+            .submit(&form.id, values("bo@example.test"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            "Sorry, this form is only for people on the Members list"
+        );
+        let added = MiniAppData::add(
+            &app.mini_apps,
+            &form.slug,
+            values("bo@example.test"),
+            RunRef::default(),
+        )
+        .await;
+        assert!(
+            added
+                .unwrap_err()
+                .message()
+                .contains("only for people on the Members list")
+        );
+        assert!(
+            app.mini_apps
+                .submit(&form.id, values("ann@example.test"))
+                .await
+                .is_ok()
+        );
+        let records = app
+            .mini_apps
+            .records(&form.id, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(records.records.len(), 1);
+    });
+}

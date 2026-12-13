@@ -72,6 +72,7 @@ export const DEFAULT_SETTINGS: MiniAppSettings = {
   event: { mode: "none", eventId: null, eventIds: [], whenFull: "tell" },
   countBy: null,
   people: people.DEFAULT_PEOPLE,
+  gate: { listId: null, message: "" },
 };
 
 function load(): Db {
@@ -253,6 +254,17 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
     else typed[f.name] = got.ok;
   }
   if (wrong.length) throw wrong.join("; ");
+  // Who can submit (Phase 3), as `add_record` checks it.
+  const gate = rev.settings.gate;
+  if (gate?.listId) {
+    const [, emailKey, phoneKey] = people.contactFields(rev.fields, rev.settings.people ?? people.DEFAULT_PEOPLE);
+    const email = emailKey ? people.normalEmail(String(typed[emailKey] ?? "")) : null;
+    const phone = phoneKey ? people.normalPhone(String(typed[phoneKey] ?? "")) : null;
+    const lists = await import("./simulate-lists");
+    const list = (await lists.all()).find((l) => l.id === gate.listId);
+    const on = (await lists.members(gate.listId, false)).some((m) => (email && m.person.email === email) || (phone && m.person.phone === phone));
+    if (!on) throw gate.message.trim() || `Sorry, this form is only for people on the ${list?.name ?? ""} list`;
+  }
 
   // Seats, as `add_record` takes them in its transaction.
   let event: Event | null = null;
