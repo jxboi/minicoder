@@ -11,4 +11,8 @@ countSum: number | null,
 /**
  * Records that took a seat, and ones that arrived full or closed.
  */
-confirmed: number, full: number, };
+confirmed: number, full: number, 
+/**
+ * Records waiting on a waitlist (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+ */
+waitlisted: number, };

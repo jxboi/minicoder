@@ -181,6 +181,25 @@ pub async fn event_delete(events: State<'_, Events>, id: String) -> CmdResult<()
     events.delete(&id).await
 }
 
+/// An event's waitlist, in order (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+#[tauri::command]
+pub async fn event_waitlist(
+    events: State<'_, Events>,
+    id: String,
+) -> CmdResult<Vec<flow_app::lists::Member>> {
+    events.waitlist(&id).await
+}
+
+/// **Promote** by hand.
+#[tauri::command]
+pub async fn event_promote(
+    events: State<'_, Events>,
+    id: String,
+    person_id: String,
+) -> CmdResult<Event> {
+    events.promote(&id, &person_id).await
+}
+
 /// **Overview** (Phase 1c): totals, the chart, counts per answer and seats.
 #[tauri::command]
 pub async fn mini_app_summary(

@@ -340,3 +340,166 @@ fn a_gated_form_refuses_non_members_everywhere() {
         assert_eq!(records.records.len(), 1);
     });
 }
+
+/// Phase 4, end to end against the stand-in Outlook: with *Day 1*
+/// carrying over to *Day 2*, deleting *Day 2*'s guest while nothing is
+/// running (the process stopped right after the delete) promotes *Day 1*'s
+/// first in line onto *Day 2*; on restart *You're in* sends exactly one
+/// email, with *Day 2*'s date, and a re-run sends nothing more.
+#[test]
+fn a_promotion_sends_one_youre_in_email_for_the_new_day() {
+    let w = World::new("lists-waitlist");
+    let _rt = &w.rt;
+    let (waiting, day2) = session(async || {
+        let app = w.app();
+        connect(&app).await;
+        reconnect_to_send(&app, true).await;
+        app.lists
+            .save(None, "Day 1 waitlist".into(), true)
+            .await
+            .unwrap();
+        let day = |name: &str, date: &str, carry: Vec<String>| {
+            serde_json::from_value::<EventDraft>(json!({
+                "name": name, "starts": date, "ends": date, "allDay": true, "timeZone": "Asia/Singapore",
+                "quota": 1, "overflowList": if name == "Day 1" { json!("Day 1 waitlist") } else { json!(null) },
+                "carryOver": carry
+            }))
+            .unwrap()
+        };
+        let day2 = app
+            .events
+            .save(day("Day 2", "2026-12-16", vec![]))
+            .await
+            .unwrap();
+        let day1 = app
+            .events
+            .save(day("Day 1", "2026-12-15", vec![day2.id.clone()]))
+            .await
+            .unwrap();
+        let form: MiniAppDraft = serde_json::from_value(json!({
+            "name": "Christmas registration", "slug": "christmas",
+            "fields": [{ "name": "name", "label": "Name", "type": "text" },
+                       { "name": "email", "label": "Email", "type": "email" },
+                       { "name": "day", "label": "Day", "type": "event", "required": true }],
+            "settings": { "event": { "mode": "guest_picks", "eventIds": [day1.id, day2.id] } }
+        }))
+        .unwrap();
+        app.mini_apps.save(form).await.unwrap();
+        let youre_in = graph(
+            "youre-in",
+            "You're in",
+            json!([
+                { "id": "promoted", "kind": "trigger.list_changed", "position": { "x": 0, "y": 0 },
+                  "config": { "list": "Day 1 waitlist", "changes": "promoted" } },
+                { "id": "mail", "kind": "output.mini_app_email", "position": { "x": 280, "y": 0 },
+                  "config": { "miniApp": "christmas", "connection": "outlook", "approve": false,
+                              "subject": "You're in for {{ event.name }}",
+                              "body": "Hi {{ name }}, a seat freed up: see you on {{ event.starts }}." } }
+            ]),
+            json!([{ "id": "e1", "source": "promoted", "sourcePort": "record", "target": "mail", "targetPort": "record" }]),
+        );
+        app.db.with(|s| s.import(&youre_in)).unwrap();
+        flow_app::triggers::enable(&app.db, &app.triggers, "youre-in")
+            .await
+            .unwrap();
+        let add = |name: &str, email: &str, day: &str| {
+            json!({ "name": name, "email": email, "day": day })
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        for (name, email, d) in [
+            ("Ada", "ada@example.test", "Day 1"),
+            ("Bo", "bo@example.test", "Day 2"),
+            ("Cy", "cy@example.test", "Day 1"),
+        ] {
+            MiniAppData::add(
+                &app.mini_apps,
+                "christmas",
+                add(name, email, d),
+                RunRef::default(),
+            )
+            .await
+            .unwrap();
+        }
+        let id = app.mini_apps.list().await.unwrap()[0].id.clone();
+        let records = app
+            .mini_apps
+            .records(&id, Default::default())
+            .await
+            .unwrap()
+            .records;
+        let cy = records
+            .iter()
+            .find(|r| r.values["name"] == "Cy")
+            .unwrap()
+            .clone();
+        let bo = records
+            .iter()
+            .find(|r| r.values["name"] == "Bo")
+            .unwrap()
+            .clone();
+        assert_eq!(cy.status.unwrap().as_str(), "waitlisted");
+        (cy.id, (bo.id, day2.id))
+    });
+    // The process stops; Bo's record is deleted with nothing running.
+    let (bo, day2) = day2;
+    {
+        let store = flow_store::Store::open(w.dir.join("minicoder.db")).unwrap();
+        store.delete_record(&bo).unwrap();
+        let moved = store.record(&waiting).unwrap();
+        assert_eq!(
+            (moved.status.unwrap().as_str(), moved.event_id.as_deref()),
+            ("confirmed", Some(day2.as_str()))
+        );
+    }
+    assert!(w.sent_to().is_empty());
+    session(async || {
+        let app = w.app();
+        flow_app::triggers::restore(&app.db, &app.triggers).await;
+        let runs = finished(&app, "youre-in", 1).await;
+        assert_eq!(runs[0].status, RunStatus::Succeeded, "{:?}", runs[0].error);
+        // History's Run again sends nothing more.
+        let run = app.db.with(|s| s.load_run(&runs[0].id)).unwrap();
+        let wf = app.db.with(|s| s.load("youre-in")).unwrap();
+        let again = app
+            .runtime
+            .start(
+                RunRequest::new(wf, run.input.clone()).with_options(flow_engine::RunOptions {
+                    trigger: Some("promoted".into()),
+                    ..Default::default()
+                }),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        again.wait().await.unwrap();
+    });
+    let sent: Vec<(String, String, String)> =
+        w.ms.state
+            .lock()
+            .unwrap()
+            .sent
+            .iter()
+            .map(|(_, p)| {
+                let m = &p["message"];
+                (
+                    m["toRecipients"][0]["emailAddress"]["address"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    m["subject"].as_str().unwrap_or("").to_string(),
+                    m["body"]["content"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].0.as_str(), sent[0].1.as_str()),
+        ("cy@example.test", "You're in for Day 2")
+    );
+    assert!(
+        sent[0].2.contains("Wed 16 Dec 2026"),
+        "Day 2's date: {}",
+        sent[0].2
+    );
+}

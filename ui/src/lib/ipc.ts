@@ -382,6 +382,10 @@ export interface Api {
   setEventClosed(id: string, closed: boolean): Promise<SignUpEvent>;
   /** Refused while it has records (close it instead) or a mini app links it. */
   deleteEvent(id: string): Promise<void>;
+  /** Who's waiting on an event's waitlist, in order (people and lists, Phase 4). */
+  eventWaitlist(id: string): Promise<ListMember[]>;
+  /** **Promote** by hand: out of order, if their seats fit. */
+  promoteFromWaitlist(id: string, personId: string): Promise<SignUpEvent>;
   // People (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1).
   /** People across forms, newest first, matching `search` when given. */
   listPeople(search?: string | null): Promise<Person[]>;
@@ -579,6 +583,8 @@ const tauriApi: Api = {
   saveEvent: (event) => invoke("event_save", { event }),
   setEventClosed: (id, closed) => invoke("event_set_closed", { id, closed }),
   deleteEvent: (id) => invoke("event_delete", { id }),
+  eventWaitlist: (id) => invoke("event_waitlist", { id }),
+  promoteFromWaitlist: (id, personId) => invoke("event_promote", { id, personId }),
   listPeople: (search) => invoke("people_list", { search: search ?? null }),
   getPerson: (id) => invoke("person_get", { id }),
   forgetPreview: (id) => invoke("person_forget_preview", { id }),
@@ -1072,6 +1078,8 @@ function browserMiniApps(): Pick<
   | "saveEvent"
   | "setEventClosed"
   | "deleteEvent"
+  | "eventWaitlist"
+  | "promoteFromWaitlist"
   | "listPeople"
   | "getPerson"
   | "forgetPreview"
@@ -1142,6 +1150,8 @@ function browserMiniApps(): Pick<
     saveEvent: async (event) => (await events()).save(event),
     setEventClosed: async (id, closed) => (await events()).setClosed(id, closed),
     deleteEvent: async (id) => (await events()).remove(id, (await sim()).linkedApp),
+    eventWaitlist: async (id) => (await sim()).eventWaitlist(id),
+    promoteFromWaitlist: async (id, personId) => (await sim()).promoteFromWaitlist(id, personId),
     listPeople: async (search) => (await sim()).listPeople(search),
     getPerson: async (id) => (await sim()).getPerson(id),
     forgetPreview: async (id) => (await sim()).forgetPreview(id),

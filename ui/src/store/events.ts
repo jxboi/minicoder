@@ -30,6 +30,9 @@ export function blankEventDraft(now = Date.now()): EventDraft {
     opens: null,
     closes: null,
     closed: false,
+    overflowList: null,
+    strictOrder: false,
+    carryOver: [],
   };
 }
 
@@ -47,6 +50,9 @@ export const draftOf = (e: Event): EventDraft => ({
   opens: e.opens,
   closes: e.closes,
   closed: e.closed,
+  overflowList: e.overflowList,
+  strictOrder: e.strictOrder,
+  carryOver: e.carryOver,
 });
 
 /** **Duplicate event**: the reusable details of a saved event as a new,
@@ -58,6 +64,9 @@ export function duplicateEventDraft(e: Event): EventDraft {
     id: null,
     name: `${e.name} (copy)`,
     closed: false,
+    // Its own waitlist, if any: never the original's line.
+    overflowList: null,
+    carryOver: [],
   };
 }
 

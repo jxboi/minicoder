@@ -186,6 +186,9 @@ pub const CONFIRMED_SUBJECT: &str =
 pub const CONFIRMED_BODY: &str = "Hi,\n\nYou're registered{% if event %} for **{{ event.name }}** on {{ event.starts }}{% endif %}. Your confirmation number is **{{ confirmation }}**.\n\nSee you there.";
 pub const FULL_SUBJECT: &str =
     "Sorry, {% if event %}{{ event.name }}{% else %}it{% endif %} is full";
+pub const WAITLISTED_SUBJECT: &str =
+    "You're on the waitlist{% if event %} for {{ event.name }}{% endif %}";
+pub const WAITLISTED_BODY: &str = "Hi,\n\n{% if event %}{{ event.name }}{% else %}The event{% endif %} is full, so you're on the waitlist{% if position %}, number **{{ position }}** in line{% endif %}. We'll email you if a seat frees up.";
 pub const FULL_BODY: &str = "Hi,\n\nSorry, {% if event %}{{ event.name }}{% else %}the event{% endif %} is full, so we couldn't register you.";
 
 /// `output.mini_app_email`'s `onFailure`: fail the step (default), or send
@@ -216,10 +219,26 @@ pub fn compose(
     confirmed: (&str, &str),
     full: (&str, &str),
 ) -> Result<(String, String), NodeError> {
-    let (subject, body) = if submission["status"] == "full" {
-        full
-    } else {
-        confirmed
+    compose_all(
+        submission,
+        confirmed,
+        full,
+        (WAITLISTED_SUBJECT, WAITLISTED_BODY),
+    )
+}
+
+/// [`compose`] with the templates for a `waitlisted` record too
+/// (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4), which can use `position`.
+pub fn compose_all(
+    submission: &Value,
+    confirmed: (&str, &str),
+    full: (&str, &str),
+    waitlisted: (&str, &str),
+) -> Result<(String, String), NodeError> {
+    let (subject, body) = match submission["status"].as_str() {
+        Some("full") => full,
+        Some("waitlisted") => waitlisted,
+        _ => confirmed,
     };
     let mut scope = submission.clone();
     if let Some(o) = scope.as_object_mut() {
@@ -245,6 +264,8 @@ pub struct MiniAppEmailConfig {
     pub body: String,
     pub full_subject: String,
     pub full_body: String,
+    pub waitlist_subject: String,
+    pub waitlist_body: String,
     pub approve: bool,
     pub on_failure: String,
 }
@@ -311,6 +332,8 @@ impl NodeExecutor for MiniAppEmail {
             body: or(cfg.body, CONFIRMED_BODY),
             full_subject: or(cfg.full_subject, FULL_SUBJECT),
             full_body: or(cfg.full_body, FULL_BODY),
+            waitlist_subject: or(cfg.waitlist_subject, WAITLISTED_SUBJECT),
+            waitlist_body: or(cfg.waitlist_body, WAITLISTED_BODY),
             approve: cfg.approve,
             run: RunRef {
                 run_id: ctx.run_id.clone(),
@@ -649,6 +672,20 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         about(
                             text("Message (full)", FULL_BODY, Some("textarea")),
                             "No confirmation number: the patron isn't registered.",
+                        ),
+                    ),
+                    (
+                        "waitlistSubject",
+                        about(
+                            text("Subject (waitlisted)", WAITLISTED_SUBJECT, Some("template")),
+                            "Sent when the event was full and the record joined its waitlist: its status is waitlisted.",
+                        ),
+                    ),
+                    (
+                        "waitlistBody",
+                        about(
+                            text("Message (waitlisted)", WAITLISTED_BODY, Some("textarea")),
+                            "Use {{ position }} for their place in line.",
                         ),
                     ),
                     (
@@ -993,6 +1030,12 @@ mod tests {
         let (subject, body) = compose(&none, (CONFIRMED_SUBJECT, CONFIRMED_BODY), full).unwrap();
         assert_eq!(subject, "You're registered");
         assert!(body.contains("**GALA-7K3QX**"), "{body}");
+        // A waitlisted record gets the waitlist email, with its place.
+        let waiting = json!({ "values": { "patron_name": "Ada" }, "confirmation": "GALA-7K3QX", "source": "page",
+            "status": "waitlisted", "event": { "name": "Gala Night" }, "position": 2 });
+        let (subject, body) = compose(&waiting, (CONFIRMED_SUBJECT, CONFIRMED_BODY), full).unwrap();
+        assert_eq!(subject, "You're on the waitlist for Gala Night");
+        assert!(body.contains("number **2** in line"), "{body}");
     }
 
     #[tokio::test]

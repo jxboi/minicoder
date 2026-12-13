@@ -4,13 +4,13 @@
 // when registration opens and closes, and closes an event by hand.
 import { CreateWithAI } from "./CreateWithAI";
 import { EditInChat } from "./Chat";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Copy, ExternalLink, FilePlus2, Link2, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../lib/ipc";
 import { eventDraftProblem, eventPhase, eventTimesProblem, eventWhen, registrationWindowProblem, seatsText, type EventPhase } from "../lib/events";
 import { formFields } from "../lib/form-fields";
-import type { Event, EventAppCount, EventDraft, MiniApp } from "../lib/types";
+import type { Event, EventAppCount, EventDraft, ListMember, MiniApp } from "../lib/types";
 import { useApp } from "../store/app";
 import { draftOf, isEventDraftDirty, NEW_EVENT_KEY, useEvents } from "../store/events";
 import { isDirty, useMiniApps } from "../store/miniApps";
@@ -406,12 +406,169 @@ export function Events() {
                 }}
               />
             )}
+            {current && <WaitlistView event={current} onChanged={() => void useEvents.getState().refresh()} />}
             {creatingNew && duplicatedFrom && <DuplicateNoteView source={duplicatedFrom.name} />}
             <EventEditor reviewRequest={creatingNew && duplicatedFrom ? reviewCopy : 0} draft={draft} apps={appsIndex.status === "ready" ? appsIndex.apps : []} onChange={(next) => useEvents.getState().edit(next)} />
           </section>
         )}
       </div>
     </div>
+  );
+}
+
+/** **When full, add to**, **Strict order** and **Also offer seats on**
+ * (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4). */
+function WaitlistSettings({ draft, onChange }: { draft: EventDraft; onChange: (patch: Partial<EventDraft>) => void }) {
+  const [lists, setLists] = useState<{ id: string; name: string; ordered: boolean; members: number }[] | null>(null);
+  const events = useEvents((s) => s.list);
+  const load = () => api.listLists().then(setLists, () => setLists([]));
+  useEffect(() => {
+    void load();
+  }, []);
+  const ordered = (lists ?? []).filter((l) => l.ordered);
+  const others = events.filter((e) => e.id !== draft.id);
+  const carry = draft.carryOver ?? [];
+  const makeList = async () => {
+    try {
+      const l = await api.saveList(null, `${draft.name.trim() || "Event"} waitlist`, true);
+      await load();
+      onChange({ overflowList: l.id });
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-waitlist-settings>
+      <legend className="px-1 text-[11.5px] font-medium text-muted">Waitlist</legend>
+      <div className="flex flex-wrap items-end gap-2">
+        <Labeled label="When full, add to">
+          <select
+            className="field w-[300px]"
+            aria-label="When full, add to"
+            value={draft.overflowList ?? ""}
+            onChange={(e) => onChange({ overflowList: e.target.value || null })}
+          >
+            <option value="">No waitlist</option>
+            {ordered.map((l) => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+            {draft.overflowList && lists && !ordered.some((l) => l.id === draft.overflowList) && (
+              <option value={draft.overflowList}>A list that's gone or not ordered</option>
+            )}
+          </select>
+        </Labeled>
+        {!draft.overflowList && (
+          <button type="button" className="btn h-8" onClick={() => void makeList()}>
+            <Plus size={12} className="mr-1" /> New waitlist
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] text-subtle">
+        {draft.overflowList
+          ? "Sign-ups past the seats left join this ordered list and move up, in order, when a seat frees. It replaces linked forms' When the event is full."
+          : "Without one, linked forms decide: show “Event full” and keep the attempt, or refuse it."}
+      </p>
+      {draft.overflowList && (
+        <>
+          <label className="flex items-start gap-2 text-[12.5px]">
+            <input type="checkbox" className="mt-[3px]" checked={draft.strictOrder} onChange={(e) => onChange({ strictOrder: e.target.checked })} />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">Strict order</span>
+              <span className="text-[11px] text-subtle">Never skip someone whose party doesn't fit the seats that freed; wait until it does.</span>
+            </span>
+          </label>
+          {others.length > 0 && (
+            <div className="flex flex-col gap-1" role="group" aria-label="Also offer seats on">
+              <span className="text-[11.5px] font-medium text-muted">Also offer seats on</span>
+              {others.map((e) => {
+                const at = carry.indexOf(e.id);
+                return (
+                  <label key={e.id} className="flex items-center gap-2 text-[12.5px]">
+                    <input
+                      type="checkbox"
+                      checked={at >= 0}
+                      onChange={(x) => onChange({ carryOver: x.target.checked ? [...carry, e.id] : carry.filter((id) => id !== e.id) })}
+                    />
+                    <span className="font-medium">{e.name}</span>
+                    <span className="text-subtle">{eventWhen(e).split(" – ")[0]}</span>
+                    {at >= 0 && <span className="event-tag ml-auto">{at + 1}</span>}
+                  </label>
+                );
+              })}
+              <span className="text-[11px] text-subtle">
+                When a seat frees on one of these and its own waitlist has nobody who fits, this waitlist's first in line moves there,
+                keeping their confirmation number.
+              </span>
+            </div>
+          )}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+/** **Waitlist (N)**: who's waiting, in order, with **Promote**. */
+function WaitlistView({ event, onChanged }: { event: Event; onChanged: () => void }) {
+  const [members, setMembers] = useState<ListMember[] | null>(null);
+  const load = useCallback(() => api.eventWaitlist(event.id).then(setMembers, () => setMembers([])), [event.id]);
+  useEffect(() => {
+    void load();
+  }, [load, event.seatsTaken, event.waitlisted]);
+  if (!event.overflowList && !event.waitlisted) return null;
+  const promote = async (m: ListMember) => {
+    try {
+      await api.promoteFromWaitlist(event.id, m.person.id);
+      toast(`Promoted ${m.person.name || m.person.customerId}`);
+      await load();
+      onChanged();
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+  return (
+    <section className="mx-6 mb-4 flex flex-col gap-2 rounded-lg border border-line p-3" aria-label="Waitlist" data-event-waitlist>
+      <h3 className="text-[13px] font-semibold">
+        Waitlist ({members?.length ?? event.waitlisted})
+        <span className="ml-2 text-[11.5px] font-normal text-subtle">
+          {event.seatsLeft == null ? "No limit" : `${event.seatsLeft} ${event.seatsLeft === 1 ? "seat" : "seats"} left`}
+          {event.strictOrder ? " · strict order" : ""}
+        </span>
+      </h3>
+      {members?.length === 0 ? (
+        <p className="text-[12.5px] text-muted">Nobody's waiting.</p>
+      ) : (
+        <div className="data-table-wrap">
+          <table className="data-table" aria-label="Waiting">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Customer ID</th>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Since</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {members?.map((m) => (
+                <tr key={m.person.id}>
+                  <td className="tabular-nums">{m.position}</td>
+                  <td className="tabular-nums">{m.person.customerId}</td>
+                  <td>{m.person.name || "—"}</td>
+                  <td>{m.person.email ?? "—"}</td>
+                  <td>{new Date(m.addedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+                  <td className="text-right">
+                    <button className="btn h-7" onClick={() => void promote(m)} aria-label={`Promote ${m.person.name || m.person.customerId}`}>
+                      Promote
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -423,6 +580,7 @@ function SeatsBar({ event: e }: { event: Event }) {
         <span className="truncate">{eventWhen(e).split(" – ")[0]}</span>
         <span className="shrink-0 tabular-nums" data-seats>
           {e.quota == null ? `${e.seatsTaken} taken` : `${e.seatsTaken}/${e.quota}`}
+          {e.waitlisted > 0 && ` · ${e.waitlisted} waiting`}
         </span>
       </span>
       {e.quota != null && (
@@ -952,6 +1110,8 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
           Counted by a number field, an RSVP for 3 guests takes 3 seats. A sign-up from a form without that field takes one.
         </p>
       </fieldset>
+
+      <WaitlistSettings draft={draft} onChange={set} />
 
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">Registration</legend>

@@ -1597,7 +1597,7 @@ export function TryConfirmationView({
   /** Where the guest link is, to test exactly what guests see. */
   onOpenShare?: () => void;
 }) {
-  const full = done.record.status === "full";
+  const full = done.record.status === "full" || done.record.status === "waitlisted";
   return (
     <div className="mt-4 flex flex-col gap-3" data-try-result>
       <div

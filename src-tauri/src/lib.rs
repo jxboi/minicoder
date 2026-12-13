@@ -172,6 +172,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mini_app::event_save,
         mini_app::event_set_closed,
         mini_app::event_delete,
+        mini_app::event_waitlist,
+        mini_app::event_promote,
         mini_app::mini_app_summary,
         mini_app::mini_app_import,
         mini_app::mini_app_overview_csv_file,

@@ -72,6 +72,9 @@ pub struct EmailRequest {
     /// …and for one that got no seat.
     pub full_subject: String,
     pub full_body: String,
+    /// …and for one waiting on a waitlist (Phase 4).
+    pub waitlist_subject: String,
+    pub waitlist_body: String,
     /// Put it in the Inbox for approval instead of sending it.
     pub approve: bool,
     /// The run and node asking: with the app and record, what makes it

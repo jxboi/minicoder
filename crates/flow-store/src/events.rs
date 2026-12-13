@@ -75,6 +75,18 @@ pub struct Event {
     pub created_at: i64,
     #[ts(type = "number")]
     pub updated_at: i64,
+    /// **When full, add to**: an ordered list sign-ups past the quota join
+    /// (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+    pub overflow_list: Option<String>,
+    /// Promotion stops at the first member who doesn't fit instead of
+    /// skipping ahead.
+    pub strict_order: bool,
+    /// **Also offer seats on**: other events, in order, whose freed seats
+    /// this event's waitlist may take when theirs has nobody who fits.
+    pub carry_over: Vec<String>,
+    /// Records waiting on its waitlist.
+    #[ts(type = "number")]
+    pub waitlisted: i64,
 }
 
 impl Event {
@@ -98,6 +110,11 @@ impl Event {
 /// `EventDraft` does that).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EventRow {
+    /// **When full, add to** (Phase 4): an ordered list's id, or none.
+    pub overflow_list: Option<String>,
+    pub strict_order: bool,
+    /// **Also offer seats on**: event ids, in order.
+    pub carry_over: Vec<String>,
     /// None for a new event.
     pub id: Option<String>,
     pub name: String,
@@ -128,6 +145,9 @@ pub enum RecordStatus {
     /// It took none, for [`FullReason`]; kept so the workflow can tell the
     /// patron.
     Full,
+    /// It took none and waits on the event's overflow list for a seat
+    /// (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+    Waitlisted,
 }
 
 impl RecordStatus {
@@ -135,6 +155,7 @@ impl RecordStatus {
         match self {
             Self::Confirmed => "confirmed",
             Self::Full => "full",
+            Self::Waitlisted => "waitlisted",
         }
     }
 
@@ -142,6 +163,7 @@ impl RecordStatus {
         match s {
             "confirmed" => Some(Self::Confirmed),
             "full" => Some(Self::Full),
+            "waitlisted" => Some(Self::Waitlisted),
             _ => None,
         }
     }
@@ -176,10 +198,14 @@ impl FullReason {
 }
 
 /// How a mini app links to events, in its settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct EventLink {
+    /// **Carry over without asking** (Phase 4): a waitlisted record may move
+    /// to another event its event carries over to. On by default.
+    #[serde(default = "yes")]
+    pub carry_over: bool,
     pub mode: EventMode,
     /// For **One event**: the event every record is for.
     pub event_id: Option<String>,
@@ -187,6 +213,22 @@ pub struct EventLink {
     pub event_ids: Vec<String>,
     /// What the page does when the event is full or closed.
     pub when_full: WhenFull,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for EventLink {
+    fn default() -> Self {
+        Self {
+            carry_over: true,
+            mode: EventMode::default(),
+            event_id: None,
+            event_ids: Vec::new(),
+            when_full: WhenFull::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -346,7 +388,9 @@ pub(crate) fn give_back(tx: &Transaction, event_id: &str, seats: i64) -> Result<
 const EVENT_COLUMNS: &str = "e.id, e.name, e.description, e.location, e.starts, e.ends,
     e.time_zone, e.all_day, e.starts_at, e.ends_at, e.quota, e.seats_by, e.opens, e.closes,
     e.opens_at, e.closes_at, e.closed, e.seats_taken, e.created_at, e.updated_at,
-    (SELECT COUNT(*) FROM mini_app_records WHERE event_id = e.id)";
+    (SELECT COUNT(*) FROM mini_app_records WHERE event_id = e.id),
+    e.overflow_list, e.strict_order, e.carry_over,
+    (SELECT COUNT(*) FROM mini_app_records WHERE event_id = e.id AND status = 'waitlisted')";
 
 fn event_row(r: &rusqlite::Row, now: i64) -> rusqlite::Result<Event> {
     let mut e = Event {
@@ -373,6 +417,13 @@ fn event_row(r: &rusqlite::Row, now: i64) -> rusqlite::Result<Event> {
         records: r.get(20)?,
         seats_left: None,
         open: false,
+        overflow_list: r.get(21)?,
+        strict_order: r.get(22)?,
+        carry_over: r
+            .get::<_, Option<String>>(23)?
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_default(),
+        waitlisted: r.get(24)?,
     };
     e.seats_left = e.quota.map(|q| (q - e.seats_taken).max(0));
     e.open = e.registration_open(now);
@@ -438,13 +489,16 @@ impl Store {
         let now = now_ms();
         let transaction = self.begin_if_needed()?;
         let tx = &self.conn;
+        let overflow = crate::waitlist::check_settings(tx, e)?;
+        let carry = serde_json::to_string(&e.carry_over)?;
         let id = match &e.id {
             Some(id) => {
                 let changed = tx.execute(
                     "UPDATE events SET name = ?2, description = ?3, location = ?4, starts = ?5,
                        ends = ?6, time_zone = ?7, all_day = ?8, starts_at = ?9, ends_at = ?10,
                        quota = ?11, seats_by = ?12, opens = ?13, closes = ?14, opens_at = ?15,
-                       closes_at = ?16, closed = ?17, updated_at = ?18
+                       closes_at = ?16, closed = ?17, updated_at = ?18, overflow_list = ?19,
+                       strict_order = ?20, carry_over = ?21
                      WHERE id = ?1",
                     params![
                         id,
@@ -464,7 +518,10 @@ impl Store {
                         e.opens_at,
                         e.closes_at,
                         e.closed,
-                        now
+                        now,
+                        overflow,
+                        e.strict_order,
+                        carry
                     ],
                 )?;
                 if changed == 0 {
@@ -477,9 +534,10 @@ impl Store {
                 tx.execute(
                     "INSERT INTO events (id, name, description, location, starts, ends, time_zone,
                        all_day, starts_at, ends_at, quota, seats_by, opens, closes, opens_at,
-                       closes_at, closed, seats_taken, created_at, updated_at)
+                       closes_at, closed, seats_taken, created_at, updated_at, overflow_list,
+                       strict_order, carry_over)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, 0, ?18, ?18)",
+                       ?16, ?17, 0, ?18, ?18, ?19, ?20, ?21)",
                     params![
                         id,
                         name,
@@ -498,12 +556,17 @@ impl Store {
                         e.opens_at,
                         e.closes_at,
                         e.closed,
-                        now
+                        now,
+                        overflow,
+                        e.strict_order,
+                        carry
                     ],
                 )?;
                 id
             }
         };
+        // A raised quota or a reopened event frees seats: the waitlist moves up.
+        crate::waitlist::promote(tx, &id, now)?;
         let saved = event_in(tx, &id, now)?.ok_or_else(|| event_not_found(&id))?;
         if let Some(tx) = transaction {
             tx.commit()?;
@@ -513,13 +576,19 @@ impl Store {
 
     /// Closes an event by hand, or opens it again.
     pub fn set_event_closed(&self, id: &str, closed: bool) -> Result<Event> {
-        let changed = self.conn.execute(
+        let tx = Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        let changed = tx.execute(
             "UPDATE events SET closed = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, closed, now_ms()],
+            params![id, closed, now],
         )?;
         if changed == 0 {
             return Err(event_not_found(id));
         }
+        if !closed {
+            crate::waitlist::promote(&tx, id, now)?;
+        }
+        tx.commit()?;
         self.event(id)
     }
 
@@ -590,6 +659,14 @@ pub(crate) const MIGRATION: &str = "
     ALTER TABLE mini_app_records ADD COLUMN reason TEXT;
     ALTER TABLE mini_app_records ADD COLUMN seats INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX mini_app_records_by_event ON mini_app_records (event_id);";
+
+/// Waitlists (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4): an event's overflow
+/// list, strict order and the events it carries its waitlist over to.
+pub(crate) const MIGRATION_WAITLIST: &str = "
+    ALTER TABLE events ADD COLUMN overflow_list TEXT;
+    ALTER TABLE events ADD COLUMN strict_order INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE events ADD COLUMN carry_over TEXT NOT NULL DEFAULT '[]';
+    CREATE INDEX list_members_by_record ON list_members (record_id);";
 
 #[cfg(test)]
 mod tests {
@@ -795,6 +872,9 @@ mod tests {
 
     fn row_of(e: &Event) -> EventRow {
         EventRow {
+            overflow_list: e.overflow_list.clone(),
+            strict_order: e.strict_order,
+            carry_over: e.carry_over.clone(),
             id: Some(e.id.clone()),
             name: e.name.clone(),
             description: e.description.clone(),
@@ -1087,6 +1167,7 @@ mod tests {
                                 }
                                 full += 1;
                             }
+                            Some(RecordStatus::Waitlisted) => unreachable!("no waitlist here"),
                             None => panic!("round {round}: a record without a status"),
                         },
                         Err(e) => {

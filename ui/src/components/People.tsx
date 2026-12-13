@@ -176,7 +176,7 @@ function PersonPage({ detail, onForget }: { detail: PersonDetail; onForget: () =
                     <tr key={record.id}>
                       <td>{appName}</td>
                       <td className="tabular-nums">{record.confirmation}</td>
-                      <td>{record.status === "confirmed" ? "Confirmed" : record.status === "full" ? "Full" : "—"}</td>
+                      <td>{record.status === "confirmed" ? "Confirmed" : record.status === "full" ? "Full" : record.status === "waitlisted" ? "Waitlisted" : "—"}</td>
                       <td>{when(record.createdAt)}</td>
                     </tr>
                   ))}

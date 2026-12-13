@@ -48,6 +48,13 @@ pub struct EventDraft {
     pub closes: Option<String>,
     /// Closed by hand.
     pub closed: bool,
+    /// **When full, add to**: an ordered list (id or name) that sign-ups
+    /// past the quota wait on (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 4).
+    pub overflow_list: Option<String>,
+    /// Promotion stops at the first member who doesn't fit.
+    pub strict_order: bool,
+    /// **Also offer seats on**: event ids, in order.
+    pub carry_over: Vec<String>,
 }
 
 impl EventDraft {
@@ -67,6 +74,9 @@ impl EventDraft {
             opens: e.opens.clone(),
             closes: e.closes.clone(),
             closed: e.closed,
+            overflow_list: e.overflow_list.clone(),
+            strict_order: e.strict_order,
+            carry_over: e.carry_over.clone(),
         }
     }
 }
@@ -175,6 +185,9 @@ pub fn to_row(draft: &EventDraft) -> Result<EventRow, String> {
         opens_at,
         closes_at,
         closed: draft.closed,
+        overflow_list: draft.overflow_list.clone().filter(|l| !l.trim().is_empty()),
+        strict_order: draft.strict_order,
+        carry_over: draft.carry_over.clone(),
     })
 }
 
@@ -219,11 +232,24 @@ pub fn template_values(e: &Event) -> Value {
 #[derive(Clone)]
 pub struct Events {
     db: Db,
+    /// Starts the List changed runs promotions owe (Phase 4).
+    apps: Option<crate::mini_apps::MiniApps>,
 }
 
 impl Events {
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self { db, apps: None }
+    }
+
+    pub fn with_apps(mut self, apps: crate::mini_apps::MiniApps) -> Self {
+        self.apps = Some(apps);
+        self
+    }
+
+    async fn started(&self) {
+        if let Some(apps) = &self.apps {
+            apps.start_owed().await;
+        }
     }
 
     /// Every event, soonest first.
@@ -239,13 +265,42 @@ impl Events {
     /// Creates (no id) or saves an event, closing or opening it by hand.
     pub async fn save(&self, draft: EventDraft) -> AppResult<Event> {
         let row = to_row(&draft)?;
-        self.db.call(move |s| s.save_event(&row)).await
+        let saved = self.db.call(move |s| s.save_event(&row)).await?;
+        self.started().await;
+        Ok(saved)
     }
 
     /// Sets the manual registration override without writing the event draft.
     pub async fn set_closed(&self, id: &str, closed: bool) -> AppResult<Event> {
         let id = id.to_string();
-        self.db.call(move |s| s.set_event_closed(&id, closed)).await
+        let saved = self
+            .db
+            .call(move |s| s.set_event_closed(&id, closed))
+            .await?;
+        self.started().await;
+        Ok(saved)
+    }
+
+    /// Who's waiting on the event's waitlist, in order (Phase 4).
+    pub async fn waitlist(&self, id: &str) -> AppResult<Vec<flow_store::lists::Member>> {
+        let id = id.to_string();
+        self.db.call(move |s| s.event_waitlist(&id)).await
+    }
+
+    /// **Promote** by hand: confirms one waiting person, out of order, if
+    /// their seats fit.
+    pub async fn promote(&self, id: &str, person: &str) -> AppResult<Event> {
+        let (id, person) = (id.to_string(), person.to_string());
+        let id_copy = id.clone();
+        self.db
+            .call(move |s| {
+                s.promote_member(&id, &person)?;
+                s.event(&id)
+            })
+            .await?;
+        let event = self.get(&id_copy).await?;
+        self.started().await;
+        Ok(event)
     }
 
     /// Deletes an event with no records that no mini app links.

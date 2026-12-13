@@ -14,7 +14,7 @@
       "description": "Tell us you're coming.",
       "submitLabel": "RSVP",
       "thanks": "Thanks! Your confirmation number is {{confirmation}}.",
-      "event": { "mode": "guest_picks", "eventId": null, "eventIds": [], "whenFull": "tell" },
+      "event": { "mode": "guest_picks", "eventId": null, "eventIds": [], "whenFull": "tell", "carryOver": true },
       "countBy": "guests"
     }
   },
@@ -48,7 +48,7 @@
       "description": "Save your place.",
       "submitLabel": "Sign up",
       "thanks": "You're signed up for {{event.name}} on {{event.starts}}. Your confirmation number is {{confirmation}}.",
-      "event": { "mode": "one", "eventId": null, "eventIds": [], "whenFull": "tell" }
+      "event": { "mode": "one", "eventId": null, "eventIds": [], "whenFull": "tell", "carryOver": true }
     }
   },
   {
