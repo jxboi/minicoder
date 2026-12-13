@@ -661,8 +661,10 @@ impl Store {
     /// numbers the members by when they joined).
     pub fn update_list(&self, id: &str, name: &str, ordered: bool) -> Result<List> {
         let name = check_name(name)?;
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let list = list_in(&tx, id)?;
+        // Inside Chat's transaction, or its own.
+        let transaction = self.begin_if_needed()?;
+        let tx = &self.conn;
+        let list = list_in(tx, id)?;
         tx.execute(
             "UPDATE lists SET name = ?2, ordered = ?3, updated_at = ?4 WHERE id = ?1",
             params![list.id, name, ordered, now_ms()],
@@ -684,7 +686,46 @@ impl Store {
                 [&list.id],
             )?;
         }
-        tx.commit()?;
+        if let Some(t) = transaction {
+            t.commit()?;
+        }
+        self.get_list(id)
+    }
+
+    /// Makes a list's members come from `rule` (Phase 6), or by hand again
+    /// with none (its members stay). Recomputes at once.
+    pub fn save_list_rule(&self, id: &str, rule: Option<ListRule>) -> Result<List> {
+        // Inside Chat's transaction, or its own.
+        let transaction = self.begin_if_needed()?;
+        let tx = &self.conn;
+        let list = list_in(tx, id)?;
+        match &rule {
+            Some(r) => {
+                matched(tx, r)?;
+                for f in &r.filters {
+                    if f.field.trim().is_empty() {
+                        return Err(StoreError::Invalid(
+                            "Each rule needs a field to look at".into(),
+                        ));
+                    }
+                }
+                tx.execute(
+                    "UPDATE lists SET membership = 'rule', rule = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![list.id, serde_json::to_string(r)?, now_ms()],
+                )?;
+            }
+            None => {
+                tx.execute(
+                    "UPDATE lists SET membership = 'manual', rule = NULL, updated_at = ?2 WHERE id = ?1",
+                    params![list.id, now_ms()],
+                )?;
+            }
+        }
+        let list = list_in(tx, &list.id)?;
+        recompute(tx, &list, now_ms())?;
+        if let Some(t) = transaction {
+            t.commit()?;
+        }
         self.get_list(id)
     }
 
@@ -919,6 +960,127 @@ impl Store {
         });
         Ok((input, detail))
     }
+}
+
+/// A rule list's rule (Phase 6): a form, and **Find records**' filters
+/// and time bounds. A person is a member while their latest record on the
+/// form, in that time, matches every filter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct ListRule {
+    /// The form, by id or slug.
+    pub app_id: String,
+    pub filters: Vec<crate::mini_apps::FindFilter>,
+    #[ts(type = "number | null")]
+    pub created_after: Option<i64>,
+    #[ts(type = "number | null")]
+    pub created_before: Option<i64>,
+}
+
+/// The people a rule matches now.
+fn matched(conn: &Connection, rule: &ListRule) -> Result<Vec<String>> {
+    let app = conn
+        .query_row(
+            "SELECT id FROM mini_apps WHERE id = ?1 UNION ALL SELECT id FROM mini_apps WHERE slug = ?1 LIMIT 1",
+            [rule.app_id.trim()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::Invalid(format!("The rule's form `{}` is gone", rule.app_id)))?;
+    let query = crate::mini_apps::FindQuery {
+        filters: rule.filters.clone(),
+        created_after: rule.created_after,
+        created_before: rule.created_before,
+        ..Default::default()
+    };
+    let (filter, args) = crate::mini_apps::find_filter(&app, &query)?;
+    // Only each person's latest record in range counts.
+    let sql = format!(
+        "SELECT DISTINCT person_id FROM mini_app_records
+         WHERE person_id IS NOT NULL AND {filter}
+           AND mini_app_records.rowid = (
+             SELECT l.rowid FROM mini_app_records l
+             WHERE l.app_id = mini_app_records.app_id AND l.person_id = mini_app_records.person_id
+               AND (?2 IS NULL OR l.created_at >= ?2) AND (?3 IS NULL OR l.created_at < ?3)
+             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Brings a rule list's members in line with its rule: who now matches
+/// joins (*became eligible*), who doesn't leaves (*no longer eligible*),
+/// each a change **List changed** fires on.
+pub(crate) fn recompute(conn: &Connection, list: &List, now: i64) -> Result<()> {
+    let Some(rule) = list
+        .rule
+        .clone()
+        .filter(|_| list.membership == Membership::Rule)
+        .and_then(|r| serde_json::from_value::<ListRule>(r).ok())
+    else {
+        return Ok(());
+    };
+    let want: std::collections::BTreeSet<String> = matched(conn, &rule)?.into_iter().collect();
+    let have: std::collections::BTreeSet<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT person_id FROM list_members WHERE list_id = ?1 AND state = 'active'",
+        )?;
+        stmt.query_map([&list.id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for person in want.difference(&have) {
+        join(
+            conn,
+            list,
+            person,
+            MemberSource::Rule,
+            None,
+            &ChangeContext {
+                reason: "became eligible",
+                ..Default::default()
+            },
+            now,
+        )?;
+    }
+    for person in have.difference(&want) {
+        leave(
+            conn,
+            list,
+            person,
+            MemberState::Left,
+            &ChangeContext {
+                reason: "no longer eligible",
+                ..Default::default()
+            },
+            now,
+        )?;
+    }
+    Ok(())
+}
+
+/// After a record of `app_id` is added, changed or deleted: every rule
+/// list on that form is recomputed, in the same transaction.
+pub(crate) fn record_changed(conn: &Connection, app_id: &str, now: i64) -> Result<()> {
+    let slug: Option<String> = conn
+        .query_row("SELECT slug FROM mini_apps WHERE id = ?1", [app_id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM lists WHERE membership = 'rule'
+               AND json_extract(rule, '$.appId') IN (?1, ?2)",
+        )?;
+        stmt.query_map(params![app_id, slug], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for id in ids {
+        let list = list_in(conn, &id)?;
+        recompute(conn, &list, now)?;
+    }
+    Ok(())
 }
 
 /// What uses a list, for refusing to delete it: a form's gate or an
@@ -1382,6 +1544,173 @@ mod tests {
             bad.unwrap_err()
                 .to_string()
                 .contains("there's no list “Nope”")
+        );
+    }
+
+    fn annual(store: &Store) -> crate::mini_apps::MiniApp {
+        store
+            .create_mini_app(
+                "Annual signup",
+                "",
+                &json!([
+                    { "label": "Name", "name": "name", "type": "text" },
+                    { "label": "Email", "name": "email", "type": "email" },
+                    { "label": "Member?", "name": "member", "type": "select", "options": "Yes\nNo" }
+                ]),
+                &Default::default(),
+            )
+            .unwrap()
+    }
+
+    fn answer(
+        store: &Store,
+        app: &crate::mini_apps::MiniApp,
+        email: &str,
+        member: &str,
+    ) -> crate::mini_apps::MiniAppRecord {
+        let check = |fields: &Value, values: &serde_json::Map<String, Value>| {
+            Ok(fields
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    let k = f["name"].as_str().unwrap().to_string();
+                    (k.clone(), values.get(&k).cloned().unwrap_or(json!("")))
+                })
+                .collect())
+        };
+        store
+            .add_record(
+                crate::mini_apps::NewRecord {
+                    app_id: &app.id,
+                    revision: app.revision,
+                    values: json!({ "name": "Guest", "email": email, "member": member })
+                        .as_object()
+                        .unwrap(),
+                    source: crate::mini_apps::RecordSource::Page,
+                    source_run: None,
+                    source_workflow: None,
+                },
+                &check,
+            )
+            .unwrap()
+    }
+
+    /// Phase 6's release check: a new *Annual signup* record with
+    /// *Member? = Yes* makes that person able to submit the *Members only*
+    /// form in the same request; answering *No* removes them and fires one
+    /// change.
+    #[test]
+    fn a_rule_list_follows_the_forms_answers() {
+        use crate::mini_apps::{FindFilter, FindOp, RecordSource::Page};
+        let store = Store::open_in_memory().unwrap();
+        let app = annual(&store);
+        let members = store.create_list("Members", false).unwrap();
+        let rule = ListRule {
+            app_id: app.slug.clone(),
+            filters: vec![FindFilter {
+                field: "member".into(),
+                op: FindOp::Equals,
+                value: "yes".into(),
+            }],
+            ..Default::default()
+        };
+        // Someone who answered before the rule was saved joins when it is.
+        answer(&store, &app, "early@x.io", "Yes");
+        let saved = store.save_list_rule(&members.id, Some(rule)).unwrap();
+        assert_eq!((saved.membership, saved.members), (Membership::Rule, 1));
+        let gated = members_only(&store, "Members", "");
+        listening(&store, "Members", json!("any"));
+        assert!(submit(&store, &gated, "ann@x.io", Page).is_err());
+        answer(&store, &app, "ann@x.io", "Yes");
+        assert!(
+            submit(&store, &gated, "ann@x.io", Page).is_ok(),
+            "eligible at once"
+        );
+        let ann = store
+            .list_member("Members", &email("ann@x.io"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(ann.source, MemberSource::Rule);
+        // Answering No again takes her off, with exactly one change.
+        let before = store
+            .list_history("Members", Some(&ann.person.id), 10)
+            .unwrap()
+            .len();
+        answer(&store, &app, "ann@x.io", "No");
+        assert!(
+            store
+                .list_member("Members", &email("ann@x.io"))
+                .unwrap()
+                .is_none()
+        );
+        let history = store
+            .list_history("Members", Some(&ann.person.id), 10)
+            .unwrap();
+        assert_eq!(history.len(), before + 1);
+        assert_eq!(
+            (history[0].change, history[0].reason.as_str()),
+            (Change::Left, "no longer eligible")
+        );
+        assert!(submit(&store, &gated, "ann@x.io", Page).is_err());
+        // Ann's joining and leaving each owe the listening workflow one run.
+        let starts = store.claim_starts().unwrap();
+        assert_eq!(
+            starts
+                .iter()
+                .filter(|s| s.kind == crate::mini_apps::StartKind::ListChange)
+                .count(),
+            2
+        );
+        // People can't be added by hand; back to manual, members stay.
+        assert!(
+            store
+                .add_to_list("Members", &email("bo@x.io"), MemberSource::Hand, &hand())
+                .is_err()
+        );
+        let manual = store.save_list_rule("Members", None).unwrap();
+        assert_eq!((manual.membership, manual.members), (Membership::Manual, 1));
+        assert!(
+            store
+                .add_to_list("Members", &email("bo@x.io"), MemberSource::Hand, &hand())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn deleting_the_matching_record_takes_them_off() {
+        use crate::mini_apps::{FindFilter, FindOp};
+        let store = Store::open_in_memory().unwrap();
+        let app = annual(&store);
+        store.create_list("Members", false).unwrap();
+        store
+            .save_list_rule(
+                "Members",
+                Some(ListRule {
+                    app_id: app.id.clone(),
+                    filters: vec![FindFilter {
+                        field: "member".into(),
+                        op: FindOp::Equals,
+                        value: "Yes".into(),
+                    }],
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let r = answer(&store, &app, "cy@x.io", "Yes");
+        assert_eq!(store.get_list("Members").unwrap().members, 1);
+        store.delete_record(&r.id).unwrap();
+        assert_eq!(store.get_list("Members").unwrap().members, 0);
+        assert!(
+            store
+                .save_list_rule(
+                    "Members",
+                    Some(ListRule {
+                        app_id: "gone".into(),
+                        ..Default::default()
+                    })
+                )
+                .is_err()
         );
     }
 }

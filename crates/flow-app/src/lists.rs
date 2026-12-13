@@ -2,8 +2,8 @@
 //! what the list nodes ask of the store and the outbox.
 
 pub use flow_store::lists::{
-    Change, ChangeContext, List, Member, MemberChange, MemberResult, MemberSource, MemberState,
-    Membership, Who,
+    Change, ChangeContext, List, ListRule, Member, MemberChange, MemberResult, MemberSource,
+    MemberState, Membership, Who,
 };
 
 use flow_nodes::mini_apps::{ListEmailRequest, RunRef};
@@ -54,6 +54,14 @@ impl Lists {
                 None => s.create_list(&name, ordered),
             })
             .await
+    }
+
+    /// Makes a list follow `rule` (Phase 6), or by hand again with none.
+    pub async fn save_rule(&self, id: &str, rule: Option<ListRule>) -> AppResult<List> {
+        let id = id.to_string();
+        let list = self.db.call(move |s| s.save_list_rule(&id, rule)).await?;
+        self.apps.start_owed().await;
+        Ok(list)
     }
 
     pub async fn delete(&self, id: &str) -> AppResult<()> {

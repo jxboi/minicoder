@@ -100,6 +100,9 @@ struct Pending {
     /// Lists to make or change: id (none for a new one), name, ordered.
     #[serde(default)]
     lists: Vec<(Option<String>, String, bool)>,
+    /// Rules for those lists (Phase 6), by list name, set once forms exist.
+    #[serde(default)]
+    rules: Vec<(String, Value)>,
     events: Vec<EventDraft>,
     apps: Vec<MiniAppDraft>,
     workflows: Vec<Workflow>,
@@ -253,7 +256,7 @@ kind is list, event, app (a mini app form), or workflow. id is the exact existin
 Event patch: starts and ends (local YYYY-MM-DDTHH:mm, or YYYY-MM-DD for allDay), timeZone (IANA), location, description, quota (number or null), seatsBy, opens, closes, closed, allDay, overflowList, strictOrder, carryOver. overflowList is a waitlist: the exact name (or id) of an ordered list; sign-ups past the quota join it in order as waitlisted and move up when a seat frees. strictOrder:true never skips someone whose party doesn't fit. carryOver is an array of other event ids whose freed seats this event's waitlist may take. priorityList (a list's exact name or id), reservedSeats (number) and reserveUntil (local date-time; empty: when registration closes) hold seats back for that list's members, such as VIPs, until then. Use user's zone and current time for relative dates.
 App patch: fields (complete ordered array of {{name:stable_snake_case,label,type,required,options?}}, types {types}; preserve existing fields unless asked to remove), settings (description,submitLabel,thanks,contact,countBy,respond,maxPerMinute,confirmation,event,people,gate), slug for new apps. settings.confirmation={{prefix,style:{style}}}. settings.people={{matchBy:{match_by},customerId:boolean}}: matchBy finds the person a sign-up belongs to (email by default; name_and_email for families sharing one email); customerId:true gives each person a workspace-wide customer ID such as C-0042 and adds it to records as customer_id, usable as {{{{customer_id}}}} in thanks and emails. Turn customerId on when asked to generate customer or member IDs. Never forget or delete people; direct to the People page for that. settings.gate={{listId:"existing list id, or the exact name of a list (new or existing)",message}} lets only that list's members submit (checked by the form's Email, else Phone, field); message is what anyone else sees. Omit gate for forms anyone can submit. settings.event={{mode:{mode},eventId,eventIds,whenFull:{full}}}. Link registrations via settings.event={{mode:"one",eventId:"existing id or @New event name"}} or guest_picks with eventIds and event field. whenFull: tell saves sign-ups past the quota as Full and tells the guest; refuse saves nothing. Include Email for confirmation emails.
 For a waitlist, make an ordered list (such as "<event> waitlist") and set the event's overflowList to its name; keep whenFull tell. Workflows can tell guests they moved up with trigger.list_changed on promoted and output.mini_app_email.
-List patch: {{ordered:boolean}}. A list is a named group of people (a newsletter, VIPs, members, a waitlist); ordered gives members positions like a waitlist. Workflows use lists with trigger.list_changed (someone joined, left, was promoted or expired), output.list_add and output.list_remove (by email, record, customer_id or person), data.list_check, data.list_members and output.list_email (emails every member once). To add a form's sign-ups to a list, make the list and a workflow: trigger.mini_app then output.list_add with by record from the trigger's record output; name the list exactly in the instruction.
+List patch: {{ordered:boolean,rule}}. rule={{appId:"the form's slug, or @Form name for a form in this plan",filters:[{{field,op:equals|contains|is_empty,value}}],createdAfter,createdBefore}} makes members everyone whose latest record on that form matches every filter (eligibility lists such as members only); they can't then be added by hand. A list is a named group of people (a newsletter, VIPs, members, a waitlist); ordered gives members positions like a waitlist. Workflows use lists with trigger.list_changed (someone joined, left, was promoted or expired), output.list_add and output.list_remove (by email, record, customer_id or person), data.list_check, data.list_members and output.list_email (emails every member once). To add a form's sign-ups to a list, make the list and a workflow: trigger.mini_app then output.list_add with by record from the trigger's record output; name the list exactly in the instruction.
 Workflow patch: {{}}. instruction is a standalone prompt for the workflow builder, including exact logic, trigger, connections, templates and requested edits. For a new registration automation use trigger.mini_app and output.mini_app_email when emailing the guest. For rename only or non-workflows use empty instruction. Only include a workflow when automation is requested."#,
         types = FIELD_TYPES.join(","),
         style = choice::wires::<ConfirmationStyle>(),
@@ -364,6 +367,7 @@ async fn prepare(
         base: ws.base.clone(),
         reasons: vec![],
         lists: vec![],
+        rules: vec![],
         events: vec![],
         apps: vec![],
         workflows: vec![],
@@ -620,6 +624,9 @@ async fn prepare(
                 }
                 p.lists
                     .push(((!created).then(|| op.id.clone()), name.clone(), ordered));
+                if data["rule"].is_object() {
+                    p.rules.push((name.clone(), data["rule"].clone()));
+                }
             }
             _ => return Err(bad("Unknown item type.")),
         }
@@ -725,6 +732,24 @@ fn commit(s: &Store, mut p: Pending, turn: &mut Turn) -> Result<Vec<Workflow>> {
             .next()
             .ok_or_else(|| invalid("Missing workflow card"))?
             .id = wf.id.clone();
+    }
+    // Rule lists last: their form may have been made just now.
+    for (list, rule) in &p.rules {
+        let mut rule: flow_store::lists::ListRule = serde_json::from_value(rule.clone())
+            .map_err(|e| invalid(format!("The rule for “{list}” can't be read: {e}")))?;
+        if let Some(name) = rule.app_id.strip_prefix('@') {
+            rule.app_id = s
+                .mini_apps()?
+                .into_iter()
+                .find(|a| a.name == name)
+                .map(|a| a.id)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "The rule for “{list}” names a form “{name}” that isn't there."
+                    ))
+                })?;
+        }
+        s.save_list_rule(list, Some(rule))?;
     }
     for (id, previous) in dependents {
         let graph = s.load(&id)?;
@@ -1111,6 +1136,28 @@ mod tests {
         assert_eq!(form.settings.gate.message, "Members only.");
     }
 
+    /// "Only members can book the preview": an eligibility list whose rule
+    /// reads a form made in the same plan.
+    #[tokio::test]
+    async fn chat_makes_a_rule_list_on_a_new_form() {
+        let s = Store::open_in_memory().unwrap();
+        let annual = json!({"fields":[{"name":"email","label":"Email","type":"email"},{"name":"member","label":"Member?","type":"select","options":"Yes\nNo"}]});
+        let rule = json!({"ordered":false,"rule":{"appId":"@Annual signup","filters":[{"field":"member","op":"equals","value":"Yes"}]}});
+        let plan = json!({"reply": "Done.", "operations": [
+            {"kind":"app","id":"","name":"Annual signup","detail":"","patch":annual.to_string(),"instruction":""},
+            {"kind":"list","id":"","name":"Members","detail":"Everyone who said Yes","patch":rule.to_string(),"instruction":""}]});
+        let (c, _) = recorded(plan);
+        let mut t = turn("A members list from the annual signup");
+        let p = prepare(&c, workspace(&s).unwrap(), &mut t, &[], "UTC", None)
+            .await
+            .unwrap()
+            .unwrap();
+        s.chat_transaction(|s| commit(s, p, &mut t)).unwrap();
+        let list = s.get_list("Members").unwrap();
+        assert_eq!(list.membership, flow_store::lists::Membership::Rule);
+        assert_eq!(list.rule.unwrap()["appId"], json!(t.items[1].id));
+    }
+
     fn example(s: &Store) -> (Pending, Turn) {
         let event = EventDraft {
             name: "Meetup".into(),
@@ -1130,6 +1177,7 @@ mod tests {
         let plan = Pending {
             base: workspace(s).unwrap().base,
             lists: vec![],
+            rules: vec![],
             events: vec![event],
             apps: vec![app],
             workflows: vec![],

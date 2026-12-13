@@ -2,7 +2,7 @@
 //! **Forget this person** and the customer ID format in Settings; and the
 //! Lists page (Phase 2).
 
-use flow_app::lists::{List, Lists, Member, MemberChange, MemberResult, Who};
+use flow_app::lists::{List, ListRule, Lists, Member, MemberChange, MemberResult, Who};
 use flow_app::people::{CustomerIdFormat, ForgetCounts, People, Person, PersonDetail};
 use tauri::State;
 
@@ -113,4 +113,13 @@ pub async fn list_history(
     person_id: Option<String>,
 ) -> CmdResult<Vec<MemberChange>> {
     lists.history(&id, person_id).await
+}
+
+#[tauri::command]
+pub async fn list_rule_save(
+    lists: State<'_, Lists>,
+    id: String,
+    rule: Option<ListRule>,
+) -> CmdResult<List> {
+    lists.save_rule(&id, rule).await
 }
