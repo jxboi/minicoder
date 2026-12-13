@@ -2949,3 +2949,5 @@ select.field {
 .list-change-tag[data-kind="left"] { color: var(--danger); }
 .list-change-tag[data-kind="promoted"] { color: var(--accent); }
 .data-table tr[data-dragging] td { opacity: 0.4; }
+/* An event's waitlist, under its summary (people and lists, Phase 4). */
+.event-waitlist { margin: 12px 20px 0; max-width: 600px; }

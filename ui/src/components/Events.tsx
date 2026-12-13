@@ -526,7 +526,7 @@ function WaitlistView({ event, onChanged }: { event: Event; onChanged: () => voi
     }
   };
   return (
-    <section className="mx-6 mb-4 flex flex-col gap-2 rounded-lg border border-line p-3" aria-label="Waitlist" data-event-waitlist>
+    <section className="event-waitlist flex flex-col gap-2 rounded-lg border border-line p-3" aria-label="Waitlist" data-event-waitlist>
       <h3 className="text-[13px] font-semibold">
         Waitlist ({members?.length ?? event.waitlisted})
         <span className="ml-2 text-[11.5px] font-normal text-subtle">
@@ -760,9 +760,11 @@ export function EventSummary({
         <div className="event-full-status" role="status" data-event-full>
           <span className="event-full-pill">Full · 0 seats left</span>
           <span className="text-[12px] text-muted">
-            {e.open
-              ? "New sign-ups are recorded as full and don't get a seat."
-              : "Every seat is taken."}
+            {!e.open
+              ? "Every seat is taken."
+              : e.overflowList
+                ? "New sign-ups join the waitlist and move up, in order, when a seat frees."
+                : "New sign-ups are recorded as full and don't get a seat."}
           </span>
         </div>
       )}
