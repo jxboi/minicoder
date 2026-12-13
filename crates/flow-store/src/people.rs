@@ -1349,7 +1349,11 @@ mod tests {
             store
                 .conn
                 .execute_batch(&format!(
-                    "ALTER TABLE events DROP COLUMN overflow_list; ALTER TABLE events DROP COLUMN strict_order;
+                    "ALTER TABLE events DROP COLUMN priority_list; ALTER TABLE events DROP COLUMN reserved_seats;
+                     ALTER TABLE events DROP COLUMN reserve_until; ALTER TABLE events DROP COLUMN reserve_until_at;
+                     ALTER TABLE events DROP COLUMN reserved_released;
+                     ALTER TABLE mini_app_records DROP COLUMN reserved_seats;
+                     ALTER TABLE events DROP COLUMN overflow_list; ALTER TABLE events DROP COLUMN strict_order;
                      ALTER TABLE events DROP COLUMN carry_over;
                      DROP TABLE lists; DROP TABLE list_members; DROP TABLE list_member_changes;
                      ALTER TABLE mini_app_starts DROP COLUMN kind;

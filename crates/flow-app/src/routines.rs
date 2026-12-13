@@ -1134,6 +1134,11 @@ impl Runner {
     pub async fn run(&self, cancel: CancellationToken) {
         loop {
             self.serve_webhooks().await;
+            // Reserved seats whose time has come go to everyone (people
+            // and lists, Phase 5), once per event.
+            if let Err(e) = self.0.db.call(|s| s.release_due_reservations()).await {
+                eprintln!("couldn't release reserved seats: {e}");
+            }
             if let Err(e) = self.admit_starts().await {
                 self.0.host.problem("", &e);
             }

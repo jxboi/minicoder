@@ -69,6 +69,74 @@ pub(crate) fn check_settings(conn: &Connection, e: &EventRow) -> Result<Option<S
     Ok(overflow)
 }
 
+/// Checks an event's **Reserve seats for** before it's saved; answers the
+/// priority list's id (Phase 5).
+pub(crate) fn check_priority(conn: &Connection, e: &EventRow) -> Result<Option<String>> {
+    let Some(l) = e
+        .priority_list
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    else {
+        return Ok(None);
+    };
+    let list = lists::list_in(conn, l)
+        .map_err(|_| StoreError::Invalid(format!("Reserve seats for: there's no list “{l}”")))?;
+    if e.reserved_seats < 1 {
+        return Err(StoreError::Invalid(
+            "Reserve seats for: reserve at least one seat".into(),
+        ));
+    }
+    match e.quota {
+        None => {
+            return Err(StoreError::Invalid(
+                "Reserve seats for: an event with no limit has no seats to hold back".into(),
+            ));
+        }
+        Some(q) if e.reserved_seats > q => {
+            return Err(StoreError::Invalid(format!(
+                "Reserve seats for: {} reserved is more than the {q} seats",
+                e.reserved_seats
+            )));
+        }
+        _ => {}
+    }
+    Ok(Some(list.id))
+}
+
+/// Whether `person` is an active member of the event's priority list.
+pub(crate) fn is_priority(conn: &Connection, event: &Event, person: &str) -> Result<bool> {
+    let Some(list) = &event.priority_list else {
+        return Ok(false);
+    };
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM list_members WHERE list_id = ?1 AND person_id = ?2
+           AND state = 'active')",
+        params![list, person],
+        |r| r.get(0),
+    )?)
+}
+
+/// Releases reserved seats whose time has come, once per event, and moves
+/// each event's waitlist into them. Answers the events released. The
+/// runner calls it on its tick; the app when it lists events.
+pub(crate) fn release_due(tx: &Connection, now: i64) -> Result<Vec<String>> {
+    let due: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "UPDATE events SET reserved_released = 1
+             WHERE priority_list IS NOT NULL AND reserved_seats > 0 AND reserved_released = 0
+               AND COALESCE(reserve_until_at, closes_at, starts_at) <= ?1
+             RETURNING id",
+        )?;
+        stmt.query_map([now], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for id in &due {
+        promote(tx, id, now)?;
+    }
+    Ok(due)
+}
+
 /// One waitlisted record that might take a seat.
 struct Candidate {
     record_id: String,
@@ -78,6 +146,8 @@ struct Candidate {
     from_event: String,
     from_name: String,
     seats: i64,
+    /// On the target event's priority list: goes first, takes reserved seats.
+    priority: bool,
 }
 
 /// The waitlisted records on `list` for `event`, in position order, with
@@ -88,26 +158,31 @@ fn candidates(
     event: &Event,
     target: &Event,
 ) -> Result<Vec<(Candidate, MiniAppSettings, Value)>> {
+    // A priority list's members go ahead of everyone else, in their own
+    // order (Phase 5).
     let mut stmt = tx.prepare_cached(
-        "SELECT m.person_id, r.id, r.\"values\", v.settings, v.fields
+        "SELECT m.person_id, r.id, r.\"values\", v.settings, v.fields,
+                EXISTS (SELECT 1 FROM list_members p WHERE p.list_id = ?3
+                          AND p.person_id = m.person_id AND p.state = 'active') AS vip
          FROM list_members m
          JOIN mini_app_records r ON r.id = m.record_id
          LEFT JOIN mini_app_revisions v ON v.app_id = r.app_id AND v.revision = r.revision
          WHERE m.list_id = ?1 AND m.state = 'active' AND r.event_id = ?2 AND r.status = 'waitlisted'
-         ORDER BY m.position, m.added_at",
+         ORDER BY vip DESC, m.position, m.added_at",
     )?;
-    let rows = stmt.query_map(params![list, event.id], |r| {
+    let rows = stmt.query_map(params![list, event.id, target.priority_list], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, Option<String>>(3)?,
             r.get::<_, Option<String>>(4)?,
+            r.get::<_, bool>(5)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (person_id, record_id, values, settings, fields) = row?;
+        let (person_id, record_id, values, settings, fields, priority) = row?;
         let values: Map<String, Value> = serde_json::from_str(&values).unwrap_or_default();
         let settings: MiniAppSettings = settings
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -123,6 +198,7 @@ fn candidates(
                 list_id: list.to_string(),
                 from_event: event.id.clone(),
                 from_name: event.name.clone(),
+                priority,
             },
             settings,
             fields,
@@ -135,7 +211,7 @@ fn candidates(
 /// the first in line may go.
 fn first_fit(
     list: Vec<(Candidate, MiniAppSettings, Value)>,
-    left: Option<i64>,
+    target: &Event,
     strict: bool,
     allowed: impl Fn(&MiniAppSettings) -> bool,
 ) -> (Option<Candidate>, bool) {
@@ -145,7 +221,7 @@ fn first_fit(
             continue;
         }
         waiting = true;
-        if left.is_none_or(|l| c.seats <= l) {
+        if events::fits(target, c.seats, c.priority).is_some() {
             return (Some(c), true);
         }
         if strict {
@@ -157,10 +233,9 @@ fn first_fit(
 
 /// Who takes the next free seat on `event`, if anyone fits.
 fn next(tx: &Connection, event: &Event) -> Result<Option<Candidate>> {
-    let left = event.seats_left;
     if let Some(list) = &event.overflow_list {
         let own = candidates(tx, list, event, event)?;
-        let (pick, waiting) = first_fit(own, left, event.strict_order, |_| true);
+        let (pick, waiting) = first_fit(own, event, event.strict_order, |_| true);
         if pick.is_some() {
             return Ok(pick);
         }
@@ -186,7 +261,7 @@ fn next(tx: &Connection, event: &Event) -> Result<Option<Candidate>> {
         };
         let list = from.overflow_list.clone().unwrap_or_default();
         let found = candidates(tx, &list, &from, event)?;
-        let (pick, _) = first_fit(found, left, from.strict_order, |s| {
+        let (pick, _) = first_fit(found, event, from.strict_order, |s| {
             s.event.carry_over
                 && (s.event.mode != events::EventMode::GuestPicks
                     || s.event.event_ids.contains(&event.id))
@@ -225,10 +300,12 @@ fn confirm(tx: &Connection, event: &Event, c: Candidate, now: i64) -> Result<()>
             )?;
         }
     }
+    let reserved = events::fits(event, c.seats, c.priority).unwrap_or(0);
     tx.execute(
-        "UPDATE mini_app_records SET status = 'confirmed', reason = NULL, seats = ?2, event_id = ?3
+        "UPDATE mini_app_records SET status = 'confirmed', reason = NULL, seats = ?2, event_id = ?3,
+           reserved_seats = ?4
          WHERE id = ?1",
-        params![c.record_id, c.seats, event.id],
+        params![c.record_id, c.seats, event.id, reserved],
     )?;
     tx.execute(
         "UPDATE events SET seats_taken = seats_taken + ?2 WHERE id = ?1",
@@ -264,6 +341,13 @@ pub(crate) fn promote(tx: &Connection, event_id: &str, now: i64) -> Result<Vec<S
         };
         if !event.registration_open(now) || event.seats_left == Some(0) {
             break;
+        }
+        // Reserved seats past their time go to everyone first.
+        if event.priority_list.is_some() && !event.reserving && event.reserved_seats > 0 {
+            tx.execute(
+                "UPDATE events SET reserved_released = 1 WHERE id = ?1 AND reserved_released = 0",
+                [&event.id],
+            )?;
         }
         let Some(c) = next(tx, &event)? else {
             break;
@@ -338,6 +422,18 @@ pub fn position_in(conn: &Connection, record: &str) -> Result<Option<i64>> {
 }
 
 impl Store {
+    /// Releases every reservation whose time has come (Phase 5), promoting
+    /// into the freed seats. Safe to call any time: each happens once.
+    pub fn release_due_reservations(&self) -> Result<Vec<String>> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let released = release_due(&tx, now_ms())?;
+        tx.commit()?;
+        Ok(released)
+    }
+
     /// A waitlisted record's place in line, if it has one.
     pub fn waitlist_position(&self, record: &str) -> Result<Option<i64>> {
         position_in(&self.conn, record)
@@ -347,10 +443,10 @@ impl Store {
     /// order.
     pub fn event_waitlist(&self, event_id: &str) -> Result<Vec<lists::Member>> {
         let event = self.event(event_id)?;
-        let Some(list) = event.overflow_list else {
+        let Some(list) = event.overflow_list.clone() else {
             return Ok(Vec::new());
         };
-        Ok(self
+        let mut members: Vec<lists::Member> = self
             .list_members(&list, false, None)?
             .into_iter()
             .filter(|m| {
@@ -368,7 +464,17 @@ impl Store {
                         .is_some()
                 })
             })
-            .collect())
+            .collect();
+        // Priority members go first, as promotion takes them (Phase 5).
+        let mut vip = std::collections::HashMap::new();
+        for m in &members {
+            vip.insert(
+                m.person.id.clone(),
+                is_priority(&self.conn, &event, &m.person.id)?,
+            );
+        }
+        members.sort_by_key(|m| (!vip[&m.person.id], m.position));
+        Ok(members)
     }
 
     /// **Promote** by hand: confirms one person waiting for `event_id`,
@@ -396,9 +502,8 @@ impl Store {
                 event.name
             )));
         }
-        if let Some(left) = event.seats_left
-            && found.seats > left
-        {
+        if events::fits(&event, found.seats, found.priority).is_none() {
+            let left = event.seats_left.unwrap_or(0);
             return Err(StoreError::Invalid(format!(
                 "Only {left} {} left; they need {}",
                 if left == 1 { "seat" } else { "seats" },
@@ -830,5 +935,228 @@ mod tests {
             Some(RecordStatus::Confirmed)
         );
         assert_eq!(line(&store, &e), [("g3@x.io".into(), 1)]);
+    }
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::*;
+    use crate::events::{EventLink, EventMode, RecordStatus};
+    use crate::lists::Who;
+    use crate::mini_apps::{MiniApp, MiniAppRecord, NewRecord, RecordSource};
+    use serde_json::json;
+
+    fn check(
+        fields: &Value,
+        values: &Map<String, Value>,
+    ) -> std::result::Result<Map<String, Value>, String> {
+        Ok(fields
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| {
+                let k = f["name"].as_str().unwrap().to_string();
+                values.get(&k).map(|v| (k, v.clone()))
+            })
+            .collect())
+    }
+
+    fn setup(store: &Store, until: i64) -> (Event, MiniApp) {
+        store.create_list("VIP", false).unwrap();
+        store.create_list("Waitlist", true).unwrap();
+        for e in ["vip1@x.io", "vip2@x.io", "vip3@x.io"] {
+            store
+                .add_to_list(
+                    "VIP",
+                    &Who::Email(e.into()),
+                    lists::MemberSource::Hand,
+                    &Default::default(),
+                )
+                .unwrap();
+        }
+        let now = now_ms();
+        let e = store
+            .save_event(&EventRow {
+                name: "Christmas".into(),
+                starts: "2099-12-15T19:00".into(),
+                ends: "2099-12-15T23:00".into(),
+                time_zone: "UTC".into(),
+                starts_at: now + 3_600_000_000,
+                ends_at: now + 3_600_100_000,
+                quota: Some(5),
+                overflow_list: Some("Waitlist".into()),
+                priority_list: Some("VIP".into()),
+                reserved_seats: 2,
+                reserve_until: Some("soon".into()),
+                reserve_until_at: Some(until),
+                ..Default::default()
+            })
+            .unwrap();
+        let app = store
+            .create_mini_app(
+                "Christmas registration",
+                "",
+                &json!([{ "label": "Name", "name": "name", "type": "text" }, { "label": "Email", "name": "email", "type": "email" }]),
+                &MiniAppSettings {
+                    event: EventLink { mode: EventMode::One, event_id: Some(e.id.clone()), ..Default::default() },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (e, app)
+    }
+
+    fn sign_up(store: &Store, app: &MiniApp, email: &str) -> MiniAppRecord {
+        store
+            .add_record(
+                NewRecord {
+                    app_id: &app.id,
+                    revision: app.revision,
+                    values: json!({ "name": email, "email": email })
+                        .as_object()
+                        .unwrap(),
+                    source: RecordSource::Page,
+                    source_run: None,
+                    source_workflow: None,
+                },
+                &check,
+            )
+            .unwrap()
+    }
+
+    /// Phase 5's release check: a VIP gets a seat when the unreserved
+    /// seats are gone while a non-member is waitlisted at the same moment;
+    /// at release time the unused reserved seats go to the waitlist in
+    /// order, VIPs on it first.
+    #[test]
+    fn reserved_seats_hold_for_vips_then_go_to_the_waitlist() {
+        let store = Store::open_in_memory().unwrap();
+        let (e, app) = setup(&store, now_ms() + 3_600_000);
+        // Three unreserved seats go to the public.
+        for n in 1..=3 {
+            assert_eq!(
+                sign_up(&store, &app, &format!("g{n}@x.io")).status,
+                Some(RecordStatus::Confirmed)
+            );
+        }
+        let late = sign_up(&store, &app, "g4@x.io");
+        assert_eq!(
+            late.status,
+            Some(RecordStatus::Waitlisted),
+            "only reserved seats are left"
+        );
+        let vip = sign_up(&store, &app, "vip1@x.io");
+        assert_eq!((vip.status, vip.seats), (Some(RecordStatus::Confirmed), 1));
+        let event = store.event(&e.id).unwrap();
+        assert_eq!(
+            (event.reserved_seats, event.reserved_used, event.reserving),
+            (2, 1, true)
+        );
+        let after = sign_up(&store, &app, "g5@x.io");
+        assert_eq!(after.status, Some(RecordStatus::Waitlisted));
+        // Nothing to release yet.
+        assert!(store.release_due_reservations().unwrap().is_empty());
+        // Release time passes: the one unused reserved seat goes to g4, first in line.
+        store
+            .conn
+            .execute(
+                "UPDATE events SET reserve_until_at = ?2 WHERE id = ?1",
+                params![e.id, now_ms() - 1],
+            )
+            .unwrap();
+        assert_eq!(
+            store.release_due_reservations().unwrap(),
+            std::slice::from_ref(&e.id)
+        );
+        assert_eq!(
+            store.record(&late.id).unwrap().status,
+            Some(RecordStatus::Confirmed)
+        );
+        assert_eq!(
+            store.record(&after.id).unwrap().status,
+            Some(RecordStatus::Waitlisted)
+        );
+        assert!(
+            store.release_due_reservations().unwrap().is_empty(),
+            "released once"
+        );
+        assert!(!store.event(&e.id).unwrap().reserving);
+    }
+
+    #[test]
+    fn vips_on_the_waitlist_go_first() {
+        let store = Store::open_in_memory().unwrap();
+        let (e, app) = setup(&store, now_ms() + 3_600_000);
+        for n in 1..=3 {
+            sign_up(&store, &app, &format!("g{n}@x.io"));
+        }
+        sign_up(&store, &app, "vip1@x.io");
+        sign_up(&store, &app, "vip2@x.io");
+        // Full now: a member and a non-member both wait; the member goes ahead.
+        let g4 = sign_up(&store, &app, "g4@x.io");
+        let vip3 = sign_up(&store, &app, "vip3@x.io");
+        assert_eq!(
+            (g4.status, vip3.status),
+            (
+                Some(RecordStatus::Waitlisted),
+                Some(RecordStatus::Waitlisted)
+            )
+        );
+        let line: Vec<_> = store
+            .event_waitlist(&e.id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.person.email.unwrap())
+            .collect();
+        assert_eq!(line, ["vip3@x.io", "g4@x.io"]);
+        let first = store.records(&app.id, &Default::default()).unwrap().records;
+        let g1 = first
+            .iter()
+            .find(|r| r.values["email"] == "g1@x.io")
+            .unwrap();
+        store.delete_record(&g1.id).unwrap();
+        assert_eq!(
+            store.record(&vip3.id).unwrap().status,
+            Some(RecordStatus::Confirmed)
+        );
+        assert_eq!(
+            store.record(&g4.id).unwrap().status,
+            Some(RecordStatus::Waitlisted)
+        );
+    }
+
+    #[test]
+    fn a_reservation_needs_a_limit_and_fits_the_quota() {
+        let store = Store::open_in_memory().unwrap();
+        let (e, _) = setup(&store, now_ms() + 3_600_000);
+        let mut row = EventRow {
+            id: Some(e.id.clone()),
+            name: e.name.clone(),
+            starts: e.starts.clone(),
+            ends: e.ends.clone(),
+            time_zone: e.time_zone.clone(),
+            starts_at: e.starts_at,
+            ends_at: e.ends_at,
+            quota: Some(5),
+            priority_list: Some("VIP".into()),
+            reserved_seats: 6,
+            ..Default::default()
+        };
+        assert!(
+            store
+                .save_event(&row)
+                .unwrap_err()
+                .to_string()
+                .contains("more than the 5 seats")
+        );
+        row.quota = None;
+        row.reserved_seats = 2;
+        assert!(
+            store
+                .save_event(&row)
+                .unwrap_err()
+                .to_string()
+                .contains("no limit")
+        );
     }
 }

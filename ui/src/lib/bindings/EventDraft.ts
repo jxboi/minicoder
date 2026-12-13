@@ -49,4 +49,10 @@ strictOrder: boolean,
 /**
  * **Also offer seats on**: event ids, in order.
  */
-carryOver: Array<string>, };
+carryOver: Array<string>, 
+/**
+ * **Reserve seats for** (Phase 5): a list (id or name), how many
+ * seats, and until when (`2027-01-10T18:00` in `time_zone`; empty:
+ * when registration closes).
+ */
+priorityList: string | null, reservedSeats: number, reserveUntil: string | null, };
