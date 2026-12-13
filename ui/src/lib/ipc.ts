@@ -83,6 +83,7 @@ import type {
   ListMember,
   MemberChange,
   MemberResult,
+  ListRule,
   Who,
   EventDraft,
 } from "./types";
@@ -404,6 +405,8 @@ export interface Api {
   saveList(id: string | null, name: string, ordered: boolean): Promise<PeopleList>;
   /** Refused while a form or event uses it. */
   deleteList(id: string): Promise<void>;
+  /** Members from a rule (Phase 6), or by hand again with `null`. */
+  saveListRule(id: string, rule: ListRule | null): Promise<PeopleList>;
   /** Active members in order, then (with `all`) everyone who left. */
   listMembers(id: string, all: boolean): Promise<ListMember[]>;
   addToList(id: string, who: Who): Promise<MemberResult>;
@@ -594,6 +597,7 @@ const tauriApi: Api = {
   listLists: () => invoke("lists_list"),
   saveList: (id, name, ordered) => invoke("list_save", { id, name, ordered }),
   deleteList: (id) => invoke("list_delete", { id }),
+  saveListRule: (id, rule) => invoke("list_rule_save", { id, rule }),
   listMembers: (id, all) => invoke("list_members", { id, all }),
   addToList: (id, who) => invoke("list_add", { id, who }),
   removeFromList: (id, personId) => invoke("list_remove", { id, personId }),
@@ -1089,6 +1093,7 @@ function browserMiniApps(): Pick<
   | "listLists"
   | "saveList"
   | "deleteList"
+  | "saveListRule"
   | "listMembers"
   | "addToList"
   | "removeFromList"
@@ -1161,6 +1166,9 @@ function browserMiniApps(): Pick<
     listLists: async () => (await import("./simulate-lists")).all(),
     saveList: async (id, name, ordered) => (await import("./simulate-lists")).save(id, name, ordered),
     deleteList: async (id) => (await import("./simulate-lists")).remove(id),
+    saveListRule: async () => {
+      throw "Rule lists need the real backend: run `pnpm dev:ui`, or the desktop app.";
+    },
     listMembers: async (id, all) => (await import("./simulate-lists")).members(id, all),
     addToList: async (id, who) => (await import("./simulate-lists")).add(id, who),
     removeFromList: async (id, personId) => (await import("./simulate-lists")).leave(id, personId),

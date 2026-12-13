@@ -933,6 +933,16 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
             let Id { id } = args(body)?;
             ok(s.lists.delete(&id).await?)
         }
+        "list_rule_save" => {
+            #[derive(Deserialize)]
+            struct Rule {
+                id: String,
+                #[serde(default)]
+                rule: Option<flow_app::lists::ListRule>,
+            }
+            let Rule { id, rule } = args(body)?;
+            ok(s.lists.save_rule(&id, rule).await?)
+        }
         "list_members" => {
             #[derive(Deserialize)]
             struct Members {

@@ -179,6 +179,7 @@ const MIGRATIONS: &[&str] = &[
     people::MIGRATION,
     lists::MIGRATION,
     events::MIGRATION_WAITLIST,
+    events::MIGRATION_PRIORITY,
 ];
 
 /// Work a migration needs that SQL alone can't do, run in the same

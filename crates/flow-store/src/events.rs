@@ -87,6 +87,22 @@ pub struct Event {
     /// Records waiting on its waitlist.
     #[ts(type = "number")]
     pub waitlisted: i64,
+    /// **Reserve seats for** (Phase 5): a list whose members get
+    /// `reserved_seats` of the quota until `reserve_until`.
+    pub priority_list: Option<String>,
+    #[ts(type = "number")]
+    pub reserved_seats: i64,
+    /// When the reserved seats go to everyone, as typed in `time_zone`;
+    /// null: when registration closes.
+    pub reserve_until: Option<String>,
+    #[ts(type = "number | null")]
+    pub reserve_until_at: Option<i64>,
+    /// Reserved seats members hold now.
+    #[ts(type = "number")]
+    pub reserved_used: i64,
+    /// Whether the reservation still holds seats back: set, not released,
+    /// and before its time.
+    pub reserving: bool,
 }
 
 impl Event {
@@ -115,6 +131,12 @@ pub struct EventRow {
     pub strict_order: bool,
     /// **Also offer seats on**: event ids, in order.
     pub carry_over: Vec<String>,
+    /// **Reserve seats for** (Phase 5): a list's id or name, how many seats
+    /// and until when.
+    pub priority_list: Option<String>,
+    pub reserved_seats: i64,
+    pub reserve_until: Option<String>,
+    pub reserve_until_at: Option<i64>,
     /// None for a new event.
     pub id: Option<String>,
     pub name: String,
@@ -346,14 +368,25 @@ pub(crate) struct Seating {
     pub status: RecordStatus,
     pub reason: Option<FullReason>,
     pub seats: i64,
+    /// How many of `seats` are reserved ones (Phase 5).
+    pub reserved: i64,
 }
 
 /// Decides a record's status for `event` and, when it's `confirmed`, takes
-/// its seats. Runs inside the record's insert transaction.
-pub(crate) fn take_seats(tx: &Transaction, event: &Event, seats: i64, now: i64) -> Result<Seating> {
+/// its seats. Runs inside the record's insert transaction. A member of the
+/// event's priority list (`priority`) takes reserved seats first; anyone
+/// else only the unreserved ones while the reservation holds (Phase 5).
+pub(crate) fn take_seats(
+    tx: &Transaction,
+    event: &Event,
+    seats: i64,
+    now: i64,
+    priority: bool,
+) -> Result<Seating> {
+    let fit = fits(event, seats, priority);
     let (status, reason) = if !event.registration_open(now) {
         (RecordStatus::Full, Some(FullReason::Closed))
-    } else if event.quota.is_some_and(|q| event.seats_taken + seats > q) {
+    } else if fit.is_none() {
         (RecordStatus::Full, Some(FullReason::NoSeats))
     } else {
         (RecordStatus::Confirmed, None)
@@ -373,7 +406,33 @@ pub(crate) fn take_seats(tx: &Transaction, event: &Event, seats: i64, now: i64) 
         } else {
             0
         },
+        reserved: if status == RecordStatus::Confirmed {
+            fit.unwrap_or(0)
+        } else {
+            0
+        },
     })
+}
+
+/// Whether `seats` fit `event` now, and how many of them would be
+/// reserved ones: a priority member's come out of the reserved seats
+/// first; while the reservation holds, anyone else sees only the rest.
+pub(crate) fn fits(event: &Event, seats: i64, priority: bool) -> Option<i64> {
+    let Some(quota) = event.quota else {
+        return Some(0);
+    };
+    if !event.reserving {
+        return (event.seats_taken + seats <= quota).then_some(0);
+    }
+    let reserved_left = (event.reserved_seats - event.reserved_used).max(0);
+    let general_taken = event.seats_taken - event.reserved_used;
+    let general_left = (quota - event.reserved_seats - general_taken).max(0);
+    if priority {
+        let from_reserved = seats.min(reserved_left);
+        (seats - from_reserved <= general_left).then_some(from_reserved)
+    } else {
+        (seats <= general_left).then_some(0)
+    }
 }
 
 /// Gives back the seats a deleted record held.
@@ -390,7 +449,10 @@ const EVENT_COLUMNS: &str = "e.id, e.name, e.description, e.location, e.starts, 
     e.opens_at, e.closes_at, e.closed, e.seats_taken, e.created_at, e.updated_at,
     (SELECT COUNT(*) FROM mini_app_records WHERE event_id = e.id),
     e.overflow_list, e.strict_order, e.carry_over,
-    (SELECT COUNT(*) FROM mini_app_records WHERE event_id = e.id AND status = 'waitlisted')";
+    (SELECT COUNT(*) FROM mini_app_records WHERE event_id = e.id AND status = 'waitlisted'),
+    e.priority_list, e.reserved_seats, e.reserve_until, e.reserve_until_at, e.reserved_released,
+    (SELECT COALESCE(SUM(reserved_seats), 0) FROM mini_app_records
+       WHERE event_id = e.id AND status = 'confirmed')";
 
 fn event_row(r: &rusqlite::Row, now: i64) -> rusqlite::Result<Event> {
     let mut e = Event {
@@ -424,7 +486,18 @@ fn event_row(r: &rusqlite::Row, now: i64) -> rusqlite::Result<Event> {
             .and_then(|c| serde_json::from_str(&c).ok())
             .unwrap_or_default(),
         waitlisted: r.get(24)?,
+        priority_list: r.get(25)?,
+        reserved_seats: r.get(26)?,
+        reserve_until: r.get(27)?,
+        reserve_until_at: r.get(28)?,
+        reserving: false,
+        reserved_used: r.get(30)?,
     };
+    let released: bool = r.get(29)?;
+    e.reserving = e.priority_list.is_some()
+        && e.reserved_seats > 0
+        && !released
+        && now < e.reserve_until_at.unwrap_or_else(|| e.closes_at_or_start());
     e.seats_left = e.quota.map(|q| (q - e.seats_taken).max(0));
     e.open = e.registration_open(now);
     Ok(e)
@@ -490,6 +563,7 @@ impl Store {
         let transaction = self.begin_if_needed()?;
         let tx = &self.conn;
         let overflow = crate::waitlist::check_settings(tx, e)?;
+        let priority = crate::waitlist::check_priority(tx, e)?;
         let carry = serde_json::to_string(&e.carry_over)?;
         let id = match &e.id {
             Some(id) => {
@@ -498,7 +572,10 @@ impl Store {
                        ends = ?6, time_zone = ?7, all_day = ?8, starts_at = ?9, ends_at = ?10,
                        quota = ?11, seats_by = ?12, opens = ?13, closes = ?14, opens_at = ?15,
                        closes_at = ?16, closed = ?17, updated_at = ?18, overflow_list = ?19,
-                       strict_order = ?20, carry_over = ?21
+                       strict_order = ?20, carry_over = ?21, priority_list = ?22,
+                       reserved_seats = ?23, reserve_until = ?24, reserve_until_at = ?25,
+                       reserved_released = CASE WHEN ?25 IS NOT reserve_until_at
+                         OR ?22 IS NOT priority_list THEN 0 ELSE reserved_released END
                      WHERE id = ?1",
                     params![
                         id,
@@ -521,7 +598,11 @@ impl Store {
                         now,
                         overflow,
                         e.strict_order,
-                        carry
+                        carry,
+                        priority,
+                        e.reserved_seats.max(0),
+                        e.reserve_until,
+                        e.reserve_until_at
                     ],
                 )?;
                 if changed == 0 {
@@ -535,9 +616,10 @@ impl Store {
                     "INSERT INTO events (id, name, description, location, starts, ends, time_zone,
                        all_day, starts_at, ends_at, quota, seats_by, opens, closes, opens_at,
                        closes_at, closed, seats_taken, created_at, updated_at, overflow_list,
-                       strict_order, carry_over)
+                       strict_order, carry_over, priority_list, reserved_seats, reserve_until,
+                       reserve_until_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, 0, ?18, ?18, ?19, ?20, ?21)",
+                       ?16, ?17, 0, ?18, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
                     params![
                         id,
                         name,
@@ -559,7 +641,11 @@ impl Store {
                         now,
                         overflow,
                         e.strict_order,
-                        carry
+                        carry,
+                        priority,
+                        e.reserved_seats.max(0),
+                        e.reserve_until,
+                        e.reserve_until_at
                     ],
                 )?;
                 id
@@ -667,6 +753,17 @@ pub(crate) const MIGRATION_WAITLIST: &str = "
     ALTER TABLE events ADD COLUMN strict_order INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE events ADD COLUMN carry_over TEXT NOT NULL DEFAULT '[]';
     CREATE INDEX list_members_by_record ON list_members (record_id);";
+
+/// Reserved seats (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 5): a priority list,
+/// how many seats it holds back, until when, and whether they've been
+/// released; and how many of a record's seats are reserved ones.
+pub(crate) const MIGRATION_PRIORITY: &str = "
+    ALTER TABLE events ADD COLUMN priority_list TEXT;
+    ALTER TABLE events ADD COLUMN reserved_seats INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE events ADD COLUMN reserve_until TEXT;
+    ALTER TABLE events ADD COLUMN reserve_until_at INTEGER;
+    ALTER TABLE events ADD COLUMN reserved_released INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE mini_app_records ADD COLUMN reserved_seats INTEGER NOT NULL DEFAULT 0;";
 
 #[cfg(test)]
 mod tests {
@@ -872,6 +969,10 @@ mod tests {
 
     fn row_of(e: &Event) -> EventRow {
         EventRow {
+            priority_list: e.priority_list.clone(),
+            reserved_seats: e.reserved_seats,
+            reserve_until: e.reserve_until.clone(),
+            reserve_until_at: e.reserve_until_at,
             overflow_list: e.overflow_list.clone(),
             strict_order: e.strict_order,
             carry_over: e.carry_over.clone(),

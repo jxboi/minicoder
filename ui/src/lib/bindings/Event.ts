@@ -71,4 +71,23 @@ carryOver: Array<string>,
 /**
  * Records waiting on its waitlist.
  */
-waitlisted: number, };
+waitlisted: number, 
+/**
+ * **Reserve seats for** (Phase 5): a list whose members get
+ * `reserved_seats` of the quota until `reserve_until`.
+ */
+priorityList: string | null, reservedSeats: number, 
+/**
+ * When the reserved seats go to everyone, as typed in `time_zone`;
+ * null: when registration closes.
+ */
+reserveUntil: string | null, reserveUntilAt: number | null, 
+/**
+ * Reserved seats members hold now.
+ */
+reservedUsed: number, 
+/**
+ * Whether the reservation still holds seats back: set, not released,
+ * and before its time.
+ */
+reserving: boolean, };

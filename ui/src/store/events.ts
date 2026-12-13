@@ -33,6 +33,9 @@ export function blankEventDraft(now = Date.now()): EventDraft {
     overflowList: null,
     strictOrder: false,
     carryOver: [],
+    priorityList: null,
+    reservedSeats: 0,
+    reserveUntil: null,
   };
 }
 
@@ -53,6 +56,9 @@ export const draftOf = (e: Event): EventDraft => ({
   overflowList: e.overflowList,
   strictOrder: e.strictOrder,
   carryOver: e.carryOver,
+  priorityList: e.priorityList,
+  reservedSeats: e.reservedSeats,
+  reserveUntil: e.reserveUntil,
 });
 
 /** **Duplicate event**: the reusable details of a saved event as a new,
@@ -67,6 +73,9 @@ export function duplicateEventDraft(e: Event): EventDraft {
     // Its own waitlist, if any: never the original's line.
     overflowList: null,
     carryOver: [],
+    priorityList: null,
+    reservedSeats: 0,
+    reserveUntil: null,
   };
 }
 

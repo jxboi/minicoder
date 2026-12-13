@@ -24,6 +24,8 @@ Start with the control or result the user named.
 | **Lists**, **New list**, **Add people**, **History**, **Move … up**, **Add to list**, **List changed**, **Email list members** | [Lists](lists.md) | Browser with Rust backend |
 | A form's **Who can submit**, **Not on the list** | [Who can submit](gate.md) | Browser with Rust backend |
 | An event's **Waitlist**, **When full, add to**, **Strict order**, **Also offer seats on**, **Promote** | [Waitlists](waitlist.md) | Browser with Rust backend |
+| An event's **Reserved seats**: **Reserve seats for**, **Seats**, **Until** | [Reserved seats](reserved.md) | Browser with Rust backend |
+| A list's **Members come from: A rule**, **Save rule**, **Stop using the rule** | [Rule lists](rule-list.md) | Browser with Rust backend |
 | Workflow sidebar **Export** and **Delete** with the keyboard | [Verify editing, recovery, and keyboard navigation](mini-apps.md#verify-editing-recovery-and-keyboard-navigation) | Browser with Rust backend |
 | **Duplicate as draft**, **Export with saved tests**, **Review saved tests** | [Copy workflows and export selected saved tests](greet.md#copy-workflows-and-export-selected-saved-tests) | Browser with Rust backend and a separate clean import profile |
 | **Schedule**, **Repeats**, **Time**, **Time zone**, **Advanced: cron** | [Set weekdays and time](published.md#set-weekdays-and-time) | Browser with Rust backend and foreground CLI runner |

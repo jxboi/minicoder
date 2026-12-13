@@ -275,6 +275,9 @@ export function oneOffEventDraft(
       overflowList: null,
       strictOrder: false,
       carryOver: [],
+      priorityList: null,
+      reservedSeats: 0,
+      reserveUntil: null,
     },
   };
 }

@@ -7,7 +7,7 @@ import type { Event, EventDraft } from "./types";
 
 export const EVENTS_KEY = "minicoder.dev.events";
 
-type Stored = Omit<Event, "seatsLeft" | "open" | "records" | "waitlisted">;
+type Stored = Omit<Event, "seatsLeft" | "open" | "records" | "waitlisted" | "reservedUsed" | "reserving" | "reserveUntilAt">;
 
 function load(): Stored[] {
   try {
@@ -46,6 +46,13 @@ function view(e: Stored, counts: Map<string, number>, now = Date.now()): Event {
     strictOrder: e.strictOrder ?? false,
     carryOver: e.carryOver ?? [],
     waitlisted: countRecords((r) => r.status === "waitlisted").get(e.id) ?? 0,
+    // The simulator doesn't hold reserved seats back (Phase 5 needs the real backend).
+    priorityList: e.priorityList ?? null,
+    reservedSeats: e.reservedSeats ?? 0,
+    reserveUntil: e.reserveUntil ?? null,
+    reserveUntilAt: null,
+    reservedUsed: 0,
+    reserving: false,
   };
 }
 
@@ -115,6 +122,9 @@ export async function save(d: EventDraft): Promise<Event> {
     overflowList: d.overflowList ?? null,
     strictOrder: d.strictOrder ?? false,
     carryOver: d.carryOver ?? [],
+    priorityList: d.priorityList ?? null,
+    reservedSeats: d.reservedSeats ?? 0,
+    reserveUntil: d.reserveUntil ?? null,
     updatedAt: now,
   };
   let saved: Stored;
