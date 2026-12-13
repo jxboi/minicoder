@@ -101,7 +101,26 @@ pub const ALLOWED_KINDS: &[&str] = &[
     MINI_APP_ADD,
     MINI_APP_EMAIL,
     MINI_APP_FIND,
+    LIST_CHANGED,
+    LIST_ADD,
+    LIST_REMOVE,
+    LIST_CHECK,
+    LIST_MEMBERS,
+    LIST_EMAIL,
 ];
+
+/// **List changed** (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2): each change to
+/// a list admits a run of the routine, written with the change.
+pub const LIST_CHANGED: &str = flow_nodes::kinds::LIST_CHANGED;
+/// **Add to list**, **Remove from list**, **Is on list**, **List members**:
+/// the local store only.
+pub const LIST_ADD: &str = flow_nodes::kinds::LIST_ADD;
+pub const LIST_REMOVE: &str = flow_nodes::kinds::LIST_REMOVE;
+pub const LIST_CHECK: &str = flow_nodes::kinds::LIST_CHECK;
+pub const LIST_MEMBERS: &str = flow_nodes::kinds::LIST_MEMBERS;
+/// **Email list members**: one email per member and node, through the
+/// outbox's limits. Publishing binds its connection and list.
+pub const LIST_EMAIL: &str = flow_nodes::kinds::LIST_EMAIL;
 
 /// **Find records** (docs/MINI-APPS-PLAN.md, Phase 4): reads a mini app's
 /// records from the local store, such as an earlier sign-up from the same
@@ -173,6 +192,7 @@ pub const RECORDED_KINDS: &[&str] = &[
     GMAIL_MAIL,
     NOTION_QUERY,
     MINI_APP_EMAIL,
+    LIST_EMAIL,
 ];
 
 const GITHUB: &str = "GitHub";
@@ -278,6 +298,26 @@ fn model_binding(n: &flow_core::Node) -> Option<Binding> {
                 format!("{} · {}", b.workspace_name, b.data_source_name)
             },
             permission: "read".into(),
+        })
+    } else if n.kind == LIST_EMAIL {
+        let text = |key: &str| {
+            n.config[key]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let (connection, list) = (text("connection"), text("list"));
+        if connection.is_empty() || list.is_empty() {
+            return None;
+        }
+        Some(Binding {
+            node: n.id.clone(),
+            label,
+            service: OUTLOOK.into(),
+            connection,
+            resource: format!("emails {list} members"),
+            permission: "send".into(),
         })
     } else if n.kind == MINI_APP_EMAIL {
         let text = |key: &str| {
@@ -545,10 +585,14 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
         ));
     }
     if !workflow.nodes.iter().any(|n| {
-        n.kind == SCHEDULE || n.kind == WEBHOOK || n.kind == FORM || n.kind == MINI_APP_SUBMITTED
+        n.kind == SCHEDULE
+            || n.kind == WEBHOOK
+            || n.kind == FORM
+            || n.kind == MINI_APP_SUBMITTED
+            || n.kind == LIST_CHANGED
     }) {
         problems.push(
-            "It has no Schedule, Webhook, Form or Mini app submitted trigger to run on".into(),
+            "It has no Schedule, Webhook, Form, Mini app submitted or List changed trigger to run on".into(),
         );
     }
     if let Err(invalid) = engine.check(workflow) {
@@ -1314,24 +1358,27 @@ impl Inner {
         let capacity = (self.settings)().queue_capacity.max(1) as usize;
         let mut out = Vec::new();
         for start in s.claim_routine_starts()? {
-            let outcome = match s
-                .record(&start.record_id)
-                .and_then(|r| crate::mini_apps::submission_of(s, &r))
-            {
+            let outcome = match crate::mini_apps::start_input(s, &start.record_id, start.kind) {
                 Err(e) => StartOutcome::Dropped {
                     reason: e.to_string(),
                 },
                 Ok((input, detail)) => {
+                    let (kind, binding) = match start.kind {
+                        flow_store::mini_apps::StartKind::Record => {
+                            (MINI_APP_SUBMITTED, "mini_app")
+                        }
+                        flow_store::mini_apps::StartKind::ListChange => (LIST_CHANGED, "list"),
+                    };
                     let event = Admission::delivery(
                         &start.workflow_id,
                         &start.node_id,
-                        MINI_APP_SUBMITTED,
+                        kind,
                         input,
                         detail,
                         capacity,
                     )
                     .keyed(Some(DeliveryKey {
-                        binding: format!("mini_app/{}", start.node_id),
+                        binding: format!("{binding}/{}", start.node_id),
                         id: start.record_id.clone(),
                         window_ms: self.dedup_window.as_millis() as i64,
                     }));

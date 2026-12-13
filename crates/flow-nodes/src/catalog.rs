@@ -106,6 +106,14 @@ mod tests {
                 // The record it added and its status, or what was wrong.
                 let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
                 assert_eq!(ids, ["record", "status", "errors"], "{}", n.kind);
+            } else if n.kind == crate::kinds::LIST_ADD || n.kind == crate::kinds::LIST_REMOVE {
+                // The membership, and whether anything changed.
+                let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ids, ["member", "changed"], "{}", n.kind);
+            } else if n.kind == crate::kinds::LIST_EMAIL {
+                // How many were queued or sent, and their outbox rows.
+                let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();
+                assert_eq!(ids, ["sent", "emails"], "{}", n.kind);
             } else if n.kind == crate::kinds::MINI_APP_EMAIL {
                 // Its outbox row, or why it wasn't sent.
                 let ids: Vec<_> = n.outputs.iter().map(|p| p.id.as_str()).collect();

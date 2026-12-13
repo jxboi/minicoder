@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useListSelection } from "./lists";
 import type { ChatCard, ChatTarget, Conversation } from "../lib/chat";
 import { api } from "../lib/ipc";
 import { useApp } from "./app";
@@ -71,6 +72,9 @@ export async function openCard(item: ChatCard) {
     await useEvents.getState().refresh();
     useEvents.getState().open(item.id);
     app.setEvents(true);
+  } else if (item.kind === "list") {
+    useListSelection.setState({ id: item.id });
+    app.setLists(true);
   } else if (await useMiniApps.getState().open(item.id)) app.setMiniApps(true);
 }
 

@@ -1,6 +1,8 @@
 //! People (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 1): the People page,
-//! **Forget this person** and the customer ID format in Settings.
+//! **Forget this person** and the customer ID format in Settings; and the
+//! Lists page (Phase 2).
 
+use flow_app::lists::{List, Lists, Member, MemberChange, MemberResult, Who};
 use flow_app::people::{CustomerIdFormat, ForgetCounts, People, Person, PersonDetail};
 use tauri::State;
 
@@ -44,4 +46,71 @@ pub async fn customer_id_format_save(
     width: u32,
 ) -> CmdResult<CustomerIdFormat> {
     people.save_customer_id_format(prefix, width).await
+}
+
+#[tauri::command]
+pub async fn lists_list(lists: State<'_, Lists>) -> CmdResult<Vec<List>> {
+    lists.list().await
+}
+
+#[tauri::command]
+pub async fn list_get(lists: State<'_, Lists>, id: String) -> CmdResult<List> {
+    lists.get(&id).await
+}
+
+#[tauri::command]
+pub async fn list_save(
+    lists: State<'_, Lists>,
+    id: Option<String>,
+    name: String,
+    ordered: bool,
+) -> CmdResult<List> {
+    lists.save(id, name, ordered).await
+}
+
+#[tauri::command]
+pub async fn list_delete(lists: State<'_, Lists>, id: String) -> CmdResult<()> {
+    lists.delete(&id).await
+}
+
+#[tauri::command]
+pub async fn list_members(
+    lists: State<'_, Lists>,
+    id: String,
+    all: bool,
+) -> CmdResult<Vec<Member>> {
+    lists.members(&id, all).await
+}
+
+#[tauri::command]
+pub async fn list_add(lists: State<'_, Lists>, id: String, who: Who) -> CmdResult<MemberResult> {
+    lists.add(&id, who).await
+}
+
+#[tauri::command]
+pub async fn list_remove(
+    lists: State<'_, Lists>,
+    id: String,
+    person_id: String,
+) -> CmdResult<Option<MemberResult>> {
+    lists.remove(&id, &person_id).await
+}
+
+#[tauri::command]
+pub async fn list_move(
+    lists: State<'_, Lists>,
+    id: String,
+    person_id: String,
+    position: i64,
+) -> CmdResult<Vec<Member>> {
+    lists.move_member(&id, &person_id, position).await
+}
+
+#[tauri::command]
+pub async fn list_history(
+    lists: State<'_, Lists>,
+    id: String,
+    person_id: Option<String>,
+) -> CmdResult<Vec<MemberChange>> {
+    lists.history(&id, person_id).await
 }

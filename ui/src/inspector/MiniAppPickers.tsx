@@ -167,6 +167,39 @@ export function EventPicker({ id, value, onChange }: { id: string; value: string
   );
 }
 
+/** A list by name, from the Lists page (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2). */
+export function ListPicker({ id, value, onChange }: { id: string; value: string; onChange: (v: JsonValue) => void }) {
+  const [lists, setLists] = useState<{ id: string; name: string; members: number }[]>([]);
+  useEffect(() => {
+    api.listLists().then(setLists, () => setLists([]));
+  }, []);
+  const known = lists.find((l) => l.name.toLowerCase() === value.trim().toLowerCase() || l.id === value);
+  return (
+    <>
+      <input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Newsletter"
+        list={`${id}-lists`}
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="off"
+        className="field placeholder:text-subtle"
+        data-list-picker
+      />
+      <datalist id={`${id}-lists`}>
+        {lists.map((l) => (
+          <option key={l.id} value={l.name} />
+        ))}
+      </datalist>
+      {value.trim() && !known && lists.length > 0 && (
+        <span className="text-[11px] text-subtle">No list named “{value.trim()}” yet: make it on the Lists page.</span>
+      )}
+    </>
+  );
+}
+
 /** The picked app's fields, for the editors below. */
 function useAppFields(app: string) {
   const list = useMiniApps((s) => s.list);

@@ -404,10 +404,24 @@ pub const SUBMITTED_KIND: &str = "trigger.mini_app";
 /// written in the record's own transaction (Phase 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingStart {
+    /// The record, or for a list change the change's id.
     pub record_id: String,
+    /// The mini app, or for a list change the list's id.
     pub app_id: String,
     pub workflow_id: String,
     pub node_id: String,
+    pub kind: StartKind,
+}
+
+/// What a start is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StartKind {
+    /// A new record, for **Mini app submitted**.
+    #[default]
+    Record,
+    /// A list member joined, left, was promoted or expired, for **List
+    /// changed** (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2).
+    ListChange,
 }
 
 /// What became of a [`PendingStart`] once it was claimed.
@@ -952,7 +966,7 @@ impl Store {
             let mut stmt = tx.prepare(
                 "UPDATE mini_app_starts SET state = 'claimed'
                  WHERE state = 'pending' AND routine = ?1
-                 RETURNING record_id, app_id, workflow_id, node_id, created_at, rowid",
+                 RETURNING record_id, app_id, workflow_id, node_id, created_at, rowid, kind",
             )?;
             let rows = stmt.query_map([routine], |r| {
                 Ok((
@@ -961,6 +975,10 @@ impl Store {
                         app_id: r.get(1)?,
                         workflow_id: r.get(2)?,
                         node_id: r.get(3)?,
+                        kind: match r.get::<_, String>(6)?.as_str() {
+                            "list_change" => StartKind::ListChange,
+                            _ => StartKind::Record,
+                        },
                     },
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,

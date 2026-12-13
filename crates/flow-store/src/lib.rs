@@ -21,6 +21,7 @@ pub mod digest;
 pub mod events;
 pub mod failures;
 pub mod labels;
+pub mod lists;
 mod memory;
 pub mod mini_app_templates;
 pub mod mini_apps;
@@ -175,12 +176,16 @@ const MIGRATIONS: &[&str] = &[
     mini_apps::MIGRATION_PUBLISH,
     chats::MIGRATION,
     people::MIGRATION,
+    lists::MIGRATION,
 ];
 
 /// Work a migration needs that SQL alone can't do, run in the same
 /// transaction right after the migration with that index.
 type Backfill = fn(&Connection) -> Result<()>;
-const BACKFILLS: &[(usize, Backfill)] = &[(MIGRATIONS.len() - 1, people::backfill)];
+const BACKFILLS: &[(usize, Backfill)] = &[(PEOPLE_MIGRATION, people::backfill)];
+
+/// The index of [`people::MIGRATION`] in [`MIGRATIONS`].
+const PEOPLE_MIGRATION: usize = 24;
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.
 pub const RUNS_KEPT: usize = 100;
@@ -656,6 +661,14 @@ fn graph_json(wf: &Workflow) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn backfills_follow_their_migrations() {
+        assert_eq!(
+            super::MIGRATIONS[super::PEOPLE_MIGRATION],
+            super::people::MIGRATION
+        );
+    }
+
     use super::*;
     use flow_core::Position;
     use serde_json::json;

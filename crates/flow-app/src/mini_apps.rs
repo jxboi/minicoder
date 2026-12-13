@@ -267,6 +267,14 @@ impl MiniApps {
         self.hub.lock().expect("hub").clone()
     }
 
+    /// Starts the runs owed so far (new records' and list changes'), once
+    /// the hub is attached.
+    pub async fn start_owed(&self) {
+        if let Some(hub) = self.hub() {
+            dispatch(&self.db, &hub).await;
+        }
+    }
+
     pub async fn list(&self) -> AppResult<Vec<MiniAppSummary>> {
         self.db.call(|s| s.mini_apps()).await
     }
@@ -482,6 +490,20 @@ pub(crate) fn submission_of(
     Ok((submission(&whole, event), detail))
 }
 
+/// What a start's run gets as input, and its one-line detail: a record as
+/// **Mini app submitted** emits it, or a list change as **List changed**
+/// does.
+pub fn start_input(
+    s: &Store,
+    id: &str,
+    kind: flow_store::mini_apps::StartKind,
+) -> flow_store::Result<(Value, String)> {
+    match kind {
+        flow_store::mini_apps::StartKind::Record => submission_of(s, &s.record(id)?),
+        flow_store::mini_apps::StartKind::ListChange => s.list_change_submission(id),
+    }
+}
+
 /// Starts the runs new records owe, on `hub`: each pending start is
 /// claimed once and becomes a run of its workflow's **Mini app
 /// submitted** node. One the hub can't take yet (too many runs going) is
@@ -497,13 +519,8 @@ pub async fn dispatch(db: &Db, hub: &TriggerHub) {
     };
     let mut retry = false;
     for start in claimed {
-        let record_id = start.record_id.clone();
-        let input = db
-            .call(move |s| {
-                let record = s.record(&record_id)?;
-                submission_of(s, &record)
-            })
-            .await;
+        let (record_id, kind) = (start.record_id.clone(), start.kind);
+        let input = db.call(move |s| start_input(s, &record_id, kind)).await;
         let outcome = match input {
             Err(reason) => StartOutcome::Dropped { reason },
             Ok((input, detail)) => {
@@ -719,6 +736,38 @@ impl MiniAppData for MiniApps {
     async fn email(&self, req: EmailRequest) -> Result<Value, String> {
         let row = self.email_record(req).await?;
         serde_json::to_value(row).map_err(|e| e.to_string())
+    }
+
+    async fn list_change(
+        &self,
+        list: &str,
+        add: bool,
+        by: &str,
+        who: &str,
+        run: RunRef,
+    ) -> Result<Value, String> {
+        let out = crate::lists::change(&self.db, list, add, by, who, run).await?;
+        self.start_owed().await;
+        Ok(out)
+    }
+
+    async fn list_check(&self, list: &str, by: &str, who: &str) -> Result<Value, String> {
+        crate::lists::check(&self.db, list, by, who).await
+    }
+
+    async fn list_members(&self, list: &str, limit: u32) -> Result<Value, String> {
+        crate::lists::members(&self.db, list, limit).await
+    }
+
+    async fn list_latest(&self, list: &str) -> Result<Option<Value>, String> {
+        crate::lists::latest(&self.db, list).await
+    }
+
+    async fn list_email(
+        &self,
+        req: flow_nodes::mini_apps::ListEmailRequest,
+    ) -> Result<Value, String> {
+        crate::lists::email(&self.db, self.outbox.as_ref(), req).await
     }
 
     async fn latest(&self, app: &str) -> Result<Option<Value>, String> {

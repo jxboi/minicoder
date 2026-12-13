@@ -852,13 +852,13 @@ fn person_in(conn: &Connection, id: &str) -> Result<Person> {
     .ok_or_else(|| StoreError::Invalid(format!("Nobody has the id `{id}`")))
 }
 
-/// Their list memberships and history: there are none until Phase 2.
-fn forget_memberships(_tx: &Connection, _person: &str) -> Result<()> {
-    Ok(())
+/// Their list memberships and history (Phase 2).
+fn forget_memberships(tx: &Connection, person: &str) -> Result<()> {
+    crate::lists::forget(tx, person)
 }
 
-fn membership_count(_conn: &Connection, _person: &str) -> Result<i64> {
-    Ok(0)
+fn membership_count(conn: &Connection, person: &str) -> Result<i64> {
+    crate::lists::membership_count(conn, person)
 }
 
 fn counts(plan: &Plan) -> ForgetCounts {
@@ -1349,13 +1349,15 @@ mod tests {
             store
                 .conn
                 .execute_batch(&format!(
-                    "DROP TABLE people; DROP TABLE people_numbers; DROP TABLE people_counter;
+                    "DROP TABLE lists; DROP TABLE list_members; DROP TABLE list_member_changes;
+                     ALTER TABLE mini_app_starts DROP COLUMN kind;
+                     DROP TABLE people; DROP TABLE people_numbers; DROP TABLE people_counter;
                      DROP TABLE run_people; DROP INDEX mini_app_records_by_person;
                      ALTER TABLE mini_app_records DROP COLUMN person_id;
                      DROP INDEX mini_app_records_by_confirmation;
                      CREATE UNIQUE INDEX mini_app_records_by_confirmation ON mini_app_records (app_id, confirmation);
                      PRAGMA user_version = {};",
-                    crate::MIGRATIONS.len() - 1
+                    crate::PEOPLE_MIGRATION
                 ))
                 .unwrap();
         }

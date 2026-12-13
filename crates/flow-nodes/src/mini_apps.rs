@@ -80,6 +80,26 @@ pub struct EmailRequest {
     pub node_id: String,
 }
 
+/// What **Email list members** asks to send: one email to each active
+/// member of a list, at most once per member for this node
+/// (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ListEmailRequest {
+    /// The list, by id or name.
+    pub list: String,
+    /// The Outlook connection, by name.
+    pub connection: String,
+    /// Templates: `{{ name }}`, `{{ email }}`, `{{ customer_id }}`,
+    /// `{{ list.name }}`.
+    pub subject: String,
+    pub body: String,
+    pub approve: bool,
+    /// At most this many members this run.
+    pub limit: u32,
+    pub run: RunRef,
+    pub node_id: String,
+}
+
 /// A mini app's form as **Ask with mini app** asks it: the current
 /// revision's fields, ready for a page (a **Guest picks** Event field is a
 /// choice of the events open now).
@@ -127,6 +147,41 @@ pub trait MiniAppData: Send + Sync {
     /// due. Answers its outbox row; a second call for the same record and
     /// node answers the first one's row and sends nothing.
     async fn email(&self, _req: EmailRequest) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **Add to list** (`add` true) or **Remove from list**: `who` names a
+    /// person `by` `person`, `customer_id`, `email` or `record`. Answers
+    /// `{ member, changed }` (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 2).
+    async fn list_change(
+        &self,
+        _list: &str,
+        _add: bool,
+        _by: &str,
+        _who: &str,
+        _run: RunRef,
+    ) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **Is on list**: `{ on, position, member }`.
+    async fn list_check(&self, _list: &str, _by: &str, _who: &str) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **List members**: `{ members, count }`, active members in order.
+    async fn list_members(&self, _list: &str, _limit: u32) -> Result<Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **List changed** run by hand: the list's latest change as the
+    /// trigger emits it; `None` when it has none.
+    async fn list_latest(&self, _list: &str) -> Result<Option<Value>, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// **Email list members**: `{ sent, emails }`.
+    async fn list_email(&self, _req: ListEmailRequest) -> Result<Value, String> {
         Err(UNAVAILABLE.into())
     }
 

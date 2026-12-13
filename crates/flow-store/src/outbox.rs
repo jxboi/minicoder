@@ -84,6 +84,9 @@ pub const FROM_REPLY_ITEM: &str = "reply_item";
 /// Where a row came from: **Email the patron** for a mini app record
 /// (docs/MINI-APPS-PLAN.md, Phase 3b). Its `source_id` is the record's id.
 pub const FROM_MINI_APP: &str = "mini_app_record";
+/// Where a row came from: **Email list members** (docs/PEOPLE-AND-LISTS-PLAN.md,
+/// Phase 2). Its `source_id` is the person's id.
+pub const FROM_LIST_MEMBER: &str = "list_member";
 
 /// States a person needs to look at: waiting for approval, failed, or
 /// uncertain.
@@ -622,9 +625,23 @@ impl Store {
         address: Option<&str>,
         since: i64,
     ) -> Result<(i64, Option<i64>)> {
+        self.sends_since_any(&[source], connection, address, since)
+    }
+
+    /// [`Store::sends_since`] across several sources, which share one
+    /// budget: confirmations and list mail (docs/PEOPLE-AND-LISTS-PLAN.md,
+    /// Phase 2).
+    pub fn sends_since_any(
+        &self,
+        sources: &[&str],
+        connection: Option<&str>,
+        address: Option<&str>,
+        since: i64,
+    ) -> Result<(i64, Option<i64>)> {
+        let source = serde_json::to_string(sources)?;
         Ok(self.conn.query_row(
             "SELECT COUNT(*), MIN(sending_at) FROM outbox
-             WHERE source = ?1 AND sending_at >= ?2
+             WHERE source IN (SELECT value FROM json_each(?1)) AND sending_at >= ?2
                AND state IN ('sending', 'accepted', 'uncertain')
                AND (?3 IS NULL OR connection = ?3)
                AND (?4 IS NULL OR EXISTS (
