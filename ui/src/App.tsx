@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
+import { Chat } from "./components/Chat";
 import { Canvas } from "./canvas/Canvas";
 import { ExportTestReview, ImportSummary, TemplateGallery } from "./components/Bundles";
 import { CommandPalette } from "./components/CommandPalette";
@@ -27,6 +28,7 @@ function Shell() {
   useThemeClass();
   useShortcuts();
   useInboxPoll();
+  const chat = useApp((s) => s.chat);
   const mode = useApp((s) => s.mode);
   const inbox = useApp((s) => s.inbox);
   const miniApps = useApp((s) => s.miniApps);
@@ -37,7 +39,7 @@ function Shell() {
     <div className="workspace flex h-full">
       <Sidebar />
       <main className="flex min-w-0 flex-1 flex-col">
-        {inbox ? (
+        {chat ? <Chat /> : inbox ? (
           <Inbox />
         ) : miniApps ? (
           <MiniApps />

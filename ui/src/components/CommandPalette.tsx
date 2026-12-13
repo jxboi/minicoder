@@ -102,7 +102,8 @@ export function CommandPalette() {
   const rf = useReactFlow<FlowNode, FlowEdge>();
   const catalog = useCatalog((s) => s.list);
   const workflows = useWorkflows((s) => s.list);
-  const currentId = useWorkflows((s) => s.currentId);
+  const chat = useApp((s) => s.chat);
+  const currentId = useWorkflows((s) => chat ? null : s.currentId);
   const forms = useMiniApps((s) => s.list);
   const events = useEvents((s) => s.list);
   const mode = useApp((s) => s.mode);
@@ -133,7 +134,7 @@ export function CommandPalette() {
     // Let the dialog unmount (and focus return) before acting.
     requestAnimationFrame(fn);
   };
-  const editor = mode === "editor";
+  const editor = !chat && mode === "editor";
   const icon = (I: typeof Undo2) => <I size={14} />;
 
   return (
@@ -161,6 +162,10 @@ export function CommandPalette() {
           <Command.List className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
             <Command.Empty className="px-3 py-6 text-center text-muted">No results.</Command.Empty>
 
+            <Command.Group heading="Chat">
+              <Item value="Open Chat" icon={icon(Sparkles)} onSelect={run(() => useApp.getState().showChat())}>Open Chat</Item>
+            </Command.Group>
+            {!chat && <>
             <Command.Group heading="Run">
               {running ? (
                 <Item value="Stop run" icon={icon(Square)} shortcut="⌘." onSelect={run(() => void useRun.getState().cancel())}>
@@ -238,6 +243,7 @@ export function CommandPalette() {
               )}
             </Command.Group>
 
+            </>}
             {editor && (
               <Command.Group heading="Edit">
                 <Item value="Add node" icon={icon(SquareDashedMousePointer)} shortcut="/" onSelect={run(() => quickAdd(rf, null))}>
@@ -293,9 +299,9 @@ export function CommandPalette() {
               >
                 New from template…
               </Item>
-              <Item value="Rename workflow" icon={icon(Pencil)} onSelect={run(() => useEditor.setState({ renaming: true }))}>
+              {!chat && <Item value="Rename workflow" icon={icon(Pencil)} onSelect={run(() => useEditor.setState({ renaming: true }))}>
                 Rename workflow…
-              </Item>
+              </Item>}
               {currentId && (
                 <Item value="Duplicate as draft" icon={icon(Copy)} onSelect={run(() => void useBundles.getState().duplicateDraft(currentId))}>
                   Duplicate as draft
@@ -382,13 +388,13 @@ export function CommandPalette() {
             )}
 
             <Command.Group heading="View">
-              <Item
+              {!chat && <Item
                 value="Switch to Preview Editor"
                 icon={icon(ArrowLeftRight)}
                 onSelect={run(() => useApp.getState().setMode(editor ? "preview" : "editor"))}
               >
                 Switch to {editor ? "Preview" : "Editor"}
-              </Item>
+              </Item>}
               {editor && (
                 <>
                   <Item value="Fit view" icon={icon(Maximize)} shortcut="F" onSelect={run(() => void rf.fitView({ duration: 180, padding: 0.2, maxZoom: 1 }))}>
@@ -439,7 +445,7 @@ export function CommandPalette() {
               </Command.Group>
             )}
 
-            <Command.Group heading="Developer">
+            {!chat && <Command.Group heading="Developer">
               <Item value="Toggle FPS meter" icon={icon(Activity)} onSelect={run(useEditor.getState().toggleFps)}>
                 Toggle FPS meter
               </Item>
@@ -451,7 +457,7 @@ export function CommandPalette() {
               >
                 Generate 500-node stress test
               </Item>
-            </Command.Group>
+            </Command.Group>}
           </Command.List>
         </Command>
       </div>

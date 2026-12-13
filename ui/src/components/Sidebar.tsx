@@ -10,6 +10,7 @@ import { useCopilot } from "../store/copilot";
 import { healthOf, useTriggers } from "../store/triggers";
 import { useInbox } from "../store/inbox";
 import { useApprovals } from "./Inbox";
+import { ChatNavigation } from "./Chat";
 import { InlineName } from "./InlineName";
 
 
@@ -82,7 +83,7 @@ export function Sidebar() {
   const list = useWorkflows((s) => s.list);
   const startup = useWorkflows((s) => s.startup);
   const currentId = useWorkflows((s) => s.currentId);
-  const inInbox = useApp((s) => s.inbox || s.miniApps || s.events);
+  const inInbox = useApp((s) => s.chat || s.inbox || s.miniApps || s.events);
   const inEditor = useApp((s) => s.mode === "editor");
   const graphEmpty = useGraph((s) => s.nodes.length === 0);
   const composing = useCopilot((s) => s.open);
@@ -102,6 +103,7 @@ export function Sidebar() {
         <span className="font-medium">Minicoder</span>
       </div>
 
+      <ChatNavigation />
       <SidebarInbox />
       <SidebarMiniApps />
       <SidebarEvents />

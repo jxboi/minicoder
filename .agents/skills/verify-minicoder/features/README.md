@@ -4,6 +4,7 @@ Start with the control or result the user named.
 
 | What the user sees | Recipe | Entry point |
 | --- | --- | --- |
+| **Chat**, **New chat**, **Edit in Chat**, **Apply changes**, **Discard** | [Create and revise connected items](chat.md) | Browser with Rust backend and loopback model |
 | **Empty canvas**, **Try a sample workflow**, **Browse templates**, **Open editor** | [Draft and revise a workflow](describe.md) | Browser with Rust backend or simulator |
 | **Describe a workflow**, **Preview**, **Edit this one**, **Undo** | [Draft and revise a workflow](describe.md) | Browser simulator |
 | **Describe a workflow**, **Check this workflow**, computed guest confirmation | [Verify draft requirements and the published RSVP](describe.md#verify-draft-requirements-and-the-published-rsvp) | Browser with Rust backend, loopback model fixture, and published runner |

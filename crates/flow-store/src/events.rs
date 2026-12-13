@@ -358,7 +358,7 @@ fn event_row(r: &rusqlite::Row, now: i64) -> rusqlite::Result<Event> {
     Ok(e)
 }
 
-pub(crate) fn event_in(tx: &Transaction, id: &str, now: i64) -> Result<Option<Event>> {
+pub(crate) fn event_in(tx: &rusqlite::Connection, id: &str, now: i64) -> Result<Option<Event>> {
     Ok(tx
         .query_row(
             &format!("SELECT {EVENT_COLUMNS} FROM events e WHERE e.id = ?1"),
@@ -415,7 +415,8 @@ impl Store {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let now = now_ms();
-        let tx = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_if_needed()?;
+        let tx = &self.conn;
         let id = match &e.id {
             Some(id) => {
                 let changed = tx.execute(
@@ -482,8 +483,10 @@ impl Store {
                 id
             }
         };
-        let saved = event_in(&tx, &id, now)?.ok_or_else(|| event_not_found(&id))?;
-        tx.commit()?;
+        let saved = event_in(tx, &id, now)?.ok_or_else(|| event_not_found(&id))?;
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
         Ok(saved)
     }
 

@@ -5,6 +5,8 @@ export type Mode = "editor" | "preview";
 export type ThemePref = "light" | "dark" | "system";
 
 interface AppState {
+  chat: boolean;
+  showChat: () => void;
   mode: Mode;
   setMode: (mode: Mode) => void;
   /** Inbox fills the main area in place of the open workflow. */
@@ -23,14 +25,16 @@ interface AppState {
 export const useApp = create<AppState>()(
   persist(
     (set) => ({
+      chat: true,
+      showChat: () => set({ chat: true, inbox: false, miniApps: false, events: false }),
       mode: "editor",
       setMode: (mode) => set({ mode }),
       inbox: false,
-      setInbox: (inbox) => set({ inbox, miniApps: false, events: false }),
+      setInbox: (inbox) => set({ chat: false, inbox, miniApps: false, events: false }),
       miniApps: false,
-      setMiniApps: (miniApps) => set({ miniApps, inbox: false, events: false }),
+      setMiniApps: (miniApps) => set({ chat: false, miniApps, inbox: false, events: false }),
       events: false,
-      setEvents: (events) => set({ events, inbox: false, miniApps: false }),
+      setEvents: (events) => set({ chat: false, events, inbox: false, miniApps: false }),
       theme: "system",
       setTheme: (theme) => set({ theme }),
     }),

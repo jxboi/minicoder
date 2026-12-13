@@ -5,6 +5,7 @@
 // gallery of templates.
 // Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
+import { EditInChat } from "./Chat";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, ChevronDown, ChevronRight, CopyPlus, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
 import clsx from "clsx";
@@ -195,6 +196,7 @@ export function MiniApps() {
                 onChange={(e) => useMiniApps.getState().edit({ name: e.target.value })}
               />
               <span className="flex-1" />
+              {saved && <EditInChat kind="app" item={saved} disabled={dirty || saving} />}
               {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">Unsaved changes</span>}
               {!(tab === "overview" && overviewUnused && !trying) && <button
                 className="btn shrink-0 whitespace-nowrap"

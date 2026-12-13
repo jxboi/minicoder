@@ -235,6 +235,7 @@ export function httpApi(base: string): Api {
     listPlugins: () => call("plugin_list"),
     installPlugin: (data) => call("plugin_install", { data }),
     removePlugin: (id) => call("plugin_remove", { id }),
+    chat: (input) => call("chat", { input }),
     copilotValidate: (workflow) => call("copilot_validate", { workflow }),
     copilotDescribe: (prompt, onProgress, request) => streamed<Draft>("copilot_describe", { prompt, request }, onProgress),
     copilotEdit: (workflow, prompt, onProgress, request) =>

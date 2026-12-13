@@ -2893,7 +2893,7 @@ fn is_sensitive_key(key: &str) -> bool {
     .any(|word| k.contains(word))
 }
 
-fn mask_json_secrets(value: &Value) -> Value {
+pub(crate) fn mask_json_secrets(value: &Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.iter()
