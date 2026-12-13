@@ -25,12 +25,25 @@ export async function simulateChat<T extends ChatInput>(input: T, api: Api): Pro
       const id = target?.kind === kind ? target.id : before?.id ?? "";
       items.push({ kind, name: before?.name ?? name, id, created: !id, detail: prompt });
     }
-    if (target?.kind === "event" || /workshop|event|seats|capacity/i.test(prompt)) add("event", "Coding workshop");
-    if (target?.kind === "app" || /registration form|feedback|mini app|dietary/i.test(prompt)) add("app", /feedback/i.test(prompt) ? "Feedback" : "Workshop registration");
-    if (target?.kind === "workflow" || /workflow|email|summarize/i.test(prompt) || !items.length) add("workflow", /email/i.test(prompt) ? "Registration confirmation" : "Daily summary");
+    if (input.scope) {
+      if (target) throw new Error("Creation cannot target an existing item.");
+      const connected = /workflow|send (an? )?email/i.test(prompt) ||
+        (input.scope === "event" && /form|mini app/i.test(prompt));
+      if (!connected) {
+        const existing = input.scope === "app" ? await api.listMiniApps() : await api.listEvents();
+        const base = input.scope === "app" ? "Feedback" : "Coding workshop";
+        let name = base;
+        for (let n = 2; existing.some((item) => item.name === name); n++) name = base + " " + n;
+        items.push({ kind: input.scope, id: "", created: true, detail: prompt, name });
+      }
+    } else {
+      if (target?.kind === "event" || /workshop|event|seats|capacity/i.test(prompt)) add("event", "Coding workshop");
+      if (target?.kind === "app" || /registration form|feedback|mini app|dietary/i.test(prompt)) add("app", /feedback/i.test(prompt) ? "Feedback" : "Workshop registration");
+      if (target?.kind === "workflow" || /workflow|email|summarize/i.test(prompt) || !items.length) add("workflow", /email/i.test(prompt) ? "Registration confirmation" : "Daily summary");
+    }
     chat.title ||= prompt.slice(0, 54);
-    chat.pending = items.some((i) => !i.created) ? ["Review the simulated changes."] : [];
-    chat.messages.push({ request, prompt, target, items, reply: "Saved in the browser simulator." });
+    chat.pending = !items.length ? null : items.some((i) => !i.created) ? ["Review the simulated changes."] : [];
+    chat.messages.push({ request, prompt, target, items, reply: items.length ? "Saved in the browser simulator." : "Continue in Chat to build connected items." });
   }
   if (input.action === "resolve" && chat.pending) {
     const turn = chat.messages.at(-1)!;
@@ -57,6 +70,13 @@ export async function simulateChat<T extends ChatInput>(input: T, api: Api): Pro
             { name: "email", label: "Email", type: "email", required: true },
           ],
         };
+        if (!item.id && /rating/i.test(turn.prompt)) {
+          draft.fields = [
+            { name: "name", label: "Name", type: "text", required: true },
+            { name: "rating", label: "Rating", type: "rating", required: true },
+            { name: "comment", label: "Comment", type: "long_text", required: false },
+          ];
+        }
         if (Array.isArray(draft.fields) && /dietary/i.test(turn.prompt)) draft.fields.push({ name: "dietary", label: "Dietary preferences", type: "text", required: false });
         const app = await api.saveMiniApp(draft);
         item.name = app.name;

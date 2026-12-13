@@ -17,3 +17,18 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_RECORD_VIDEO=1 node ui/
 For first-launch coverage, repeat the in-memory launch on a fresh port without `--seed docs/examples/cli`. Run `node ui/tests/chat-empty.browser.cjs http://127.0.0.1:15318` with that server URL and Playwright available. Verify missing-key recovery preserves the prompt, Stop cancels the model request, ambiguous input gets a clarification, and **New workflow** creates the first workflow only on demand.
 
 Recorded with Chrome 158 on macOS, local Rust backend and scripted model. [Chat home](../../../../docs/media/chat-home.jpg) · [Connected items](../../../../docs/media/chat-created.jpg) · [Review](../../../../docs/media/chat-review.jpg) · [Walkthrough](../../../../docs/media/chat-walkthrough.mp4)
+
+## Create one item inside a module
+
+Start a fresh seeded [Rust-backed browser server](../SKILL.md#browser-with-rust-backend) with no existing forms or events. Use a separate disposable profile from the connected-items recipe. Run the scripted model against that server.
+
+```bash
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_RECORD_VIDEO=1 node ui/tests/chat.browser.cjs http://127.0.0.1:15317 /absolute/path/to/evidence --modules
+```
+
+1. In **Mini apps**, describe a feedback form. Expect the saved, unpublished form to open on **Fields** with name, rating and comment fields. Use **Create with AI** to add a second form. **New mini app** still opens the template gallery.
+2. In **Events**, describe a workshop. Answer the seat question with 50. Verify nothing is created until the answer, then check the saved event opens with the correct local time and quota. **New event** still opens the manual editor.
+3. Ask for a meetup and a registration form. Check **Continue in Chat** preserves the description without sending it or creating either item. Test a proposed edit, duplicate name, invalid time range and **Stop**. Retry with a distinct name and verify just one additional event.
+4. Retain the screenshots, snapshots and video, then follow [cleanup](../SKILL.md#cleanup).
+
+Recorded in Chrome 158 on macOS with the Rust backend and a scripted model. [Mini app prompt](../../../../docs/media/ai-mini-app.jpg) · [Generated fields](../../../../docs/media/ai-mini-app-created.jpg) · [Event clarification](../../../../docs/media/ai-event-question.jpg) · [Saved event](../../../../docs/media/ai-event-created.jpg) · [Dark theme](../../../../docs/media/ai-event-dark.jpg) · [Chat handoff](../../../../docs/media/ai-connected.jpg) · [Walkthrough](../../../../docs/media/module-ai-walkthrough.mp4)

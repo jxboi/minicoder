@@ -5,6 +5,7 @@
 // gallery of templates.
 // Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
+import { CreateWithAI } from "./CreateWithAI";
 import { EditInChat } from "./Chat";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, ChevronDown, ChevronRight, CopyPlus, Download, Play, Plus, Save, Search, Trash2, X } from "lucide-react";
@@ -144,6 +145,7 @@ export function MiniApps() {
               <Plus size={13} /> New mini app
             </button>
           )}
+          {loaded && !listError && list.length > 0 && <CreateWithAI scope="app" disabled={dirty || saving} />}
           {listError && (
             <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
               <p>Couldn't load mini apps.</p>
@@ -168,7 +170,7 @@ export function MiniApps() {
         </nav>
 
         {!draft || !saved ? (
-          <div className="inbox-empty flex-1">
+          <div className="inbox-empty flex-1 overflow-y-auto">
             <AppWindow size={22} className="text-subtle" />
             {listError ? null : loaded && list.length === 0 ? (
               <>
@@ -177,7 +179,8 @@ export function MiniApps() {
                   A mini app is a form with its own records: an RSVP, a sign-up sheet, a feedback box. Build its fields, try it,
                   and export what people sent as CSV.
                 </p>
-                <button className="btn-primary mt-2" disabled={saving} onClick={() => setGallery(true)}>
+                <CreateWithAI scope="app" inline />
+                <button className="btn mt-2" disabled={saving} onClick={() => setGallery(true)}>
                   <Plus size={13} className="mr-1" /> New mini app
                 </button>
               </>

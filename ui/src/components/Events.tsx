@@ -2,6 +2,7 @@
 // list groups them as running, upcoming and past, each with its seats; the
 // editor sets dates in a time zone, the quota and how seats are counted,
 // when registration opens and closes, and closes an event by hand.
+import { CreateWithAI } from "./CreateWithAI";
 import { EditInChat } from "./Chat";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Copy, ExternalLink, FilePlus2, Link2, Plus, Save, Trash2 } from "lucide-react";
@@ -259,6 +260,7 @@ export function Events() {
               <Plus size={13} /> New event
             </button>
           )}
+          {loaded && !listError && list.length > 0 && <CreateWithAI scope="event" disabled={dirty || !!saving || changingRegistration} />}
           {listError && (
             <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
               <p>Couldn't load events.</p>
@@ -288,7 +290,7 @@ export function Events() {
         </nav>
 
         {!draft ? (
-          <div className="inbox-empty flex-1">
+          <div className="inbox-empty flex-1 overflow-y-auto">
             <CalendarDays size={22} className="text-subtle" />
             {listError ? null : loaded && list.length === 0 ? (
               <>
@@ -298,7 +300,8 @@ export function Events() {
                   Set dates and seats, then link a sign-up form. When the event fills, your form can stop accepting sign-ups
                   or record them as full.
                 </p>
-                <button className="btn-primary mt-2" onClick={() => useEvents.getState().startNew()}>
+                <CreateWithAI scope="event" inline />
+                <button className="btn mt-2" onClick={() => useEvents.getState().startNew()}>
                   <Plus size={13} className="mr-1" /> New event
                 </button>
               </>

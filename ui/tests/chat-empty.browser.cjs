@@ -28,6 +28,15 @@ async function verify() {
     await composer.waitFor();
     await loaded;
     assert.deepEqual(await api("workflow_list"), []);
+    await button("Mini apps").click();
+    const form = page.getByLabel("Describe mini app");
+    await form.fill("Build a feedback form.");
+    await form.press("Enter");
+    await button("AI settings").waitFor();
+    assert.match(await page.getByRole("alert").innerText(), /API key/i);
+    assert.equal(await form.inputValue(), "Build a feedback form.");
+    assert.deepEqual(await api("mini_app_list"), []);
+    await button("Chat").click();
     await composer.fill("Build a feedback form.");
     await button("Send message").click();
     await button("AI settings").waitFor();
