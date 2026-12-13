@@ -107,7 +107,7 @@ async function verify() {
     await page.getByRole("heading", { name: "To share with people on your Wi-Fi: 1 step left" }).waitFor();
     await page.locator('[data-share-step="publish"][data-done]').waitFor();
     await page.locator('[data-share-reachability="ready"]').getByText(/isn't open to people on your Wi-Fi/).waitFor();
-    await page.locator("[data-share-link-pending]").waitFor();
+    assert.equal(await page.locator("[data-share-link-section]").count(), 0, "no empty Link section (#418)");
     assert.equal(await page.locator("[data-share-link]").count(), 0, "no link to copy for a phone yet");
     assert.equal(await page.getByRole("link", { name: "Open", exact: true }).count(), 0);
     await pause(1200);
