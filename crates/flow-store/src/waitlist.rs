@@ -1064,7 +1064,10 @@ mod priority_tests {
                 params![e.id, now_ms() - 1],
             )
             .unwrap();
-        assert_eq!(store.release_due_reservations().unwrap(), std::slice::from_ref(&e.id));
+        assert_eq!(
+            store.release_due_reservations().unwrap(),
+            std::slice::from_ref(&e.id)
+        );
         assert_eq!(
             store.record(&late.id).unwrap().status,
             Some(RecordStatus::Confirmed)

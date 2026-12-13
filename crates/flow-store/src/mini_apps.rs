@@ -990,6 +990,8 @@ impl Store {
                 now,
             )?;
         }
+        // Rule lists on this form follow its records (Phase 6).
+        crate::lists::record_changed(&tx, &out.app_id, now)?;
         // The runs it starts, in the same transaction: a crash keeps both
         // or neither. Imported records arrived earlier and start none.
         let slug: String = tx.query_row(
@@ -1320,87 +1322,11 @@ impl Store {
     pub fn find_records(&self, app_id: &str, query: &FindQuery) -> Result<Found> {
         use rusqlite::types::Value as Sql;
         let limit = query.limit.unwrap_or(FIND_DEFAULT).clamp(1, FIND_MAX);
-        let mut args: Vec<Sql> = vec![
-            Sql::Text(app_id.to_string()),
-            query.created_after.map_or(Sql::Null, Sql::Integer),
-            query.created_before.map_or(Sql::Null, Sql::Integer),
-        ];
-        let mut filter = String::from(
-            "app_id = ?1 AND (?2 IS NULL OR created_at >= ?2) AND (?3 IS NULL OR created_at < ?3)",
-        );
+        let (filter, mut args) = find_filter(app_id, query)?;
         let arg = |args: &mut Vec<Sql>, v: Sql| {
             args.push(v);
             args.len()
         };
-        for f in &query.filters {
-            let key = f.field.trim();
-            if key.is_empty() {
-                return Err(StoreError::Invalid(
-                    "Each filter needs a field to look at".into(),
-                ));
-            }
-            let k = arg(&mut args, Sql::Text(key.to_string()));
-            // `j` is the answer under the key; a Multiple choice is
-            // compared choice by choice.
-            let clause = match f.op {
-                FindOp::IsEmpty => format!(
-                    "NOT EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
-                       WHERE j.key = ?{k} AND j.type != 'null'
-                         AND NOT (j.type = 'text' AND trim(j.value) = '')
-                         AND NOT (j.type = 'array' AND json_array_length(j.value) = 0))"
-                ),
-                FindOp::Equals => {
-                    let text = f.value.trim();
-                    let t = arg(&mut args, Sql::Text(text.to_string()));
-                    let n = arg(
-                        &mut args,
-                        text.parse::<f64>()
-                            .ok()
-                            .filter(|n| n.is_finite())
-                            .map_or(Sql::Null, Sql::Real),
-                    );
-                    let b = arg(
-                        &mut args,
-                        match text.to_ascii_lowercase().as_str() {
-                            "true" | "yes" => Sql::Text("true".into()),
-                            "false" | "no" => Sql::Text("false".into()),
-                            _ => Sql::Null,
-                        },
-                    );
-                    format!(
-                        "EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
-                           WHERE j.key = ?{k} AND (
-                             (j.type = 'text' AND trim(j.value) = ?{t} COLLATE NOCASE)
-                             OR (j.type IN ('integer', 'real') AND j.value = ?{n})
-                             OR (j.type IN ('true', 'false') AND j.type = ?{b})
-                             OR (j.type = 'array' AND EXISTS (
-                                   SELECT 1 FROM json_each(j.value) c
-                                   WHERE trim(c.value) = ?{t} COLLATE NOCASE))))"
-                    )
-                }
-                FindOp::Contains => {
-                    let like = format!(
-                        "%{}%",
-                        f.value
-                            .trim()
-                            .replace('\\', "\\\\")
-                            .replace('%', "\\%")
-                            .replace('_', "\\_")
-                    );
-                    let l = arg(&mut args, Sql::Text(like));
-                    format!(
-                        "EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
-                           WHERE j.key = ?{k} AND (
-                             (j.type != 'array' AND CAST(j.value AS TEXT) LIKE ?{l} ESCAPE '\\')
-                             OR (j.type = 'array' AND EXISTS (
-                                   SELECT 1 FROM json_each(j.value) c
-                                   WHERE CAST(c.value AS TEXT) LIKE ?{l} ESCAPE '\\'))))"
-                    )
-                }
-            };
-            filter.push_str(" AND ");
-            filter.push_str(&clause);
-        }
         let count: i64 = self.conn.query_row(
             &format!("SELECT COUNT(*) FROM mini_app_records WHERE {filter}"),
             rusqlite::params_from_iter(args.iter()),
@@ -1486,8 +1412,14 @@ impl Store {
             return Err(StoreError::Invalid(format!("record `{id}` not found")));
         };
         let now = now_ms();
+        let app: String = tx.query_row(
+            "SELECT app_id FROM mini_app_records WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
         crate::waitlist::record_deleted(&tx, id, now)?;
         tx.execute("DELETE FROM mini_app_records WHERE id = ?1", [id])?;
+        crate::lists::record_changed(&tx, &app, now)?;
         if let Some(event_id) = event_id
             && seats > 0
         {
@@ -1498,6 +1430,98 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// The `WHERE` clause **Find records** filters by, over `mini_app_records`
+/// unaliased, and its arguments: shared with rule lists (people and lists,
+/// Phase 6) so a rule matches exactly what Find records would.
+pub(crate) fn find_filter(
+    app_id: &str,
+    query: &FindQuery,
+) -> Result<(String, Vec<rusqlite::types::Value>)> {
+    use rusqlite::types::Value as Sql;
+    let mut args: Vec<Sql> = vec![
+        Sql::Text(app_id.to_string()),
+        query.created_after.map_or(Sql::Null, Sql::Integer),
+        query.created_before.map_or(Sql::Null, Sql::Integer),
+    ];
+    let mut filter = String::from(
+        "app_id = ?1 AND (?2 IS NULL OR created_at >= ?2) AND (?3 IS NULL OR created_at < ?3)",
+    );
+    let arg = |args: &mut Vec<Sql>, v: Sql| {
+        args.push(v);
+        args.len()
+    };
+    for f in &query.filters {
+        let key = f.field.trim();
+        if key.is_empty() {
+            return Err(StoreError::Invalid(
+                "Each filter needs a field to look at".into(),
+            ));
+        }
+        let k = arg(&mut args, Sql::Text(key.to_string()));
+        // `j` is the answer under the key; a Multiple choice is
+        // compared choice by choice.
+        let clause = match f.op {
+            FindOp::IsEmpty => format!(
+                "NOT EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
+                       WHERE j.key = ?{k} AND j.type != 'null'
+                         AND NOT (j.type = 'text' AND trim(j.value) = '')
+                         AND NOT (j.type = 'array' AND json_array_length(j.value) = 0))"
+            ),
+            FindOp::Equals => {
+                let text = f.value.trim();
+                let t = arg(&mut args, Sql::Text(text.to_string()));
+                let n = arg(
+                    &mut args,
+                    text.parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .map_or(Sql::Null, Sql::Real),
+                );
+                let b = arg(
+                    &mut args,
+                    match text.to_ascii_lowercase().as_str() {
+                        "true" | "yes" => Sql::Text("true".into()),
+                        "false" | "no" => Sql::Text("false".into()),
+                        _ => Sql::Null,
+                    },
+                );
+                format!(
+                    "EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
+                           WHERE j.key = ?{k} AND (
+                             (j.type = 'text' AND trim(j.value) = ?{t} COLLATE NOCASE)
+                             OR (j.type IN ('integer', 'real') AND j.value = ?{n})
+                             OR (j.type IN ('true', 'false') AND j.type = ?{b})
+                             OR (j.type = 'array' AND EXISTS (
+                                   SELECT 1 FROM json_each(j.value) c
+                                   WHERE trim(c.value) = ?{t} COLLATE NOCASE))))"
+                )
+            }
+            FindOp::Contains => {
+                let like = format!(
+                    "%{}%",
+                    f.value
+                        .trim()
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                );
+                let l = arg(&mut args, Sql::Text(like));
+                format!(
+                    "EXISTS (SELECT 1 FROM json_each(mini_app_records.\"values\") j
+                           WHERE j.key = ?{k} AND (
+                             (j.type != 'array' AND CAST(j.value AS TEXT) LIKE ?{l} ESCAPE '\\')
+                             OR (j.type = 'array' AND EXISTS (
+                                   SELECT 1 FROM json_each(j.value) c
+                                   WHERE CAST(c.value AS TEXT) LIKE ?{l} ESCAPE '\\'))))"
+                )
+            }
+        };
+        filter.push_str(" AND ");
+        filter.push_str(&clause);
+    }
+    Ok((filter, args))
 }
 
 /// "Sorry, *Gala Night* is full": what a guest is told when a record for

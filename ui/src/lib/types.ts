@@ -43,6 +43,7 @@ export type { MemberResult } from "./bindings/MemberResult";
 export type { MemberSource } from "./bindings/MemberSource";
 export type { MemberState } from "./bindings/MemberState";
 export type { Who } from "./bindings/Who";
+export type { ListRule } from "./bindings/ListRule";
 export type { EventDraft } from "./bindings/EventDraft";
 export type { EventLink } from "./bindings/EventLink";
 export type { EventMode } from "./bindings/EventMode";

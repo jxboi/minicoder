@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, GripVertical, History, ListChecks, Plus, Trash2, UserPlus, X } from "lucide-react";
 import { api } from "../lib/ipc";
-import type { ListMember, MemberChange, PeopleList, Person } from "../lib/types";
+import type { ListMember, ListRule, MemberChange, PeopleList, Person } from "../lib/types";
+import { formFields } from "../lib/form-fields";
 import { toast } from "../store/toast";
 import { useListSelection } from "../store/lists";
 
@@ -221,7 +222,8 @@ function ListPage({ list, onChanged }: { list: PeopleList; onChanged: () => void
           </div>
         </div>
         <div className="flex flex-col gap-4 px-6 pb-8">
-          <AddPeople listId={list.id} onAdded={(r) => void after(Promise.resolve(), r)} />
+          <RuleEditor list={list} onSaved={() => void after(Promise.resolve())} />
+          {list.membership === "manual" && <AddPeople listId={list.id} onAdded={(r) => void after(Promise.resolve(), r)} />}
           <div className="flex flex-col gap-2">
             <h3 className="text-[13px] font-semibold">
               Members · {members?.length ?? "…"}
@@ -289,12 +291,12 @@ function ListPage({ list, onChanged }: { list: PeopleList; onChanged: () => void
                             <IconButton label={`History of ${m.person.name || m.person.customerId}`} onClick={() => void showHistory(m.person)}>
                               <History size={12} />
                             </IconButton>
-                            <IconButton
+                            {list.membership === "manual" && <IconButton
                               label={`Remove ${m.person.name || m.person.customerId}`}
                               onClick={() => void after(api.removeFromList(list.id, m.person.id), `Removed ${m.person.name || m.person.customerId}`)}
                             >
                               <X size={12} />
-                            </IconButton>
+                            </IconButton>}
                           </span>
                         </td>
                       </tr>
@@ -347,6 +349,108 @@ function IconButton({ label, disabled, onClick, children }: { label: string; dis
     >
       {children}
     </button>
+  );
+}
+
+const OPS = [
+  { value: "equals", label: "is" },
+  { value: "contains", label: "contains" },
+  { value: "is_empty", label: "is empty" },
+] as const;
+
+/** **Members come from**: by hand, or a rule over a form's answers (Phase 6). */
+function RuleEditor({ list, onSaved }: { list: PeopleList; onSaved: () => void }) {
+  const saved = (list.rule ?? null) as ListRule | null;
+  const [mode, setMode] = useState<"manual" | "rule">(list.membership);
+  const [rule, setRule] = useState<ListRule>(saved ?? { appId: "", filters: [{ field: "", op: "equals", value: "" }], createdAfter: null, createdBefore: null });
+  const [apps, setApps] = useState<{ id: string; name: string; slug: string }[]>([]);
+  const [fields, setFields] = useState<{ name: string; label: string }[]>([]);
+  useEffect(() => {
+    api.listMiniApps().then((a) => setApps(a.map(({ id, name, slug }) => ({ id, name, slug }))), () => setApps([]));
+  }, []);
+  const app = apps.find((a) => a.id === rule.appId || a.slug === rule.appId);
+  useEffect(() => {
+    if (!app) return setFields([]);
+    api.getMiniApp(app.id).then((a) => setFields(formFields(a.fields).map((f) => ({ name: f.name, label: f.label }))), () => setFields([]));
+  }, [app?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async (next: ListRule | null) => {
+    try {
+      await api.saveListRule(list.id, next);
+      toast(next ? "Rule saved: members follow it now" : "Members are added by hand again");
+      onSaved();
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+  const setFilter = (i: number, patch: Partial<ListRule["filters"][number]>) =>
+    setRule({ ...rule, filters: rule.filters.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
+  return (
+    <fieldset className="flex flex-col gap-2 rounded-lg border border-line p-3" data-list-rule>
+      <legend className="px-1 text-[11.5px] font-medium text-muted">Members come from</legend>
+      <div className="flex gap-4 text-[12.5px]">
+        <label className="flex items-center gap-1.5">
+          <input type="radio" checked={mode === "manual"} onChange={() => setMode("manual")} /> People added by hand or by workflows
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input type="radio" checked={mode === "rule"} onChange={() => setMode("rule")} /> A rule
+        </label>
+      </div>
+      {mode === "rule" && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+            <span>Everyone whose latest answer on</span>
+            <select className="field" style={{ width: 220 }} aria-label="Rule form" value={app?.id ?? ""} onChange={(e) => setRule({ ...rule, appId: e.target.value })}>
+              <option value="">Pick a form</option>
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            <span>has</span>
+          </div>
+          {rule.filters.map((f, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2" data-rule-filter>
+              <select className="field" style={{ width: 200 }} aria-label="Rule field" value={f.field} onChange={(e) => setFilter(i, { field: e.target.value })}>
+                <option value="">Field</option>
+                {fields.map((x) => (
+                  <option key={x.name} value={x.name}>{x.label}</option>
+                ))}
+              </select>
+              <select className="field" style={{ width: 120 }} aria-label="Rule test" value={f.op} onChange={(e) => setFilter(i, { op: e.target.value as ListRule["filters"][number]["op"] })}>
+                {OPS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+              {f.op !== "is_empty" && (
+                <input className="field" style={{ width: 160 }} aria-label="Rule value" value={f.value} onChange={(e) => setFilter(i, { value: e.target.value })} />
+              )}
+              {rule.filters.length > 1 && (
+                <button className="text-[11.5px] text-muted hover:text-text" onClick={() => setRule({ ...rule, filters: rule.filters.filter((_, j) => j !== i) })}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          <div className="flex items-center gap-2">
+            <button className="btn h-7" onClick={() => setRule({ ...rule, filters: [...rule.filters, { field: "", op: "equals", value: "" }] })}>
+              <Plus size={12} /> And
+            </button>
+            <button className="btn-primary h-7" disabled={!app || rule.filters.some((f) => !f.field)} onClick={() => void save({ ...rule, appId: app!.id })}>
+              Save rule
+            </button>
+          </div>
+          <p className="text-[11px] text-subtle">
+            Members join and leave by themselves as answers arrive, change or are deleted, and List changed runs for each. Nobody can be
+            added or removed by hand.
+          </p>
+        </>
+      )}
+      {mode === "manual" && list.membership === "rule" && (
+        <div className="flex items-center gap-2">
+          <button className="btn h-7" onClick={() => void save(null)}>Stop using the rule</button>
+          <span className="text-[11px] text-subtle">Its members stay; you can add and remove people again.</span>
+        </div>
+      )}
+    </fieldset>
   );
 }
 

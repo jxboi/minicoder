@@ -363,6 +363,7 @@ export function httpApi(base: string): Api {
     listLists: () => call("lists_list"),
     saveList: (id, name, ordered) => call("list_save", { id, name, ordered }),
     deleteList: (id) => call("list_delete", { id }),
+    saveListRule: (id, rule) => call("list_rule_save", { id, rule }),
     listMembers: (id, all) => call("list_members", { id, all }),
     addToList: (id, who) => call("list_add", { id, who }),
     removeFromList: (id, personId) => call("list_remove", { id, personId }),

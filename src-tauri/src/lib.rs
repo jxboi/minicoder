@@ -192,6 +192,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         people::list_get,
         people::list_save,
         people::list_delete,
+        people::list_rule_save,
         people::list_members,
         people::list_add,
         people::list_remove,
