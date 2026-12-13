@@ -55,6 +55,13 @@ pub struct EventDraft {
     pub strict_order: bool,
     /// **Also offer seats on**: event ids, in order.
     pub carry_over: Vec<String>,
+    /// **Reserve seats for** (Phase 5): a list (id or name), how many
+    /// seats, and until when (`2027-01-10T18:00` in `time_zone`; empty:
+    /// when registration closes).
+    pub priority_list: Option<String>,
+    #[ts(type = "number")]
+    pub reserved_seats: i64,
+    pub reserve_until: Option<String>,
 }
 
 impl EventDraft {
@@ -77,6 +84,9 @@ impl EventDraft {
             overflow_list: e.overflow_list.clone(),
             strict_order: e.strict_order,
             carry_over: e.carry_over.clone(),
+            priority_list: e.priority_list.clone(),
+            reserved_seats: e.reserved_seats,
+            reserve_until: e.reserve_until.clone(),
         }
     }
 }
@@ -163,6 +173,8 @@ pub fn to_row(draft: &EventDraft) -> Result<EventRow, String> {
     }
     let (opens, opens_at) = optional_when(tz, "Registration opens", &draft.opens)?;
     let (closes, closes_at) = optional_when(tz, "Registration closes", &draft.closes)?;
+    let (reserve_until, reserve_until_at) =
+        optional_when(tz, "Reserved until", &draft.reserve_until)?;
     Ok(EventRow {
         id: draft.id.clone().filter(|i| !i.is_empty()),
         name: draft.name.clone(),
@@ -188,6 +200,10 @@ pub fn to_row(draft: &EventDraft) -> Result<EventRow, String> {
         overflow_list: draft.overflow_list.clone().filter(|l| !l.trim().is_empty()),
         strict_order: draft.strict_order,
         carry_over: draft.carry_over.clone(),
+        priority_list: draft.priority_list.clone().filter(|l| !l.trim().is_empty()),
+        reserved_seats: draft.reserved_seats,
+        reserve_until,
+        reserve_until_at,
     })
 }
 
@@ -252,8 +268,13 @@ impl Events {
         }
     }
 
-    /// Every event, soonest first.
+    /// Every event, soonest first. Reserved seats whose time has come are
+    /// released first (Phase 5), so what it shows is current.
     pub async fn list(&self) -> AppResult<Vec<Event>> {
+        let released = self.db.call(|s| s.release_due_reservations()).await?;
+        if !released.is_empty() {
+            self.started().await;
+        }
         self.db.call(|s| s.events()).await
     }
 

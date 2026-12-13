@@ -882,12 +882,25 @@ impl Store {
         let rev = revision_in(&tx, record.app_id, Some(record.revision))?;
         let mut values = check(&rev.fields, record.values).map_err(StoreError::Invalid)?;
         check_gate(&tx, &rev, &values)?;
+        // Its person, found or made in the same transaction. Practice
+        // submissions too, so **Try it** behaves as the page will: a
+        // waitlist needs a person to put in line, and reserved seats are
+        // for a list's people.
+        let person = {
+            let people = &rev.settings.people;
+            let c = crate::people::contact(&rev.fields, people, &values);
+            crate::people::link(&tx, people.match_by, &c, now)?
+        };
         let mut overflow = None;
         let mut seating = match pick_event(&tx, &rev, &mut values, now)? {
             None => None,
             Some(event) => {
                 let seats = events::seats_for(event.seats_by.as_deref(), &values);
-                let seating = events::take_seats(&tx, &event, seats, now)?;
+                let priority = match &person {
+                    Some((p, _)) => crate::waitlist::is_priority(&tx, &event, p)?,
+                    None => false,
+                };
+                let seating = events::take_seats(&tx, &event, seats, now, priority)?;
                 // An event with a waitlist replaces the form's When full.
                 let waits =
                     event.overflow_list.is_some() && seating.reason == Some(FullReason::NoSeats);
@@ -913,14 +926,6 @@ impl Store {
             |r| r.get(0),
         )?;
         let confirmation = issue_number(&tx, record.app_id, &name, &rev.settings.confirmation)?;
-        // Its person, found or made in the same transaction. Practice
-        // submissions too, so **Try it** behaves as the page will: a
-        // waitlist needs a person to put in line.
-        let person = {
-            let people = &rev.settings.people;
-            let c = crate::people::contact(&rev.fields, people, &values);
-            crate::people::link(&tx, people.match_by, &c, now)?
-        };
         if let Some((_, customer_id)) = &person
             && rev.settings.people.customer_id
         {
@@ -952,8 +957,8 @@ impl Store {
         tx.execute(
             "INSERT INTO mini_app_records
                (id, app_id, revision, \"values\", source, source_run, confirmation,
-                event_id, status, reason, seats, created_at, person_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                event_id, status, reason, seats, created_at, person_id, reserved_seats)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 out.id,
                 out.app_id,
@@ -968,6 +973,7 @@ impl Store {
                 out.seats,
                 out.created_at,
                 out.person_id,
+                seating.as_ref().map_or(0, |s| s.reserved),
             ],
         )?;
         if let (Some(event), Some(person)) = (&overflow, &out.person_id) {

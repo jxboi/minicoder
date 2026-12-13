@@ -507,6 +507,77 @@ function WaitlistSettings({ draft, onChange }: { draft: EventDraft; onChange: (p
   );
 }
 
+/** "5 reserved for VIP · 3 used", or that they've been released (Phase 5). */
+function ReservedLine({ event: e }: { event: Event }) {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    api.listLists().then((l) => setName(l.find((x) => x.id === e.priorityList)?.name ?? null), () => setName(null));
+  }, [e.priorityList]);
+  return (
+    <span className="mt-1 text-[11.5px] text-[var(--accent)]" data-reserved>
+      {e.reserving
+        ? `${e.reservedSeats} reserved for ${name ?? "a list"} · ${e.reservedUsed} used${e.reserveUntil ? ` · until ${e.reserveUntil.replace("T", " ")}` : ""}`
+        : `${e.reservedSeats} seats were reserved for ${name ?? "a list"}; now open to everyone`}
+    </span>
+  );
+}
+
+/** **Reserve seats for** a list's members until a time (docs/PEOPLE-AND-LISTS-PLAN.md, Phase 5). */
+function ReservedSettings({ draft, onChange }: { draft: EventDraft; onChange: (patch: Partial<EventDraft>) => void }) {
+  const [lists, setLists] = useState<{ id: string; name: string; members: number }[] | null>(null);
+  useEffect(() => {
+    api.listLists().then(setLists, () => setLists([]));
+  }, []);
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-reserved-settings>
+      <legend className="px-1 text-[11.5px] font-medium text-muted">Reserved seats</legend>
+      <div className="flex flex-wrap items-end gap-3">
+        <Labeled label="Reserve seats for">
+          <select
+            className="field w-[240px]"
+            aria-label="Reserve seats for"
+            value={draft.priorityList ?? ""}
+            onChange={(e) => onChange({ priorityList: e.target.value || null, reservedSeats: e.target.value ? Math.max(1, draft.reservedSeats) : 0 })}
+          >
+            <option value="">Nobody</option>
+            {lists?.map((l) => (
+              <option key={l.id} value={l.id}>{l.name} ({l.members})</option>
+            ))}
+          </select>
+        </Labeled>
+        {draft.priorityList && (
+          <>
+            <Labeled label="Seats">
+              <input
+                className="field w-[90px]"
+                type="number"
+                min={1}
+                aria-label="Reserved seats"
+                value={draft.reservedSeats}
+                onChange={(e) => onChange({ reservedSeats: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+              />
+            </Labeled>
+            <Labeled label="Until">
+              <input
+                className="field w-[210px]"
+                type="datetime-local"
+                aria-label="Reserved until"
+                value={draft.reserveUntil ?? ""}
+                onChange={(e) => onChange({ reserveUntil: e.target.value || null })}
+              />
+            </Labeled>
+          </>
+        )}
+      </div>
+      <p className="text-[11px] text-subtle">
+        {draft.priorityList
+          ? "The list's members take these seats first; everyone else sees only the rest. At the time set (or when registration closes) unused ones go to everyone, and the waitlist moves up into them. Members waiting on the waitlist go first."
+          : "Hold some seats back for a list's members, such as VIPs, until a time you set."}
+      </p>
+    </fieldset>
+  );
+}
+
 /** **Waitlist (N)**: who's waiting, in order, with **Promote**. */
 function WaitlistView({ event, onChanged }: { event: Event; onChanged: () => void }) {
   const [members, setMembers] = useState<ListMember[] | null>(null);
@@ -776,6 +847,7 @@ export function EventSummary({
             <span className={clsx("seats-fill", e.seatsTaken >= e.quota && "is-full")} style={{ width: `${Math.min(100, (e.seatsTaken / Math.max(1, e.quota)) * 100)}%` }} />
           </span>
         )}
+        {e.priorityList && e.reservedSeats > 0 && <ReservedLine event={e} />}
       </div>
       {/* Full already says 0 seats left (#346). */}
       {!full && (
@@ -1114,6 +1186,7 @@ function EventEditor({ draft, apps, onChange, reviewRequest = 0 }: { draft: Even
       </fieldset>
 
       <WaitlistSettings draft={draft} onChange={set} />
+      {draft.quota != null && <ReservedSettings draft={draft} onChange={set} />}
 
       <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
         <legend className="px-1 text-[11.5px] font-medium text-muted">Registration</legend>
