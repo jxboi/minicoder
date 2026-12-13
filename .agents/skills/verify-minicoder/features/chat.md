@@ -33,16 +33,17 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_RECORD_VIDEO=1 node ui/
 
 Recorded in Chrome 158 on macOS with the Rust backend and a scripted model. [Mini app prompt](../../../../docs/media/ai-mini-app.jpg) · [Generated fields](../../../../docs/media/ai-mini-app-created.jpg) · [Event clarification](../../../../docs/media/ai-event-question.jpg) · [Saved event](../../../../docs/media/ai-event-created.jpg) · [Dark theme](../../../../docs/media/ai-event-dark.jpg) · [Chat handoff](../../../../docs/media/ai-connected.jpg) · [Walkthrough](../../../../docs/media/module-ai-walkthrough.mp4)
 
-## Settings the app doesn't have
+## Recover a waitlist request
 
 Start a fresh seeded [Rust-backed browser server](../SKILL.md#browser-with-rust-backend) and run the scripted Christmas request from [the people and lists plan](../../../../docs/PEOPLE-AND-LISTS-PLAN.md#phase-0-chat-only-uses-settings-that-exist).
 
 ```bash
-PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_SCREENCAST=1 node ui/tests/chat-waitlist.browser.cjs http://127.0.0.1:15317 /absolute/path/to/evidence
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_RECORD_VIDEO=1 node ui/tests/chat-waitlist.browser.cjs http://127.0.0.1:15317 /absolute/path/to/evidence
 ```
 
-1. The model answers with `whenFull: "waitlist"`. Expect a reply naming the setting and its choices: *‘When the event is full’ on the form “Christmas registration” can be Tell them or Refuse; the AI asked for ‘waitlist’.* No serde text is shown, and no event or form is saved.
-2. Rephrased, the model uses `tell`. Expect a 30-place event, a form linked to it with **When the event is full** set to keep the attempt, and a reply saying there's no waitlist yet.
-3. Keep the light and dark screenshots and the screencast frames. Follow [cleanup](../SKILL.md#cleanup).
+1. Check that an unsupported `whenFull: "skip"` produces a readable reply listing the valid options and saves no event or form.
+2. In **New chat**, ask for a 30-place event and registration form with a waitlist. The model puts `whenFull: "waitlist"` on the form. Expect cards for an ordered list, the event and the unpublished form. The event links to the list and the form uses `tell`.
+3. Submit 31 practice registrations. Check that the first 30 are confirmed. Open the event card and check that **Waitlist (1)** shows Guest 31 in first position with 30 seats taken.
+4. Keep the light and dark screenshots, accessibility snapshots and recording. Follow [cleanup](../SKILL.md#cleanup).
 
-Recorded in Chrome 159 on macOS with the Rust backend and a scripted model. [Readable error](../../../../docs/media/people-p0-01-readable-error.jpg) · [No-waitlist reply](../../../../docs/media/people-p0-02-no-waitlist-reply.jpg) · [Form setting](../../../../docs/media/people-p0-03-form-when-full.jpg) · [Dark theme](../../../../docs/media/people-p0-04-form-dark.jpg) · [Walkthrough](../../../../docs/media/people-p0-walkthrough.mp4)
+Recorded in Chrome 158 on macOS with the Rust backend and a scripted model. [Chat](../../../../docs/media/chat-waitlist.jpg) · [Guest 31](../../../../docs/media/chat-waitlist-guest.jpg) · [Walkthrough](../../../../docs/media/chat-waitlist.mp4)

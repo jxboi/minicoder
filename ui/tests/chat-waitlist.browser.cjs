@@ -1,6 +1,6 @@
 // The Christmas request from docs/PEOPLE-AND-LISTS-PLAN.md, Phase 0, in Chrome
 // against the real backend and a scripted loopback model: a setting the app
-// doesn't have reads plainly and saves nothing; rephrased, the form says Full.
+// doesn't have reads plainly and saves nothing; a misplaced waitlist becomes an ordered event list.
 // Usage: node ui/tests/chat-waitlist.browser.cjs UI_URL EVIDENCE_DIR
 // MINICODER_SCREENCAST=1 also saves DevTools screencast frames to EVIDENCE_DIR/frames.
 const assert = require("node:assert/strict");
@@ -30,7 +30,7 @@ const christmas = (whenFull, reply) => ({
   reply,
   operations: [
     op("event", "Christmas event", { starts: "2026-12-15", ends: "2026-12-30", allDay: true, quota: 30 }, "15–30 December · 30 places"),
-    op("app", "Christmas registration", { fields, settings: { event: { mode: "one", eventId: "@Christmas event", whenFull } } }, "Name, phone, email and address"),
+    op("app", "Christmas registration", { fields, settings: { event: { mode: "one", eventId: "@Christmas event", whenFull }, people: { matchBy: "email", customerId: true } } }, "Name, phone, email and address"),
   ],
 });
 
@@ -52,11 +52,13 @@ async function verify() {
       ...settings, defaultProvider: "ollama", ollamaModel: "qa-fixture",
       ollamaUrl: "http://127.0.0.1:" + model.address().port,
     } });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 2 });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 2,
+      ...(process.env.MINICODER_RECORD_VIDEO && { recordVideo: { dir: media, size: { width: 960, height: 540 } } }), });
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on("pageerror", (error) => console.error(error.message));
     const cast = process.env.MINICODER_SCREENCAST;
+    const recording = cast || page.video();
     let frames = 0;
     if (cast) {
       await mkdir(join(media, "frames"), { recursive: true });
@@ -68,7 +70,7 @@ async function verify() {
       });
       await cdp.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810 });
     }
-    const pause = (ms) => cast ? page.waitForTimeout(ms) : Promise.resolve();
+    const pause = (ms) => recording ? page.waitForTimeout(ms) : Promise.resolve();
     const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
     const shot = async (name) => {
       const fit = page.getByTitle("Fit view (F)", { exact: true });
@@ -79,27 +81,28 @@ async function verify() {
     };
     await page.goto(base);
     await button("Greet").waitFor();
+    await button("Shout").waitFor();
     const compose = page.getByRole("textbox", { name: "Message Chat" });
     const send = async (text, reply) => {
       replies = [reply];
-      if (cast) await compose.pressSequentially(text, { delay: 18 });
+      if (recording) await compose.pressSequentially(text, { delay: 18 });
       else await compose.fill(text);
       await pause(1200);
       await button("Send message").click();
     };
 
     // The model asks for a value whenFull doesn't have.
-    await send(prompt, christmas("waitlist", "Made a Christmas event and a registration form with a waitlist."));
-    const plain = "‘When the event is full’ on the form “Christmas registration” can be Tell them or Refuse; the AI asked for ‘waitlist’.";
+    await send("Create a Christmas event with a form.", christmas("skip", "Made a Christmas event and a registration form with a waitlist."));
+    const plain = "‘When the event is full’ on the form “Christmas registration” can be Tell them or Refuse; the AI asked for ‘skip’.";
     await page.getByText(plain, { exact: false }).waitFor();
     assert.equal(await page.getByText(/unknown variant/).count(), 0);
     assert.deepEqual(await api("event_list"), []);
     assert.deepEqual(await api("mini_app_list"), []);
-    await shot("people-p0-01-readable-error");
+    await shot("chat-invalid-setting");
 
-    // Rephrased, the plan uses tell and says there's no waitlist yet.
-    const reply = "Made a Christmas event with 30 places and a registration form for it. There's no waitlist yet, so people past the 30 places are saved as Full.";
-    await send("Save the rest as Full instead.", christmas("tell", reply));
+    await button("New chat").click();
+    const reply = "Guests after the first 30 join the waitlist in order.";
+    await send(prompt, christmas("waitlist", reply));
     await page.getByText(reply).waitFor();
     await button("Open Christmas registration").waitFor();
     const [event] = await api("event_list");
@@ -108,16 +111,22 @@ async function verify() {
     const app = await api("mini_app_get", { id: summary.id });
     assert.equal(app.settings.event.whenFull, "tell");
     assert.equal(app.settings.event.eventId, event.id);
-    await shot("people-p0-02-no-waitlist-reply");
-
-    await button("Open Christmas registration").last().click();
-    await page.getByRole("tab", { name: "Settings" }).click();
-    const full = page.getByText("When the event is full");
-    await full.scrollIntoViewIfNeeded();
-    await shot("people-p0-03-form-when-full");
+    assert.ok(event.overflowList);
+    await button("Open Christmas event waitlist").waitFor();
+    await shot("chat-waitlist");
+    for (let i = 1; i <= 31; i++) {
+      const result = await api("mini_app_submit", { id: app.id, values: {
+        name: "Guest " + i, email: "guest" + i + "@example.test", phone: "+165055501" + String(i).padStart(2, "0"), address: "Example Street",
+      } });
+      assert.equal(result.record.status, i <= 30 ? "confirmed" : "waitlisted");
+      assert.equal(result.event.seatsTaken, Math.min(i, 30));
+    }
+    await button("Open Christmas event").click();
+    await page.getByRole("table", { name: "Waiting" }).getByRole("cell", { name: "Guest 31", exact: true }).waitFor();
+    await page.getByRole("region", { name: "Waitlist" }).scrollIntoViewIfNeeded();
     await page.emulateMedia({ colorScheme: "dark" });
     await pause(600);
-    await shot("people-p0-04-form-dark");
+    await shot("chat-waitlist-guest");
     assert.equal(replies.length, 0);
     console.log("Chat waitlist verification passed", browser.version(), cast ? frames + " frames" : "");
     await context.close();

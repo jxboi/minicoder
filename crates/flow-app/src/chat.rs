@@ -335,6 +335,52 @@ fn items<'a>(ws: &'a Workspace, kind: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
+// Models sometimes put the waitlist on the form instead of the event.
+// Only infer a list for an unambiguous new event in this same plan.
+fn recover_waitlist(data: &mut Value, p: &mut Pending, turn: &mut Turn, ws: &Workspace) {
+    let link = &data["settings"]["event"];
+    if link["mode"] != "one" || link["whenFull"] != "waitlist" {
+        return;
+    }
+    let Some(name) = link["eventId"].as_str().and_then(|id| id.strip_prefix('@')) else {
+        return;
+    };
+    let Some(event) = p
+        .events
+        .iter_mut()
+        .find(|e| e.id.is_none() && e.name == name && e.quota.is_some())
+    else {
+        return;
+    };
+    if event
+        .overflow_list
+        .as_deref()
+        .is_none_or(|l| l.trim().is_empty())
+    {
+        let list = format!("{name} waitlist");
+        // Never silently attach a list that might belong to another event.
+        if items(ws, "list").iter().any(|l| l["name"] == list)
+            || p.lists.iter().any(|(_, n, _)| n == &list)
+        {
+            return;
+        }
+        // commit assigns card IDs in list, event, form, workflow order.
+        turn.items.insert(
+            p.lists.len(),
+            Card {
+                kind: "list".into(),
+                id: String::new(),
+                name: list.clone(),
+                detail: format!("Guests join in order when {name} is full."),
+                created: true,
+            },
+        );
+        p.lists.push((None, list.clone(), true));
+        event.overflow_list = Some(list);
+    }
+    data["settings"]["event"]["whenFull"] = json!(WhenFull::Tell);
+}
+
 async fn prepare(
     c: &Copilot,
     ws: Workspace,
@@ -452,6 +498,7 @@ async fn prepare(
                 if data["settings"].is_null() {
                     data["settings"] = json!({})
                 }
+                recover_waitlist(&mut data, &mut p, turn, &ws);
                 let mut draft: MiniAppDraft = serde_json::from_value(data.clone())
                     .map_err(|e| unreadable("app", &name, &data, e))?;
                 if draft.slug.is_empty() {
@@ -1058,12 +1105,83 @@ mod tests {
         assert_eq!(event.overflow_list.as_deref(), Some(list.id.as_str()));
     }
 
+    #[tokio::test]
+    async fn waitlist_on_form_creates_an_ordered_list_without_reusing_a_name() {
+        let s = Store::open_in_memory().unwrap();
+        let mut reply = christmas("waitlist");
+        let ops = reply["operations"].as_array_mut().unwrap();
+        ops.remove(0);
+        ops[0]["patch"] = json!(
+            json!({"starts":"2026-12-15","ends":"2026-12-30","allDay":true,"quota":30}).to_string()
+        );
+        let (c, _) = recorded(reply.clone());
+        let mut t = turn(CHRISTMAS);
+        let p = prepare(
+            &c,
+            workspace(&s).unwrap(),
+            &mut t,
+            &[],
+            "Asia/Singapore",
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        s.chat_transaction(|s| commit(s, p, &mut t)).unwrap();
+        let list = s.get_list(&t.items[0].id).unwrap();
+        assert!(list.ordered);
+        let event = s.event(&t.items[1].id).unwrap();
+        assert_eq!(event.overflow_list.as_deref(), Some(list.id.as_str()));
+        let app = s.mini_app(&t.items[2].id).unwrap();
+        assert_eq!(app.settings.event.event_id, Some(event.id));
+
+        let other = Store::open_in_memory().unwrap();
+        other.create_list(&list.name, true).unwrap();
+        let (c, _) = recorded(reply);
+        assert!(matches!(
+            prepare(
+                &c,
+                workspace(&other).unwrap(),
+                &mut turn(CHRISTMAS),
+                &[],
+                "Asia/Singapore",
+                None
+            )
+            .await,
+            Err(CopilotError::Question { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn waitlist_on_form_preserves_explicit_event_list() {
+        let s = Store::open_in_memory().unwrap();
+        let (c, _) = recorded(christmas("waitlist"));
+        let mut t = turn(CHRISTMAS);
+        let p = prepare(
+            &c,
+            workspace(&s).unwrap(),
+            &mut t,
+            &[],
+            "Asia/Singapore",
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(p.lists.len(), 1);
+        assert_eq!(
+            p.events[0].overflow_list.as_deref(),
+            Some("Christmas waitlist")
+        );
+        assert_eq!(p.apps[0].settings.event.when_full, WhenFull::Tell);
+    }
+
     /// A setting the app doesn't have comes back as a plain reply naming
     /// the setting and its choices, not serde's text, and the chat goes on.
     #[tokio::test]
     async fn unknown_setting_reads_plainly() {
         let s = Store::open_in_memory().unwrap();
-        let (c, _) = recorded(christmas("waitlist"));
+        let (c, _) = recorded(christmas("skip"));
         let mut t = turn(CHRISTMAS);
         let Err(CopilotError::Question { message }) = prepare(
             &c,
@@ -1079,7 +1197,7 @@ mod tests {
         };
         assert_eq!(
             message,
-            "‘When the event is full’ on the form “Christmas registration” can be Tell them or Refuse; the AI asked for ‘waitlist’. Nothing was changed. Rephrase your request and try again."
+            "‘When the event is full’ on the form “Christmas registration” can be Tell them or Refuse; the AI asked for ‘skip’. Nothing was changed. Rephrase your request and try again."
         );
         assert!(!message.contains("unknown variant"));
     }
