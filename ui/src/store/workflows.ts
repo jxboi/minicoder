@@ -128,7 +128,7 @@ export const useWorkflows = create<WorkflowsState>()((set, get) => {
             const last = localStorage.getItem(LAST_KEY);
             const target = list.find((w) => w.id === last) ?? list[0];
             if (target) await get().open(target.id, true);
-            else await get().create();
+            // An empty workspace starts in Chat. Create a graph only on demand.
           }
           set({ startup: { status: "loaded" } });
         } catch (e) {

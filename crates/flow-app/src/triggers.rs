@@ -114,8 +114,12 @@ pub async fn restore(db: &Db, hub: &TriggerHub) -> Vec<(String, AppResult<Workfl
 pub async fn save_workflow(db: &Db, hub: &TriggerHub, workflow: Workflow) -> AppResult<()> {
     let saved = workflow.clone();
     db.call(move |s| s.save(&saved)).await?;
+    refresh_saved(db, hub, &workflow).await
+}
+
+pub async fn refresh_saved(db: &Db, hub: &TriggerHub, workflow: &Workflow) -> AppResult<()> {
     if hub.status(&workflow.id).enabled {
-        hub.update(&workflow).await;
+        hub.update(workflow).await;
         if !hub.status(&workflow.id).enabled {
             let id = workflow.id.clone();
             db.call(move |s| s.set_triggers_enabled(&id, false)).await?;

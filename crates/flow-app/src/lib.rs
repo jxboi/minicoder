@@ -6,6 +6,7 @@
 mod ai;
 pub mod bundle;
 pub mod cases;
+pub mod chat;
 pub mod connections;
 mod db;
 pub mod events;

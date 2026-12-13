@@ -558,11 +558,12 @@ impl Store {
         let name = clean_name(name)?;
         validate_fields(fields)?;
         validate_event_link(settings)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_if_needed()?;
+        let tx = &self.conn;
         let slug = match slugify(slug) {
-            s if s.is_empty() => free_slug(&tx, &slugify(&name), None)?,
+            s if s.is_empty() => free_slug(tx, &slugify(&name), None)?,
             s => {
-                slug_free(&tx, &s, None)?;
+                slug_free(tx, &s, None)?;
                 s
             }
         };
@@ -573,8 +574,10 @@ impl Store {
              VALUES (?1, ?2, ?3, 1, 1, ?4, ?4)",
             params![id, name, slug, now],
         )?;
-        insert_revision(&tx, &id, 1, fields, settings, now)?;
-        tx.commit()?;
+        insert_revision(tx, &id, 1, fields, settings, now)?;
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
         self.mini_app(&id)
     }
 
@@ -597,22 +600,25 @@ impl Store {
             }
             s => s,
         };
-        let tx = self.conn.unchecked_transaction()?;
-        let current = revision_in(&tx, id, None)?;
-        slug_free(&tx, &slug, Some(id))?;
+        let transaction = self.begin_if_needed()?;
+        let tx = &self.conn;
+        let current = revision_in(tx, id, None)?;
+        slug_free(tx, &slug, Some(id))?;
         let now = now_ms();
         let revision = if current.fields == *fields && current.settings == *settings {
             current.revision
         } else {
             let next = current.revision + 1;
-            insert_revision(&tx, id, next, fields, settings, now)?;
+            insert_revision(tx, id, next, fields, settings, now)?;
             next
         };
         tx.execute(
             "UPDATE mini_apps SET name = ?2, slug = ?3, revision = ?4, updated_at = ?5 WHERE id = ?1",
             params![id, name, slug, revision, now],
         )?;
-        tx.commit()?;
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
         self.mini_app(id)
     }
 
@@ -1463,7 +1469,7 @@ fn clean_name(name: &str) -> Result<String> {
 }
 
 /// Refuses `slug` if another app than `except` has it.
-fn slug_free(tx: &Transaction, slug: &str, except: Option<&str>) -> Result<()> {
+fn slug_free(tx: &rusqlite::Connection, slug: &str, except: Option<&str>) -> Result<()> {
     let taken: Option<String> = tx
         .query_row(
             "SELECT name FROM mini_apps WHERE slug = ?1 AND id IS NOT ?2",
@@ -1480,7 +1486,7 @@ fn slug_free(tx: &Transaction, slug: &str, except: Option<&str>) -> Result<()> {
 }
 
 /// `base`, or `base-2`, `base-3`… whichever no app has yet.
-fn free_slug(tx: &Transaction, base: &str, except: Option<&str>) -> Result<String> {
+fn free_slug(tx: &rusqlite::Connection, base: &str, except: Option<&str>) -> Result<String> {
     let base = if base.is_empty() { "app" } else { base };
     let mut n = 1;
     loop {
@@ -1497,7 +1503,7 @@ fn free_slug(tx: &Transaction, base: &str, except: Option<&str>) -> Result<Strin
 }
 
 fn insert_revision(
-    tx: &Transaction,
+    tx: &rusqlite::Connection,
     app_id: &str,
     revision: i64,
     fields: &Value,
@@ -1521,7 +1527,7 @@ fn insert_revision(
     Ok(())
 }
 
-fn revision_in(tx: &Transaction, app_id: &str, revision: Option<i64>) -> Result<Revision> {
+fn revision_in(tx: &rusqlite::Connection, app_id: &str, revision: Option<i64>) -> Result<Revision> {
     let current: i64 = tx
         .query_row(
             "SELECT revision FROM mini_apps WHERE id = ?1",

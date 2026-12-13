@@ -34,7 +34,7 @@ Preconditions: start the [Rust-backed browser](../SKILL.md#browser-with-rust-bac
 
 1. In the workflow sidebar open **Shout**, choose **Fit view (F)** by tooltip, then **Preview**. Fill the textbox labelled **Text** with `Maya`. Use the button with tooltip **Run with these inputs (⌘↵)**. Check **Shouted** reads `MAYA!` and **History** contains one run.
 2. Click the run row's number to open it, then click **Save as test** in the run header. In the **Save as test** dialog fill **Name** with `Shout Maya`, keep the Shouted expectation, and click **Save test**. Check that the **Tests** region shows the test. Clearing **Name** before saving must disable **Save test**.
-3. Click **Run tests**. Check **1 passed**, and that test execution did not create a second History row. Confirm from the same backend:
+3. Click **Run test** for one saved test (**Run tests** for several). Check **1 passed**, and that test execution did not create a second History row. Confirm from the same backend:
 
    ```bash
    curl -fsS http://127.0.0.1:15317/api/run_list -H 'Content-Type: application/json' \
@@ -43,7 +43,7 @@ Preconditions: start the [Rust-backed browser](../SKILL.md#browser-with-rust-bac
 
    Expect a one-element array with status `succeeded`. Save a screenshot of Shouted, History and Tests together.
 4. Open **Edit test** on the saved test to rename or revise inputs/checks, confirm live **Changes** (and preserved `[redacted]` inputs), then click **Save & run test** to update in place and rerun cleanly against the draft.
-5. Focus **Run tests** and press Tab to reach the saved test name. Press Enter to expand the expectation and Space to collapse it. In **Editor**, select the **Upper-case** Code step and replace the script with `throw "Synthetic regression";`. In **Preview**, expect **Results out of date** with the previous pass count hidden. Run once in Preview to produce a failed run alongside passing runs, check **Failed** / **Waiting** status filters and search in **History** preserve original `#N` run numbers, and choose **Run tests** again to confirm **1 failed**. Use a fresh seeded store for another passing run.
+5. Focus **Run test** and press Tab to reach the saved test name. Press Enter to expand the expectation and Space to collapse it. In **Editor**, select the **Upper-case** Code step and replace the script with `throw "Synthetic regression";`. In **Preview**, expect **Results out of date** with the previous pass count hidden. Run once in Preview to produce a failed run alongside passing runs, check **Failed** / **Waiting** status filters and search in **History** preserve original `#N` run numbers, and choose **Run test** again to confirm **1 failed**. Use a fresh seeded store for another passing run.
 
 For CLI coverage, follow [the existing Greet helper](#driving-it-with-scriptsgreet). The simulator has no saved-test persistence. Make a new disposable run before repeating either recipe.
 

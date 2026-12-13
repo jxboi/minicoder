@@ -590,6 +590,13 @@ async fn dispatch(app: &Shared, command: &str, body: Value) -> Reply {
         }
 
         // Copilot (the streaming ones are in `copilot_stream`)
+        "chat" => ok(flow_app::chat::handle(
+            &s.db,
+            &s.triggers,
+            &s.copilot,
+            args(body["input"].clone())?,
+        )
+        .await?),
         "copilot_validate" => {
             let WithWorkflow { workflow } = args(body)?;
             ok(s.copilot.validate(&workflow))

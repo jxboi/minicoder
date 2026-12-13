@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod cases;
+pub mod chats;
 pub mod digest;
 pub mod events;
 pub mod failures;
@@ -170,6 +171,7 @@ const MIGRATIONS: &[&str] = &[
     mini_app_templates::MIGRATION,
     outbox::MIGRATION,
     mini_apps::MIGRATION_PUBLISH,
+    chats::MIGRATION,
 ];
 
 /// Runs kept per workflow; older ones are dropped as new ones are saved.

@@ -118,7 +118,9 @@ export interface ConnectionDraft {
   hostAllowlist: string[];
 }
 
+import type { ChatInput, ChatResult } from "./chat";
 export interface Api {
+  chat<T extends ChatInput>(input: T): Promise<ChatResult<T>>;
   nodeCatalog(): Promise<NodeDescriptor[]>;
   listWorkflows(): Promise<WorkflowSummary[]>;
   createWorkflow(name: string): Promise<Workflow>;
@@ -396,6 +398,7 @@ export const PROVIDER_LABELS: Record<ProviderKind, string> = {
 };
 
 const tauriApi: Api = {
+  chat: (input) => invoke("chat", { input }),
   nodeCatalog: () => invoke("node_catalog"),
   listWorkflows: () => invoke("workflow_list"),
   createWorkflow: (name) => invoke("workflow_create", { name }),
@@ -841,6 +844,7 @@ function browserApi(): Api {
     write(read().map((r) => (r.id === id ? { ...r, ...patch, updatedAt: Date.now() } : r)));
   };
   return {
+    chat: async (input) => (await import("./simulate-chat")).simulateChat(input, api),
     nodeCatalog: async () => (await import("./bindings/catalog.json")).default as unknown as NodeDescriptor[],
     listWorkflows: async () =>
       read()

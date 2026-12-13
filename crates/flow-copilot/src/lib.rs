@@ -925,5 +925,44 @@ fn plural(n: usize, word: &str) -> String {
     }
 }
 
+impl Copilot {
+    /// Remove fields marked secret by the current node catalog (including plugins).
+    pub fn hide_secret_fields(&self, workflow: &mut Workflow) {
+        let catalog = self.catalog();
+        for node in &mut workflow.nodes {
+            let Some(desc) = catalog.get(&node.kind) else {
+                continue;
+            };
+            if let Some(fields) = node.config.as_object_mut() {
+                for (key, value) in fields {
+                    if desc.config_schema["properties"][key]["x-widget"] == "secret" {
+                        *value = Value::String("[masked]".into());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ask the configured provider for a typed Chat plan, with the same
+    /// structured-output repair and cancellation semantics as graph drafts.
+    pub async fn chat_plan<T: serde::de::DeserializeOwned>(
+        &self,
+        system: &str,
+        context: Value,
+        schema: Value,
+    ) -> Result<T, CopilotError> {
+        self.ask(
+            ModelUse::Default,
+            system.into(),
+            context.to_string(),
+            schema,
+            &|_| {},
+            |text, _| serde_json::from_str(text).map_err(|e| vec![e.to_string()]),
+        )
+        .await
+        .map(|(plan, _)| plan)
+    }
+}
+
 #[cfg(test)]
 mod tests;

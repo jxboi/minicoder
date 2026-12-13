@@ -52,6 +52,11 @@ export function useShortcuts() {
       // on the workflow hidden behind it. The modal handles its own keys.
       if (modalOpen()) return;
 
+      if (useApp.getState().chat) {
+        if (mod && key === "n") run0(() => void useWorkflows.getState().create());
+        if (mod && key === "k") run0(() => editor.setPaletteOpen(!editor.paletteOpen));
+        return;
+      }
       if (mod && key === "j") {
         e.preventDefault();
         const c = useCopilot.getState();

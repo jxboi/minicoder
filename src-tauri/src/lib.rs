@@ -186,6 +186,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         plugin::plugin_list,
         plugin::plugin_install,
         plugin::plugin_remove,
+        copilot::chat,
         copilot::copilot_validate,
         copilot::copilot_describe,
         copilot::copilot_edit,

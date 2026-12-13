@@ -47,7 +47,7 @@ async function verify() {
     const recordVideo = process.env.WALKTHROUGH === String(id) && evidence
       ? { dir: evidence, size: { width: 960, height: 540 } }
       : undefined;
-    const context = await browser.newContext({ viewport, deviceScaleFactor: 2, recordVideo });
+    const context = await browser.newContext({ viewport, deviceScaleFactor: 2, recordVideo, colorScheme: "dark" });
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
     const button = (name, scope = page) => scope.getByRole("button", { name, exact: typeof name === "string" });
@@ -72,7 +72,7 @@ async function verify() {
     try {
       await page.goto(base);
       await button("Greet").waitFor();
-      await page.getByTitle("Dark", { exact: true }).click();
+      await page.locator("html.dark").waitFor();
       await run({ page, button, text, tab, select, open, nameInput, shot, pauseForVideo });
       console.log(`PASS #${id}`);
     } catch (error) {
@@ -124,8 +124,6 @@ async function verify() {
       await page.getByRole("textbox", { name: "Text", exact: true }).fill("Maya");
       await page.getByTitle("Run with these inputs (⌘↵)").click();
       await text("MAYA!").waitFor();
-      await page.locator(".history-row").first().hover();
-      await page.getByTitle("Review run for a saved test", { exact: true }).first().click();
       await button("Save as test").click();
       const dialog = page.getByRole("dialog", { name: "Save as test" });
       await dialog.getByRole("textbox", { name: "Name" }).fill("Sample Test");
@@ -133,7 +131,7 @@ async function verify() {
       const tests = page.getByRole("region", { name: "Tests" });
       const disclosure = button(/^Sample Test/, tests);
       assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
-      await button("Run tests").focus();
+      await button("Run test").focus();
       await page.keyboard.press("Tab");
       assert.equal(await disclosure.evaluate((node) => node === document.activeElement), true);
       await page.keyboard.press("Enter");
@@ -145,7 +143,7 @@ async function verify() {
       await page.keyboard.press("Space");
       await detail.waitFor({ state: "hidden" });
       console.log("PASS #190");
-      await button("Run tests").click();
+      await button("Run test").click();
       await text("1 passed", tests).waitFor();
       await button("Editor").click();
       await text("Upper-case").first().click();
@@ -154,7 +152,7 @@ async function verify() {
       await text("Results out of date", tests).waitFor();
       assert.equal(await text("1 passed", tests).count(), 0);
       await shot();
-      await button("Run tests").click();
+      await button("Run test").click();
       await text("1 failed", tests).waitFor();
     });
 
@@ -170,14 +168,14 @@ async function verify() {
       await pending.started;
       await slug.fill("volunteers-saturday");
       pending.release();
-      await text("/apps/volunteers").waitFor();
+      await button("Saving…").waitFor({ state: "hidden" });
       await page.unroute("**/api/mini_app_save");
       await text("Unsaved changes").waitFor();
       assert.equal(await slug.inputValue(), "volunteers-saturday");
       assert.equal((await api("mini_app_get", { id: app.id })).slug, "volunteers");
       await shot();
       await button("Save").click();
-      await text("/apps/volunteers-saturday").waitFor();
+      await text("Unsaved changes").waitFor({ state: "hidden" });
       assert.equal((await api("mini_app_get", { id: app.id })).slug, "volunteers-saturday");
     });
 
@@ -284,7 +282,8 @@ async function verify() {
       await shot();
       await page.unroute("**/api/event_apps", failure);
       await button("Retry", error).click();
-      await summary.getByRole("table", { name: "Mini apps filling its seats" }).waitFor();
+      await summary.getByRole("table", { name: "Sign-up forms and the seats they filled" }).waitFor();
+      await summary.locator("[data-turned-away]").filter({ hasText: /^1$/ }).waitFor();
       assert.equal(await summary.locator("[data-turned-away]").innerText(), "1");
     });
 
@@ -316,6 +315,8 @@ async function verify() {
       const deleteButton = row.getByTitle("Delete workflow");
       await page.mouse.move(800, 50);
       await greet.focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await row.getByTitle("Duplicate as draft").evaluate((node) => node === document.activeElement), true);
       await page.keyboard.press("Tab");
       assert.equal(await exportButton.evaluate((node) => node === document.activeElement), true);
       await page.keyboard.press("Tab");

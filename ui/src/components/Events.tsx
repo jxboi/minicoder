@@ -2,6 +2,7 @@
 // list groups them as running, upcoming and past, each with its seats; the
 // editor sets dates in a time zone, the quota and how seats are counted,
 // when registration opens and closes, and closes an event by hand.
+import { EditInChat } from "./Chat";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Copy, ExternalLink, FilePlus2, Link2, Plus, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
@@ -317,6 +318,7 @@ export function Events() {
                 onChange={(e) => useEvents.getState().edit({ name: e.target.value })}
               />
               <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+                {current && <EditInChat kind="event" item={current} disabled={dirty || !!saving} />}
                 {dirty && <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted">{draft.id ? "Unsaved changes" : "Not created yet"}</span>}
                 {(!current || dirty) && (
                   <button

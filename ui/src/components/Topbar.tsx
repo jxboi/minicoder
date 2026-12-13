@@ -1,3 +1,4 @@
+import { EditInChat } from "./Chat";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Command as CommandIcon, Download, MoreHorizontal, Play, Redo2, Square, Undo2 } from "lucide-react";
 import { useBundles } from "../store/bundles";
@@ -85,6 +86,7 @@ export function Topbar() {
       </div>
 
       <div data-tauri-drag-region className="topbar-right flex shrink-0 items-center justify-end gap-1">
+        {currentId && <EditInChat kind="workflow" item={{ id: currentId, name }} />}
         <ContinueSetupButton currentId={currentId} />
         <span className="topbar-inline-actions flex items-center gap-1">
           <IconButton title="Undo (⌘Z)" disabled={!canUndo} onClick={() => useGraph.getState().undo()}>

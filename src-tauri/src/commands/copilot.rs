@@ -106,3 +106,13 @@ pub async fn copilot_test_inputs(
 ) -> CopilotResult<Vec<InputSet>> {
     copilot.0.test_inputs(&workflow).await
 }
+
+#[tauri::command]
+pub async fn chat(
+    db: State<'_, flow_app::Db>,
+    triggers: State<'_, crate::commands::trigger::Triggers>,
+    copilot: State<'_, CopilotState>,
+    input: flow_app::chat::Request,
+) -> Result<serde_json::Value, String> {
+    flow_app::chat::handle(&db, &triggers.hub, &copilot.0, input).await
+}
