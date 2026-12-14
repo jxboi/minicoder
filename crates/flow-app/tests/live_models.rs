@@ -284,10 +284,18 @@ async fn run_checks(
         let valid = match name {
             "Shipment" => value == json!({"code":"MC-874","quantity":17,"city":"Kyoto"}),
             "Brief" => {
-                ["friday", "7", "maya"].iter().all(|s| answer.contains(s))
-                    && ["14:00", "2 pm", "2:00 pm", "2 p.m.", "2:00 p.m."]
-                        .iter()
-                        .any(|s| answer.contains(s))
+                let day = answer.contains("friday");
+                let room = answer.contains("7");
+                let owner = answer.contains("maya");
+                let time = ["14:00", "2 pm", "2:00 pm", "2 p.m.", "2:00 p.m."]
+                    .iter()
+                    .any(|s| answer.contains(s));
+                println!("Brief details day={day} time={time} room={room} owner={owner}");
+                println!(
+                    "Synthetic brief {:?}",
+                    answer.chars().take(400).collect::<String>()
+                );
+                day && room && owner && time
             }
             "Translate" => ["mc-901", "15:30", "reserva", "confirmad"]
                 .iter()
