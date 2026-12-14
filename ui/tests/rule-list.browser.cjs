@@ -97,7 +97,7 @@ async function verify() {
     await shot("people-p6-01-rule");
 
     const tryIt = async (app, values) => {
-      await button("Mini apps").click();
+      await button("Forms").click();
       await page.getByRole("button", { name: new RegExp(`^${app}`) }).first().click();
       await button("Test form").click();
       const form = page.getByRole("complementary", { name: "Test form" });

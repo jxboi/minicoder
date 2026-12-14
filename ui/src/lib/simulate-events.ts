@@ -1,6 +1,6 @@
 // The browser simulator's events (docs/MINI-APPS-PLAN.md, Phase 1b): the
 // same commands as `flow-app`'s `Events`, kept in localStorage under
-// `minicoder.dev.events`. Seats are taken by the mini apps simulator's
+// `minicoder.dev.events`. Seats are taken by the forms simulator's
 // submit, through `takeSeats` here.
 import { localTimeZone, localToUtc, registrationOpen } from "./events";
 import type { Event, EventDraft } from "./types";
@@ -20,7 +20,7 @@ function load(): Stored[] {
 }
 const store = (list: Stored[]) => localStorage.setItem(EVENTS_KEY, JSON.stringify(list));
 
-/** Records per event, from the mini apps simulator, so this file needn't load it. */
+/** Records per event, from the forms simulator, so this file needn't load it. */
 function recordCounts(): Map<string, number> {
   return countRecords(() => true);
 }
@@ -154,7 +154,7 @@ export async function remove(id: string, linkedApp: (id: string) => string | nul
   const e = get(id);
   if (e.records > 0) throw `“${e.name}” has ${e.records} ${e.records === 1 ? "record" : "records"}, so it can't be deleted. Close it instead.`;
   const app = linkedApp(id);
-  if (app) throw `“${app}” links “${e.name}”. Unlink it in the mini app's Settings first.`;
+  if (app) throw `“${app}” links “${e.name}”. Unlink it in the form's Settings first.`;
   store(load().filter((x) => x.id !== id));
 }
 

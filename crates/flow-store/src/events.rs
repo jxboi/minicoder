@@ -706,7 +706,7 @@ impl Store {
             .optional()?;
         if let Some(app) = linked {
             return Err(StoreError::Invalid(format!(
-                "“{app}” links “{}”. Unlink it in the mini app's Settings first.",
+                "“{app}” links “{}”. Unlink it in the form's Settings first.",
                 event.name
             )));
         }

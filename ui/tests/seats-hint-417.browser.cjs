@@ -46,7 +46,7 @@ async function verify() {
     });
   }
   const pause = (ms) => (framesDir ? page.waitForTimeout(ms * 3) : Promise.resolve());
-  const gallery = page.getByRole("dialog", { name: "New mini app" });
+  const gallery = page.getByRole("dialog", { name: "New form" });
   const seats = gallery.locator("[data-gallery-event-seats]");
   const hint = gallery.locator("[data-gallery-seats-hint]");
   const note = gallery.locator("[data-gallery-new-event-note]");
@@ -55,8 +55,8 @@ async function verify() {
     await page.goto(base);
     await button("Greet").waitFor();
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
-    await button("Mini apps").click();
-    await button(/New mini app/).first().click();
+    await button("Forms").click();
+    await button(/New form/).first().click();
     await gallery.waitFor();
     await gallery.getByRole("button", { name: /^Event sign-up/ }).first().click();
     const nameInput = gallery.locator("[data-gallery-name]");
@@ -93,7 +93,7 @@ async function verify() {
 
     // Blank seats still means no limit.
     await page.emulateMedia({ colorScheme: "dark" });
-    await button(/New mini app/).first().click();
+    await button(/New form/).first().click();
     await gallery.waitFor();
     await gallery.getByRole("button", { name: /^Event sign-up/ }).first().click();
     const newEvent = gallery.locator("[data-gallery-new-event]");

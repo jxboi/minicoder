@@ -41,8 +41,8 @@ async function verify() {
     await composer.waitFor();
     await loaded;
     assert.deepEqual(await api("workflow_list"), []);
-    await button("Mini apps").click();
-    const form = page.getByLabel("Describe mini app");
+    await button("Forms").click();
+    const form = page.getByLabel("Describe form");
     await form.fill("Build a feedback form.");
     await form.press("Enter");
     await button("AI settings").waitFor();

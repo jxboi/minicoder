@@ -1,6 +1,6 @@
 import { slugify } from "./mini-app-slug";
 export { slugify } from "./mini-app-slug";
-// The browser simulator's mini apps (docs/MINI-APPS-PLAN.md, Phase 1):
+// The browser simulator's forms (docs/MINI-APPS-PLAN.md, Phase 1):
 // the same commands as `flow-app`'s `MiniApps`, kept in localStorage under
 // `minicoder.dev.miniApps`. Submissions are checked with the shared field
 // rules (`form-fields.ts`), which agree with the Rust check. An app linked
@@ -118,7 +118,7 @@ function view(db: Db, a: StoredApp): MiniApp {
 
 function find(db: Db, id: string): StoredApp {
   const a = db.apps.find((x) => x.id === id);
-  if (!a) throw `mini app \`${id}\` not found`;
+  if (!a) throw `form \`${id}\` not found`;
   return a;
 }
 
@@ -143,7 +143,7 @@ export async function get(id: string): Promise<MiniApp> {
 export async function save(draft: MiniAppDraft): Promise<MiniApp> {
   const db = load();
   const name = draft.name.trim();
-  if (!name) throw "Give the mini app a name";
+  if (!name) throw "Give the form a name";
   const fieldProblem = validateMiniAppFields(draft.fields);
   if (fieldProblem) throw fieldProblem;
   if (draft.settings.event?.mode === "one" && !draft.settings.event.eventId?.trim()) {
@@ -176,7 +176,7 @@ export async function save(draft: MiniAppDraft): Promise<MiniApp> {
   }
   const app = find(db, draft.id);
   const slug = slugify(draft.slug);
-  if (!slug) throw "Give the mini app a URL slug";
+  if (!slug) throw "Give the form a URL slug";
   slugTaken(db, slug, app.id);
   const rev = current(app);
   if (JSON.stringify(rev.fields) !== JSON.stringify(fields) || JSON.stringify(rev.settings) !== JSON.stringify(draft.settings)) {
@@ -205,7 +205,7 @@ export function share(app: MiniApp, settings: Partial<RoutineSettings>): AppShar
   const base = (settings.publicUrl ?? "").trim().replace(/\/+$/, "");
   const respondNote =
     app.settings.respond === "with the result"
-      ? "No published routine listens to this mini app, so the page shows the thank-you message."
+      ? "No published routine listens to this form, so the page shows the thank-you message."
       : null;
   return {
     published: app.published,
@@ -343,7 +343,7 @@ export async function submit(id: string, values: Record<string, JsonValue>, sour
   return { record, event: after, message };
 }
 
-/** The name of a mini app whose current revision links `eventId`. */
+/** The name of a form whose current revision links `eventId`. */
 export function linkedApp(eventId: string): string | null {
   const db = load();
   for (const a of db.apps) {
@@ -428,7 +428,7 @@ export async function importRecords(id: string, rows: ImportRow[]): Promise<Reco
   return out;
 }
 
-/** An event's records per mini app, most first. */
+/** An event's records per form, most first. */
 export async function eventApps(eventId: string): Promise<EventAppCount[]> {
   const db = load();
   const out: EventAppCount[] = [];

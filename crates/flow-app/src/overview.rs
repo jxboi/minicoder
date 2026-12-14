@@ -578,7 +578,7 @@ impl MiniApps {
                 "text": text,
             }));
         }
-        let id = pick("mini app", app, &apps)?.to_string();
+        let id = pick("form", app, &apps)?.to_string();
         let name = apps
             .iter()
             .find(|a| a.0 == id)

@@ -12,13 +12,13 @@ import "./chat.css";
 
 const types = {
   workflow: { label: "Workflow", icon: Workflow, color: "var(--cat-ai)" },
-  app: { label: "Mini app", icon: AppWindow, color: "var(--cat-data)" },
+  app: { label: "Form", icon: AppWindow, color: "var(--cat-data)" },
   event: { label: "Event", icon: CalendarDays, color: "var(--cat-trigger)" },
   list: { label: "List", icon: ListChecks, color: "var(--cat-logic, var(--accent))" },
 };
 const examples = [
   ["workflow", "Automate a task", "Summarize the top Hacker News stories by topic every morning."],
-  ["app", "Build a mini app", "Build a feedback form with a name, a rating from 1 to 5 and a comment."],
+  ["app", "Build a form", "Build a feedback form with a name, a rating from 1 to 5 and a comment."],
   ["event", "Plan an event", "Organize a coding workshop next Saturday from 2 to 4 pm for 50 people. Create a registration form and email each guest a confirmation."],
 ] as const;
 
@@ -108,7 +108,7 @@ export function Chat() {
       {empty ? <div className="chat-intro">
         <div className="chat-mark"><Sparkles size={24} /></div>
         <h1>{target ? "What would you like to change?" : "What would you like to build?"}</h1>
-        <p>{target ? "Describe your edits and I’ll update the saved item." : "Describe a workflow, mini app or event. I’ll build it and connect the pieces."}</p>
+        <p>{target ? "Describe your edits and I’ll update the saved item." : "Describe a workflow, form or event. I’ll build it and connect the pieces."}</p>
       </div> : <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="chat-column chat-thread" role="log" aria-label="Conversation">
           {chat?.messages.map((m, i) => {

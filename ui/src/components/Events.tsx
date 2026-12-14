@@ -20,7 +20,7 @@ import { keepEndAfterStart } from "../lib/date-picker";
 import { errorMessage } from "../lib/errors";
 import { toast } from "../store/toast";
 
-/** Mini apps currently linked to `eventId` via One event or Guest picks (#235). */
+/** Forms currently linked to `eventId` via One event or Guest picks (#235). */
 export function linkedMiniAppsForEvent(apps: MiniApp[], eventId: string): MiniApp[] {
   return apps.filter((a) => {
     const ev = a.settings.event;
@@ -49,7 +49,7 @@ function timeZones(): string[] {
   return zones;
 }
 
-/** Loads all Mini Apps so Events can both suggest numeric fields and show linked forms (#235). */
+/** Loads all Forms so Events can both suggest numeric fields and show linked forms (#235). */
 function useMiniAppsIndex() {
   const [state, setState] = useState<
     { status: "loading" } | { status: "error" } | { status: "ready"; apps: MiniApp[] }
@@ -140,7 +140,7 @@ function LinkExistingFormDialog({
     setProblem(null);
     try {
       await api.saveMiniApp({ id: app.id, name: app.name, slug: app.slug, fields: app.fields, settings: plan.settings });
-      // The form may be open in Mini apps: show it the saved link.
+      // The form may be open in Forms: show it the saved link.
       const open = useMiniApps.getState();
       if (open.currentId === app.id && !isDirty(open.draft, open.saved)) void open.open(app.id);
       toast(`Linked ${app.name} to ${event.name}`);
@@ -771,7 +771,7 @@ export function EventLinkedFormsView({
                 <tr key={c.appId} data-event-form-row={c.appId} data-former-form>
                   <td>
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-muted">{c.appName || "Deleted mini app"}</span>
+                      <span className="truncate text-muted">{c.appName || "Deleted form"}</span>
                       <span className="event-tag shrink-0">{c.appName ? "Not linked" : "Deleted"}</span>
                     </span>
                   </td>
@@ -801,7 +801,7 @@ export function EventSummary({
   onLinked?: () => void;
 }) {
   const [linking, setLinking] = useState(false);
-  // Its records per mini app: every form that fills its seats.
+  // Its records per form: every form that fills its seats.
   const [counts, setCounts] = useState<
     { status: "loading" | "error" } | { status: "ready"; apps: EventAppCount[] }
   >({ status: "loading" });
@@ -898,7 +898,7 @@ export function EventSummary({
       )}
       {counts.status === "error" && (
         <div className="flex w-full flex-wrap items-center gap-2" role="alert">
-          <span>Couldn't load counts by Mini App.</span>
+          <span>Couldn't load counts by form.</span>
           <button className="btn" onClick={() => retry((n) => n + 1)}>Retry</button>
         </div>
       )}

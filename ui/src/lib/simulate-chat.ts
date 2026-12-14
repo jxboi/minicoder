@@ -38,7 +38,7 @@ export async function simulateChat<T extends ChatInput>(input: T, api: Api): Pro
       }
     } else {
       if (target?.kind === "event" || /workshop|event|seats|capacity/i.test(prompt)) add("event", /christmas/i.test(prompt) ? "Christmas event" : "Coding workshop");
-      if (target?.kind === "app" || /registration form|feedback|mini app|dietary/i.test(prompt)) add("app", /feedback/i.test(prompt) ? "Feedback" : /christmas/i.test(prompt) ? "Christmas registration" : "Workshop registration");
+      if (target?.kind === "app" || /\bforms?\b|feedback|mini app|dietary/i.test(prompt)) add("app", /feedback/i.test(prompt) ? "Feedback" : /christmas/i.test(prompt) ? "Christmas registration" : "Workshop registration");
       if (target?.kind === "workflow" || /workflow|email|summarize/i.test(prompt) || !items.length) add("workflow", /email/i.test(prompt) ? "Registration confirmation" : "Daily summary");
     }
     chat.title ||= prompt.slice(0, 54);

@@ -82,7 +82,7 @@ async function verify() {
     await pause(600);
 
     // Two sign-ups from Test form: a non-member waits, a VIP gets a reserved seat.
-    await button("Mini apps").click();
+    await button("Forms").click();
     await page.getByRole("button", { name: /^Gala RSVP/ }).first().click();
     const tryIt = async (name, email) => {
       await button("Test form").click();

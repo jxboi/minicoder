@@ -63,8 +63,8 @@ async function verify() {
         },
       });
       await page.reload();
-      await button("Mini apps").click();
-      await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${app.name}`) }).click();
+      await button("Forms").click();
+      await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: new RegExp(`^${app.name}`) }).click();
       await tab("Share").click();
       const group = page.getByRole("radiogroup", { name: "Who should open the link?" });
       const radios = group.getByRole("radio");
@@ -88,9 +88,9 @@ async function verify() {
     await check(211, async ({ page, button, shot }) => {
       const existing = await api("event_list", {});
       assert.equal(existing.length, 0, "Expected fresh profile with 0 events for #211");
-      await button("Mini apps").click();
-      await button("New mini app").first().click();
-      const dialog = page.getByRole("dialog", { name: "New mini app" });
+      await button("Forms").click();
+      await button("New form").first().click();
+      const dialog = page.getByRole("dialog", { name: "New form" });
       await dialog.locator('[data-template="event_signup"]').click();
       await dialog.locator("[data-gallery-new-event-fields]").waitFor();
       assert.equal(await dialog.locator("[data-gallery-create-event]").count(), 0);
@@ -188,8 +188,8 @@ async function verify() {
       });
       assert.equal(imported.added.length, 1, JSON.stringify(imported));
       await page.reload();
-      await button("Mini apps").click();
-      await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${app.name}`) }).click();
+      await button("Forms").click();
+      await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: new RegExp(`^${app.name}`) }).click();
       await tab(/^Records/).click();
       await page.getByRole("cell", { name: "Grace Example", exact: true }).waitFor();
 

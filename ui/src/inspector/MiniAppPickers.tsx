@@ -1,9 +1,9 @@
-// The Inspector's pickers for the Phase 3 mini app nodes
-// (docs/MINI-APPS-PLAN.md): a mini app, which also fills the node's hidden
-// `fields` (the trigger's outputs and Add to mini app's inputs), an event
+// The Inspector's pickers for the Phase 3 form nodes
+// (docs/MINI-APPS-PLAN.md): a form, which also fills the node's hidden
+// `fields` (the trigger's outputs and Add to form's inputs), an event
 // for Event availability, and Email the patron's To (Phase 3b): one of the
 // app's Email fields, since it sends only to the record's own address.
-// Phase 4 adds Find records' filters and Ask with mini app's note in place
+// Phase 4 adds Find records' filters and Ask with form's note in place
 // of Wait for answers' own fields.
 import { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
@@ -50,7 +50,7 @@ export function MiniAppPicker({
     if (!loaded) void useMiniApps.getState().refresh();
   }, [loaded]);
   const app = list.find((a) => a.id === value || a.slug === value);
-  // Only the trigger and Add to mini app keep the app's field keys (their
+  // Only the trigger and Add to form keep the app's field keys (their
   // ports); Email the patron reads the record it's given.
   const keepsFields = "fields" in siblings;
   const keys = Array.isArray(siblings.fields) ? siblings.fields.map(String) : [];
@@ -77,7 +77,7 @@ export function MiniAppPicker({
   return (
     <div className="flex flex-col gap-1.5">
       <select id={id} value={app?.id ?? value} onChange={(e) => void pick(e.target.value)} className="field">
-        <option value="">{optional ? "None: ask the fields below" : "Pick a mini app…"}</option>
+        <option value="">{optional ? "None: ask the fields below" : "Pick a form…"}</option>
         {list.map((a) => (
           <option key={a.id} value={a.id}>
             {a.name}
@@ -123,7 +123,7 @@ export function EmailFieldPicker({
       () => setEmails([]),
     );
   }, [found?.id, found?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!found) return <p className="text-[12px] text-subtle">Pick a mini app first.</p>;
+  if (!found) return <p className="text-[12px] text-subtle">Pick a form first.</p>;
   if (emails && emails.length === 0) return <p className="text-[12px] text-danger">“{found.name}” has no Email field to send to.</p>;
   const known = !value || (emails ?? []).some((f) => f.name === value);
   return (
@@ -220,7 +220,7 @@ function useAppFields(app: string) {
   return { found, fields };
 }
 
-/** In place of Wait for answers' fields when it asks with a mini app. */
+/** In place of Wait for answers' fields when it asks with a form. */
 export function AskedFieldsNote({ app }: { app: string }) {
   const { found, fields } = useAppFields(app);
   return (
@@ -231,7 +231,7 @@ export function AskedFieldsNote({ app }: { app: string }) {
           what the run already knows.
         </>
       ) : (
-        "Asks with the mini app's form."
+        "Asks with the selected form."
       )}
     </p>
   );
@@ -255,7 +255,7 @@ export function FindFiltersEditor({ value, app, onChange }: { value: JsonValue; 
   });
   const set = (next: Filter[]) => onChange(next as unknown as JsonValue);
   const edit = (i: number, patch: Partial<Filter>) => set(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  if (!found) return <p className="text-[12px] text-subtle">Pick a mini app first.</p>;
+  if (!found) return <p className="text-[12px] text-subtle">Pick a form first.</p>;
   return (
     <div className="flex flex-col gap-2" data-find-filters>
       {rows.length === 0 && <p className="text-[12px] text-subtle">No filters: every record, newest first.</p>}

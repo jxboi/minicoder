@@ -219,7 +219,7 @@ impl NodeExecutor for Ask {
         let fields = super::form::fields(&json!({ "fields": asked }));
         if fields.iter().all(|f| f.ty == "hidden") {
             return Err(NodeError::new(if mini_app.is_some() {
-                "this mini app has no fields to fill in"
+                "this form has no fields to fill in"
             } else {
                 "add at least one field to fill in"
             }));
@@ -451,15 +451,15 @@ pub(crate) fn builtins() -> Vec<Builtin> {
                     (
                         "miniApp",
                         about(
-                            json!({ "type": "string", "title": "Ask with mini app", "default": "", "x-widget": "mini_app_ask" }),
-                            "Ask with a mini app's form in place of the fields below, prefilled from Values (an object of answers by field key). The answer is checked against the app's current fields.",
+                            json!({ "type": "string", "title": "Ask with form", "default": "", "x-widget": "mini_app_ask" }),
+                            "Ask with a saved form in place of the fields below, prefilled from Values (an object of answers by field key). The answer is checked against the app's current fields.",
                         ),
                     ),
                     (
                         "saveRecord",
                         about(
                             requires(boolean("Save the answer as a record", false), "miniApp"),
-                            "With a mini app: add the answer to it as a record with source workflow, which starts its Mini app submitted workflows. Answers then also carries record and status.",
+                            "With a form: add the answer to it as a record with source workflow, which starts its Form submitted workflows. Answers then also carries record and status.",
                         ),
                     ),
                     (
@@ -687,7 +687,7 @@ mod tests {
         let (cfg, ins, ctx) = (config.clone(), inputs.clone(), c.clone());
         let task = tokio::spawn(async move { node.execute(ins, &cfg, &ctx).await });
         let (run, first) = opened(&waits).await;
-        let app = first.mini_app.clone().expect("asked with the mini app");
+        let app = first.mini_app.clone().expect("asked with the form");
         assert_eq!(
             (app.id.as_str(), app.name.as_str(), app.revision, app.save),
             ("app-1", "Gala RSVP", 1, true)

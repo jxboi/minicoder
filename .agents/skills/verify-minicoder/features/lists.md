@@ -6,7 +6,7 @@
 PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_SCREENCAST=1 node ui/tests/lists.browser.cjs http://127.0.0.1:15317 /absolute/path/to/evidence
 ```
 
-1. Setup: *Join newsletter* (**Mini app submitted** → **If** confirmed → **Add to list** *Newsletter* by record) and *Goodbye note* (**List changed** on *Newsletter*, `left`) have their triggers on. *Add guest* adds three sign-ups. Expect three *Newsletter* members, each **How: Workflow**.
+1. Setup: *Join newsletter* (**Form submitted** → **If** confirmed → **Add to list** *Newsletter* by record) and *Goodbye note* (**List changed** on *Newsletter*, `left`) have their triggers on. *Add guest* adds three sign-ups. Expect three *Newsletter* members, each **How: Workflow**.
 2. **Lists** → *Newsletter*: type `dee@example.test` in **Add people** and choose **Add dee@example.test**. A new person joins **By hand**.
 3. **Remove Ravi Kumar**: *Goodbye note* runs exactly once, its input's `change` is `left`. **History** shows Ravi's *Left · removed by hand* above each *Joined*.
 4. *Waitlist* (ordered): **Move … up** on the last member makes them position 2; positions stay 1, 2, 3.

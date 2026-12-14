@@ -88,7 +88,7 @@ beforeEach(() => {
   });
 });
 
-test("#244 retains Mini App Records search and filters across tab switches without carrying them to other Mini Apps", async () => {
+test("#244 retains Form Records search and filters across tab switches without carrying them to other Forms", async () => {
   const contact = miniAppFixture("app-contact", "Contact");
   const feedback = miniAppFixture("app-feedback", "Feedback Box");
   mock.method(api, "getMiniApp", async (id) => (id === contact.id ? contact : feedback));
@@ -102,7 +102,7 @@ test("#244 retains Mini App Records search and filters across tab switches witho
     source: "practice",
   });
 
-  // Switch within the same Mini App: Records -> Fields -> Overview -> Records
+  // Switch within the same Form: Records -> Fields -> Overview -> Records
   useMiniApps.getState().setTab("fields");
   useMiniApps.getState().setTab("overview");
   useMiniApps.getState().setTab("records");
@@ -121,7 +121,7 @@ test("#244 retains Mini App Records search and filters across tab switches witho
   useMiniApps.getState().setTab("fields");
   assert.equal(useMiniApps.getState().recordFilters[contact.id].search, "Taylor");
 
-  // Switching to another Mini App keeps the other app's filters empty.
+  // Switching to another Form keeps the other app's filters empty.
   assert.equal(await useMiniApps.getState().open(feedback.id), true);
   assert.deepEqual(useMiniApps.getState().recordFilters[feedback.id] ?? EMPTY_RECORD_FILTERS, EMPTY_RECORD_FILTERS);
 

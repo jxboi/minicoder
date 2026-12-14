@@ -194,10 +194,10 @@ async function verify() {
     console.log("PASS #248");
 
     // -----------------------------------------------------------------------
-    // #244: Retain Mini App Records search/filters within one Mini App
+    // #244: Retain Form Records search/filters within one Form
     // -----------------------------------------------------------------------
-    await button("Mini apps").click();
-    const appNav = page.getByRole("navigation", { name: "Mini apps" });
+    await button("Forms").click();
+    const appNav = page.getByRole("navigation", { name: "Forms" });
     await appNav.getByRole("button", { name: new RegExp(`^${contact.name}`) }).click();
     await tab(/^Records/).click();
     await page.getByRole("cell", { name: "Taylor Reed", exact: true }).waitFor();
@@ -222,7 +222,7 @@ async function verify() {
     await button("Clear").waitFor();
     await shot("ef-244-records-retained.jpg", 1700);
 
-    // Switch to another Mini App (Feedback Box) -> search and filters do NOT carry over.
+    // Switch to another Form (Feedback Box) -> search and filters do NOT carry over.
     await appNav.getByRole("button", { name: new RegExp(`^${feedback.name}`) }).click();
     await tab(/^Records/).click();
     await page.getByRole("cell", { name: "Samira Patel", exact: true }).waitFor();
@@ -270,7 +270,7 @@ async function verify() {
     await localNetCard.locator("[data-local-network-exposure]").waitFor();
     await shot("ef-250-settings-focused.jpg", 1800);
 
-    // Close without enabling -> returns to the same Mini App, Share tab, Local network selected, button focused.
+    // Close without enabling -> returns to the same Form, Share tab, Local network selected, button focused.
     await page.keyboard.press("Escape");
     await settingsDialog.waitFor({ state: "hidden" });
     assert.equal(await localNetRadio.getAttribute("aria-checked"), "true");
@@ -322,7 +322,7 @@ async function verify() {
     await page.locator("html:not(.dark)").waitFor();
     console.log("PASS #250");
   } finally {
-    // Clean up temporary created workflows/mini apps in case backend is reused.
+    // Clean up temporary created workflows/forms in case backend is reused.
     const workflows = await api("workflow_list").catch(() => []);
     for (const w of workflows) {
       if (w.name.startsWith("Workshop sign-up (") || w.name.startsWith("Greet (") || w.name.startsWith("Shout (")) {

@@ -200,7 +200,7 @@ impl MiniApps {
             .await?;
         if record.app_id != app.id {
             return Err(format!(
-                "that record isn't one of “{}”'s; connect the record from this app's Mini app submitted",
+                "that record isn't one of “{}”'s; connect the record from this form’s Form submitted trigger",
                 app.name
             ));
         }
@@ -484,7 +484,7 @@ fn in_use(name: &str, users: &[String]) -> String {
         [] => String::new(),
     };
     format!(
-        "“{name}” is used by {list}. Remove its Mini app nodes there first, or delete those workflows."
+        "“{name}” is used by {list}. Remove its form nodes there first, or delete those workflows."
     )
 }
 
@@ -548,7 +548,7 @@ pub async fn dispatch(db: &Db, hub: &TriggerHub) {
     let claimed = match db.call(|s| s.claim_starts()).await {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("couldn't read the mini app runs to start: {e}");
+            eprintln!("couldn't read the form runs to start: {e}");
             return;
         }
     };
@@ -588,7 +588,7 @@ fn dispatch_boxed(db: Db, hub: TriggerHub) -> Pin<Box<dyn Future<Output = ()> + 
 
 async fn settle(db: &Db, start: PendingStart, outcome: StartOutcome) {
     if let Err(e) = db.call(move |s| s.settle_start(&start, &outcome)).await {
-        eprintln!("couldn't save a mini app run's start: {e}");
+        eprintln!("couldn't save a form run's start: {e}");
     }
 }
 
@@ -616,11 +616,11 @@ pub fn check_workflow(s: &Store, workflow: &Workflow) -> Vec<String> {
         let label = node.label.clone().unwrap_or_else(|| node.id.clone());
         let bound = node.config["miniApp"].as_str().unwrap_or("").trim();
         if bound.is_empty() {
-            problems.push(format!("{label}: pick a mini app"));
+            problems.push(format!("{label}: pick a form"));
             continue;
         }
         let Ok(app) = s.mini_app_id(bound).and_then(|id| s.mini_app(&id)) else {
-            problems.push(format!("{label}: there's no mini app “{bound}”"));
+            problems.push(format!("{label}: there's no form “{bound}”"));
             continue;
         };
         let keys: Vec<String> = form::fields(&serde_json::json!({ "fields": app.fields }))

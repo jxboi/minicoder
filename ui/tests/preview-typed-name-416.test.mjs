@@ -1,4 +1,4 @@
-// #416: the New mini app preview shows the name typed in the Name box, as
+// #416: the New form preview shows the name typed in the Name box, as
 // guests will see it; the template list keeps the template's own name.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -41,6 +41,6 @@ test("#416 the template list still says which template is picked", () => {
 test("#416 with nothing typed, or only spaces, the template's name shows", () => {
   assert.equal(heading(view("contact", null)), "Contact");
   assert.equal(heading(view("contact", "   ")), "Contact");
-  assert.equal(galleryPreviewTitle("", { id: "blank", name: "Blank" }), "Untitled mini app");
+  assert.equal(galleryPreviewTitle("", { id: "blank", name: "Blank" }), "Untitled form");
   assert.equal(galleryPreviewTitle(" Club night ", { id: "blank", name: "Blank" }), "Club night");
 });

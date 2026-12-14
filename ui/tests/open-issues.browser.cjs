@@ -158,7 +158,7 @@ async function verify() {
 
     await check(191, async ({ page, button, text, tab, open, shot }) => {
       const app = await makeApp("Volunteer signup");
-      await open("Mini apps", app.name);
+      await open("Forms", app.name);
       await tab("Settings").click();
       await page.getByText("Advanced form options").click();
       const slug = page.getByRole("textbox", { name: /^URL slug/ });
@@ -183,12 +183,12 @@ async function verify() {
       const first = await makeApp("First request");
       const latest = await makeApp("Latest selection");
       const start = await makeApp("Starting form");
-      await open("Mini apps", start.name);
+      await open("Forms", start.name);
       const pending = await holdResponse(page, "mini_app_get", ({ id }) => id === first.id);
-      await select("Mini apps", first.name);
+      await select("Forms", first.name);
       await pending.started;
       await nameInput.fill("Starting form with edits");
-      await select("Mini apps", latest.name);
+      await select("Forms", latest.name);
       await page.getByRole("region", { name: latest.name }).waitFor();
       const received = page.waitForResponse((response) =>
         response.url().endsWith("/api/mini_app_get") && response.request().postDataJSON().id === first.id);
@@ -202,7 +202,7 @@ async function verify() {
     await check(175, async ({ page, button, text, tab, open, shot }) => {
       const fields = [field("first_name", "First name"), field("last_name", "Last name")];
       const app = await makeApp("Two required questions", fields);
-      await open("Mini apps", app.name);
+      await open("Forms", app.name);
       await tab("Fields").click();
       await page.getByRole("option", { name: /^Last name, Short text/ }).click();
       await page.locator("[data-builder-label]").fill("First name");
@@ -224,7 +224,7 @@ async function verify() {
     await check(176, async ({ page, button, text, tab, open, shot }) => {
       const event = await makeEvent("Closed neighborhood workshop", { closed: true });
       const app = await subscribe("Workshop registration form", event, "refuse");
-      await open("Mini apps", app.name);
+      await open("Forms", app.name);
       await tab("Fields").click();
       await button("Test form").click();
       const form = page.getByRole("complementary", { name: "Test form" });
@@ -288,7 +288,7 @@ async function verify() {
     });
 
     for (const [id, section, endpoint, empty, create] of [
-      [188, "Mini apps", "mini_app_list", "No mini apps yet.", makeApp],
+      [188, "Forms", "mini_app_list", "No forms yet.", makeApp],
       [189, "Events", "event_list", "No events yet.", makeEvent],
     ]) {
       await check(id, async ({ page, button, text, shot }) => {
@@ -332,7 +332,7 @@ async function verify() {
 
     await check(194, async ({ page, tab, open, shot }) => {
       const app = await makeApp("Keyboard navigation form");
-      await open("Mini apps", app.name);
+      await open("Forms", app.name);
       await tab("Overview").focus();
       await page.keyboard.press("ArrowRight");
       assert.equal(await tab("Fields").getAttribute("aria-selected"), "true");
@@ -356,8 +356,8 @@ async function verify() {
       const second = await browser.newPage();
       try {
         await second.goto(base);
-        await second.getByRole("button", { name: "Mini apps", exact: true }).click();
-        await second.getByRole("navigation", { name: "Mini apps" }).getByText(app.name, { exact: true }).click();
+        await second.getByRole("button", { name: "Forms", exact: true }).click();
+        await second.getByRole("navigation", { name: "Forms" }).getByText(app.name, { exact: true }).click();
         await second.getByRole("button", { name: "Test form", exact: true }).click();
         const form = second.getByRole("complementary", { name: "Test form" });
         await form.getByRole("textbox", { name: /^Name/ }).fill("Second window visitor");

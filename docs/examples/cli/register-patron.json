@@ -1,7 +1,7 @@
 {
   "id": "cli-register-patron",
   "name": "Register patron",
-  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email. It first looks for an earlier RSVP from the same email with Find records: a second one is shown as Already registered and gets no email. Otherwise it emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP mini app, its Gala Night event and an Outlook connection named outlook with Also send mail. Once you turn triggers on or publish the workflow, review and approve each email in Inbox.",
+  "description": "Runs for each new Gala RSVP record, from its page or from RSVP from email. It first looks for an earlier RSVP from the same email with Find records: a second one is shown as Already registered and gets no email. Otherwise it emails the patron once through Outlook: a confirmed RSVP gets its confirmation number, one that arrived when Gala Night was full is told so. Needs the Gala RSVP form, its Gala Night event and an Outlook connection named outlook with Also send mail. Once you turn triggers on or publish the workflow, review and approve each email in Inbox.",
   "nodes": [
     {
       "id": "submitted",

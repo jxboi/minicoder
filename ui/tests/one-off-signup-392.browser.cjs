@@ -1,6 +1,6 @@
 // Run against a fresh, disposable Rust backend seeded with docs/examples/cli:
 //   node ui/tests/one-off-signup-392.browser.cjs http://127.0.0.1:15392 [mediaDir] [framesDir]
-// #392: a one-off sign-up starts in New mini app → Event sign-up with no
+// #392: a one-off sign-up starts in New form → Event sign-up with no
 // events saved, makes its event there, opens on Share, is published by hand,
 // and a guest's sign-up takes a seat from the quota typed in the gallery.
 const assert = require("node:assert/strict");
@@ -62,10 +62,10 @@ async function verify() {
     await page.goto(base);
     await button("Greet").waitFor();
     await startCast();
-    await button("Mini apps").click();
+    await button("Forms").click();
     await pause(600);
-    await button("New mini app").first().click();
-    const dialog = page.getByRole("dialog", { name: "New mini app" });
+    await button("New form").first().click();
+    const dialog = page.getByRole("dialog", { name: "New form" });
     await dialog.locator('[data-template="event_signup"]').click();
 
     // The event is made here: no "Create an event first" hand-off.
@@ -146,9 +146,9 @@ async function verify() {
 
     // Theme follows the system by default.
     await page.emulateMedia({ colorScheme: "dark" });
-    await button("Mini apps").click();
-    await button("New mini app").first().click();
-    const again = page.getByRole("dialog", { name: "New mini app" });
+    await button("Forms").click();
+    await button("New form").first().click();
+    const again = page.getByRole("dialog", { name: "New form" });
     await again.locator('[data-template="event_signup"]').click();
     // With a saved event the picker is back, and New event is one click away.
     await again.locator("#gallery-event").waitFor();

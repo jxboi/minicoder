@@ -1,4 +1,4 @@
-// The browser simulator's mini app templates (docs/MINI-APPS-PLAN.md,
+// The browser simulator's form templates (docs/MINI-APPS-PLAN.md,
 // Phase 2): the built-in list from `mini-app-templates.ts`, and the
 // user's own under `minicoder.dev.miniAppTemplates`, as `flow-app`'s
 // `mini_app_template_*` commands keep them.
@@ -52,7 +52,7 @@ export async function save(name: string, fields: JsonValue, settings: MiniAppSet
 export async function rename(id: string, name: string): Promise<MiniAppTemplate> {
   const all = load();
   const t = all.find((x) => x.id === id);
-  if (!t) throw `mini app template \`${id}\` not found`;
+  if (!t) throw `form template \`${id}\` not found`;
   Object.assign(t, { name: cleanName(name), updatedAt: Date.now() });
   store(all);
   return t;
@@ -60,6 +60,6 @@ export async function rename(id: string, name: string): Promise<MiniAppTemplate>
 
 export async function remove(id: string): Promise<void> {
   const all = load();
-  if (!all.some((x) => x.id === id)) throw `mini app template \`${id}\` not found`;
+  if (!all.some((x) => x.id === id)) throw `form template \`${id}\` not found`;
   store(all.filter((x) => x.id !== id));
 }

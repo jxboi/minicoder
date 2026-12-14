@@ -197,7 +197,7 @@ test("LiveFormLinksView marks 127.0.0.1 workflow form links as local-only with s
   assert.ok(html.includes(">This computer only<"));
   assert.ok(html.includes("127.0.0.1"));
   assert.ok(html.includes("won&#x27;t work"));
-  assert.ok(html.includes(">Mini app<"));
+  assert.ok(html.includes(">Form<"));
 });
 
 test("DateFilters and RecordsEmptyView surface localized month names and flag reversed ranges (#218, #219)", () => {

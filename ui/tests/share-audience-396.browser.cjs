@@ -73,7 +73,7 @@ async function verify() {
   };
   const pause = (ms) => (framesDir ? page.waitForTimeout(ms * 2) : Promise.resolve());
   const openShare = async () => {
-    await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: /^Pottery night/ }).click();
+    await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: /^Pottery night/ }).click();
     await tab(/^Share/).click();
   };
 
@@ -81,7 +81,7 @@ async function verify() {
     await page.goto(base);
     await button("Greet").waitFor();
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
-    await button("Mini apps").click();
+    await button("Forms").click();
     await openShare();
 
     // Nothing is picked, so no this-computer-only link is offered by default.
@@ -139,7 +139,7 @@ async function verify() {
     await page.locator("[data-qr]").waitFor();
     assert.equal(await page.locator("[data-share-link]").textContent(), `${runner}/apps/${app.slug}`);
     await button("Test link").click();
-    await page.locator("[data-share-test]").getByText("The link opens this Mini App's form for guests.").waitFor();
+    await page.locator("[data-share-test]").getByText("The link opens this form for guests.").waitFor();
     await pause(1200);
     await shot("p396-04-elsewhere-ready.jpg");
 
@@ -153,7 +153,7 @@ async function verify() {
 
     // The choice is remembered for this app.
     await page.reload();
-    await button("Mini apps").click();
+    await button("Forms").click();
     await openShare();
     assert.equal(await radio("Just me").getAttribute("aria-checked"), "true");
 

@@ -84,7 +84,7 @@ async function verify() {
     const flow = "Registration confirmation";
     const miniApp = "workshop-registration";
     if (process.argv.includes("--modules")) {
-      const appInput = page.getByLabel("Describe mini app");
+      const appInput = page.getByLabel("Describe form");
       const eventInput = page.getByLabel("Describe event");
       const enter = async (input, text, answer) => {
         replies = [answer];
@@ -98,8 +98,8 @@ async function verify() {
       const create = (...operations) => ({ reply: "Ready.", operations });
       const appPrompt = "Create a feedback form with a name, a rating from 1 to 5 and a comment.";
       const fields = [nameField, field("rating", "Rating", "rating"), field("comment", "Comment", "long_text", false)];
-      await button("Mini apps").click();
-      await button("New mini app").waitFor();
+      await button("Forms").click();
+      await button("New form").waitFor();
       await appInput.fill(appPrompt);
       await shot("ai-mini-app");
       await enter(appInput, appPrompt, create(op("app", "Feedback", { fields }, "Collect feedback")));
@@ -169,9 +169,9 @@ async function verify() {
       await button("New event").click();
       await page.getByPlaceholder("Event name").fill("Unsaved draft");
       assert.ok(await button("Create with AI").isDisabled());
-      await button("Mini apps").click();
-      await button("New mini app").click();
-      await page.getByRole("dialog", { name: "New mini app" }).waitFor();
+      await button("Forms").click();
+      await button("New form").click();
+      await page.getByRole("dialog", { name: "New form" }).waitFor();
       await context.close();
       console.log("Module creation passed", calls, "model calls", browser.version());
       return;

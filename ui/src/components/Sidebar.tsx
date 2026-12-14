@@ -47,7 +47,7 @@ function SidebarInbox() {
   );
 }
 
-/** Mini apps: saved forms with their own records. */
+/** Forms: saved forms with their own records. */
 function SidebarMiniApps() {
   const active = useApp((s) => s.miniApps);
   return (
@@ -55,10 +55,10 @@ function SidebarMiniApps() {
       className="sidebar-inbox"
       data-active={active || undefined}
       onClick={() => useApp.getState().setMiniApps(true)}
-      title="Forms with their own records"
+      title="Collect responses and manage records"
     >
       <AppWindow size={14} className="shrink-0 text-subtle" />
-      <span className="flex-1 text-left">Mini apps</span>
+      <span className="flex-1 text-left">Forms</span>
     </button>
   );
 }

@@ -456,9 +456,9 @@
   },
   {
     "kind": "trigger.mini_app",
-    "label": "Mini app submitted",
+    "label": "Form submitted",
     "category": "trigger",
-    "description": "Run for each new record of a mini app, from its page or a workflow",
+    "description": "Run for each new record of a form, from its page or a workflow",
     "icon": "clipboard-check",
     "inputs": [],
     "outputs": [
@@ -518,7 +518,7 @@
         "miniApp": {
           "default": "",
           "description": "Its records are checked against the app's current fields.",
-          "title": "Mini app",
+          "title": "Form",
           "type": "string",
           "x-widget": "mini_app"
         }
@@ -533,9 +533,9 @@
   },
   {
     "kind": "output.mini_app_add",
-    "label": "Add to mini app",
+    "label": "Add to form",
     "category": "output",
-    "description": "Add a record, checked like the mini app's page",
+    "description": "Add a record, checked like the form's page",
     "icon": "clipboard-plus",
     "inputs": [
       {
@@ -584,7 +584,7 @@
         "miniApp": {
           "default": "",
           "description": "Its records are checked against the app's current fields.",
-          "title": "Mini app",
+          "title": "Form",
           "type": "string",
           "x-widget": "mini_app"
         },
@@ -676,7 +676,7 @@
         "miniApp": {
           "default": "",
           "description": "Its records are checked against the app's current fields.",
-          "title": "Mini app",
+          "title": "Form",
           "type": "string",
           "x-widget": "mini_app"
         },
@@ -699,7 +699,7 @@
         },
         "to": {
           "default": "",
-          "description": "One of the mini app's Email fields. Empty: its first.",
+          "description": "One of the form's Email fields. Empty: its first.",
           "title": "To",
           "type": "string",
           "x-widget": "mini_app_email_field"
@@ -740,7 +740,7 @@
     "kind": "data.mini_app_find",
     "label": "Find records",
     "category": "data",
-    "description": "Look up a mini app's records, such as an earlier sign-up from the same email",
+    "description": "Look up a form's records, such as an earlier sign-up from the same email",
     "icon": "search",
     "inputs": [
       {
@@ -821,7 +821,7 @@
         "miniApp": {
           "default": "",
           "description": "Its records are checked against the app's current fields.",
-          "title": "Mini app",
+          "title": "Form",
           "type": "string",
           "x-widget": "mini_app"
         },
@@ -919,9 +919,9 @@
   },
   {
     "kind": "data.mini_app_summary",
-    "label": "Mini app summary",
+    "label": "Form summary",
     "category": "data",
-    "description": "How many have signed up: a mini app's totals and seats left",
+    "description": "How many have signed up: a form's totals and seats left",
     "icon": "chart-column",
     "inputs": [
       {
@@ -943,14 +943,14 @@
       "properties": {
         "app": {
           "default": "",
-          "description": "Its name or id, as in Mini apps. Can be empty when an event is picked.",
-          "title": "Mini app",
+          "description": "Its name or id, as in Forms. Can be empty when an event is picked.",
+          "title": "Form",
           "type": "string",
           "x-widget": "template"
         },
         "event": {
           "default": "",
-          "description": "An event's name or id: report it across every mini app linked to it. Empty: the mini app's own numbers.",
+          "description": "An event's name or id: report it across every form linked to it. Empty: the form's own numbers.",
           "title": "Event",
           "type": "string",
           "x-widget": "template"
@@ -2539,14 +2539,14 @@
         },
         "miniApp": {
           "default": "",
-          "description": "Ask with a mini app's form in place of the fields below, prefilled from Values (an object of answers by field key). The answer is checked against the app's current fields.",
-          "title": "Ask with mini app",
+          "description": "Ask with a saved form in place of the fields below, prefilled from Values (an object of answers by field key). The answer is checked against the app's current fields.",
+          "title": "Ask with form",
           "type": "string",
           "x-widget": "mini_app_ask"
         },
         "saveRecord": {
           "default": false,
-          "description": "With a mini app: add the answer to it as a record with source workflow, which starts its Mini app submitted workflows. Answers then also carries record and status.",
+          "description": "With a form: add the answer to it as a record with source workflow, which starts its Form submitted workflows. Answers then also carries record and status.",
           "title": "Save the answer as a record",
           "type": "boolean",
           "x-requires": "miniApp"

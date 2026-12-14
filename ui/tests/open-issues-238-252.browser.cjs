@@ -193,8 +193,8 @@ async function verify() {
         settings: {},
       } });
       await page.goto(editor);
-      await button(page, "Mini apps").click();
-      await page.getByRole("navigation", { name: "Mini apps" }).getByText(app.name, { exact: true }).click();
+      await button(page, "Forms").click();
+      await page.getByRole("navigation", { name: "Forms" }).getByText(app.name, { exact: true }).click();
       await dwell();
       await button(page, "Test form").click();
       const panel = page.getByRole("complementary", { name: "Test form" });

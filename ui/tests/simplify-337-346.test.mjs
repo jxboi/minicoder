@@ -63,7 +63,7 @@ test("#337 one row per linked form: open action, state and seat counts together"
   // A linked form with no records still has its row, with zero counts.
   assert.match(html, /data-event-form-row="a2".*Clay waitlist.*Draft.*<td>0<\/td>/s);
   // A deleted form keeps its historical count and isn't actionable.
-  assert.match(html, /data-event-form-row="gone" data-former-form="true">.*Deleted mini app.*<td>2<\/td>/s);
+  assert.match(html, /data-event-form-row="gone" data-former-form="true">.*Deleted form.*<td>2<\/td>/s);
   assert.doesNotMatch(html, /data-open-linked-form="gone"/);
   // Create and Link stay.
   assert.match(html, /Create sign-up form/);

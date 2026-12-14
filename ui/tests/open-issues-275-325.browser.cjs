@@ -58,8 +58,8 @@ async function verify() {
   };
   const workflow = (name) => page.getByRole("navigation", { name: "Workflows", exact: true }).getByRole("button", { name, exact: true });
   async function openApp(name) {
-    await button("Mini apps").click();
-    await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+    await button("Forms").click();
+    await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
   }
 
   try {
