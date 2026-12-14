@@ -10,7 +10,7 @@ Publish a local webhook workflow, read the resulting revision and run in Live an
 
 ## How to get to it (user POV)
 
-Open **Echo hook** in the sidebar, then **Publish** in the top bar. After publishing, use the same top bar control to open the **Live** and **History** tabs. **Pause**, **Resume**, and **Unpublish** are in **Live**.
+Open **Echo hook** in the sidebar, then **Publish** in the top bar. After publishing, use the same top bar control to open **Live**. Choose **History** there to dock published runs beside the canvas. **Pause**, **Resume**, and **Unpublish** are in **Live**.
 
 ## Driving it with the browser and CLI runner
 
@@ -24,7 +24,7 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
      "$map_cli" --data-dir "$map_dir" --no-keychain serve --published
    ```
 
-2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1, an active runner, and the published `POST` Webhook endpoint URL with **This computer only** beside the URL (the only local-only warning), **Copy URL** and **Show test request**, without exposing any secret. Open **History** and check **No runs yet** before sending.
+2. In **Echo hook**, open the top bar **Publish**, then choose **Publish** inside the panel. Check **Live** shows revision 1, an active runner, and the published `POST` Webhook endpoint URL with **This computer only** beside the URL (the only local-only warning), **Copy URL** and **Show test request**, without exposing any secret. Expand **Show test request** and check **Copy sample POST** is available. Open **History** and check **No runs yet** before sending.
 3. Deliver to the runner, using its loopback port rather than the editor or Vite port.
 
    ```bash
@@ -32,7 +32,7 @@ Preconditions: use the [browser with Rust backend](../SKILL.md#browser-with-rust
      -d '{"msg":"map verification"}' http://127.0.0.1:15319/hooks/echo
    ```
 
-   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result. From the **History** tab choose **Open published history**: the panel docks beside the editor, stays open across **Editor** and **Preview**, and marks the run open in Preview. In the Editor, modify the webhook secret and Display title, reopen **Live**, and select **Review changes** to verify secrets are masked (`set (masked)`) and step/output diffs appear before clicking **Publish r2**.
+   Check the response contains `got map verification` and **History** has a successful `r1` row for `POST /hooks/echo`. Open the row via its **Open this run in Preview** tooltip and check the displayed result. Confirm the docked History stays open across **Editor** and **Preview** and marks the run open in Preview. In the Editor, modify the webhook secret and Display title, reopen **Live**, and select **Review changes** to verify secrets are masked (`set (masked)`) and step/output diffs appear before clicking **Publish r2**. Check that **Active revision** in **Live** shows `r2`.
 4. In **Live**, choose **Pause**. Verify **Paused** and **Resume**. Repeat the delivery with `curl -i` in place of `curl -fsS`; confirm HTTP 503 with `Retry-After` and no new History row. Choose **Unpublish**, confirm, and check the top bar returns to **Publish**. Confirm the historical run remains available in Preview and the route no longer accepts the delivery.
 5. Save the Live and History evidence and the HTTP statuses. Stop both foreground processes before removing the disposable directory.
 

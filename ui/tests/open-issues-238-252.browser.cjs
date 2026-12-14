@@ -230,7 +230,8 @@ async function verify() {
       await button(page, "Check and save").click();
       const pick = button(page, "Use Customer Feedback");
       await pick.waitFor();
-      await button(page, "Dark").click();
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.locator("html.dark").waitFor();
       await shot("i252-notion-connection");
       await pick.click();
       await button(page, "Preview").click();

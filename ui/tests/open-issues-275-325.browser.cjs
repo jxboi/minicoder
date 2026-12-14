@@ -264,6 +264,7 @@ async function verify() {
     if (want(318)) {
       await page.reload();
       await page.evaluate(() => localStorage.removeItem("minicoder.pendingSetup"));
+      await button("Greet").click();
       await button("Command menu").click();
       await page.getByRole("combobox").fill("template");
       await page.getByRole("option").filter({ hasText: /template/i }).first().click();

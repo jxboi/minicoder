@@ -1,6 +1,7 @@
 // Point this test only at a disposable, empty Rust backend. It creates and
 // deletes a synthetic mini app. PLAYWRIGHT_MODULE can name a local installation.
 const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const [base = "http://127.0.0.1:15911", media] = process.argv.slice(2);
 assert.equal(new URL(base).hostname, "127.0.0.1");
@@ -45,22 +46,13 @@ async function verify() {
       await form.getByText(/Thanks, your answers were sent/).waitFor();
       await form.getByTitle("Close", { exact: true }).click();
     }
-    async function exportCsv() {
-      // Inspect the actual browser download payload, without requiring a file
-      // picker or an OS download destination in a headless environment.
-      const payload = page.evaluate(() => new Promise((resolve, reject) => {
-        const click = HTMLAnchorElement.prototype.click;
-        HTMLAnchorElement.prototype.click = function () {
-          HTMLAnchorElement.prototype.click = click;
-          fetch(this.href).then((response) => response.text()).then(resolve, reject);
-          return click.call(this);
-        };
-      }));
-      const [csv, download] = await Promise.all([
-        payload, page.waitForEvent("download"), page.getByRole("button", { name: /^Download (summary|submissions) CSV$/ }).click(),
-      ]);
+    async function exportCsv(tabName) {
+      const summary = button("Download summary CSV");
+      if (tabName === "Records") await button("Download CSV").click();
+      const action = tabName === "Overview" ? summary : page.getByRole("menuitem", { name: /^Individual answers/ });
+      const [download] = await Promise.all([page.waitForEvent("download"), action.click()]);
       assert.match(download.suggestedFilename(), /\.csv$/);
-      return csv;
+      return readFile(await download.path(), "utf8");
     }
     async function dates(day) {
       await page.getByLabel("From", { exact: true }).fill(day);
@@ -118,7 +110,7 @@ async function verify() {
       await page.getByText("2 records match", { exact: true }).waitFor();
       await page.getByRole("cell", { name: `${season} 2330`, exact: true }).waitFor();
       assert.equal(await page.getByRole("cell", { name: `${season} next day`, exact: true }).count(), 0);
-      const csv = await exportCsv();
+      const csv = await exportCsv("Records");
       assert.match(csv, new RegExp(`,${season} 2330,`));
       assert.doesNotMatch(csv, /next day/);
       assert.equal(csv.trimEnd().split("\r\n").length, 3);
@@ -126,7 +118,7 @@ async function verify() {
       await tab("Overview").click();
       await dates(day);
       await recordTile.getByText("2", { exact: true }).waitFor();
-      assert.ok((await exportCsv()).includes(`All records,"from ${day}, to ${day}",2`));
+      assert.ok((await exportCsv("Overview")).includes(`All records,"from ${day}, to ${day}",2`));
     }
     console.log("#152: Records, Overview, and both exports included the full 23- and 25-hour days and excluded the next day");
 
@@ -155,15 +147,16 @@ async function verify() {
     try {
       await pending.promise;
       await overview.getByText("Loading…", { exact: true }).waitFor();
-      assert.equal(await page.getByRole("button", { name: /^Download (summary|submissions) CSV$/ }).isDisabled(), true);
+      assert.equal(await button("Download summary CSV").isDisabled(), true);
       assert.equal(await recordTile.count(), 0);
-      await button("Dark").click();
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.locator("html.dark").waitFor();
       await shot(155);
     } finally {
       release.resolve();
     }
     await recordTile.getByText("2", { exact: true }).waitFor();
-    const filtered = await exportCsv();
+    const filtered = await exportCsv("Overview");
     assert.match(filtered, /^All records,from 2026-11-01,2\r?$/m);
     assert.doesNotMatch(filtered, /^All records,from 2026-11-01,3\r?$/m);
     console.log("#155: Export stayed disabled during the delayed response; the settled CSV matched the new filter and count");

@@ -1,6 +1,7 @@
 // Run against a disposable Rust-backed browser instance. Set PLAYWRIGHT_MODULE
 // to the local Playwright installation if it is outside this checkout.
 const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const [base = "http://127.0.0.1:15911", media] = process.argv.slice(2);
 assert.equal(new URL(base).hostname, "127.0.0.1");
@@ -16,21 +17,13 @@ async function verify() {
       if (media) await page.screenshot({ path: `${media}/qa-${issue}.jpg`, quality: 85, animations: "disabled" });
     };
     async function exportCsv() {
-      const payload = page.evaluate(() => new Promise((resolve, reject) => {
-        const click = HTMLAnchorElement.prototype.click;
-        HTMLAnchorElement.prototype.click = function () {
-          HTMLAnchorElement.prototype.click = click;
-          fetch(this.href).then((response) => response.text()).then(resolve, reject);
-          return click.call(this);
-        };
-      }));
-      const [download, csv] = await Promise.all([
+      await button("Download CSV").click();
+      const [download] = await Promise.all([
         page.waitForEvent("download"),
-        payload,
-        page.getByRole("button", { name: /^Download (summary|submissions) CSV$/ }).click(),
+        page.getByRole("menuitem", { name: /^Individual answers/ }).click(),
       ]);
       assert.equal(download.suggestedFilename(), "QA Workshop RSVP.csv");
-      return csv;
+      return readFile(await download.path(), "utf8");
     }
 
     const saved = await page.request.post(`${base}/api/mini_app_save`, { data: { app: {
@@ -57,8 +50,8 @@ async function verify() {
 
     await page.getByRole("tab", { name: "Fields" }).click();
     const emailField = page.getByRole("option", { name: /^Email,/ });
-    await emailField.getByRole("button", { name: "Field menu" }).click();
-    await emailField.getByRole("menuitem", { name: /^Delete/ }).click();
+    await emailField.click();
+    await button("Delete").click();
     await button("Save").click();
     await button("Test form").click();
     await formName.waitFor();
@@ -86,7 +79,7 @@ async function verify() {
     console.log("#142: removed Email remains visible and exportable in filtered Records; new submissions leave it blank");
 
     await button("Events").click();
-    await page.getByRole("navigation", { name: "Events" }).getByRole("button", { name: "New event" }).click();
+    await button("New event").first().click();
     const location = page.getByRole("textbox", { name: /^Location/ });
     const dirty = page.getByText("Unsaved changes", { exact: true });
     const closed = page.locator("[data-event-summary]").getByText("Closed by hand", { exact: true });
@@ -96,7 +89,8 @@ async function verify() {
     await button("Close registration").waitFor();
     await name.fill("Unreviewed QA title");
     await location.fill("Unreviewed location");
-    await button("Dark").click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.locator("html.dark").waitFor();
     await button("Close registration").click();
     await closed.waitFor();
     await dirty.waitFor();

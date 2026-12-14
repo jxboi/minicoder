@@ -43,10 +43,10 @@ node ui/tests/macbook-recovery.browser.cjs
 
 | Entry point | Expected result |
 | --- | --- |
-| Workflows | Make the first `workflow_list` return HTTP 503. The sidebar shows a persistent error. **Retry** restores Greet, Shout, and the remembered selection without creating a workflow or reloading the app. |
+| Workflows | Make the first `workflow_list` return HTTP 503. The sidebar shows a persistent error. **Retry** restores Greet and Shout without creating a workflow or reloading the app. Chat stays visible. Check that the successful `workflow_load` response contains the remembered Greet ID. |
 | New from template | Make the first `template_list` return HTTP 503. The gallery shows the error. **Retry** restores the templates. Reopening a failed gallery can also fetch again. |
 | What needs a reply? | The card shows **Uses an AI provider**. In an unconfigured workspace, the new workflow checklist has **Open AI settings**, the Outlook connection, and **Also read message text**. Morning mail asks for the Outlook connection alone. |
-| Shout → Preview → History | Run Shout first so History contains a stored run. Reload with one `run_list` failure. **Retry** restores that run in the same window. |
+| Shout → Preview → History | Run Shout first so History contains a stored run. Keep `run_list` unavailable across reload and background refreshes. From Chat, reopen Shout and choose **Preview**. When the History error appears, restore the service and choose **Retry**. The stored run reappears in the same window. |
 | Inbox → Draft reply | Make `reply_draft` return a structured HTTP 503. The loading indicator gives way to a readable error. **Close** dismisses the panel, and **Retry** opens the editor after the service recovers. |
 | Reply text → Send… | Fail saves first and check no proposal or delivery occurred. Hold a save in flight, edit again, and click **Send…** once. **Preparing approval…** stays visible until the latest text is saved. The resulting approval card shows those edits. The stand-in has zero sends before **Approve and send** and exactly one afterward with the approved text. |
 

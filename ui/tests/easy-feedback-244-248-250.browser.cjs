@@ -157,8 +157,8 @@ async function verify() {
     await notice.waitFor();
     await notice.getByText("Created from template", { exact: true }).waitFor();
     await notice.getByText(/Workshop sign-up/).waitFor();
-    const editorLink = notice.locator("[data-template-editor-link]");
-    await editorLink.waitFor();
+    const editorTab = button("Editor");
+    await editorTab.waitFor();
 
     // Verify landed in runnable Preview without auto-running or auto-publishing.
     await page.getByText("Ready to run", { exact: true }).waitFor();
@@ -175,8 +175,8 @@ async function verify() {
       .waitFor();
     await shot("ef-248-template-run.jpg", 1700);
 
-    // Editor link navigates straight to the workflow editor.
-    await editorLink.click();
+    // Return to the editor from Preview.
+    await editorTab.click();
     await page.getByTitle("Fit view (F)", { exact: true }).waitFor();
     await fitIfCanvas();
     await pause(800);
@@ -278,7 +278,8 @@ async function verify() {
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Open Local network setting");
 
     // Verify Dark theme on Share Local network
-    await page.getByTitle("Dark", { exact: true }).click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.locator("html.dark").waitFor();
     await pause(500);
     await shot("ef-250-share-dark.jpg", 2000);
 
@@ -317,7 +318,8 @@ async function verify() {
     // Reset Local network back to off and theme back to light cleanly.
     const curSettings = await api("routine_settings");
     await api("routine_save_settings", { settings: { ...curSettings, localNetwork: false } });
-    await page.getByTitle("Light", { exact: true }).click();
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.locator("html:not(.dark)").waitFor();
     console.log("PASS #250");
   } finally {
     // Clean up temporary created workflows/mini apps in case backend is reused.
