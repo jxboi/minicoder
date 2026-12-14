@@ -296,9 +296,7 @@ impl NodeExecutor for MiniAppEmail {
         let record = match inputs.get("record") {
             Some(r) => r,
             None => {
-                return failed(
-                    "Connect a record (from Form submitted or Add to form)".into(),
-                );
+                return failed("Connect a record (from Form submitted or Add to form)".into());
             }
         };
         // A whole record, or Mini app submitted's output with it inside.
@@ -309,8 +307,7 @@ impl NodeExecutor for MiniAppEmail {
             .to_string();
         if id.is_empty() {
             return failed(
-                "Record should be a form record (from Form submitted or Add to form)"
-                    .into(),
+                "Record should be a form record (from Form submitted or Add to form)".into(),
             );
         }
         if cfg.connection.trim().is_empty() {

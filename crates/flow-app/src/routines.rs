@@ -592,7 +592,8 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             || n.kind == LIST_CHANGED
     }) {
         problems.push(
-            "It has no Schedule, Webhook, Form, Form submitted or List changed trigger to run on".into(),
+            "It has no Schedule, Webhook, Form, Form submitted or List changed trigger to run on"
+                .into(),
         );
     }
     if let Err(invalid) = engine.check(workflow) {
