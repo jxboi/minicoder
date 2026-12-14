@@ -1,5 +1,5 @@
 // Run with node --test ui/tests/mini-apps-usability.test.mjs
-// Covers mini app usability & accessibility fixes:
+// Covers form usability & accessibility fixes:
 // - #162: Overview distinguishes empty date/group filters from a truly empty app
 // - #160: First invalid field selector for Try it submit focus/scroll
 // - #159: Latest records exposes a named keyboard control to open in Records
@@ -354,7 +354,7 @@ test("MiniAppGallery uses native modal dialog, scrolls many RSVP events without 
       onDeleteTemplate: async () => {},
     }),
   );
-  assert.match(html, /^<dialog[^>]*aria-label="New mini app"/);
+  assert.match(html, /^<dialog[^>]*aria-label="New form"/);
   assert.ok(html.includes('data-gallery-events-list="true"'));
   assert.ok(html.includes("max-h-36"));
   assert.ok(html.includes("overflow-y-auto"));

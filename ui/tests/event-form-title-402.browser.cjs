@@ -51,7 +51,7 @@ async function verify() {
     });
   }
   const pause = (ms) => (framesDir ? page.waitForTimeout(ms * 2) : Promise.resolve());
-  const gallery = page.getByRole("dialog", { name: "New mini app" });
+  const gallery = page.getByRole("dialog", { name: "New form" });
   const nameInput = gallery.locator("[data-gallery-name]");
 
   try {
@@ -60,8 +60,8 @@ async function verify() {
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
 
     // The general gallery keeps the template's name.
-    await button("Mini apps").click();
-    await button(/New mini app/).first().click();
+    await button("Forms").click();
+    await button(/New form/).first().click();
     await gallery.waitFor();
     await gallery.getByRole("button", { name: /^Event sign-up/ }).first().click();
     assert.equal(await nameInput.inputValue(), "Event sign-up");

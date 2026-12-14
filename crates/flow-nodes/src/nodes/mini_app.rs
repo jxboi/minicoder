@@ -40,7 +40,7 @@ pub const ON_INVALID_CONTINUE: &str = "continue";
 fn app_of(config: &Value) -> Result<&str, NodeError> {
     match config["miniApp"].as_str().map(str::trim) {
         Some(app) if !app.is_empty() => Ok(app),
-        _ => Err(NodeError("Pick a mini app".into())),
+        _ => Err(NodeError("Pick a form".into())),
     }
 }
 
@@ -77,7 +77,7 @@ impl NodeExecutor for MiniAppSubmitted {
                 .map_err(NodeError)?
                 .ok_or_else(|| {
                     NodeError(
-                        "This mini app has no records yet: add one with Try it on its page".into(),
+                        "This form has no records yet: add one with Try it on its page".into(),
                     )
                 })?
         };
@@ -296,9 +296,7 @@ impl NodeExecutor for MiniAppEmail {
         let record = match inputs.get("record") {
             Some(r) => r,
             None => {
-                return failed(
-                    "Connect a record (from Mini app submitted or Add to mini app)".into(),
-                );
+                return failed("Connect a record (from Form submitted or Add to form)".into());
             }
         };
         // A whole record, or Mini app submitted's output with it inside.
@@ -309,8 +307,7 @@ impl NodeExecutor for MiniAppEmail {
             .to_string();
         if id.is_empty() {
             return failed(
-                "Record should be a mini app record (from Mini app submitted or Add to mini app)"
-                    .into(),
+                "Record should be a form record (from Form submitted or Add to form)".into(),
             );
         }
         if cfg.connection.trim().is_empty() {
@@ -525,7 +522,7 @@ impl NodeExecutor for MiniAppSummary {
         let app = template::render(&cfg.app, &scope)?.trim().to_string();
         let event = template::render(&cfg.event, &scope)?.trim().to_string();
         if app.is_empty() && event.is_empty() {
-            return Err(NodeError::new("pick a mini app or an event"));
+            return Err(NodeError::new("pick a form or an event"));
         }
         let summary = self.0.summary(&app, &event).await.map_err(NodeError)?;
         Ok(out("out", summary))
@@ -541,7 +538,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
 
     let app = || {
         about(
-            json!({ "type": "string", "title": "Mini app", "default": "", "x-widget": "mini_app" }),
+            json!({ "type": "string", "title": "Form", "default": "", "x-widget": "mini_app" }),
             "Its records are checked against the app's current fields.",
         )
     };
@@ -552,9 +549,9 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                 io(
                     def(
                         MINI_APP,
-                        "Mini app submitted",
+                        "Form submitted",
                         Trigger,
-                        "Run for each new record of a mini app, from its page or a workflow",
+                        "Run for each new record of a form, from its page or a workflow",
                         "clipboard-check",
                     ),
                     vec![],
@@ -578,9 +575,9 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                 io(
                     def(
                         MINI_APP_ADD,
-                        "Add to mini app",
+                        "Add to form",
                         Output,
-                        "Add a record, checked like the mini app's page",
+                        "Add a record, checked like the form's page",
                         "clipboard-plus",
                     ),
                     vec![port("values", "Values", Object)],
@@ -636,7 +633,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         "to",
                         about(
                             json!({ "type": "string", "title": "To", "default": "", "x-widget": "mini_app_email_field" }),
-                            "One of the mini app's Email fields. Empty: its first.",
+                            "One of the form's Email fields. Empty: its first.",
                         ),
                     ),
                     (
@@ -711,7 +708,7 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                         MINI_APP_FIND,
                         "Find records",
                         Data,
-                        "Look up a mini app's records, such as an earlier sign-up from the same email",
+                        "Look up a form's records, such as an earlier sign-up from the same email",
                         "search",
                     ),
                     vec![port("in", "Input", Any)],
@@ -811,9 +808,9 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                 io(
                     def(
                         SUMMARY_KIND,
-                        "Mini app summary",
+                        "Form summary",
                         Data,
-                        "How many have signed up: a mini app's totals and seats left",
+                        "How many have signed up: a form's totals and seats left",
                         "chart-column",
                     ),
                     vec![port("in", "Input", Any)],
@@ -823,15 +820,15 @@ pub(super) fn builtins() -> Vec<crate::Builtin> {
                     (
                         "app",
                         about(
-                            text("Mini app", "", Some("template")),
-                            "Its name or id, as in Mini apps. Can be empty when an event is picked.",
+                            text("Form", "", Some("template")),
+                            "Its name or id, as in Forms. Can be empty when an event is picked.",
                         ),
                     ),
                     (
                         "event",
                         about(
                             text("Event", "", Some("template")),
-                            "An event's name or id: report it across every mini app linked to it. Empty: the mini app's own numbers.",
+                            "An event's name or id: report it across every form linked to it. Empty: the form's own numbers.",
                         ),
                     ),
                 ],
@@ -1252,15 +1249,15 @@ mod summary_tests {
             _: serde_json::Map<String, Value>,
             _: crate::mini_apps::RunRef,
         ) -> Result<Value, crate::mini_apps::AddError> {
-            unreachable!("not used by Mini app summary")
+            unreachable!("not used by Form summary")
         }
 
         async fn latest(&self, _: &str) -> Result<Option<Value>, String> {
-            unreachable!("not used by Mini app summary")
+            unreachable!("not used by Form summary")
         }
 
         async fn availability(&self, _: &str) -> Result<Value, String> {
-            unreachable!("not used by Mini app summary")
+            unreachable!("not used by Form summary")
         }
     }
 
@@ -1281,7 +1278,7 @@ mod summary_tests {
             .execute(out("in", json!({})), &json!({}), &ctx)
             .await
             .unwrap_err();
-        assert_eq!(err.0, "pick a mini app or an event");
+        assert_eq!(err.0, "pick a form or an event");
         let none = MiniAppSummary(Arc::new(crate::mini_apps::NoMiniApps))
             .execute(out("in", json!({})), &json!({ "app": "Gala" }), &ctx)
             .await

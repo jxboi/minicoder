@@ -257,8 +257,7 @@ fn publishing_refuses_what_the_runner_cannot_run() {
     let out = cli(&data, &["publish", &example("approve.json")]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert!(
-        stderr(&out)
-            .contains("no Schedule, Webhook, Form, Mini app submitted or List changed trigger"),
+        stderr(&out).contains("no Schedule, Webhook, Form, Form submitted or List changed trigger"),
         "{}",
         stderr(&out)
     );

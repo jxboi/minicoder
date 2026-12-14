@@ -581,13 +581,13 @@ export function LiveFormLinksView({
       {hasLoopback && (
         <p className="text-[11px] leading-relaxed text-subtle" data-form-local-note>
           Sending a <code className="font-mono">127.0.0.1</code> link to someone else won&apos;t work — it opens their own device, not
-          yours. To share a form with guests, put a tunnel in front of this address or use a{" "}
+          yours. To share a form with guests, put a tunnel in front of this address or create a guest link in{" "}
           {onOpenMiniApps ? (
             <button type="button" className="underline hover:text-text" onClick={onOpenMiniApps}>
-              Mini app
+              Forms
             </button>
           ) : (
-            "Mini app"
+            "Forms"
           )}
           .
         </p>

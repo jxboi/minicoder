@@ -1,5 +1,5 @@
 {
-  "description": "Gala RSVP, the mini app of docs/MINI-APPS-PLAN.md, with the event it fills. Not a workflow: load it with `event_save` (the event), then `mini_app_save` with the event's id in `settings.event.eventIds`. Register patron and RSVP from email name it by its slug, gala-rsvp.",
+  "description": "Gala RSVP, the form of docs/MINI-APPS-PLAN.md, with the event it fills. Not a workflow: load it with `event_save` (the event), then `mini_app_save` with the event's id in `settings.event.eventIds`. Register patron and RSVP from email name it by its slug, gala-rsvp.",
   "event": {
     "name": "Gala Night",
     "description": "The patrons' gala.",

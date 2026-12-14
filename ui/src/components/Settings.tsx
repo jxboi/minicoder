@@ -1041,12 +1041,12 @@ export function LocalNetworkSettingView({
           buttonRef={switchRef}
           ariaLabelledBy="setting-local-network"
           on={enabled}
-          title={enabled ? "Stop serving mini apps on the local network" : "Serve mini apps on the local network"}
+          title={enabled ? "Stop serving forms on the local network" : "Serve forms on the local network"}
           onClick={onToggle}
         />
       </div>
       <p className="mt-2 text-[12px] leading-relaxed text-subtle">
-        Lets phones on the same Wi-Fi open published mini apps at this computer's network address, on the same port. Only{" "}
+        Lets phones on the same Wi-Fi open published forms at this computer's network address, on the same port. Only{" "}
         <span className="font-mono">/apps/…</span> pages are served there; webhooks and the editor stay on this computer.
       </p>
       <p
@@ -1057,7 +1057,7 @@ export function LocalNetworkSettingView({
         data-local-network-exposure
       >
         <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-        Anyone on this network can open the pages, and the traffic isn't encrypted. Give each mini app an access code (its
+        Anyone on this network can open the pages, and the traffic isn't encrypted. Give each form an access code (its
         Settings tab) to keep strangers out.
       </p>
     </div>
@@ -1192,7 +1192,7 @@ function RoutinesSection() {
           />
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-subtle">
-          Lets the runner serve published pages: workflow webhooks, workflow forms and published Mini App forms. Off, none of
+          Lets the runner serve webhooks, workflow forms and forms published from the Forms tab. Off, none of
           their links open. Lets a workflow with a Webhook trigger be published. The runner saves each request before answering it, so it runs even if
           the runner stops first, and answers 429 when the routine's queue is full. Give the Webhook a{" "}
           <span className="font-medium text-muted">Delivery ID header</span> (such as X-Delivery-Id) and a retried request is answered
@@ -1208,7 +1208,7 @@ function RoutinesSection() {
         onToggle={() =>
           void save(
             { ...settings, localNetwork: !settings.localNetwork },
-            settings.localNetwork ? "Mini apps are on this computer only" : "Mini apps are on the local network",
+            settings.localNetwork ? "Forms are on this computer only" : "Forms are on the local network",
           )
         }
       />

@@ -36,8 +36,8 @@ async function verify() {
     } } });
     assert.ok(saved.ok(), await saved.text());
     await page.goto(base);
-    await button("Mini apps").click();
-    await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: /^QA Workshop RSVP/ }).click();
+    await button("Forms").click();
+    await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: /^QA Workshop RSVP/ }).click();
     await button("Test form").click();
     const form = page.getByRole("complementary", { name: "Test form" });
     const formName = form.getByRole("textbox", { name: /^Name/ });

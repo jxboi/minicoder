@@ -1,5 +1,5 @@
 // Run with node --test ui/tests/mini-app-create.test.mjs
-// Creating a new mini app saves the open app's unsaved edits first and leaves
+// Creating a new form saves the open app's unsaved edits first and leaves
 // them intact if saving fails (#141).
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
@@ -49,7 +49,7 @@ beforeEach(() => {
   });
 });
 
-test("New mini app saves unsaved edits on the current app before creating another", async () => {
+test("New form saves unsaved edits on the current app before creating another", async () => {
   const saved = [];
   const apps = new Map();
   let seq = 1;
@@ -69,7 +69,7 @@ test("New mini app saves unsaved edits on the current app before creating anothe
 
   assert.equal(await useMiniApps.getState().create(), true);
   const firstId = useMiniApps.getState().currentId;
-  assert.equal(useMiniApps.getState().saved.name, "Untitled mini app");
+  assert.equal(useMiniApps.getState().saved.name, "Untitled form");
 
   useMiniApps.getState().edit({ name: "Open House RSVP" });
   assert.equal(isDirty(useMiniApps.getState().draft, useMiniApps.getState().saved), true);
@@ -77,20 +77,20 @@ test("New mini app saves unsaved edits on the current app before creating anothe
   assert.equal(await useMiniApps.getState().create(), true);
   const secondId = useMiniApps.getState().currentId;
   assert.notEqual(secondId, firstId);
-  // First save committed the renamed draft; second created the new app as Untitled mini app.
+  // First save committed the renamed draft; second created the new app as Untitled form.
   assert.equal(saved[1].id, firstId);
   assert.equal(saved[1].name, "Open House RSVP");
   assert.equal(saved[2].id, null);
-  assert.equal(saved[2].name, "Untitled mini app");
-  assert.equal(useMiniApps.getState().saved.name, "Untitled mini app");
+  assert.equal(saved[2].name, "Untitled form");
+  assert.equal(useMiniApps.getState().saved.name, "Untitled form");
 
   assert.equal(await useMiniApps.getState().open(firstId), true);
   assert.equal(useMiniApps.getState().saved.name, "Open House RSVP");
   assert.equal(useMiniApps.getState().draft.name, "Open House RSVP");
 });
 
-test("New mini app keeps unsaved edits intact if saving the current app fails", async () => {
-  const first = makeApp("app-1", "Untitled mini app", "untitled-mini-app");
+test("New form keeps unsaved edits intact if saving the current app fails", async () => {
+  const first = makeApp("app-1", "Untitled form", "untitled-mini-app");
   const calls = [];
   useMiniApps.setState({
     list: [{ id: first.id, name: first.name, slug: first.slug, revision: 1, records: 0, updatedAt: 1 }],
@@ -101,7 +101,7 @@ test("New mini app keeps unsaved edits intact if saving the current app fails", 
   });
   mock.method(api, "saveMiniApp", async (draft) => {
     calls.push(draft);
-    throw new Error("Give the mini app a name");
+    throw new Error("Give the form a name");
   });
 
   assert.equal(await useMiniApps.getState().create(), false);

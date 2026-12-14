@@ -104,7 +104,7 @@ async function verify() {
     await shot("people-p4-02-settings");
 
     // A sixth sign-up from Test form waits at position 3.
-    await button("Mini apps").click();
+    await button("Forms").click();
     await page.getByRole("button", { name: /^Christmas registration/ }).first().click();
     await button("Test form").click();
     const form = page.getByRole("complementary", { name: "Test form" });

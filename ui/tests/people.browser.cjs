@@ -53,7 +53,7 @@ async function setup() {
   await api("mini_app_import", { id: christmas.id, records: guests.map(([name, phone, email, address, guests], i) => ({
     values: { name, phone, email, address, guests }, receivedAt: day + i * 3_600_000,
   })) });
-  // A run adds Ann's sign-up, as a workflow's Add to mini app does.
+  // A run adds Ann's sign-up, as a workflow's Add to form does.
   const wf = await api("workflow_create", { name: "Add guest" });
   wf.nodes = [
     { id: "start", kind: "trigger.manual", label: null, position: { x: 0, y: 0 }, config: {} },
@@ -160,7 +160,7 @@ async function verify() {
     assert.ok(!JSON.stringify(run).includes("ann.lee@example.test"));
 
     // A form's People settings.
-    await button("Mini apps").click();
+    await button("Forms").click();
     await page.getByRole("button", { name: /^Christmas registration/ }).first().click();
     await page.getByRole("tab", { name: "Settings" }).click();
     const fieldset = page.locator("fieldset[data-people-settings]");

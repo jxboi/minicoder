@@ -299,7 +299,7 @@ mod tests {
     fn inputs_can_grow_from_config() {
         let d = NodeDescriptor {
             kind: "output.mini_app_add".into(),
-            label: "Add to mini app".into(),
+            label: "Add to form".into(),
             category: NodeCategory::Output,
             description: String::new(),
             icon: "table".into(),

@@ -160,7 +160,7 @@ pub enum TriggerError {
     #[error("{0}")]
     Invalid(String),
     #[error(
-        "This workflow has no Schedule, Webhook, Form, File watcher or Mini app submitted trigger to turn on"
+        "This workflow has no Schedule, Webhook, Form, File watcher or Form submitted trigger to turn on"
     )]
     NoTriggers,
 }

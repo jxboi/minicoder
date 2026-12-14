@@ -706,7 +706,7 @@ impl Store {
         validate_gate(&self.conn, settings)?;
         let slug = match slugify(slug) {
             s if s.is_empty() => {
-                return Err(StoreError::Invalid("Give the mini app a URL slug".into()));
+                return Err(StoreError::Invalid("Give the form a URL slug".into()));
             }
             s => s,
         };
@@ -1654,12 +1654,12 @@ fn published_listeners(
 }
 
 fn not_found(id: &str) -> StoreError {
-    StoreError::Invalid(format!("mini app `{id}` not found"))
+    StoreError::Invalid(format!("form `{id}` not found"))
 }
 
 fn clean_name(name: &str) -> Result<String> {
     match name.trim() {
-        "" => Err(StoreError::Invalid("Give the mini app a name".into())),
+        "" => Err(StoreError::Invalid("Give the form a name".into())),
         n => Ok(n.to_string()),
     }
 }
@@ -1707,7 +1707,7 @@ fn insert_revision(
     now: i64,
 ) -> Result<()> {
     if !fields.is_array() {
-        return Err(StoreError::Invalid("A mini app's fields are a list".into()));
+        return Err(StoreError::Invalid("A form's fields are a list".into()));
     }
     tx.execute(
         "INSERT INTO mini_app_revisions (app_id, revision, fields, settings, created_at)
@@ -1741,7 +1741,7 @@ fn revision_in(tx: &rusqlite::Connection, app_id: &str, revision: Option<i64>) -
         )
         .optional()?
         .ok_or_else(|| {
-            StoreError::Invalid(format!("mini app `{app_id}` has no revision {revision}"))
+            StoreError::Invalid(format!("form `{app_id}` has no revision {revision}"))
         })?;
     Ok(Revision {
         app_id: app_id.to_string(),

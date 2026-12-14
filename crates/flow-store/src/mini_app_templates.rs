@@ -29,7 +29,7 @@ pub struct MiniAppTemplate {
 }
 
 fn not_found(id: &str) -> StoreError {
-    StoreError::Invalid(format!("mini app template `{id}` not found"))
+    StoreError::Invalid(format!("form template `{id}` not found"))
 }
 
 fn clean_name(name: &str) -> Result<String> {

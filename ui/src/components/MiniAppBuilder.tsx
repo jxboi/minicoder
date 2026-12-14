@@ -1,4 +1,4 @@
-// A mini app's Fields tab (docs/MINI-APPS-PLAN.md, Phase 2): a three-column
+// A form's Fields tab (docs/MINI-APPS-PLAN.md, Phase 2): a three-column
 // builder. Field types on the left, the form in the middle as guests will
 // see it, and the selected field's settings on the right. Drag a type onto
 // the form or click it to add it at the end; drag a field to move it, or
@@ -282,7 +282,7 @@ export function MiniAppBuilder({ compact = false }: { compact?: boolean }) {
           <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setDrafting(true)} title="Describe the form and let the copilot suggest its fields" aria-label="Draft with copilot">
             <Sparkles size={13} /> {!compact && "Draft with copilot"}
           </button>
-          <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setSaveAs(true)} title="Keep these fields and settings as a template for new mini apps" aria-label="Save as template">
+          <button type="button" className="builder-tool gap-1.5 px-2" onClick={() => setSaveAs(true)} title="Keep these fields and settings as a template for new forms" aria-label="Save as template">
             <BookmarkPlus size={13} /> {!compact && "Save as template"}
           </button>
         </div>
@@ -838,7 +838,7 @@ function Suggestion({ fields, onUse, onDismiss }: { fields: Field[]; onUse: (rep
 }
 
 /** **Save as template**: the fields and settings as they are now, for
- * **New mini app**'s gallery under **Yours**. */
+ * **New form**'s gallery under **Yours**. */
 function SaveAsTemplate({ onClose }: { onClose: () => void }) {
   const draft = useMiniApps((st) => st.draft)!;
   const [name, setName] = useState(draft.name);
@@ -847,7 +847,7 @@ function SaveAsTemplate({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try {
       const t = await api.saveMiniAppTemplate(name, draft.fields, draft.settings);
-      toast(`Saved “${t.name}” as a template. New mini app offers it under Yours.`);
+      toast(`Saved “${t.name}” as a template. New form offers it under Yours.`);
       onClose();
     } catch (e) {
       toast(`Couldn't save the template: ${e}`);

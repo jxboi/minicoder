@@ -1,4 +1,4 @@
-// A mini app's **Share** tab (docs/MINI-APPS-PLAN.md, Phase 5). It starts
+// A form's **Share** tab (docs/MINI-APPS-PLAN.md, Phase 5). It starts
 // with who should open the link (#396): just me, people on my Wi-Fi, or
 // people elsewhere. That picks the address, since the runner serves
 // `/apps/<slug>` on 127.0.0.1 unless the user turns on more. Then come the
@@ -377,7 +377,7 @@ export function addressLink(share: AppShare, address: ShareAddress): { link: str
     if (!share.localNetwork)
       return {
         link: null,
-        why: "Local network sharing is off. Turning it on lets anyone on the same Wi-Fi open published /apps/… pages at this computer's network address over unencrypted HTTP (webhooks and the editor stay on this computer). Give this mini app an access code in Settings to keep strangers out.",
+        why: "Local network sharing is off. Turning it on lets anyone on the same Wi-Fi open published /apps/… pages at this computer's network address over unencrypted HTTP (webhooks and the editor stay on this computer). Give this form an access code in Settings to keep strangers out.",
       };
     if (!share.networkUrl) return { link: null, why: "This computer isn't on a network right now, so there's no address to share." };
     return { link: share.networkUrl, why: null };

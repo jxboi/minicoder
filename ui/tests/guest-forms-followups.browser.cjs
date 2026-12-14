@@ -69,8 +69,8 @@ async function verify() {
       await report.waitFor();
     }
     async function openApp(name) {
-      await button("Mini apps").click();
-      await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+      await button("Forms").click();
+      await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
     }
     async function testLink(message) {
       await button("Test link").click();
@@ -148,7 +148,7 @@ async function verify() {
     assert.notEqual(firstLink, secondLink);
     assert.equal(new URL(firstLink).searchParams.get("session"), first.id);
     assert.equal(new URL(secondLink).searchParams.get("session"), second.id);
-    await testLink("The link opens this Mini App's form for guests.");
+    await testLink("The link opens this form for guests.");
     await shot("i207-share-preselected-event");
     await guest.goto(firstLink);
     assert.equal(await guest.getByLabel("Event").inputValue(), first.id);
@@ -199,19 +199,19 @@ async function verify() {
     await page.reload();
     await openApp(single.name);
     await tab("Share").click();
-    await testLink("The link opens this Mini App's form for guests.");
+    await testLink("The link opens this form for guests.");
     const singleLink = await page.locator(appPath).textContent();
     await api("event_set_closed", { id: first.id, closed: true });
     await page.locator("[data-share-status]").getByText(/closed/i).waitFor();
     assert.equal(await page.locator(appPath).textContent(), singleLink);
     assert.equal(await testResult.count(), 0);
     await shot("i222-stale-test-cleared");
-    await testLink("The link reaches this Mini App, but registration is unavailable.");
+    await testLink("The link reaches this form, but registration is unavailable.");
     await shot("i209-closed-link");
     await publicAddress(`http://127.0.0.1:${placeholder.address().port}`);
     await tab("Fields").click();
     await tab("Share").click();
-    await testLink(/address responded, but it did not serve this Mini App/);
+    await testLink(/address responded, but it did not serve this form/);
     await shot("i209-unrelated-link");
     await publicAddress(runner);
     console.log("PASS #209 the intended form, closed registration and unrelated HTTP 200 give different results");

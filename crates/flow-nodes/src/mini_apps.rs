@@ -222,7 +222,7 @@ pub trait MiniAppData: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoMiniApps;
 
-const UNAVAILABLE: &str = "mini apps need the app's database; run this workflow in MiniCoder";
+const UNAVAILABLE: &str = "forms need the app's database; run this workflow in MiniCoder";
 
 #[async_trait]
 impl MiniAppData for NoMiniApps {

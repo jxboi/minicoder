@@ -70,7 +70,7 @@ async function verify() {
     await pause(600);
 
     // The form's Who can submit.
-    await button("Mini apps").click();
+    await button("Forms").click();
     await page.getByRole("button", { name: /^Members only/ }).first().click();
     await page.getByRole("tab", { name: "Settings" }).click();
     const gate = page.locator("fieldset[data-gate-settings]");
@@ -101,7 +101,7 @@ async function verify() {
     await page.getByRole("option", { name: /Add sofia@example.test/ }).click();
     await page.getByRole("table", { name: "Members" }).getByRole("cell", { name: "sofia@example.test", exact: true }).waitFor();
     await shot("people-p3-03-added");
-    await button("Mini apps").click();
+    await button("Forms").click();
     await page.getByRole("button", { name: /^Members only/ }).first().click();
     form = await tryIt("Sofia Rossi", "sofia@example.test");
     await form.getByText(/You're booked/).waitFor();

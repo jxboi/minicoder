@@ -592,7 +592,8 @@ pub fn check(engine: &Engine, workflow: &Workflow, settings: &RoutineSettings) -
             || n.kind == LIST_CHANGED
     }) {
         problems.push(
-            "It has no Schedule, Webhook, Form, Mini app submitted or List changed trigger to run on".into(),
+            "It has no Schedule, Webhook, Form, Form submitted or List changed trigger to run on"
+                .into(),
         );
     }
     if let Err(invalid) = engine.check(workflow) {
@@ -1058,7 +1059,7 @@ impl Runner {
                     self.0.host.network(now);
                 }
             }
-            Err(e) => self.tell("", &format!("Mini apps on the local network: {e}")),
+            Err(e) => self.tell("", &format!("Forms on the local network: {e}")),
         }
     }
 
@@ -1560,7 +1561,7 @@ impl Admitter for Hooks {
             Ok(a) => a,
             Err(e) => {
                 // The record and its starts are saved: the loop admits them.
-                eprintln!("couldn't admit a mini app record's runs yet: {e}");
+                eprintln!("couldn't admit a form record's runs yet: {e}");
                 (Vec::new(), 0)
             }
         };
@@ -1709,10 +1710,10 @@ fn share_of(
     let respond_note = (app.settings.respond == "with the result").then(|| match routines.len() {
         1 => None,
         0 => Some(
-            "No published routine listens to this mini app, so the page shows the thank-you message.".to_string(),
+            "No published routine listens to this form, so the page shows the thank-you message.".to_string(),
         ),
         n => Some(format!(
-            "{n} published routines listen to this mini app, so the page shows the thank-you message: it can show only one run's result."
+            "{n} published routines listen to this form, so the page shows the thank-you message: it can show only one run's result."
         )),
     });
     AppShare {
@@ -2510,16 +2511,16 @@ impl Routines {
                 let (ok, message) = match (header(APP_ID_HEADER), header(APP_STATUS_HEADER)) {
                     (Some(app), Some(state)) if app == id => match state {
                         "open" if r.status().is_success() && event_id.as_deref() == header(APP_EVENT_HEADER) =>
-                            (true, "The link opens this Mini App's form for guests.".into()),
+                            (true, "The link opens this form for guests.".into()),
                         "open" if r.status().is_success() =>
-                            (false, "The link opens this Mini App, but it did not select the intended event.".into()),
-                        "closed" => (false, "The link reaches this Mini App, but registration is unavailable.".into()),
-                        "event-unavailable" => (false, "The link reaches this Mini App, but its preselected event is unavailable.".into()),
-                        "unpublished" => (false, "The link reaches this Mini App, but it isn't published.".into()),
-                        _ => (false, format!("This Mini App answered {status} without an open form.")),
+                            (false, "The link opens this form, but it did not select the intended event.".into()),
+                        "closed" => (false, "The link reaches this form, but registration is unavailable.".into()),
+                        "event-unavailable" => (false, "The link reaches this form, but its preselected event is unavailable.".into()),
+                        "unpublished" => (false, "The link reaches this form, but it isn't published.".into()),
+                        _ => (false, format!("The server returned {status} without an open form.")),
                     },
-                    _ if r.status().is_success() => (false, "The address responded, but it did not serve this Mini App. Check the address in Settings → Routines.".into()),
-                    _ => (false, format!("The address answered {status} without serving this Mini App.")),
+                    _ if r.status().is_success() => (false, "The address responded, but it did not serve this form. Check the address in Settings → Routines.".into()),
+                    _ => (false, format!("The address answered {status} without serving this form.")),
                 };
                 LinkTest {
                     ok,

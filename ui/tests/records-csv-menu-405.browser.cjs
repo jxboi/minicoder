@@ -69,7 +69,7 @@ async function verify() {
     });
   }
   const pause = (ms) => (framesDir ? page.waitForTimeout(ms * 2) : Promise.resolve());
-  const apps = page.getByRole("navigation", { name: "Mini apps" });
+  const apps = page.getByRole("navigation", { name: "Forms" });
   const csvButton = () => button("Download CSV");
   const menu = page.getByRole("menu", { name: "Download CSV" });
   const item = (name) => menu.getByRole("menuitem", { name: new RegExp(`^${name}`) });
@@ -87,7 +87,7 @@ async function verify() {
     await page.goto(base);
     await button("Greet").waitFor();
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
-    await button("Mini apps").click();
+    await button("Forms").click();
     await apps.getByRole("button", { name: /^Pottery night RSVP/ }).click();
     await tab(/^Records/).click();
     await page.getByRole("row").filter({ hasText: "Morgan Test" }).waitFor();

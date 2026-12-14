@@ -617,7 +617,7 @@ test("#245 summarizes unpublished revision changes in Live before republishing w
   assert.ok(layoutOnlyHtml.includes(">Review changes<"));
 });
 
-test("#246 exposes optional Organizer contact setting on Mini Apps for failure guidance", () => {
+test("#246 exposes optional Organizer contact setting on Forms for failure guidance", () => {
   const html = renderToStaticMarkup(
     h(OrganizerContactFieldView, {
       value: "events@example.org",

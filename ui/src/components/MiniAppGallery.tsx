@@ -1,4 +1,4 @@
-// **New mini app** (docs/MINI-APPS-PLAN.md, Phase 2): a gallery of
+// **New form** (docs/MINI-APPS-PLAN.md, Phase 2): a gallery of
 // **Blank**, the built-in templates and the user's own (**Yours**), with a
 // preview of the picked one. A template linked to events asks which ones,
 // since events belong to the user, not the template. **Event sign-up** can
@@ -303,10 +303,10 @@ export function MiniAppGalleryView({
   );
 
   return (
-    <ModalDialog label="New mini app" width={900} className="h-[600px]" onClose={onClose}>
+    <ModalDialog label="New form" width={900} className="h-[600px]" onClose={onClose}>
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4">
         <LayoutTemplate size={14} className="text-subtle" />
-        <h2 className="text-[13.5px] font-semibold">New mini app</h2>
+        <h2 className="text-[13.5px] font-semibold">New form</h2>
         <span className="text-[12px] text-muted">Start blank or from a template</span>
         <span className="flex-1" />
         <button
@@ -324,7 +324,7 @@ export function MiniAppGalleryView({
             <GalleryItem key={c.id} choice={c} on={c.id === choice.id} onPick={() => onPick(c.id)} />
           ))}
           <div className="builder-heading mt-3">Yours</div>
-          {mine.length === 0 && <p className="px-2 text-[11.5px] text-subtle">Save a mini app's fields as a template from its Fields tab.</p>}
+          {mine.length === 0 && <p className="px-2 text-[11.5px] text-subtle">Save a form's fields as a template from its Fields tab.</p>}
           {mine.map((c) => (
             <GalleryItem
               key={c.id}
@@ -344,7 +344,7 @@ export function MiniAppGalleryView({
                 className="field"
                 data-gallery-name
                 value={name ?? (choice.id === "blank" ? "" : choice.name)}
-                placeholder="Untitled mini app"
+                placeholder="Untitled form"
                 onChange={(e) => onNameChange(e.target.value)}
               />
             </label>
@@ -594,7 +594,7 @@ function GalleryItem({
 /** The preview's heading: the name being typed, as guests will see it
  * (#416). The template list keeps the template's own name. */
 export function galleryPreviewTitle(name: string | null, choice: { id: string; name: string }): string {
-  return name?.trim() || (choice.id === "blank" ? "Untitled mini app" : choice.name);
+  return name?.trim() || (choice.id === "blank" ? "Untitled form" : choice.name);
 }
 
 /** The picked template's form, as a guest will see it. */

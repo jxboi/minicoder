@@ -357,7 +357,7 @@ fn overview_release_check() {
         assert_eq!(e["apps"].as_array().unwrap().len(), 2);
         assert_eq!(
             node.summary("Nope", "").await.unwrap_err(),
-            "No mini app called “Nope”"
+            "No form called “Nope”"
         );
 
         // An import from the future is refused, row by row.

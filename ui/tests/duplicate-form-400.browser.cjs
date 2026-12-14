@@ -80,13 +80,13 @@ async function verify() {
     if (framesDir) await locator.pressSequentially(text, { delay: 60 });
     else await locator.fill(text);
   };
-  const apps = page.getByRole("navigation", { name: "Mini apps" });
+  const apps = page.getByRole("navigation", { name: "Forms" });
 
   try {
     await page.goto(base);
     await button("Greet").waitFor();
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
-    await button("Mini apps").click();
+    await button("Forms").click();
     await apps.getByRole("button", { name: /^Workshop sign-up/ }).click();
     await tab("Fields").click();
     await page.locator("[data-duplicate-app]").waitFor();

@@ -468,8 +468,8 @@ export function ImportSummaryView({
               )}
               {step(
                 "form",
-                <>In Mini apps, start with <b>RSVP</b>, name it <b>Gala RSVP</b>, and select Gala Night. Check the form's URL slug is <b>gala-rsvp</b>. The workflow uses that slug to find the form.</>,
-                { label: "Open Mini apps", onClick: () => { onClose(); useApp.getState().setMiniApps(true); } },
+                <>In Forms, start with <b>RSVP</b>, name it <b>Gala RSVP</b>, and select Gala Night. Check the form's URL slug is <b>gala-rsvp</b>. The workflow uses that slug to find the form.</>,
+                { label: "Open Forms", onClick: () => { onClose(); useApp.getState().setMiniApps(true); } },
               )}
             </ol>
             <h3 className="section-title mt-4">Outlook send permission</h3>

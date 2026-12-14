@@ -1,4 +1,4 @@
-// Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): the list, the open app and
+// Forms (docs/MINI-APPS-PLAN.md, Phase 1): the list, the open app and
 // its unsaved edits. Records are paged by the Records tab itself.
 import { create } from "zustand";
 import { api } from "../lib/ipc";
@@ -57,11 +57,11 @@ interface MiniAppsState {
   recordSearch: string | null;
   /** A submission to open in Records' drawer once it loads, and the tab Close returns to (#394). */
   openRecord: { confirmation: string; returnTo: MiniAppTab | null } | null;
-  /** Records search and filter values keyed by mini app id (#244). */
+  /** Records search and filter values keyed by form id (#244). */
   recordFilters: Record<string, RecordFilters>;
   setRecordFilters: (appId: string, patch: Partial<RecordFilters>) => void;
   clearRecordFilters: (appId: string) => void;
-  /** Preselected template and event when opening New mini app from an Event (#235). */
+  /** Preselected template and event when opening New form from an Event (#235). */
   galleryPreset: { picked: string; eventId: string } | null;
   openGalleryForEvent: (eventId: string) => void;
   clearGalleryPreset: () => void;
@@ -165,7 +165,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       }
       return false;
     } catch (e) {
-      if (request === selection) toast(`Couldn't open mini app: ${e}`);
+      if (request === selection) toast(`Couldn't open form: ${e}`);
       return false;
     }
   },
@@ -174,7 +174,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
     const request = ++selection;
     if (!(await flushDraft(get, request))) return false;
     const taken = new Set(get().list.map((a) => a.name));
-    const base = from?.name.trim() || "Untitled mini app";
+    const base = from?.name.trim() || "Untitled form";
     let name = base;
     for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
     try {
@@ -191,7 +191,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
       await get().refresh(false);
       return true;
     } catch (e) {
-      toast(`Couldn't create mini app: ${e}`);
+      toast(`Couldn't create form: ${e}`);
       return false;
     }
   },
@@ -282,7 +282,7 @@ export const useMiniApps = create<MiniAppsState>()((set, get) => ({
         return result;
       }
       const { records } = result;
-      const name = get().list.find((a) => a.id === id)?.name ?? "Mini app";
+      const name = get().list.find((a) => a.id === id)?.name ?? "Form";
       toast(`Deleted “${name}”${records ? ` and ${records === 1 ? "its record" : `its ${records} records`}` : ""}`);
       set((s) => {
         const nextFilters = { ...s.recordFilters };

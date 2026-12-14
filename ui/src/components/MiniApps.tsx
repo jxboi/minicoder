@@ -1,7 +1,7 @@
-// Mini apps (docs/MINI-APPS-PLAN.md, Phase 1): a list of saved forms, and
+// Forms (docs/MINI-APPS-PLAN.md, Phase 1): a list of saved forms, and
 // for the open one its Fields, Settings and Records, **Test form** and
-// **Export CSV**. A mini app isn't a workflow: it has its own records.
-// Phase 2 makes Fields a drag-and-drop builder and **New mini app** a
+// **Export CSV**. A form isn't a workflow: it has its own records.
+// Phase 2 makes Fields a drag-and-drop builder and **New form** a
 // gallery of templates.
 // Phase 1b links it to events: Settings picks them, Test form shows seats
 // left, and Records shows whether each sign-up got a seat.
@@ -127,12 +127,12 @@ export function MiniApps() {
     <div className="inbox mini-apps flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-tauri-drag-region className="inbox-head">
         <AppWindow size={15} className="text-subtle" />
-        <h1>Mini apps</h1>
-        <span className="text-muted">Forms with their own records</span>
+        <h1>Forms</h1>
+        <span className="text-muted">Collect responses and manage records</span>
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav className="mini-app-list" aria-label="Mini apps">
-          {/* With no mini apps yet, the empty state's New mini app is the one way in (#335). */}
+        <nav className="mini-app-list" aria-label="Forms">
+          {/* With no forms yet, the empty state's New form is the one way in (#335). */}
           {!(loaded && !listError && list.length === 0) && (
             <button
               className="btn mb-2 w-full justify-center"
@@ -142,13 +142,13 @@ export function MiniApps() {
                 setGallery(true);
               }}
             >
-              <Plus size={13} /> New mini app
+              <Plus size={13} /> New form
             </button>
           )}
           {loaded && !listError && list.length > 0 && <CreateWithAI scope="app" disabled={dirty || saving} />}
           {listError && (
             <div className="mb-2 flex flex-col gap-2 rounded border border-line px-2 py-2" role="alert">
-              <p>Couldn't load mini apps.</p>
+              <p>Couldn't load forms.</p>
               <button className="btn self-start" onClick={() => void useMiniApps.getState().refresh()}>Retry</button>
             </div>
           )}
@@ -174,18 +174,18 @@ export function MiniApps() {
             <AppWindow size={22} className="text-subtle" />
             {listError ? null : loaded && list.length === 0 ? (
               <>
-                <p className="font-medium">No mini apps yet.</p>
+                <p className="font-medium">No forms yet.</p>
                 <p className="max-w-[420px] text-muted">
-                  A mini app is a form with its own records: an RSVP, a sign-up sheet, a feedback box. Build its fields, try it,
-                  and export what people sent as CSV.
+                  Collect RSVPs, sign-ups or feedback. Build a form, try it,
+                  and download responses as a CSV file.
                 </p>
                 <CreateWithAI scope="app" inline />
                 <button className="btn mt-2" disabled={saving} onClick={() => setGallery(true)}>
-                  <Plus size={13} className="mr-1" /> New mini app
+                  <Plus size={13} className="mr-1" /> New form
                 </button>
               </>
             ) : (
-              <p className="text-muted">{loaded ? "Pick a mini app." : "Loading…"}</p>
+              <p className="text-muted">{loaded ? "Pick a form." : "Loading…"}</p>
             )}
           </div>
         ) : (
@@ -236,12 +236,12 @@ export function MiniApps() {
                   e.currentTarget.focus();
                   setDeleting(true);
                 }}
-                title="Delete this mini app and its records"
+                title="Delete this form and its records"
               >
                 <Trash2 size={12} />
               </button>
             </div>
-            <div className="mini-app-tabs" role="tablist" aria-label="Mini app"
+            <div className="mini-app-tabs" role="tablist" aria-label="Form"
               onKeyDown={(e) => {
                 const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
                 const index = tabs.findIndex((button) => button === e.target);
@@ -1539,7 +1539,7 @@ export function RecordDetailView({
   );
 }
 
-/** Persistent empty, loading, invalid-range, and load-error states for Mini App Records (#182, #218). */
+/** Persistent empty, loading, invalid-range, and load-error states for Form Records (#182, #218). */
 export function RecordsEmptyView({
   loading,
   hasLoaded,
@@ -1870,7 +1870,7 @@ function TestForm({ app, onClose }: { app: MiniAppDraft; onClose: () => void }) 
 
 /** **Duplicate** (#400): one separate copy, with no template or gallery in
  * between. Copies what is on screen, saving unsaved edits first as New
- * mini app does. */
+ * form does. */
 function DuplicateDialog({ draft, onClose }: { draft: MiniAppDraft; onClose: () => void }) {
   const events = useEvents((s) => s.list);
   const [name, setName] = useState(`${draft.name} (copy)`);

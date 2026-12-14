@@ -221,7 +221,7 @@ fn rsvp_example_release_check() {
         let refused = app.mini_apps.delete(&gala, confirmed).await.unwrap_err();
         assert_eq!(
             refused,
-            "“Gala RSVP” is used by “RSVP from email” and “Register patron”. Remove its Mini app nodes there first, or delete those workflows."
+            "“Gala RSVP” is used by “RSVP from email” and “Register patron”. Remove its form nodes there first, or delete those workflows."
         );
         flow_app::triggers::delete_workflow(&app.db, &app.triggers, PATRON)
             .await
@@ -626,7 +626,7 @@ fn add_to_mini_app_checks_like_the_page_and_bindings_are_checked() {
             "{refused}"
         );
         assert!(
-            refused.contains("Ask: there's no mini app “no-such-app”"),
+            refused.contains("Ask: there's no form “no-such-app”"),
             "{refused}"
         );
     });

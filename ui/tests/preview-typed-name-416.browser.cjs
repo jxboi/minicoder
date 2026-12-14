@@ -1,6 +1,6 @@
 // Run against a fresh, disposable Rust backend seeded with docs/examples/cli:
 //   node ui/tests/preview-typed-name-416.browser.cjs http://127.0.0.1:15392 [mediaDir] [framesDir]
-// #416: in New mini app, the preview's heading follows the Name box while
+// #416: in New form, the preview's heading follows the Name box while
 // the template list still says Contact; the created form keeps that name.
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
@@ -44,7 +44,7 @@ async function verify() {
     });
   }
   const pause = (ms) => (framesDir ? page.waitForTimeout(ms * 3) : Promise.resolve());
-  const gallery = page.getByRole("dialog", { name: "New mini app" });
+  const gallery = page.getByRole("dialog", { name: "New form" });
   const nameInput = gallery.locator("[data-gallery-name]");
   const heading = gallery.locator("[data-gallery-preview-title]");
 
@@ -52,8 +52,8 @@ async function verify() {
     await page.goto(base);
     await button("Greet").waitFor();
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
-    await button("Mini apps").click();
-    await button(/New mini app/).first().click();
+    await button("Forms").click();
+    await button(/New form/).first().click();
     await gallery.waitFor();
     await gallery.getByRole("button", { name: /^Contact/ }).first().click();
     assert.equal(await heading.innerText(), "Contact");
@@ -85,7 +85,7 @@ async function verify() {
     await shot("p416-02-form-created.jpg");
 
     await page.emulateMedia({ colorScheme: "dark" });
-    await button(/New mini app/).first().click();
+    await button(/New form/).first().click();
     await gallery.waitFor();
     await gallery.getByRole("button", { name: /^Contact/ }).first().click();
     await nameInput.click();

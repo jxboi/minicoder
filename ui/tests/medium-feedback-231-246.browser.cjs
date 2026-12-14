@@ -145,7 +145,7 @@ async function verify() {
     await shot("m235-event-linked-forms.jpg");
 
     await linkedFormsBox.locator("[data-create-signup-form]").click();
-    const appGallery = page.getByRole("dialog", { name: "New mini app" });
+    const appGallery = page.getByRole("dialog", { name: "New form" });
     await appGallery.waitFor();
     const pickedEventVal = await appGallery.getByLabel(/Which event is it for/).evaluate((el) => el.value);
     assert.ok(pickedEventVal, "Expected Event sign-up creation to preselect the saved event");
@@ -153,13 +153,13 @@ async function verify() {
     await appGallery.locator("[data-gallery-create]").click();
     await appGallery.waitFor({ state: "hidden" });
 
-    // Verify Organizer contact field on the new Mini App's Settings (#246 organizer setting)
+    // Verify Organizer contact field on the new form's Settings (#246 organizer setting)
     await tab("Settings").click();
     const contactInput = page.getByLabel("Organizer contact");
     await contactInput.fill("organizers@example.org");
     await button("Save").click();
 
-    // Return to Events and verify the linked form appears as Draft and opens in Mini Apps
+    // Return to Events and verify the linked form appears as Draft and opens in Forms
     await button("Events").click();
     await page.locator("nav[aria-label='Events']").getByRole("button", { name: /Autumn Symposium/ }).click();
     const linkedFormBtn = page.locator("[data-open-linked-form]").first();

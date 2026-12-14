@@ -18,7 +18,7 @@ const examples = {
 export function CreateWithAI({ scope, inline, disabled }: {
   scope: CreateScope; inline?: boolean; disabled?: boolean;
 }) {
-  const label = scope === "app" ? "mini app" : "event";
+  const label = scope === "app" ? "form" : "event";
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -88,7 +88,7 @@ export function CreateWithAI({ scope, inline, disabled }: {
     useChat.setState({ draft: prompt });
   }
 
-  const title = "Create " + (scope === "app" ? "a mini app" : "an event") + " with AI";
+  const title = "Create " + (scope === "app" ? "a form" : "an event") + " with AI";
   const composer = <div className="flex flex-col gap-3 text-left text-[13px]">
     <div className="flex items-center gap-2 font-medium">
       <Sparkles size={16} className="text-accent" /> {title}

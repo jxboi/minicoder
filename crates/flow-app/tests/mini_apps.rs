@@ -221,7 +221,7 @@ fn saving_refuses_a_taken_slug_and_a_missing_name() {
         assert!(taken.contains("is taken by"), "{taken}");
         assert_eq!(
             apps.save(draft("  ")).await.unwrap_err(),
-            "Give the mini app a name"
+            "Give the form a name"
         );
         // Typed answers, as the Form trigger types them.
         let survey = apps

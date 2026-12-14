@@ -6,7 +6,7 @@
 PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_SCREENCAST=1 node ui/tests/people.browser.cjs http://127.0.0.1:15317 /absolute/path/to/evidence
 ```
 
-1. Setup: three guests are imported into *Christmas registration* (Customer ID on), a workflow's **Add to mini app** adds Ann Lee, and *Newsletter* imports Ann again with her email in capitals. Expect four people, `C-0001` to `C-0004` oldest first, Ann on both forms with one ID, her record's values holding `customer_id`, and 8 seats taken.
+1. Setup: three guests are imported into *Christmas registration* (Customer ID on), a workflow's **Add to form** adds Ann Lee, and *Newsletter* imports Ann again with her email in capitals. Expect four people, `C-0001` to `C-0004` oldest first, Ann on both forms with one ID, her record's values holding `customer_id`, and 8 seats taken.
 2. **People**: the list shows each customer ID; Ann's page lists both records. Searching `ravi` leaves one person.
 3. **Forget this person** on Ann: the dialog says *This wipes 2 records and 1 run.* Confirming leaves three people. Her record keeps only `guests` with confirmation `forgotten`, the event still has 8 seats taken, and the run is still `succeeded` with its input `[forgotten]` and no trace of her email.
 4. *Christmas registration* → **Settings** → **People** shows **Match people by**, the field pickers and **Customer ID**. The thank-you preview fills `{{customer_id}}` with `C-0042`.

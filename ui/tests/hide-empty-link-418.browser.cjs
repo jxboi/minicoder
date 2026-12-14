@@ -68,8 +68,8 @@ async function verify() {
     await page.goto(base);
     await button("Greet").waitFor();
     await cdp?.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 1440, maxHeight: 810, everyNthFrame: 1 });
-    await button("Mini apps").click();
-    await page.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: /^Pottery questions/ }).click();
+    await button("Forms").click();
+    await page.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: /^Pottery questions/ }).click();
     await tab(/^Share/).click();
     await page.getByRole("radiogroup", { name: "Who should open the link?" }).waitFor();
     await pause(800);

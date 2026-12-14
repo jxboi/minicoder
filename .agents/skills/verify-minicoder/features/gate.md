@@ -12,6 +12,6 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright MINICODER_SCREENCAST=1 node ui/te
 4. **Test form** again with the same answers: accepted at once, `MEM-0001`.
 5. Keep the light and dark screenshots and the screencast frames. Follow [cleanup](../SKILL.md#cleanup).
 
-Workflow sign-ups (**Add to mini app**, **Ask with mini app**) go through the same check: `lists::a_gated_form_refuses_non_members_everywhere` in `crates/flow-app/tests/mini_apps/lists.rs` and `lists::tests::a_gated_form_accepts_only_the_lists_members` in `crates/flow-store`.
+Workflow sign-ups (**Add to form**, **Ask with form**) go through the same check: `lists::a_gated_form_refuses_non_members_everywhere` in `crates/flow-app/tests/mini_apps/lists.rs` and `lists::tests::a_gated_form_accepts_only_the_lists_members` in `crates/flow-store`.
 
 Recorded in Chrome 159 on macOS with the Rust backend. [Settings](../../../../docs/media/people-p3-01-settings.jpg) · [Refused](../../../../docs/media/people-p3-02-refused.jpg) · [Added](../../../../docs/media/people-p3-03-added.jpg) · [Accepted](../../../../docs/media/people-p3-04-accepted.jpg) · [Dark theme](../../../../docs/media/people-p3-05-dark.jpg) · [Walkthrough](../../../../docs/media/people-p3-walkthrough.mp4)

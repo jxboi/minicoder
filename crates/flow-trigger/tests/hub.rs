@@ -1294,7 +1294,7 @@ fn ask_with_a_mini_app_keeps_its_revision_across_a_restart() {
         let run_id = started.run_id.clone();
         let (port, path) = answer_link_for(&hub, &runtime, &run_id, "phone").await;
         let (_, wait) = runtime.waits().open().remove(0);
-        let app = wait.mini_app.clone().expect("asked with the mini app");
+        let app = wait.mini_app.clone().expect("asked with the form");
         assert_eq!((app.name.as_str(), app.revision), ("Gala RSVP", 1));
 
         let (code, _, page) = raw(port, get(&path)).await;

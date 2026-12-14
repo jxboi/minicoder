@@ -1,5 +1,5 @@
 // Point this test only at a disposable, empty Rust backend. It creates and
-// deletes a synthetic mini app. PLAYWRIGHT_MODULE can name a local installation.
+// deletes a synthetic form. PLAYWRIGHT_MODULE can name a local installation.
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -33,10 +33,10 @@ async function verify() {
       records: records.map(([name, timestamp]) => ({ values: { name }, receivedAt: Date.parse(timestamp) })),
     });
     async function open(target, name) {
-      if (!(await target.getByRole("heading", { name: "Mini apps", exact: true }).count())) {
-        await target.getByRole("button", { name: "Mini apps", exact: true }).click();
+      if (!(await target.getByRole("heading", { name: "Forms", exact: true }).count())) {
+        await target.getByRole("button", { name: "Forms", exact: true }).click();
       }
-      await target.getByRole("navigation", { name: "Mini apps" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+      await target.getByRole("navigation", { name: "Forms" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
     }
     async function submit(target, name) {
       await target.getByRole("button", { name: "Test form", exact: true }).click();
