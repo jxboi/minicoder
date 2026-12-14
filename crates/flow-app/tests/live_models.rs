@@ -199,6 +199,127 @@ async fn run_checks(
     let mut failures = Vec::new();
     let mut agreement = Vec::new();
     let mut fixtures = Vec::new();
+    // Exercise ordinary manual workflows through the same provider and billing ledger.
+    use serde_json::json;
+    let labels = json!({"labels": ["Billing", "Technical", "Other"]});
+    let schema = json!({"type":"object","properties":{"code":{"type":"string"},"quantity":{"type":"integer"},"city":{"type":"string"}}});
+    let cases = [
+        (
+            "Billing",
+            "ai.classify",
+            labels.clone(),
+            "My credit card was charged twice for the same order. Please refund the duplicate.",
+        ),
+        (
+            "Technical",
+            "ai.classify",
+            labels,
+            "The mobile app crashes every time I upload a photo.",
+        ),
+        (
+            "Shipment",
+            "ai.extract",
+            json!({"schema":schema.to_string()}),
+            "Send 17 chairs to Kyoto on order MC-874.",
+        ),
+        (
+            "Brief",
+            "ai.summarize",
+            json!({"length":"short"}),
+            "The workshop was moved to Friday at 14:00. The venue is Room 7. Maya is responsible for the projector. Please inform all registered guests of the change.",
+        ),
+        (
+            "Translate",
+            "ai.prompt",
+            json!({"prompt":"Translate this notice into Spanish. Keep the booking reference and time unchanged. Return just the translated notice: {{ input.text }}","maxTokens":100,"temperature":0}),
+            "Your booking MC-901 is confirmed for 15:30.",
+        ),
+    ];
+    for (name, kind, mut config, text) in cases {
+        let meter = Arc::new(Metered {
+            inner: flow_ai::OpenAi::openrouter(http.clone(), &endpoint, &key)
+                .with_price_ceiling(rates.0, rates.1),
+            rates,
+            budget,
+            ledger: ledger.clone(),
+            replies: Mutex::default(),
+        });
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let app = common::services_with_ai(
+            &dir.path().join("test.db"),
+            Arc::new(common::Host::default()),
+            "http://127.0.0.1:1",
+            Arc::new(flow_ai::Ai::with_provider(meter.clone())),
+        );
+        let mut workflow = common::example("shout.json");
+        workflow.name = name.to_owned();
+        let node = workflow.nodes.iter_mut().find(|n| n.id == "upper").unwrap();
+        node.kind = kind.into();
+        node.label = Some(name.into());
+        config["provider"] = json!("openrouter");
+        config["model"] = json!(model);
+        node.config = config;
+        let request = flow_runtime::RunRequest::new(workflow, json!({"text":text}));
+        let run = app
+            .runtime
+            .start(request, Arc::new(|_| {}))
+            .map_err(|e| e.to_string())?
+            .wait()
+            .await
+            .ok_or("no run")?;
+        let replies = std::mem::take(&mut *meter.replies.lock().unwrap());
+        let input: u64 = replies.iter().map(|r| r.input_tokens).sum();
+        let output: u64 = replies.iter().map(|r| r.output_tokens).sum();
+        let cost: f64 = replies.iter().map(|r| r.cost).sum();
+        totals.input_tokens += input;
+        totals.output_tokens += output;
+        let value = run
+            .nodes
+            .get("show")
+            .and_then(|n| n.outputs.as_ref())
+            .and_then(|p| p.get("display"))
+            .map(|v| v["value"].clone())
+            .unwrap_or_default();
+        let answer = value.as_str().unwrap_or_default().to_lowercase();
+        let valid = match name {
+            "Shipment" => value == json!({"code":"MC-874","quantity":17,"city":"Kyoto"}),
+            "Brief" => {
+                ["friday", "7", "maya"].iter().all(|s| answer.contains(s))
+                    && ["14:00", "2 pm", "2:00 pm", "2 p.m.", "2:00 p.m."]
+                        .iter()
+                        .any(|s| answer.contains(s))
+            }
+            "Translate" => ["mc-901", "15:30", "reserva", "confirmad"]
+                .iter()
+                .all(|s| answer.contains(s)),
+            _ => value == name,
+        };
+        let usage_ok = run
+            .nodes
+            .get("upper")
+            .and_then(|n| n.usage.as_ref())
+            .is_some_and(|u| {
+                u.input_tokens == input
+                    && u.output_tokens == output
+                    && u.model == model
+                    && u.calls == 1
+                    && input > 0
+                    && output > 0
+            });
+        let passed = valid && usage_ok && run.status == flow_core::run::RunStatus::Succeeded;
+        let status = if passed { "passed" } else { "failed" };
+        println!(
+            "{name} {status} input={input} output={output} cost={cost:.9} valid={valid} usage_ok={usage_ok}"
+        );
+        writeln!(
+            report,
+            "| {name} | {status} | {model} | {input} | {output} | ${cost:.9} |"
+        )
+        .unwrap();
+        if !passed {
+            failures.push(format!("{name} failed, valid={valid}, usage_ok={usage_ok}"));
+        }
+    }
     for case in Case::ALL {
         let meter = Arc::new(Metered {
             inner: flow_ai::OpenAi::openrouter(http.clone(), &endpoint, &key)
