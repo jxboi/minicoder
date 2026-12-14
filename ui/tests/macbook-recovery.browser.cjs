@@ -150,15 +150,21 @@ async function main() {
       assert.equal(await button(sidebar, "Greet").count(), 0);
       assert.equal(await page.getByText("Empty canvas", { exact: true }).count(), 0);
       await capture(page, "macbook-qa-198");
-      await button(sidebar, "Retry").click();
-      await sidebar.locator('[data-workflow-active="true"]').getByRole("button", { name: "Greet" }).waitFor();
+      // Chat stays in front while startup restores the last workflow in the background.
+      const [restored] = await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith("/api/workflow_load")),
+        button(sidebar, "Retry").click(),
+      ]);
+      assert.ok(restored.ok());
+      assert.equal((await restored.json()).id, greetId);
+      await page.getByLabel("Message Chat").waitFor();
+      await button(sidebar, "Greet").waitFor();
       await button(sidebar, "Shout").waitFor();
       assert.equal((await api("workflow_list")).length, workflows.length);
     });
 
     await run(browser, "#199 retry gallery and #203 show reply-check requirements", async (page) => {
       await page.goto(base);
-      await page.getByTitle("Fit view (F)").click();
       await failOnce(page, "template_list");
       const open = page.getByTitle("New from template");
       await open.click();
@@ -198,11 +204,14 @@ async function main() {
       await page.getByText("HISTORY RECOVERY!", { exact: true }).waitFor();
       const row = page.locator(".history-row").getByText("text: history recovery", { exact: true });
       await row.waitFor();
-      await failOnce(page, "run_list");
+      // Keep the outage active across background refreshes until the user can retry.
+      await page.route("**/api/run_list", (route) => route.fulfill(outage));
       await page.reload();
+      await button(page, "Shout").click();
       await button(page, "Preview").click();
       await page.getByRole("alert").filter({ hasText: "Couldn't load run history" }).waitFor();
       await capture(page, "macbook-qa-202");
+      await page.unroute("**/api/run_list");
       await button(page, "Retry").click();
       await row.waitFor();
     });
@@ -212,7 +221,6 @@ async function main() {
     await seedOutlook();
     await run(browser, "#201 readable close/retry and #200 one-click approval after saving", async (page) => {
       await page.goto(base);
-      await page.getByTitle("Fit view (F)").click();
       await button(page, /^Inbox/).click();
       const item = page.locator("li.inbox-reply").first();
       const open = button(item, /^(Draft reply|Edit draft)$/);

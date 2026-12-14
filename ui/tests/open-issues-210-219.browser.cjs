@@ -139,9 +139,11 @@ async function verify() {
       await inputsBanner.getByText("Inputs used for this replayed run").waitFor();
       await inputsBanner.getByText("Maya", { exact: true }).waitFor();
       await shot("i215-replay-inputs.jpg");
-      await page.getByTitle("Dark", { exact: true }).click();
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.locator("html.dark").waitFor();
       await shot("i215-replay-dark.jpg");
-      await page.getByTitle("Light", { exact: true }).click();
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.locator("html:not(.dark)").waitFor();
       await inputsBanner.getByRole("button", { name: "Use in Inputs", exact: true }).click();
       assert.equal(await nameBox.inputValue(), "Maya");
       assert.equal(await inputsBanner.getByRole("button", { name: "Use in Inputs", exact: true }).count(), 0);
@@ -156,7 +158,7 @@ async function verify() {
       await gallery.waitFor({ state: "hidden" });
       assert.equal(await page.getByRole("dialog", { name: "Import summary" }).count(), 0);
       await page.locator("[data-template-created]").waitFor();
-      await page.locator("[data-template-editor-link]").click();
+      await button("Editor").click();
       await page.getByTitle("Fit view (F)", { exact: true }).click();
       await button("Publish").click();
       await page.locator(".routine-popover").getByRole("button", { name: "Publish", exact: true }).click();

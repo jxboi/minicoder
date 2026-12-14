@@ -88,9 +88,11 @@ async function verify() {
     assert.equal(await note.inputValue(), "Keep this draft across navigation.");
     await page.getByText("Queued", { exact: true }).first().waitFor();
     await shot(131);
-    await button("Dark").click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.locator("html.dark").waitFor();
     await shot(132);
-    await button("Light").click();
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.locator("html:not(.dark)").waitFor();
     await button("Send answers").click();
     await page.getByRole("article").filter({ hasText: "Submitted answers" }).getByText(/sample@example.test/).first().waitFor();
     await page.getByRole("article").filter({ hasText: "Expired branch" }).getByText(/Skipped: this branch/).waitFor();

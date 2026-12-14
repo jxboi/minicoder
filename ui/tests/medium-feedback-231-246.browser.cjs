@@ -181,6 +181,7 @@ async function verify() {
     await webhooksBox.getByText("POST", { exact: true }).waitFor();
     await webhooksBox.locator("[data-local-only-badge]").waitFor();
     await webhooksBox.locator("[data-copy-webhook-url]").waitFor();
+    await webhooksBox.getByText("Show test request").click();
     await webhooksBox.locator("[data-copy-webhook-sample]").waitFor();
     const hookUrl = await webhooksBox.locator("[data-webhook-endpoint] code").first().innerText();
     await shot("m237-live-webhook-endpoint.jpg");
@@ -217,7 +218,7 @@ async function verify() {
     assert.ok(reviewText.includes("Echo confirmation"), `Expected updated Display title in: ${reviewText}`);
     await shot("m245-review-changes-live.jpg");
     await page.locator("[data-publish-next]").click();
-    await page.locator(".routine-button").getByText("r2", { exact: true }).waitFor();
+    await page.locator(".routine-popover").getByText("r2", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     console.log("PASS #237 & #245");
 
@@ -304,9 +305,7 @@ async function verify() {
     await runBtn.click();
     await page.getByText("MAYA!", { exact: true }).waitFor();
 
-    const firstShoutRow = page.locator(".history-row").first();
-    await firstShoutRow.hover();
-    await firstShoutRow.getByTitle("Review run for a saved test", { exact: true }).click();
+    await button("Open run #1").click();
     await button("Save as test").click();
     const saveDialog = page.getByRole("dialog", { name: "Save as test" });
     await saveDialog.waitFor();
@@ -421,7 +420,8 @@ async function verify() {
 
     // Switch to Dark theme, run Approve -> Succeeded + Approved · Notion page created,
     // then update page title in Editor + set standin 403 -> Failed + Approved · write failed
-    await page.getByTitle("Dark", { exact: true }).click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.locator("html.dark").waitFor();
     await page.getByTitle("Run with these inputs (⌘↵)", { exact: true }).click();
     await button("Approve and create page").waitFor();
     await button("Approve and create page").click();

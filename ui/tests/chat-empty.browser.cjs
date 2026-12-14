@@ -17,7 +17,20 @@ async function api(name, body = {}) {
 async function verify() {
   assert.deepEqual(await api("workflow_list"), []);
   const browser = await chromium.launch({ channel: "chrome" });
-  const model = createServer();
+  let holdChat = true;
+  const model = createServer(async (req, res) => {
+    for await (const _ of req) { /* Drain the synthetic prompt. */ }
+    // Ollama metadata probes must neither signal cancellation readiness nor consume the reply.
+    if (req.url !== "/api/chat") return res.writeHead(404).end();
+    if (holdChat) {
+      model.emit("chatStarted");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/x-ndjson" });
+    res.end(JSON.stringify({ message: { role: "assistant", content: JSON.stringify({
+      reply: "Which workshop do you mean?", operations: [],
+    }) }, done: true }) + "\n");
+  });
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
@@ -48,20 +61,16 @@ async function verify() {
     const settings = await api("ai_settings");
     await api("ai_save_settings", { settings: { ...settings, defaultProvider: "ollama",
       ollamaModel: "fixture", ollamaUrl: "http://127.0.0.1:" + model.address().port } });
-    const started = once(model, "request");
-    await button("Send message").click();
-    await started;
+    await Promise.all([
+      once(model, "chatStarted", { signal: AbortSignal.timeout(6000) }),
+      button("Send message").click(),
+    ]);
     await button("Stop").click();
     await page.getByText(/Cancelled\./).waitFor();
     assert.deepEqual(await api("mini_app_list"), []);
     assert.deepEqual(await api("chat", { input: { action: "list" } }), []);
 
-    model.once("request", (req, res) => {
-      req.resume();
-      res.end(JSON.stringify({ message: { role: "assistant", content: JSON.stringify({
-        reply: "Which workshop do you mean?", operations: [],
-      }) }, done: true }) + "\n");
-    });
+    holdChat = false;
     await composer.fill("Change the workshop.");
     await button("Send message").click();
     await page.getByText("Which workshop do you mean?").waitFor();

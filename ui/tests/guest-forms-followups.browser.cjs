@@ -139,7 +139,7 @@ async function verify() {
     await openApp(app.name);
     await tab("Share").click();
     await page.getByTitle("Publish the page", { exact: true }).click();
-    await page.getByText("The background runner is online.").waitFor();
+    await page.locator('[data-share-reachability="ready"]').waitFor();
     const events = page.getByLabel("Preselect event");
     await events.selectOption(first.id);
     const firstLink = await page.locator(appPath).textContent();
@@ -185,7 +185,7 @@ async function verify() {
     await tab("Fields").click();
     await tab("Share").click();
     await page.getByText("No events are available for registration right now.").waitFor();
-    await page.getByText("The background runner is online.").waitFor();
+    await page.locator('[data-share-reachability="ready"]').waitFor();
     await shot("i208-no-events-share");
     console.log("PASS #208 the guest and organizer see no events available");
 
@@ -246,15 +246,16 @@ async function verify() {
     await guest.getByText(/Thanks, your answers were sent/).waitFor();
     await tab(/^Records/).click();
     const row = (name) => page.getByRole("row").filter({ hasText: name });
-    await row("Morgan Practice").getByText("practice", { exact: true }).waitFor();
-    await row("Riley Guest").getByText("page", { exact: true }).waitFor();
+    await row("Morgan Practice").getByText("Practice submission", { exact: true }).waitFor();
+    await row("Riley Guest").getByText("Guest submission", { exact: true }).waitFor();
     const [download] = await Promise.all([page.waitForEvent("download"), (await button("Download CSV").click(), page.getByRole("menuitem", { name: /^Individual answers/ }).click())]);
     const csv = await readFile(await download.path(), "utf8");
     assert.match(csv, /,Morgan Practice,morgan@example\.test,practice,/);
     assert.match(csv, /,Riley Guest,riley@example\.test,page,/);
     if (media) await writeFile(join(media, "i216-records.csv"), csv);
     await shot("i216-record-sources");
-    await page.getByTitle("Dark", { exact: true }).click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.locator("html.dark").waitFor();
     await shot("i216-record-sources-dark");
     const source = page.getByRole("combobox", { name: "Source" });
     await source.selectOption("practice");
@@ -291,7 +292,8 @@ async function verify() {
     page.once("dialog", (dialog) => dialog.accept());
     await button("Save").click();
     const newLink = new URL("/apps/contact-follow-up-updated", runner).href;
-    await page.getByText("/apps/contact-follow-up-updated", { exact: true }).waitFor();
+    await tab("Share").click();
+    await page.locator(appPath).filter({ hasText: "/apps/contact-follow-up-updated" }).waitFor();
     assert.equal((await guest.goto(oldLink)).status(), 404);
     assert.equal((await guest.goto(newLink)).status(), 200);
     console.log("PASS #222–#225 live link invalidation, explicit event choice, slug confirmation and source-filtered CSV");
