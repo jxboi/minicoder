@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AppWindow, ArrowUp, ArrowUpRight, CalendarDays, Check, ListChecks, LoaderCircle, MessageSquare,
   Pencil, Plus, Sparkles, Square, Trash2, Workflow, X,
@@ -74,6 +74,18 @@ export function Chat() {
   const [action, setAction] = useState<"rename" | "delete" | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const lastReply = useRef<HTMLDivElement>(null);
+  const previousJob = useRef(job);
+  // Only reveal a completed request. Opening history and renaming are instant.
+  useLayoutEffect(() => {
+    const previous = previousJob.current;
+    previousJob.current = job;
+    if (!job && !error && previous && previous.id === id && previous.request === chat?.messages.at(-1)?.request) {
+      const reply = lastReply.current;
+      reply?.classList.add("chat-reveal");
+      return () => reply?.classList.remove("chat-reveal");
+    }
+  }, [job, error, id, chat]);
   const empty = !chat && !job;
   const pending = chat?.pending;
   useEffect(() => { setAction(null); input.current?.focus(); }, [id]);
@@ -115,14 +127,16 @@ export function Chat() {
             const reviewing = !!pending && i === chat.messages.length - 1;
             return <article key={m.request}>
               <div className="chat-prompt">{m.prompt}</div>
-              <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold"><Sparkles className="text-accent" size={15} /> MiniCoder</div>
-              <p className="whitespace-pre-wrap">{reviewing ? "Here’s what I’ll change." : m.reply}</p>
-              {m.items.map((item, index) => <Result key={index} item={item} pending={reviewing} />)}
-              {reviewing && !job && <div className="mt-4">
-                {pending.map((reason, j) => <p className="mb-2 text-[13px] text-[var(--warn)]" key={j}>{reason}</p>)}
-                <button className="btn-primary mr-2" onClick={() => void resolve(true, true)}>Apply changes</button>
-                <button className="btn" onClick={() => void resolve(false, false)}>Discard</button>
-              </div>}
+              <div ref={i === chat.messages.length - 1 ? lastReply : null}>
+                <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold"><Sparkles className="text-accent" size={15} /> MiniCoder</div>
+                <p className="whitespace-pre-wrap">{reviewing ? "Here’s what I’ll change." : m.reply}</p>
+                {m.items.map((item, index) => <Result key={index} item={item} pending={reviewing} />)}
+                {reviewing && !job && <div className="mt-4">
+                  {pending.map((reason, j) => <p className="mb-2 text-[13px] text-[var(--warn)]" key={j}>{reason}</p>)}
+                  <button className="btn-primary mr-2" onClick={() => void resolve(true, true)}>Apply changes</button>
+                  <button className="btn" onClick={() => void resolve(false, false)}>Discard</button>
+                </div>}
+              </div>
             </article>;
           })}
           {job && <>

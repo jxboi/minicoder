@@ -162,64 +162,62 @@ function OverflowActions({
       >
         <MoreHorizontal size={14} />
       </button>
-      {open && (
-        <div role="menu" aria-label="Workflow actions" className="trigger-popover topbar-overflow-menu pop-in flex flex-col gap-0.5 p-1">
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!canUndo}
-            onClick={() => {
-              setOpen(false);
-              useGraph.getState().undo();
-            }}
-            className="topbar-menu-item"
-          >
-            <Undo2 size={13} />
-            <span className="flex-1 text-left">Undo</span>
-            <kbd className="kbd">⌘Z</kbd>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!canRedo}
-            onClick={() => {
-              setOpen(false);
-              useGraph.getState().redo();
-            }}
-            className="topbar-menu-item"
-          >
-            <Redo2 size={13} />
-            <span className="flex-1 text-left">Redo</span>
-            <kbd className="kbd">⇧⌘Z</kbd>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!currentId}
-            onClick={() => {
-              setOpen(false);
-              if (currentId) void useBundles.getState().exportWorkflow(currentId);
-            }}
-            className="topbar-menu-item"
-          >
-            <Download size={13} />
-            <span className="flex-1 text-left">Export .minicoder…</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!currentId}
-            onClick={() => {
-              setOpen(false);
-              if (currentId) void useBundles.getState().reviewTests(currentId);
-            }}
-            className="topbar-menu-item"
-          >
-            <Download size={13} />
-            <span className="flex-1 text-left">Export with saved tests…</span>
-          </button>
-        </div>
-      )}
+      <div inert={!open} role="menu" aria-label="Workflow actions" className="trigger-popover topbar-overflow-menu flex flex-col gap-0.5 p-1">
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!canUndo}
+          onClick={() => {
+            setOpen(false);
+            useGraph.getState().undo();
+          }}
+          className="topbar-menu-item"
+        >
+          <Undo2 size={13} />
+          <span className="flex-1 text-left">Undo</span>
+          <kbd className="kbd">⌘Z</kbd>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!canRedo}
+          onClick={() => {
+            setOpen(false);
+            useGraph.getState().redo();
+          }}
+          className="topbar-menu-item"
+        >
+          <Redo2 size={13} />
+          <span className="flex-1 text-left">Redo</span>
+          <kbd className="kbd">⇧⌘Z</kbd>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!currentId}
+          onClick={() => {
+            setOpen(false);
+            if (currentId) void useBundles.getState().exportWorkflow(currentId);
+          }}
+          className="topbar-menu-item"
+        >
+          <Download size={13} />
+          <span className="flex-1 text-left">Export .minicoder…</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!currentId}
+          onClick={() => {
+            setOpen(false);
+            if (currentId) void useBundles.getState().reviewTests(currentId);
+          }}
+          className="topbar-menu-item"
+        >
+          <Download size={13} />
+          <span className="flex-1 text-left">Export with saved tests…</span>
+        </button>
+      </div>
     </div>
   );
 }

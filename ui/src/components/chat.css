@@ -2,7 +2,9 @@
 .chat-nav svg, .chat-nav[data-active] { color: var(--accent); }
 .chat-history { max-height: 23vh; overflow: auto; padding: 2px 9px; }
 .chat-history button { display: block; width: 100%; text-align: left; color: var(--muted); font-size: 12px; padding: 6px 8px 6px 29px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; border-radius: 6px; }
-.chat-history button:hover, .chat-icon:hover { background: var(--hover); color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .chat-history button:hover:where(:enabled), .chat-icon:hover:where(:enabled) { background: var(--hover); color: var(--text); }
+}
 .chat-history [aria-current] { background: var(--active); color: var(--text); }
 .chat-icon { padding: 6px; border-radius: 6px; color: var(--muted); }
 .chat-page, .chat-body { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--surface); }
@@ -20,7 +22,9 @@
 .chat-send:disabled { background: var(--active); color: var(--muted); }
 .chat-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 20px; }
 .chat-examples button { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 20px; font-size: 13px; }
-.chat-examples button:hover { background: var(--hover); border-color: var(--line-strong); }
+@media (hover: hover) and (pointer: fine) {
+  .chat-examples button:hover:where(:enabled) { background: var(--hover); border-color: var(--line-strong); }
+}
 .chat-thread { font-size: 14px; line-height: 1.6; padding-block: 32px; overflow-wrap: anywhere; user-select: text; }
 .chat-thread > div:last-child { scroll-margin-bottom: 28px; }
 .chat-thread article + article { margin-top: 32px; }

@@ -196,7 +196,7 @@ export function Sidebar() {
               if (confirming === w.id && !e.currentTarget.contains(e.relatedTarget)) setConfirming(null);
             }}
             className={clsx(
-              "group flex h-7 shrink-0 items-center gap-2 rounded-md px-2 transition-colors",
+              "workflow-row group flex h-7 shrink-0 items-center gap-2 rounded-md px-2",
               w.id === currentId && !inInbox ? "bg-active text-text" : "text-muted hover:bg-hover hover:text-text",
             )}
           >
