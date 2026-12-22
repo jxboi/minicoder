@@ -1,0 +1,92 @@
+/* Transitions.dev timings shared by the editor and Chat. */
+:root {
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-hover-in: 120ms;
+  --motion-hover-out: 200ms;
+  --motion-press: 80ms;
+  --motion-release: 150ms;
+  --motion-swap: 150ms;
+  --motion-list-enter: 250ms;
+  --motion-overlay-enter: 250ms;
+  --motion-overlay-exit: 150ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.chat-history button, .sidebar-inbox, .workflow-row):not(:disabled) {
+    transition: background-color var(--motion-hover-out), color var(--motion-hover-out);
+  }
+  :is(.chat-history button, .sidebar-inbox, .workflow-row):hover {
+    transition-duration: var(--motion-hover-in);
+  }
+}
+
+/* Independent scale leaves positioning transforms and focus rings alone. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(.btn, .btn-primary, .btn-danger, .icon-btn, .chat-send, .chat-icon,
+      .chat-examples button, [data-top-run], .topbar-cmd):enabled {
+    --hover-time: var(--motion-hover-out);
+    --press-time: var(--motion-release);
+    transition: background-color var(--hover-time), color var(--hover-time),
+      scale var(--press-time) var(--motion-ease);
+
+    @media (hover: hover) and (pointer: fine) {
+      &:hover { --hover-time: var(--motion-hover-in); }
+    }
+    &:active {
+      --press-time: var(--motion-press);
+      scale: 0.97;
+    }
+    &:is(.icon-btn, .chat-send, .chat-icon):active { scale: 0.95; }
+  }
+
+  .chat-reveal, .chat-thread > .chat-prompt {
+    animation: chat-enter var(--motion-list-enter) var(--motion-ease);
+  }
+  .chat-thread > [role="status"] {
+    animation: status-in var(--motion-swap) ease-out;
+  }
+  .trigger-popover:not(.topbar-overflow-menu), .builder-menu {
+    transform-origin: top right;
+    animation: dropdown-enter var(--motion-overlay-enter) var(--motion-ease);
+  }
+}
+
+/* The compact menu stays mounted. Inert removes it from keyboard and
+   pointer navigation immediately, even while the surface is fading. */
+.topbar-overflow-menu[inert] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .topbar-overflow-menu {
+    transform-origin: top right;
+    transition: opacity var(--motion-overlay-enter) var(--motion-ease),
+      scale var(--motion-overlay-enter) var(--motion-ease), display var(--motion-overlay-enter) allow-discrete;
+  }
+  .topbar-overflow-menu[inert] {
+    opacity: 0;
+    scale: 0.99;
+    transition-duration: var(--motion-overlay-exit);
+  }
+  @starting-style {
+    .topbar-overflow-menu:not([inert]) { opacity: 0; scale: 0.97; }
+  }
+}
+
+@keyframes chat-enter {
+  from { opacity: 0; translate: 0 4px; }
+}
+@keyframes status-in {
+  from { opacity: 0; }
+}
+@keyframes dropdown-enter {
+  from { opacity: 0; scale: 0.97; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-in, .run-mark[data-status], .run-edge[data-state],
+  .flow-node[data-run], .map-node[data-run], .trigger-dot,
+  .trigger-dot::after, .chat-thread .animate-spin {
+    animation: none !important;
+  }
+  .routine-button svg, .trigger-toggle-label svg {
+    transition: none;
+  }
+}
